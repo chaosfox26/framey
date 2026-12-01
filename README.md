@@ -14,13 +14,19 @@ Framey grew from a wish to make the Steam Frame easier to customize through a li
 
 ## The Framey projects
 
-Three separate repositories, each under GPL-2.0:
+Three core repositories, each under GPL-2.0:
 
 | Project | What it is |
 |---|---|
 | [framey](https://github.com/chaosfox26/framey) (this repo) | The plugin loader that runs on the headset. Version 1.0. |
 | [frame-fan](https://github.com/chaosfox26/frame-fan) | Fan Control, a plugin that installs on its own and includes privileged cooling components. |
 | [framey-app](https://github.com/chaosfox26/framey-app) | A portable desktop app that installs and updates the other two over SSH. This is the officially recommended and supported way to install Framey. |
+
+Third-party repositories:
+
+| Project | What it is |
+|---|---|
+| [frame-battery](https://github.com/EpicGazel/frame-battery) | Keeps the Steam Frame battery within a level you set, to help long-term battery health. Has a page in Framey's panel. Unofficial; not managed by the Framey App. |
 
 ## What it does
 
