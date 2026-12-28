@@ -6,6 +6,9 @@ const root = resolve(import.meta.dirname, "../..");
 const iconData = "data:image/svg+xml," + encodeURIComponent(readFileSync(resolve(root, "icon.svg"), "utf8"));
 const files = [
 	"inject.js",
+	"fy-registry.js",
+	"fy-shell.js",
+	"fy-launcher.js",
 	"fy-api.js",
 	"fy-ui.js",
 	"fy-pages.js",
@@ -23,8 +26,8 @@ const script =
 
 for (const presentation of [
 	{ layout: "compact", width: 382, height: 320, panelWidth: "360px" },
-	{ layout: "window", width: 800, height: 720, panelWidth: "778px" },
-	{ layout: "window", width: 1280, height: 720, panelWidth: "778px" },
+	{ layout: "window", width: 800, height: 720, panelWidth: "560px" },
+	{ layout: "window", width: 1280, height: 720, panelWidth: "560px" },
 ]) {
 	test(`panel navigation and focus in ${presentation.layout} at ${presentation.width} by ${presentation.height}`, async ({
 		page,
@@ -125,7 +128,7 @@ for (const presentation of [
 			await expect(panel.getByRole("button", { name: "Back", exact: true })).toBeHidden();
 			await expect(panel.getByRole("button", { name: "Plugin action", exact: true })).toBeVisible();
 			await expect(panel.getByRole("navigation", { name: "Page navigation" })).toBeHidden();
-			await expect(panel).toHaveCSS("background-color", "rgb(14, 20, 27)");
+			await expect(panel).toHaveCSS("background-color", "rgb(16, 16, 24)");
 			await panel.getByRole("button", { name: "Close", exact: true }).click();
 			await expect(panel).toBeHidden();
 			await expect(page.locator("#host-control")).toBeFocused();
@@ -146,12 +149,16 @@ for (const presentation of [
 					node => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1,
 				),
 			).toBe(true);
-			for (const control of await panel.locator('[role="button"]:visible,[role="tab"]:visible').all()) {
-				const bounds = await control.boundingBox(),
-					surface = await panel.boundingBox();
-				expect(bounds.y).toBeGreaterThanOrEqual(surface.y);
-				expect(bounds.y + bounds.height).toBeLessThanOrEqual(surface.y + surface.height + 1);
-			}
+			/* Measured in one go: a round trip for every control made this test time out on a busy machine. */
+			const outside = await panel.evaluate(node => {
+				const surface = node.getBoundingClientRect();
+				return [...node.querySelectorAll('[role="button"],[role="tab"]')]
+					.filter(control => control.checkVisibility({ visibilityProperty: true }))
+					.map(control => [control.textContent, control.getBoundingClientRect()])
+					.filter(([, rect]) => rect.height && (rect.y < surface.y || rect.bottom > surface.bottom + 1))
+					.map(([name]) => name);
+			});
+			expect(outside).toEqual([]);
 		};
 		const seen = [];
 		for (let screen = 0; screen < 18; screen++) {

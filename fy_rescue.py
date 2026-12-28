@@ -1,0 +1,215 @@
+"""The repair card: when Framey's window cannot open, say why in Steam and offer the way back.
+
+It shares no code with the modules it stands in for, so any one of them may be missing.
+"""
+
+import asyncio
+import base64
+import hmac
+import json
+import os
+import pathlib
+import urllib.parse
+
+CARD = "fy-rescue.js"
+PAGE = "vrOverlayKey=valve.steam.gamepadui.main"
+REDRAW = 5
+PATIENCE = 90
+ACTIONS = {"loader_update": {"repair": True, "confirm": True}, "loader_roll": None}
+
+
+def expression(host, **options):
+    """The script that draws, updates or closes the card."""
+    source = (pathlib.Path(host.ROOT) / CARD).read_text().strip().rstrip(";")
+    return "%s(%s)" % (source, json.dumps(options))
+
+
+def problem(names):
+    return "Its window cannot open because this part of it is damaged: %s." % ", ".join(names)
+
+
+def partly(names):
+    return "Its Settings page cannot work because this part is damaged: %s." % ", ".join(names)
+
+
+def show(host, text, token):
+    return expression(host, problem=text, token=token, previous=host.loader_ok(host.sib(".bak")))
+
+
+def outcome(reply):
+    """What the card says when a button did not end in a restart."""
+    text = reply.get("error") if isinstance(reply, dict) else None
+    return text or "Nothing was changed."
+
+
+def draw(host, status=None):
+    """The card for a Framey that runs. Its key opens the two repairs and nothing else."""
+    if status:
+        return expression(host, status=status)
+    host.CARD_TOKEN = host.CARD_TOKEN or os.urandom(16).hex()
+    return show(host, host.CARD, host.CARD_TOKEN)
+
+
+def steam_owned_by_us(address):
+    """Another user's program must not be able to pose as Steam on this port."""
+    want = "0100007F:%04X" % address[1]
+    with open("/proc/net/tcp") as f:
+        rows = [r.split() for r in f.readlines()[1:]]
+    owners = [int(r[7]) for r in rows if len(r) > 7 and r[1] == want and r[3] == "0A"]
+    return bool(owners) and all(u == os.getuid() for u in owners)
+
+
+class Steam:
+    """The smallest connection to one Steam page that can draw the card and hear its buttons."""
+
+    def __init__(self, reader, writer):
+        self.reader, self.writer, self.count = reader, writer, 0
+
+    @classmethod
+    async def connect(cls, address):
+        if address[0] != "127.0.0.1" or not steam_owned_by_us(address):
+            raise OSError("Steam's page port is not owned by this user")
+        head, reader, writer = await cls.ask(address, "/json", "")
+        try:
+            size = next(
+                int(line.split(b":")[1])
+                for line in head.split(b"\r\n")
+                if line.lower().startswith(b"content-length:")
+            )
+            pages = json.loads(await asyncio.wait_for(reader.readexactly(size), 5))
+        finally:
+            writer.close()
+        page = next((p for p in pages if PAGE in urllib.parse.unquote(p.get("url", ""))), None)
+        if page is None:
+            raise LookupError("Steam's main page is not ready")
+        path = urllib.parse.urlsplit(page["webSocketDebuggerUrl"]).path
+        key = base64.b64encode(os.urandom(16)).decode()
+        head, reader, writer = await cls.ask(
+            address,
+            path,
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n" % key,
+        )
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            writer.close()
+            raise ConnectionError("Steam refused the connection")
+        return cls(reader, writer)
+
+    @staticmethod
+    async def ask(address, path, headers):
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(*address), 5)
+        writer.write(
+            ("GET %s HTTP/1.1\r\nHost: %s:%d\r\n%s\r\n" % (path, *address, headers)).encode()
+        )
+        return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5), reader, writer
+
+    async def send(self, method, **params):
+        self.count += 1
+        data = json.dumps({"id": self.count, "method": method, "params": params}).encode()
+        size, mask = len(data), os.urandom(4)
+        length = bytes([0x80 | size]) if size < 126 else b"\xfe" + size.to_bytes(2, "big")
+        self.writer.write(
+            b"\x81" + length + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+        )
+        await asyncio.wait_for(self.writer.drain(), 5)
+
+    async def receive(self):
+        """One text message, or nothing for the frames the card does not need."""
+        first, size = await self.reader.readexactly(2)
+        if size > 125:
+            size = int.from_bytes(await self.reader.readexactly(2 if size == 126 else 8), "big")
+        if size > 1 << 20:
+            raise ConnectionError("Steam sent too much at once")
+        data = await self.reader.readexactly(size)
+        if first & 15 == 8:
+            raise ConnectionError("Steam closed the page")
+        return data if first == 0x81 else b""
+
+
+def allowed(call, token):
+    """The button behind this request, if the card itself sent it."""
+    method, key = call.get("method"), call.get("t")
+    ours = (
+        isinstance(key, str) and bool(token) and hmac.compare_digest(key.encode(), token.encode())
+    )
+    return method if ours and method in ACTIONS else None
+
+
+def pressed(message, token):
+    """The same for a raw message from Steam."""
+    try:
+        event = json.loads(message or b"{}")
+        if event.get("method") != "Runtime.bindingCalled":
+            return None
+        return allowed(json.loads(event["params"]["payload"]), token)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+async def act(host, method):
+    return await getattr(host, method)(ACTIONS[method])
+
+
+async def answer(host, call):
+    """A button was pressed while Framey runs. Other work is waited for, not reported as busy."""
+    method = allowed(call, host.CARD_TOKEN)
+    if not method or "repairing" in host.NOTED:
+        return
+    host.NOTED.add("repairing")
+    try:
+        end = host.mono() + PATIENCE
+        while (
+            reply := await host.core(method, ACTIONS[method])
+        ) == host.BUSY and host.mono() < end:
+            await asyncio.sleep(0.5)
+        if reply.get("restart"):
+            await asyncio.sleep(1)
+            host.restart()
+        else:
+            await host.draw_card(status=outcome(reply))
+    except Exception as e:
+        host.log("repair card:", str(e) or type(e).__name__)
+        await host.draw_card(status="That did not finish: %s" % (str(e) or type(e).__name__))
+    finally:
+        host.NOTED.discard("repairing")
+
+
+async def serve(host, names):
+    """Keep the card on one page. True once Framey's files were replaced."""
+    steam, token = await Steam.connect(host.CDP), os.urandom(16).hex()
+    listening, drawn = None, 0.0
+    try:
+        await steam.send("Runtime.addBinding", name="fyCall")
+        while True:
+            if host.mono() - drawn >= REDRAW:
+                drawn = host.mono()
+                await steam.send("Runtime.evaluate", expression=show(host, problem(names), token))
+            listening = listening or asyncio.ensure_future(steam.receive())
+            await asyncio.wait((listening,), timeout=REDRAW)
+            if not listening.done():
+                continue
+            method, listening = pressed(listening.result(), token), None
+            if not method:
+                continue
+            reply = await act(host, method)
+            if reply.get("restart"):
+                return True
+            await steam.send("Runtime.evaluate", expression=expression(host, status=outcome(reply)))
+    finally:
+        if listening:
+            listening.cancel()
+        steam.writer.close()
+
+
+async def run(host, names):
+    """Show the card until Framey is repaired. Steam may start later or reload its page."""
+    last = None
+    while True:
+        try:
+            if await serve(host, names):
+                return
+        except Exception as e:
+            if repr(e) != last:
+                last = repr(e)
+                host.log("repair card:", last)
+        await asyncio.sleep(REDRAW)

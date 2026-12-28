@@ -3,9 +3,7 @@
 // This is not a browser or React runtime and loads only this test's IIFE factory.
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
-const path = require("node:path");
-const candidate = process.env.FRAMEY_HOST_SOURCE || path.resolve(__dirname, "../../decky_runtime/compat/decky-host.js");
-const { createFrameyDeckyHost } = require(candidate);
+const createFrameyDeckyHost = require("./decky-compat-source.cjs").loadHost();
 function harness(extra = {}) {
 	const counts = {
 		dismount: 0,

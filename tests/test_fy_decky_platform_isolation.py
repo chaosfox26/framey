@@ -133,7 +133,7 @@ class StoreMetadataProjection(unittest.IsolatedAsyncioTestCase):
     async def test_unknown_upstream_claims_never_establish_runtime_or_arm64_support(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = pathlib.Path(temporary)
-            host = types.SimpleNamespace(HOME=home, CONF=home / "config" / "settings.json", PLATFORM="linux-aarch64",
+            host = types.SimpleNamespace(HOME=home, PLUGINS=home / "plugins", CONF=home / "config" / "settings.json", PLATFORM="linux-aarch64",
                                          settings=lambda: {}, now=lambda: 1800000000)
             feed = [{"id": 1, "name": "Metadata only", "author": "Example", "description": "Unknown runtime",
                      "tags": ["utility"], "visible": True, "versions": [{"name": "1.0.0", "hash": "a" * 64}],

@@ -8,6 +8,7 @@ from collections import Counter, deque
 from time import monotonic
 
 from fy_net import NetError, PID, _target
+import fy_platform
 
 PER_PLUGIN = 1
 TOTAL = 4
@@ -87,7 +88,7 @@ async def _spawn(host, pid, identity, url, abandoned):
     if abandoned.is_set() or _identity(host, pid) != identity:
         return None
     return await asyncio.create_subprocess_exec(
-        "/usr/bin/xdg-open",
+        fy_platform.LINK_OPENER,
         url,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -129,6 +130,9 @@ async def _request(host, pid, identity, url, abandoned, state):
             except (asyncio.CancelledError, Exception):
                 pass
         raise
+    except FileNotFoundError:
+        fy_platform.get(host).failed("links", "missing", "opener_missing")
+        return dict(_error("browser_unavailable"), error=fy_platform.CHECKS["links"].without)
     except Exception:
         return _error("browser_unavailable")
     finally:

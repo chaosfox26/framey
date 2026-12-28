@@ -95,6 +95,7 @@ def proc_row(sl, local, state, uid):
 
 class Owner(Base):
     def table(self, *rows):
+        self.fy.CDP = ("127.0.0.1", 8080)  # Steam's port; only the made-up table below is read.
         path = pathlib.Path(self.loader.base) / "tcp"
         path.write_text(HEAD + "".join(rows))
         return path

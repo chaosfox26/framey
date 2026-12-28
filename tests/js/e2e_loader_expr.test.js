@@ -24,6 +24,8 @@ const DECKY_VERSION = { name: "1.0.0", hash: "d".repeat(64), created: "", downlo
 const isDecky = arg => arg && ["decky_stable", "decky_testing"].includes(arg.source);
 
 const CANNED = {
+  decky_runtime_status: () => d.decky.status,
+  decky_runtime_frontend: () => d.decky.frontend,
   list: () => [{ id: "fan", name: "Fan", short: "Fan", version: "1.0.0" }],
   store: () => [],
   catalog_sources: () => ({ source: CATALOG_SOURCE, sources: [{ id: "stable", label: "Stable" }, { id: "testing", label: "Testing" }, { id: "custom", label: "Custom" }], decky_sources: [DECKY_SOURCE, { id: "decky_testing", label: "Decky Store Testing", url: "https://testing.deckbrew.xyz/plugins", format: "decky" }], custom_url: "" }),
@@ -175,7 +177,7 @@ const rail = w => w.document.querySelector("[role=tablist]");
 const tileNamed = (w, text) => {
   const root = ["Settings", "Browse", "Plugins"].includes(text) ? null : ["Store", "Decky Store"].includes(text) ? "Browse" : "Plugins";
   if (root) [...rail(w).children].find(x => x.textContent === root).click();
-  const label = { Modules: "Manage plugins", Store: "Framey Store", "Decky Store": "Decky catalog" }[text] || text;
+  const label = { Modules: "Plugin tools", Store: "Framey Store", "Decky Store": "Decky catalog" }[text] || text;
   return [...rail(w).children].find(x => x.textContent === label) || findShortcut(w.document.querySelector('[role="region"][aria-label="Framey"]'), label);
 };
 const surface = w => w.document.querySelector('[role="region"][aria-label="Framey"]');
@@ -258,7 +260,7 @@ const check = async (name, fn) => {
     assert.ok(body(w).includes("Fan"), "module row missing");
     control(w, "Fan").click();
     assert.ok(body(w).includes("Recent activity"), "maintenance chip missing");
-    assert.ok(!body(w).includes("Modules is not available"), "modules page not built");
+    assert.ok(!body(w).includes("Plugin tools is not available"), "modules page not built");
     assert.ok(sent.some(m => m.plugin === "_core" && m.method === "list"), "list was not requested");
   });
 

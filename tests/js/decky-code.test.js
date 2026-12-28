@@ -307,43 +307,55 @@ t("an explicit touch coalesces with heartbeat for the same lease", async () => {
 	assert.strictEqual(e.clock.pending(), 1);
 });
 
-t("a long-sleep heartbeat retires expired leases without attempting renewal", async () => {
+// Framey counts the 600 seconds on a clock that stops while the headset sleeps. The page's clock
+// does not, so only Framey may say that a lease has ended.
+t("after a long sleep the lease is renewed and the plugin goes on", async () => {
 	const e = fresh(),
 		api = e.plugin("a"),
 		lost = [];
 	api.events.on("compat.modules.lost", payload => lost.push(json(payload)));
 	await issued(e, api);
-	e.advance(600000);
-	await flush();
-	assert.strictEqual(e.sent("decky_code_touch").length, 0);
-	assert.deepStrictEqual(lost, [{ code: "code_expired" }]);
-	assert.deepStrictEqual(json(cleanupCalls(e).map(call => call.arg)), [{ pid: "a", token: A }]);
-	await assert.rejects(api.compat.modules.touch(A), error => error.code === "not_owned");
-	assert.strictEqual(e.clock.pending(), 0);
-});
-
-t("a renewal reply after the original deadline never revives its lease", async () => {
-	const e = fresh(),
-		api = e.plugin("a"),
-		lost = [];
-	api.events.on("compat.modules.lost", payload => lost.push(json(payload)));
-	await issued(e, api);
-	const pending = api.compat.modules.touch(A);
-	// Move wall time without firing the transport timeout or heartbeat.
-	e.window.Date.now = () => 1600000;
+	e.window.Date.now = () => 1000000 + 8 * 3600 * 1000;
+	e.advance(240000);
+	assert.strictEqual(e.sent("decky_code_touch").length, 1);
 	e.answer(e.sent("decky_code_touch")[0], { renewed: true, ttl: 600 });
-	await assert.rejects(pending, error => error.code === "code_expired");
-	assert.deepStrictEqual(lost, [{ code: "code_expired" }]);
-	assert.ok(cleanupCalls(e).some(call => call.arg.token === A));
-	await assert.rejects(api.compat.modules.touch(A), error => error.code === "not_owned");
+	await flush();
+	assert.deepStrictEqual(lost, []);
+	assert.deepStrictEqual(cleanupCalls(e), []);
+	assert.strictEqual((await api.compat.modules.issue()).token, A);
+	assert.strictEqual(e.clock.pending(), 1);
 });
 
-t("expired cache requires a fresh native issue and does not reuse its old token", async () => {
+t("a renewal that meets a busy or unreachable Framey is tried again, not given up", async () => {
+	const e = fresh(),
+		api = e.plugin("a"),
+		lost = [];
+	api.events.on("compat.modules.lost", payload => lost.push(json(payload)));
+	await issued(e, api);
+	for (const [index, code] of ["busy", "rate_limited", "PRIVATE_TRANSPORT"].entries()) {
+		e.advance(240000);
+		e.answer(e.sent("decky_code_touch")[index], { error: "PRIVATE", code });
+		await flush();
+	}
+	assert.deepStrictEqual(lost, []);
+	assert.deepStrictEqual(cleanupCalls(e), []);
+	const explicit = api.compat.modules.touch(A);
+	e.answer(e.sent("decky_code_touch")[3], { error: "PRIVATE", code: "busy" });
+	await assert.rejects(explicit, error => error.code === "busy");
+	e.advance(240000);
+	e.answer(e.sent("decky_code_touch")[4], { renewed: true, ttl: 600 });
+	await flush();
+	assert.deepStrictEqual(lost, []);
+});
+
+t("once Framey says a lease has ended, a new issue gets a new one", async () => {
 	const e = fresh(),
 		api = e.plugin("a");
 	await issued(e, api, A);
-	e.advance(600000);
+	e.advance(240000);
+	e.answer(e.sent("decky_code_touch")[0], { error: "PRIVATE", code: "code_expired" });
 	await flush();
+	await assert.rejects(api.compat.modules.touch(A), error => error.code === "not_owned");
 	const pending = api.compat.modules.issue();
 	assert.strictEqual(e.sent("decky_code_issue").length, 2);
 	e.answer(e.sent("decky_code_issue").at(-1), receipt(B));
@@ -352,20 +364,6 @@ t("expired cache requires a fresh native issue and does not reuse its old token"
 		cleanupCalls(e).map(call => call.arg.token),
 		[A],
 	);
-});
-
-t("public revoke can retire its still-known expired token without renewing it", async () => {
-	const e = fresh(),
-		api = e.plugin("a");
-	await issued(e, api);
-	e.window.Date.now = () => 1600000;
-	assert.deepStrictEqual(json(await api.compat.modules.revoke(A)), { revoked: true });
-	assert.deepStrictEqual(
-		cleanupCalls(e).map(call => call.arg.token),
-		[A],
-	);
-	assert.strictEqual(e.sent("decky_code_touch").length, 0);
-	assert.strictEqual(e.clock.pending(), 0);
 });
 
 t("heartbeat loss retires only its owned entry and emits sanitized local code", async () => {

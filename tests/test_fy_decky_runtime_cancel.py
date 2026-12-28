@@ -85,6 +85,9 @@ class InspectionRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.arg = {"source": "decky_stable", "id": entry["id"], "identity": entry["identity"],
                     "version_identity": entry["versions"][0]["identity"], "confirm": True}
 
+    async def dispatch(self, operation, arg):
+        return await getattr(self.catalog, operation)(arg)
+
     def assert_runtime_untouched(self):
         self.spawn.assert_not_called()
         self.assertEqual(self.supervisor._live(), 0)
@@ -180,11 +183,12 @@ class InspectionRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(callable(invoke))
         backend = mock.AsyncMock(side_effect=AssertionError("core inspection must not use backend routing"))
         service = fy_catalog.Catalog(self.host)
+        core, _, _ = FY.core, FY.backend, FY.settled  # Loaded before the catalog replaces every module.
         with mock.patch.object(FY, "host", self.host), mock.patch.object(FY, "backend", backend), \
                 mock.patch.object(FY, "use", return_value=fy_catalog), \
                 mock.patch.object(fy_catalog, "_service", return_value=service), \
-                mock.patch.object(service, "_decky", return_value=self.catalog):
-            result = await asyncio.wait_for(FY.core("catalog_assess", self.arg), 0.5)
+                mock.patch.object(service, "_decky_dispatch", self.dispatch):
+            result = await asyncio.wait_for(core("catalog_assess", self.arg), 0.5)
         self.assertTrue(result["assessment"]["not_executed"])
         backend.assert_not_called()
         self.assert_runtime_untouched()
@@ -202,12 +206,13 @@ class InspectionRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.catalog.archive_fetcher = pending
         service = fy_catalog.Catalog(self.host)
         settled = mock.AsyncMock()
+        core, _, _ = FY.core, FY.backend, FY.settled  # Loaded before the catalog replaces every module.
         backend = mock.AsyncMock(side_effect=AssertionError("inspection must not invoke a backend"))
         with mock.patch.object(FY, "host", self.host), mock.patch.object(FY, "backend", backend), \
                 mock.patch.object(FY, "settled", settled), mock.patch.object(FY, "use", return_value=fy_catalog), \
                 mock.patch.object(fy_catalog, "_service", return_value=service), \
-                mock.patch.object(service, "_decky", return_value=self.catalog):
-            task = asyncio.create_task(FY.core("catalog_assess", self.arg))
+                mock.patch.object(service, "_decky_dispatch", self.dispatch):
+            task = asyncio.create_task(core("catalog_assess", self.arg))
             await asyncio.wait_for(entered.wait(), 0.5)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):

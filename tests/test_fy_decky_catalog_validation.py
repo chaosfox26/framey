@@ -67,6 +67,21 @@ class DeckyFeedValidation(unittest.TestCase):
         with self.assertRaises(decky.CatalogError):
             decky.parse_decky(data)
 
+    def left_out(self, *bad, count=None):
+        """Bad entries are skipped and counted; the good one beside them stays."""
+        good = [raw_plugin(id=900 + n) for n in range(4)]
+        parsed = decky.parse_decky(encoded([*bad, *good]))
+        self.assertEqual([row["catalog_id"] for row in parsed["plugins"]], [900, 901, 902, 903])
+        self.assertEqual(parsed["skipped"], len(bad) if count is None else count)
+
+    def test_a_mostly_unreadable_list_is_refused_so_the_good_saved_one_stays(self):
+        bad, good = [{"id": n + 1} for n in range(4)], [raw_plugin(id=900 + n) for n in range(4)]
+        self.assertEqual(decky.parse_decky(encoded([*bad, *good]))["skipped"], 4)
+        self.reject(encoded([*bad, *good[1:]]))
+    def test_a_list_with_nothing_readable_is_refused(self):
+        self.reject(encoded([raw_plugin(id=0), {"unexpected": "shape"}]))
+        self.assertEqual(decky.parse_decky(b"[]"), {"plugins": [], "skipped": 0})
+
     def test_valid_feed_whitelists_fields_and_preserves_hash(self):
         row = raw_plugin(upstream_extra={"command": "must not propagate"})
         for data in (encoded([row]), encoded([row]).decode("utf-8")):
@@ -85,8 +100,10 @@ class DeckyFeedValidation(unittest.TestCase):
             with self.subTest(token=token):
                 self.reject(raw.replace('"downloads":1', '"downloads":' + token))
 
-    def test_duplicate_ids_and_duplicate_keys_are_rejected(self):
-        self.reject(encoded([raw_plugin(), raw_plugin()]))
+    def test_a_repeated_id_drops_every_copy_and_duplicate_keys_are_rejected(self):
+        self.left_out(raw_plugin(), raw_plugin())
+        self.left_out(raw_plugin(), raw_plugin(name=None))
+        self.left_out(raw_plugin(), raw_plugin(), raw_plugin(visible=False))
         raw = encoded([raw_plugin()]).decode()
         self.reject(raw.replace('"id":1', '"id":1,"id":2', 1))
         self.reject(raw.replace('"hash":"' + SHA + '"', '"hash":"' + SHA + '","hash":"' + "b" * 64 + '"'))
@@ -104,23 +121,23 @@ class DeckyFeedValidation(unittest.TestCase):
         self.reject(encoded([raw_plugin(id=i + 1) for i in range(513)]))
         for pid in (0, -1, True, "1", None):
             with self.subTest(pid=pid):
-                self.reject(encoded([raw_plugin(id=pid)]))
+                self.left_out(raw_plugin(id=pid))
 
     def test_hash_and_version_shapes_cannot_be_reinterpreted_as_urls(self):
         for digest in ("a" * 63, "a" * 65, "g" * 64, "https://example.org/archive.zip", "../archive.zip", None):
             with self.subTest(digest=digest):
                 row = raw_plugin()
                 row["versions"][0]["hash"] = digest
-                self.reject(encoded([row]))
+                self.left_out(row)
         for versions in (None, {}, [None], ["1.0.0"]):
             with self.subTest(versions=versions):
-                self.reject(encoded([raw_plugin(versions=versions)]))
+                self.left_out(raw_plugin(versions=versions))
 
     def test_controls_in_display_metadata_are_rejected(self):
         for field in ("name", "author", "description"):
             for value in ("Text\x00", "Text\x1b[2J"):
                 with self.subTest(field=field, value=repr(value)):
-                    self.reject(encoded([raw_plugin(**{field: value})]))
+                    self.left_out(raw_plugin(**{field: value}))
 
 
 class DeckyArchiveValidation(unittest.TestCase):
@@ -162,7 +179,7 @@ class DeckyArchiveValidation(unittest.TestCase):
         self.reject(archive([("large.bin", b"x" * 6_000_000)], compression=zipfile.ZIP_STORED))
         self.reject(archive([("large.bin", b"x" * 6_000_000)]))
         self.reject(archive([("part%d.bin" % i, b"x" * 4_200_000) for i in range(5)]))
-        self.reject(archive([("part%d.txt" % i, b"x") for i in range(501)]))
+        self.reject(archive([("part%d.txt" % i, b"x") for i in range(2001)]))
 
     def test_traversal_absolute_backslash_and_control_paths_are_rejected(self):
         for name in ("../escape", "/escape", "a/../../escape", "a/./escape", "a//escape", "a\\escape", "a\x1bescape"):

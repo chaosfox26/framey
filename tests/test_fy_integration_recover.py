@@ -63,12 +63,10 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def boot(self, broken=None, text="", prep=None, check=None):
         saved = {n: sys.modules.pop(n) for n in fy_names()}
         path = list(sys.path)
-        loader = H.Loader()
+        loader = H.Loader(prepare=lambda x: (x.root / broken).write_text(text) if broken else None)
         try:
             loader.plugin("a", {"api": 1}, backend=BACKEND)
             (loader.home / ".config" / "framey" / "settings.json").write_text(json.dumps({"prefs": {"autocheck": True}}))
-            if broken:
-                (loader.root / broken).write_text(text)
             if prep:
                 prep(loader)
             fy = loader.fy
@@ -98,13 +96,20 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             cut = src.find("\nclass ")
         return {"empty": "", "truncated": src[: cut + 1] if cut > 0 else src[: len(src) // 2], "syntax": "def broken(:\n"}
 
+    def keeps_the_settings(self, fy):
+        if "fy_config" in fy.damaged() or "fy_names" in fy.damaged():
+            # Nothing can read the settings without these, so Framey only offers its repair.
+            self.assertEqual(json.loads(fy.CONF.read_text()), {"prefs": {"autocheck": True}})
+        else:
+            self.assertIs(fy.pref("autocheck"), True)
+
     async def test_the_loader_starts_with_any_single_fy_module_empty_truncated_or_broken(self):
         for f in sorted(H.repo_files()):
             if not (f.name.startswith("fy_") and f.suffix == ".py"):
                 continue
             for kind, text in self.variants(f.read_text()).items():
                 with self.subTest(module=f.name, kind=kind):
-                    await self.boot(f.name, text, check=lambda fy: self.assertTrue(fy.pref("autocheck") is True))
+                    await self.boot(f.name, text, check=self.keeps_the_settings)
 
     async def test_the_loader_starts_when_plugins_is_a_file(self):
         def make_file(loader):
@@ -247,7 +252,7 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
             if not await self.cut_run(k, None, lambda fy: fy.install_loader("v9.0.0", "b" * 40)):
                 break
             crashes += 1
-        self.assertGreater(crashes, 5)
+        self.assertGreaterEqual(crashes, 4, "loader, stage, plugins and store are each moved once")
 
     async def test_a_power_cut_at_every_step_of_a_loader_rollback_leaves_a_recoverable_tree(self):
         async def prep(fy):
@@ -262,6 +267,7 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_recovery_restores_the_old_loader_when_the_live_tree_is_gone(self):
         loader = await self.fresh()
+        self.addAsyncCleanup(loader.close)
         fy, root, bak = loader.fy, loader.root, loader.home / "framey.bak"
         shutil.move(str(root), str(bak))
         fy.recover()

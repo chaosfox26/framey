@@ -71,7 +71,9 @@ class ImportTests(unittest.TestCase):
         code = "import sys; sys.path.insert(0, %r); import framey; print(sorted(m for m in sys.modules if m.startswith('fy_')), framey.MODS, framey.LIVE, framey.supervisor)" % str(REPO)
         out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30, cwd=str(HERE))
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(out.stdout.strip(), "[] {} {} None")
+        # The table of names is plain data that the loader itself needs. Nothing else may load.
+        self.assertEqual(out.stdout.strip(), "['fy_names'] {} {} None")
+        self.assertNotIn("import", (REPO / "fy_names.py").read_text())
 
     def test_script_runs_main_only_when_executed(self):
         src = (REPO / "framey.py").read_text()
@@ -85,7 +87,7 @@ class ImportTests(unittest.TestCase):
             have = {f.name for f in REPO.iterdir() if f.is_file() and (f.name.startswith("fy_") and f.suffix == ".py" or f.name.startswith("fy-") and f.suffix == ".js")}
             self.assertEqual(have - set(fy.MANIFEST), set())
             self.assertEqual(set(fy.MANIFEST) - have - set(fy.LEGACY), {
-                "catalog/index.json", "core-files.txt",
+                "catalog/index.json", "catalog/frame-notes.json", "core-files.txt",
             })
             self.assertIn("fy_decky_runtime.py", fy.MANIFEST)
             self.assertIn("fy-optional.js", fy.MANIFEST)
@@ -202,6 +204,7 @@ class DegradeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_hostcalls_of_a_missing_module_raise_a_readable_error(self):
         loader = await self.make("fy_net", "fy_files", "fy_media")
+        self.assertTrue(loader.fy.sup())
         for op in ("fetch", "files", "resource"):
             with self.assertRaisesRegex(RuntimeError, "unavailable"):
                 await loader.fy.hostcalls[op]("a", {})
@@ -464,6 +467,24 @@ class ReloadTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(pid, fy.sup().status())
         self.assertEqual(await fy.backend("b", "hi", 4), {"m": "hi", "a": 4})
 
+    async def test_a_page_that_calls_during_a_reload_never_makes_it_look_like_an_uninstall(self):
+        loader = await self.start()
+        fy, slow = loader.fy, loader.plugins / "b" / "backend.py"
+        slow.write_text(slow.read_text().replace('    note("unload:" + reason)', '    import time\n    time.sleep(1)\n    note("unload:" + reason)'))
+        await fy.reload("b")
+        await fy.backend("b", "hi", 1)
+        job = asyncio.ensure_future(fy.reload())
+        while not job.done():
+            try:
+                await fy.backend("a", "hi", 5)
+            except Exception:
+                pass
+            await asyncio.sleep(0.05)
+        await job
+        await asyncio.sleep(0.5)
+        for pid in ("a", "b"):
+            self.assertNotIn("unload:uninstall", lines(loader.base / (pid + ".log")))
+
     async def test_reload_clears_a_failed_backend_and_its_failure_record(self):
         loader = H.Loader()
         self.addAsyncCleanup(loader.close)
@@ -626,10 +647,10 @@ class MethodTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(fy.updates)
         self.assertEqual(len(loop._scheduled), before)
         await loader.core("prefs_set", {"autocheck": True})
-        self.assertIsNotNone(fy.updates._timer)
+        self.assertIsNotNone(fy.updates.auto.timer)
         self.assertEqual(len(loop._scheduled), before + 1)
         await loader.core("prefs_set", {"autocheck": False})
-        self.assertIsNone(fy.updates._timer)
+        self.assertIsNone(fy.updates.auto.timer)
         self.assertEqual(len([h for h in loop._scheduled if not h.cancelled()]), before)
 
     async def test_the_auto_check_timer_rearms_once_a_day(self):
@@ -638,11 +659,11 @@ class MethodTests(unittest.IsolatedAsyncioTestCase):
         fy = loader.fy
         loop = asyncio.get_running_loop()
         await loader.core("prefs_set", {"autocheck": True})
-        up = fy.updates
-        up._fire()
-        self.assertIsNotNone(up._timer)
-        self.assertAlmostEqual(up._timer.when() - loop.time(), 86400, delta=5)
-        up._task.cancel()
+        up = fy.updates.auto
+        up.fire()
+        self.assertIsNotNone(up.timer)
+        self.assertAlmostEqual(up.timer.when() - loop.time(), 86400, delta=5)
+        up.task.cancel()
         up.disarm()
 
     async def test_compat_comes_from_the_package_module(self):

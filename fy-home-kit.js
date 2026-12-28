@@ -1,0 +1,499 @@
+/* The building blocks of the Framey window: its look, its rows and buttons, and how one screen follows another.
+   Front door: core.homeKit.make(box) gives the tools for one opened window. The pages use only these tools. */
+(() => {
+	const framey = __FY;
+	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
+	if (!core || core.homeKit) return;
+	const PER_PAGE = 4,
+		UNCHANGED = "That did not change. Try again.",
+		/* So many letters fit beside a button at the bottom, on two lines. */
+		BESIDE = 45;
+	const { icon } = core.tools;
+
+	const obj = value => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
+	const list = value => (Array.isArray(value) ? value.filter(x => x && typeof x === "object") : []);
+	const text = (value, max = 300) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+	const plain = words => (core.plain ? core.plain(words) : words);
+	/* Without fy-fit.js the pages still work. They only say that nothing was checked. */
+	const fit = (plugin, installed) =>
+		core.fit
+			? core.fit(plugin, installed)
+			: { status: "ask", label: "Framey could not check this plugin", short: "Not checked", lines: [] };
+	const failure = reply => plain(text(reply.error, 600) || text(obj(reply.error).message, 600)) || "That did not work.";
+	const call = (method, arg) =>
+		core.call(method, arg).then(
+			reply => (reply && typeof reply === "object" ? reply : {}),
+			error => ({ error: text(error && error.message) || "Framey did not answer. Try again." }),
+		);
+
+	const style = document.createElement("style");
+	style.dataset.fy = "core";
+	const P = '.fy-panel[data-fy-home="true"]';
+	style.textContent = `
+${P}{background:#101018!important;border-radius:32px!important;box-shadow:0 12px 36px #0006!important;padding:12px!important}
+${P}>.fy-panel-header,${P}>[role="tablist"],${P}>[aria-label="Page navigation"]{display:none!important}
+${P}>[role="tabpanel"]{padding:0!important;overflow:hidden!important;display:flex}
+${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column;font:400 20px/1.3 "Motiva Sans","Noto Sans",system-ui,sans-serif;color:#fff}
+.fyh svg{display:block;flex:none}
+.fyh-b{position:relative;box-sizing:border-box;display:flex;align-items:center;border-radius:22px;border:3px solid transparent;outline:0!important;color:inherit;text-align:left;min-width:64px!important;min-height:64px!important;filter:none!important}
+.fyh-b:hover,[data-by="keys"] .fyh-b:focus{background:linear-gradient(#1d1d2b,#1d1d2b) padding-box,linear-gradient(135deg,#5585ff,#d940b8) border-box}
+[data-by="keys"] .fyh-b:hover:not(:focus){background:none}
+.fyh-b:active{transform:scale(.985)}
+.fyh-b[data-busy]{border-color:#7565dd!important;animation:fyh-busy .7s .15s ease-in-out infinite alternate}
+.fyh[aria-busy="true"] .fyh-b:not([data-busy],.fyh-way){opacity:.5;transition:opacity .1s .25s}
+@keyframes fyh-busy{to{border-color:#d940b8;opacity:.75}}
+.fyh-b[aria-disabled="true"]{opacity:.45;cursor:default}
+.fyh-b[hidden]{display:flex;visibility:hidden}
+.fyh-top{display:flex;align-items:center;flex:none;height:72px;padding-left:14px}
+.fyh-logo{width:56px;height:56px;flex:none;margin-right:5px}
+.fyh-tab{padding:0 13px;font-size:24px;font-weight:600;color:#a9a9bd}
+.fyh-tab[aria-selected="true"]{color:#fff}
+.fyh-tab[aria-selected="true"]::after{content:"";position:absolute;left:13px;right:13px;bottom:6px;height:4px;border-radius:2px;background:linear-gradient(135deg,#5585ff,#d940b8)}
+.fyh-icon{width:72px;flex:none;justify-content:center;color:#a9a9bd}
+.fyh-icon svg{width:28px}
+.fyh-back{margin:0 4px 0 -8px}
+.fyh-end{margin-left:auto}
+.fyh-title{flex:1;min-width:0;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fyh-rows{flex:none;padding-top:4px}
+.fyh-row{display:flex;height:84px;align-items:center}
+.fyh-open{flex:1;min-width:0;height:84px;gap:18px;padding:0 11px}
+.fyh-tile{flex:none;width:56px;height:56px;border-radius:17px;display:grid;place-items:center;font-size:26px;font-weight:700;color:#fff}
+.fyh-tile svg{width:36px}
+.fyh-words{flex:1;min-width:0}
+.fyh-name,.fyh-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fyh-name{font-size:24px;line-height:31px;font-weight:600}
+.fyh-sub,.fyh-soft{color:#a9a9bd}
+.fyh-good{color:#7adf9a}.fyh-bad{color:#ff9a9a}.fyh-ask{color:#ffc56b}
+.fyh-off .fyh-name{color:#a9a9bd}
+.fyh-tag{flex:none;padding-right:3px}
+.fyh-sw{flex:none;width:112px;height:76px;justify-content:center}
+.fyh-track{box-sizing:border-box;width:72px;height:40px;border-radius:20px;padding:5px;background:#33334a;display:flex}
+.fyh-track i{width:30px;height:30px;border-radius:15px;background:#8f8fa6}
+.fyh-sw[aria-checked="true"] .fyh-track{background:#41569c;justify-content:flex-end}
+.fyh-sw[aria-checked="true"] .fyh-track i{background:#fff}
+.fyh-sw[data-busy] .fyh-track{justify-content:center}
+.fyh-foot{margin-top:auto;flex:none;height:68px;display:flex;align-items:center;gap:12px;padding:0 2px 0 14px}
+.fyh-act{flex:none;padding:0 23px;font-size:22px;font-weight:600;background:#1d1d2b;white-space:nowrap}
+[data-by] .fyh-act:hover,[data-by] .fyh-act:focus{background-color:#1d1d2b}
+[data-by] .fyh-b.fyh-go{background:#4168d8}
+[data-by] .fyh-b.fyh-stop{background:#b93449}
+.fyh-go:hover,.fyh-stop:hover,[data-by="keys"] :is(.fyh-go,.fyh-stop):focus{border-color:#fff}
+.fyh-said{flex:1;min-width:0;max-height:52px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.fyh-pages{margin-left:auto;flex:none;display:flex;align-items:center;color:#a9a9bd;white-space:nowrap}
+.fyh-about{flex:1;min-height:0;padding:10px 14px 0;overflow:hidden}
+.fyh-head{display:flex;align-items:center;gap:20px}
+.fyh-head .fyh-tile{width:76px;height:76px;border-radius:23px;font-size:36px}
+.fyh-head .fyh-tile svg{width:48px}
+.fyh-head .fyh-name{font-size:28px;line-height:36px}
+.fyh-text{margin:14px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.fyh-why{-webkit-line-clamp:7}
+.fyh-long{margin:0;font-size:22px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
+.fyh-card{margin-top:14px;padding:12px 18px 14px;border-radius:22px;background:#1d1d2b}
+.fyh-card b{display:block;font-size:22px;line-height:30px;font-weight:600}
+.fyh-line{display:flex;align-items:center;gap:12px;margin-top:4px;line-height:28px}
+.fyh-line svg{width:22px}
+.fyh-line span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fyh-bar{height:10px;margin-top:28px;border-radius:5px;background:#33334a;overflow:hidden}
+.fyh-bar i{display:block;width:35%;height:100%;border-radius:5px;background:linear-gradient(135deg,#5585ff,#d940b8);animation:fyh-wait 1.4s ease-in-out infinite alternate}
+@keyframes fyh-wait{from{transform:translateX(0)}to{transform:translateX(186%)}}
+.fyh-bar[data-part] i{animation:none;transition:width .25s}
+.fyh-field{flex:1;min-width:0;height:64px;box-sizing:border-box;padding:0 22px;border:3px solid transparent;border-radius:22px;outline:0;background:#1d1d2b;color:#fff;font-family:inherit;font-size:24px;font-weight:600}
+.fyh-field:focus{border-color:#5585ff}
+.fyh-late{animation:fyh-late .1s .25s both}
+@keyframes fyh-late{from{opacity:0}}
+.fyh-none{padding:36px 14px;font-size:22px;color:#a9a9bd}
+@media(prefers-reduced-motion:reduce){.fyh-bar i{animation:none;width:100%}.fyh-b[data-busy]{animation:none}}`;
+	document.head.append(style);
+
+	const node = (cls, value) => {
+		const e = framey.el("", value);
+		e.className = cls;
+		return e;
+	};
+	const add = (parent, ...kids) => {
+		parent.append(...kids.filter(Boolean));
+		return parent;
+	};
+	/* Colours step through Framey's ring from top to bottom. Grey means off. */
+	const RING = ["#4f79ea", "#7565dd", "#9b52cc", "#bb41b0"];
+	const tile = (item, index, grey) => {
+		const e = node("fyh-tile");
+		e.setAttribute("aria-hidden", "true");
+		e.style.background = grey ? "#33334a" : RING[index % 4];
+		if (grey) e.style.color = "#a9a9bd";
+		if (item.icon) e.append(icon(item.icon, 2.2));
+		else e.textContent = (text(item.name) || "?").slice(0, 1).toUpperCase();
+		return e;
+	};
+
+	/* Results that came when their screen was gone. One that nobody can see now is kept until Framey is on screen, also in
+	   the next window. One that is on screen is shown again if the service loads the window again within that time. */
+	const LATE = "fyHomeLate",
+		DAY = 24 * 3600000,
+		SHOWN = 8000,
+		born = Math.random();
+	const late = () => {
+		try {
+			return list(JSON.parse(localStorage.getItem(LATE) || "[]")).filter(
+				x => text(obj(x).message) && Date.now() - x.at < (x.shown ? SHOWN : DAY),
+			);
+		} catch (error) {
+			return [];
+		}
+	};
+	const keep = items => {
+		try {
+			if (items.length) localStorage.setItem(LATE, JSON.stringify(items.slice(-3)));
+			else localStorage.removeItem(LATE);
+			return true;
+		} catch (error) {
+			core.diagnostic("core.storage_failed");
+			return false;
+		}
+	};
+	const say = ({ message, why }, lasting) => {
+		/* A long reason, and one that waited, stays until it is dismissed, so it can be read to its end. */
+		if (why && framey.notify && (lasting || why.length > 90)) framey.notify({ title: message, body: why, duration: 0 });
+		else framey.toast(why ? message + ": " + why : message, SHOWN);
+		setTimeout(() => keep(late()), SHOWN + 100);
+	};
+	/* The strip of tiles is no place for news: it would cover the tiles, and nobody would read it there. */
+	const onScreen = () => framey.panelOpen !== false && core.tab() !== "#launcher";
+	/* For news about something that finished after the person moved on to another screen. */
+	const tell = (message, why = "") => {
+		/* A window that ends answers its own open requests. Those did not fail. */
+		if (core.ended()) return;
+		const item = { message, why, at: Date.now(), by: born, shown: onScreen() };
+		if (!keep([...late(), item]) || item.shown) say(item);
+	};
+	/* Also called by the shell each time it shows a full page. */
+	const tellLate = () => {
+		if (!onScreen()) return;
+		const due = late().filter(x => !x.shown || x.by !== born);
+		if (!due.length) return;
+		keep(late().map(x => ({ ...x, at: x.shown ? x.at : Date.now(), by: born, shown: true })));
+		due.forEach(x => say(x, true));
+	};
+	if (framey.onPanel) framey.onPanel(open => open && tellLate());
+
+	const make = box => {
+		let turn = 0,
+			open = true,
+			busy = false,
+			goBack = null,
+			pressed = null;
+		/* The ring follows whatever is used to point: the pointer, or the arrow keys once one is pressed. */
+		box.dataset.by = "pointer";
+		box.addEventListener("pointermove", () => (box.dataset.by = "pointer"));
+		const setBusy = on => {
+			busy = on;
+			if (on) box.setAttribute("aria-busy", "true");
+			else box.removeAttribute("aria-busy");
+			if (on && pressed) pressed.dataset.busy = "true";
+		};
+		const alive = at => open && box.isConnected && at === turn;
+		/* What the screen on show wants stopped when it goes. */
+		const endings = [];
+		const left = () => {
+			turn++;
+			endings.splice(0).forEach(stop => stop());
+		};
+		/* Each screen gets a turn. A reply for an older screen is dropped. */
+		const show = (nodes, back = null) => {
+			left();
+			goBack = back;
+			pressed = null;
+			setBusy(false);
+			keepFocus(() => box.replaceChildren(...nodes.filter(Boolean)));
+			return turn;
+		};
+		/* Runs change, which draws a part again. The focus goes to the same control, or to the first if that is gone. */
+		const keepFocus = change => {
+			const had = box.contains(document.activeElement) && document.activeElement;
+			change();
+			if (!had || box.contains(had)) return;
+			const same = name => e => e.getAttribute(name) === had.getAttribute(name);
+			const again = controls().filter(same("aria-label")).find(same("role"));
+			if (again) again.focus({ preventScroll: true });
+			else focusFirst();
+		};
+		const controls = () =>
+			[...box.querySelectorAll(".fyh-b,.fyh-field")].filter(
+				x => !x.hidden && x.getAttribute("aria-disabled") !== "true",
+			);
+		const focusFirst = () => {
+			const target =
+				box.querySelector(".fyh-rows .fyh-b:not([hidden])") || box.querySelector(".fyh-foot .fyh-b") || controls()[0];
+			if (target) target.focus({ preventScroll: true });
+		};
+		const button = (cls, label, run, ...kids) => {
+			const e = framey.button("", "", () => {
+				/* Ways out (Close, Back and the tabs) work even while the service is busy. */
+				if ((busy && !e.classList.contains("fyh-way")) || e.hidden || e.getAttribute("aria-disabled") === "true")
+					return;
+				pressed = e;
+				run();
+			});
+			e.removeAttribute("style");
+			e.className = "fyh-b " + cls;
+			e.setAttribute("aria-label", label);
+			return add(e, ...kids);
+		};
+		const iconButton = (kind, label, run, cls = "") => button("fyh-icon " + cls, label, run, icon(kind));
+		const act = (label, run, kind = "") => button("fyh-act " + kind, label, run, node("", label));
+		const toggle = (label, on, run, disabled) => {
+			const track = node("fyh-track");
+			track.append(document.createElement("i"));
+			/* It shows what is really on. While the service works the knob waits in the middle. */
+			const e = button("fyh-sw", label, () => run(!on), track);
+			e.setAttribute("role", "switch");
+			e.setAttribute("aria-checked", String(!!on));
+			if (disabled) e.setAttribute("aria-disabled", "true");
+			return e;
+		};
+		const closer = () => iconButton("close", "Close", () => core.closePanel(), "fyh-end fyh-way");
+		const top = (back, title, extra) =>
+			add(
+				node("fyh-top"),
+				iconButton("back", "Back", back, "fyh-back fyh-way"),
+				typeof title === "string" ? node("fyh-title", title) : title,
+				extra,
+				closer(),
+			);
+		const foot = (...kids) => add(node("fyh-foot"), ...kids);
+		const said = (value, kind = "soft") => {
+			if (!value) return null;
+			const e = node("fyh-said fyh-" + kind, value);
+			e.setAttribute("role", "status");
+			return e;
+		};
+		const row = (item, index, run, extra) => {
+			const words = add(
+				node("fyh-words"),
+				node("fyh-name", item.name),
+				item.sub && node("fyh-sub " + (item.tone ? "fyh-" + item.tone : ""), item.sub),
+			);
+			return add(
+				node("fyh-row" + (item.off ? " fyh-off" : "")),
+				button(
+					"fyh-open",
+					item.name + (item.sub ? ", " + item.sub : "") + (item.tag ? ", " + item.tag : ""),
+					run,
+					tile(item, index, item.off || item.plain),
+					words,
+					item.tag && node("fyh-tag fyh-" + (item.tagTone || "soft"), item.tag),
+				),
+				extra,
+			);
+		};
+		const rows = (...kids) => add(node("fyh-rows"), ...kids);
+		const about = (item, index, sub, tone, ...kids) =>
+			add(
+				node("fyh-about"),
+				add(
+					node("fyh-head"),
+					tile(item, index, item.off),
+					add(node("fyh-words"), node("fyh-name", item.name), sub && node("fyh-sub fyh-" + (tone || "soft"), sub)),
+				),
+				...kids,
+			);
+		const card = result => {
+			const tone = result.status === "likely" ? "good" : result.status;
+			const e = add(node("fyh-card"), Object.assign(document.createElement("b"), { textContent: result.label }));
+			e.firstChild.className = "fyh-" + tone;
+			result.lines.forEach(([kind, line]) => {
+				const mark = node("fyh-" + kind);
+				mark.append(icon(kind, 2.8));
+				e.append(add(node("fyh-line"), mark, node("", line)));
+			});
+			return e;
+		};
+		/* quiet leaves out "1 of 2", to give a message that room. */
+		const pager = (at, count, go, quiet) => {
+			if (count < 2) return null;
+			const before = iconButton("back", "Previous page", () => go(at - 1)),
+				after = iconButton("next", "Next page", () => go(at + 1));
+			before.hidden = at === 0;
+			after.hidden = at === count - 1;
+			return add(node("fyh-pages"), before, !quiet && node("", at + 1 + " of " + count), after);
+		};
+		/* Long text turns pages, because nothing in Framey scrolls. */
+		const reader = (title, value, back, more = null, at = 0) => {
+			const pieces = [];
+			let rest = text(value, 20000);
+			while (rest) {
+				let end = rest.length <= 380 ? rest.length : rest.lastIndexOf(" ", 380);
+				if (end < 200) end = Math.min(380, rest.length);
+				const lines = rest.slice(0, end).split("\n");
+				if (lines.length > 10) end = lines.slice(0, 10).join("\n").length;
+				pieces.push(rest.slice(0, end).trim());
+				rest = rest.slice(end).trim();
+			}
+			const page = pieces[at] || "Nothing to show.";
+			show(
+				[
+					top(back, title),
+					add(node("fyh-about"), node("fyh-long", page)),
+					foot(
+						pager(at, pieces.length, to => reader(title, value, back, more, to)),
+						more && more(),
+					),
+				],
+				back,
+			);
+		};
+		const working = (title, item, index, line, back) => {
+			const bar = node("fyh-bar"),
+				said = node("fyh-text fyh-soft", "You can close Framey. This will carry on."),
+				under = foot();
+			bar.append(document.createElement("i"));
+			bar.setAttribute("role", "progressbar");
+			bar.setAttribute("aria-label", line);
+			const page = about(item, index, line, "soft", bar, said);
+			const at = show([top(back, title), page, under], back);
+			/* For work that says how far it is: part is 0 to 1, and more is said under the bar. The button is the same one
+			   every time, so it keeps the focus; usable says whether it is there now. */
+			const progress = (words, part, more, control, usable) => {
+				page.querySelector(".fyh-sub").textContent = words;
+				bar.dataset.part = "";
+				bar.firstChild.style.width = part * 100 + "%";
+				bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
+				said.textContent = more;
+				if (usable !== under.contains(control)) keepFocus(() => (usable ? under.append(control) : control.remove()));
+			};
+			return { at, progress };
+		};
+		/* Holds every control while the service works, then shows a failure where the person is looking. If the person has
+		   left that screen, missed says what did not work, and warning(reply) gives any news in a good answer. */
+		const wait = (request, done, failed, missed, warning = () => null) => {
+			const at = turn;
+			setBusy(true);
+			return request.then(reply => {
+				if (!alive(at)) {
+					const news = reply.error ? [missed, failure(reply)] : warning(reply);
+					return news && tell(...news);
+				}
+				setBusy(false);
+				if (reply.error) failed(failure(reply));
+				else done(reply);
+			});
+		};
+		const reportProblem = (error, code, plugin) => {
+			if (typeof core.report !== "function") return framey.open("#settings:support");
+			const context = { error: text(error, 600), code };
+			if (plugin)
+				context.plugin = { name: text(plugin.name, 120), version: text(plugin.version, 120), source: "local" };
+			return core.report(context);
+		};
+		const problem = (title, message, back, again, plugin, code = "home_action_failed") =>
+			show(
+				[
+					top(back, title),
+					add(node("fyh-about"), node("fyh-long fyh-bad", "That did not work."), node("fyh-text fyh-why", message)),
+					foot(
+						again && act("Try again", again, "fyh-go"),
+						message.length > 240 &&
+							act("Read all", () => reader(title, message, () => problem(title, message, back, again, plugin, code))),
+						act("Report", () => reportProblem(message, code, plugin)),
+					),
+				],
+				back,
+			);
+
+		/* A short failure fits beside the buttons, or on a plugin's page, which has a line for it. A long one gets a screen of
+		   its own instead of being cut off. */
+		const failedOn = (title, redraw, back, plugin) => error =>
+			error.length > (plugin ? 50 : BESIDE) ? problem(title, error, back, null, plugin) : redraw(error);
+
+		/* Arrow keys go to the nearest control that way, so a controller works as well as a pointer. */
+		box.onkeydown = ev => {
+			if (ev.key === "Escape" && goBack) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				if (__trusted(ev)) goBack();
+				return;
+			}
+			const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+			if (!way || (ev.target.tagName === "INPUT" && way[0])) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			box.dataset.by = "keys";
+			const from = ev.target.getBoundingClientRect(),
+				middle = r => [r.left + r.width / 2, r.top + r.height / 2],
+				[x, y] = middle(from);
+			let best = null,
+				least = Infinity;
+			controls().forEach(e => {
+				if (e === ev.target) return;
+				const r = e.getBoundingClientRect(),
+					[cx, cy] = middle(r);
+				const along = way[0] ? (cx - x) * way[0] : (cy - y) * way[1];
+				if (along < 8) return;
+				const overlap = way[0]
+					? r.top < from.bottom && r.bottom > from.top
+					: r.left < from.right && r.right > from.left;
+				if (way[0] && !overlap) return;
+				const score = along + (overlap ? 0 : Math.abs(way[0] ? cy - y : cx - x) * 2);
+				if (score < least) {
+					least = score;
+					best = e;
+				}
+			});
+			if (best) best.focus({ preventScroll: true });
+		};
+		return {
+			close() {
+				open = false;
+				left();
+			},
+			/* Stops every control while a screen is being fetched again. Gives the screen's turn. */
+			hold() {
+				setBusy(true);
+				return turn;
+			},
+			release: () => setBusy(false),
+			alive,
+			now: () => turn,
+			onLeave: stop => endings.push(stop),
+			show,
+			keepFocus,
+			button,
+			iconButton,
+			act,
+			toggle,
+			closer,
+			top,
+			foot,
+			said,
+			row,
+			rows,
+			about,
+			card,
+			pager,
+			reader,
+			working,
+			wait,
+			report: reportProblem,
+			problem,
+			failedOn,
+			tell,
+			onScreen,
+		};
+	};
+	core.homeKit = Object.freeze({
+		tellLate,
+		PER_PAGE,
+		UNCHANGED,
+		BESIDE,
+		obj,
+		list,
+		text,
+		plain,
+		fit,
+		failure,
+		call,
+		node,
+		add,
+		make,
+	});
+})();

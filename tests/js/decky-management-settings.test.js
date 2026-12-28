@@ -1,6 +1,7 @@
 "use strict";
 const assert = require("assert");
 const { makeDom } = require("./harness");
+const optionalStore = require("./optional-store-fixture.cjs");
 const { pagedControl, pagedText } = require("./panel-navigation-helpers");
 
 const FILES = ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-catalog.js", "fy-settings.js"];
@@ -35,7 +36,7 @@ const boot = (overrides = {}) => {
     autocheck_status: { enabled: false }, maint_prefs: { "maint.enabled_background": false, "maint.window_days": 365 },
     catalog_sources: { source: sources[0], sources, decky_sources: deckySources, custom_url: "" },
     catalog_list: arg => ({ source: [...sources, ...deckySources].find(source => source.id === arg.source), rows: /^decky_/.test(arg.source) ? [deckyEntry()] : [], categories: ["Utilities"], total: /^decky_/.test(arg.source) ? 1 : 0, stale: false, origin: "downloaded" }),
-    loader_check: checked(), loader_update: { ok: true },
+    loader_check: checked(), loader_update: { ok: true }, decky_runtime_status: optionalStore.status,
   }, overrides);
   const env = makeDom({
     before(w) {
@@ -52,6 +53,7 @@ const boot = (overrides = {}) => {
     },
     loadFiles: FILES,
   });
+  optionalStore.install(env);
   const FY = env.window.Framey;
   const panel = env.document.querySelector('[role="region"][aria-label="Framey"]');
   const box = () => panel.querySelector('[role="tabpanel"]').firstElementChild;

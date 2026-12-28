@@ -2,6 +2,7 @@ import asyncio
 import base64
 import ipaddress
 import functools
+import itertools
 import json
 import math
 import os
@@ -60,6 +61,7 @@ DEST_MAX = 20 * 1024 * 1024
 QUOTA = 64 * 1024 * 1024
 QUOTA_FILES = 20000
 DNS_MAX = 5.0
+FIRST_TRY = 2.0
 RETRY_AFTER_MAX = 7 * 86400
 ADDRESSES_MAX = 64
 TEXT_JSON_MAX = 700000
@@ -333,20 +335,32 @@ def _abort(socks):
                 pass
 
 
+def _taking_turns(ips):
+    """IPv6 and IPv4 in turn, because a home where one of them is broken has only that one broken."""
+    first = [ip for ip in ips if (":" in ip) == (":" in ips[0])]
+    other = [ip for ip in ips if ip not in first]
+    return [ip for pair in itertools.zip_longest(first, other) for ip in pair if ip]
+
+
 def _connect(scheme, host, port, ips, deadline, opener, socks):
-    for ip in ips:
+    silent = False
+    for waiting, ip in zip(range(len(ips) - 1, -1, -1), _taking_turns(ips)):
         _check(socks)
+        # An address that never answers must leave time for the next. The last one gets all of it.
+        share = _left(deadline) / (waiting + 1)
+        share = min(FIRST_TRY, share) if waiting else share
         try:
             s = (
-                opener(scheme, host, ip, port, _left(deadline))
+                opener(scheme, host, ip, port, share)
                 if opener
-                else _open(scheme, host, ip, port, _left(deadline), socks.append)
+                else _open(scheme, host, ip, port, share, socks.append)
             )
             if opener:
                 socks.append(s)
             _left(deadline)
         except (socket.timeout, TimeoutError):
-            raise NetError("timeout", "The server took too long")
+            silent = True
+            continue
         except ssl.SSLError:
             raise NetError("network", "The secure connection failed")
         except OSError:
@@ -358,7 +372,10 @@ def _connect(scheme, host, port, ips, deadline, opener, socks):
         if not ok:
             s.close()
             raise NetError("blocked_address", "That address is not allowed")
+        s.settimeout(_left(deadline))  # The share was for connecting. The answer may take longer.
         return s
+    if silent:
+        raise NetError("timeout", "The server took too long")
     raise NetError("network", "Could not connect to that server")
 
 

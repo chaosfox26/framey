@@ -10,7 +10,6 @@ import shutil
 import stat
 import tempfile
 import unicodedata
-import urllib.parse
 import zlib
 from pathlib import Path
 
@@ -25,13 +24,12 @@ def _loads(data):
 
 API_GENERATION = 1
 ARCHIVE_MAX = 20_000_000
-ENTRIES = 500
+ENTRIES = 2000
 ENTRY_MAX = 5_000_000
 TOTAL_MAX = 20_000_000
 DEPTH = 8
 IDENTITY_MAX = 4096
 CHUNK = 65536
-HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 MEMORY_MAX = 64
 MEMORY_DEFAULT = 32
 MACHINE = {"amd64": "x86_64", "arm64": "aarch64"}
@@ -693,49 +691,6 @@ def safe_extract_zip(data, dest, *, strip="auto", exec_names=(), preserve_exec=F
     ):
         raise PkgError("archive is damaged or could not be unpacked", "bad_archive") from None
     return sorted(written)
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(CHUNK):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def verify_file(path, sha256, size=None):
-    m = DIGEST.fullmatch(sha256) if isinstance(sha256, str) else None
-    try:
-        if not m or (size is not None and os.path.getsize(path) != size):
-            return False
-        return hmac.compare_digest(sha256_file(path), m[1].lower())
-    except OSError:
-        return False
-
-
-def url_allowed(url):
-    try:
-        u = urllib.parse.urlsplit(url)
-        return (
-            u.scheme == "https"
-            and u.hostname in HOSTS
-            and u.port in (None, 443)
-            and not u.username
-            and not u.password
-        )
-    except (ValueError, AttributeError):
-        return False
-
-
-def digest_agrees(sha256, api_digest):
-    if not api_digest:
-        return True
-    m = (
-        DIGEST.fullmatch(api_digest)
-        if isinstance(api_digest, str) and api_digest.startswith("sha256:")
-        else None
-    )
-    return bool(m) and isinstance(sha256, str) and hmac.compare_digest(m[1].lower(), sha256.lower())
 
 
 def install_companion(archive_bytes, spec, dest_dir, *, platform_id=None):

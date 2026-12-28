@@ -53,7 +53,7 @@ module.exports = (env, getBox) => {
 	const controls = () => {
 		const nodes = all("[aria-label]");
 		if (navigation && navigation.onBack) {
-			const node = [...env.document.querySelectorAll('[role="button"]')].find(n => n.textContent === "Back");
+			const node = [...env.document.querySelectorAll('[role="button"]')].find(n => (n.getAttribute("aria-label") || n.textContent) === "Back");
 			if (node) nodes.push(node);
 		}
 		return nodes;

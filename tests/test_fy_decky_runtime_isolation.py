@@ -117,7 +117,7 @@ assert not blocked.intersection(sys.modules)
 print(json.dumps({'state': result['state'], 'not_executed': result['not_executed']}))
 """
         result = subprocess.run(
-            [sys.executable, "-I", "-c", script, str(Path(decky.__file__).parent)],
+            [sys.executable, "-I", "-c", script, str(Path(decky.__file__).resolve().parents[1])],
             input=data, capture_output=True, timeout=3,
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode())

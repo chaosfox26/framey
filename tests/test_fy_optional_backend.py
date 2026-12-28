@@ -12,10 +12,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+
 import fy_sdk
 import fy_store
 import fy_worker
-from optional_backend_fixture import install_runtime
+from optional_backend_fixture import install_runtime, unlock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -80,6 +82,7 @@ class OptionalBackend(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.marker.exists())
 
     async def test_native_settings_work_with_optional_payload_physically_absent(self):
+        unlock(self.descriptor["root"])
         shutil.rmtree(self.descriptor["root"])
         api = self.sdk(None)
         api.settings.set("native", {"value": 3})

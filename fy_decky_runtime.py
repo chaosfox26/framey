@@ -6,21 +6,15 @@ on module import/status. Hash verification is integrity, not a signature claim.
 
 import asyncio
 import hashlib
-import importlib.util
 import inspect
-import io
 import json
 import os
 from pathlib import Path
-import platform as _platform
 import re
-import shutil
 import stat
 import sys
-import tempfile
-import uuid
+import time
 import weakref
-import zipfile
 
 METADATA_URL = "https://raw.githubusercontent.com/chaosfox26/framey/main/decky-runtime-release.json"
 HOSTS = (
@@ -34,12 +28,36 @@ STATE_MAX, MANIFEST_MAX = 8192, 262144
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?\Z")
 PLATFORMS = frozenset(("linux-aarch64", "linux-x86_64"))
+WORDS = dict(
+    archive_digest="The Decky download was damaged or incomplete. Try again.",
+    not_published="Decky support is not available for download yet.",
+    download_size="The Decky download was larger than expected, so it was not used.",
+    member_digest="Some Decky support files are damaged. Turn Decky support on to download them again. If it is on now, turn it off first.",
+    manifest_digest="Some Decky support files are damaged. Turn Decky support on to download them again. If it is on now, turn it off first.",
+    missing_file="Some Decky support files are missing. Turn Decky support on to download them again. If it is on now, turn it off first.",
+    core_abi="This version of Decky support was made for a different Framey version.",
+    runtime_platform="This version of Decky support does not work on this device.",
+    runtime_missing="Decky support is not installed. Switch it on to download it.",
+    runtime_disabled="Decky support is switched off.",
+    state_unreadable="The saved Decky settings could not be read, so nothing was changed.",
+    descriptor_retired="Decky support was changed or switched off, so this plugin has to start again.",
+    stale_generation="Decky support was changed while this was running.",
+    manager_unavailable="Part of Decky support is missing from Framey. Repair Framey to get it back.",
+    runtime_abi="This copy of Decky support was made for another Framey. Turn Decky support on to download the right one.",
+    release_version="The newest Decky support has a version number Framey cannot read, so nothing was changed.",
+    download_busy="Earlier downloads are still ending. Try again in a minute.",
+    download_unavailable="The part of Framey that downloads Decky support is missing. Repair Framey to get it back.",
+    updater_unavailable="The Decky updater is missing. Repair Framey to get it back.",
+)
+UNKNOWN = "Decky support ran into a problem Framey has no words for: %s."
 _STATES = weakref.WeakKeyDictionary()
+_HOMES = {}  # The HOME a worker had when its descriptor first passed, by state file.
+_VERIFIED = {}  # What verify_revision already hashed: manifest and file stamps.
 
 
 class RuntimeError(ValueError):
     def __init__(self, code, message=None):
-        self.code, self.message = code, str(message or code)[:300]
+        self.code, self.message = code, str(message or WORDS.get(code) or UNKNOWN % code)[:300]
         super().__init__(self.message)
 
 
@@ -89,7 +107,7 @@ def _read(path, limit):
             "bounded_regular_file",
         )
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            raw = stream.read(limit + 1)
+            raw = stream.read(meta.st_size + 1)  # Reading `limit` would reserve all of it.
         _need(len(raw) == meta.st_size and len(raw) <= limit, "file_changed")
         return raw
     finally:
@@ -140,10 +158,10 @@ def _record(value):
         "runtime_digest",
     )
     _need(
-        all(
-            type(value[k]) is int and value[k] == 1
-            for k in ("manager_api", "core_api", "compat_profile")
-        ),
+        all(type(value[k]) is int and value[k] == 1 for k in ("manager_api", "compat_profile"))
+        # Saved as it was; verify_revision compares it with the Framey that is running.
+        and type(value["core_api"]) is int
+        and 0 < value["core_api"] < 2**31,
         "runtime_abi",
     )
     return dict(value)
@@ -175,7 +193,7 @@ def _platform_id():
     return (
         sys.platform
         + "-"
-        + {"arm64": "aarch64", "AMD64": "x86_64"}.get(_platform.machine(), _platform.machine())
+        + {"arm64": "aarch64", "AMD64": "x86_64"}.get(os.uname().machine, os.uname().machine)
     )
 
 
@@ -217,491 +235,138 @@ def _manifest(raw, platform, core_api):
     return manifest
 
 
-def verify_revision(root, manifest_sha256, *, platform=None, core_api=1):
+def _stamp(meta):
+    return (
+        meta.st_dev,
+        meta.st_ino,
+        meta.st_mode,
+        meta.st_nlink,
+        meta.st_uid,
+        meta.st_size,
+        meta.st_mtime_ns,
+        meta.st_ctime_ns,
+    )
+
+
+def verify_revision(root, manifest_sha256, *, platform=None, core_api=1, reread=False):
     """Verify the fixed source package, never import/execute it.
 
     Callers must obtain root from the core manager/parent descriptor, not plugin
     arguments. The complete directory closure is checked without following links.
+
+    Every plugin call comes through here, so contents already hashed are not read again
+    while Linux reports the file unchanged. Its change time (ctime) cannot be put back,
+    and a file changed within the last second is always read, as its time may not differ yet.
+
+    One small gap is left: a program that had a file open for writing through its own memory
+    (mmap) before this check can change it afterwards, and Linux may note the new time late or
+    not at all. Such a program already runs as the same user and could change Framey itself, so
+    it gains nothing. `reread` closes the gap where it is cheap: each time Decky is switched on.
     """
     root = _directory(root)
     _need(type(manifest_sha256) is str and HEX.fullmatch(manifest_sha256), "manifest_digest")
-    raw = _read(root / "manifest.json", MANIFEST_MAX)
-    _need(_sha(raw) == manifest_sha256, "manifest_digest")
-    manifest = _manifest(raw, platform or _platform_id(), core_api)
-    files, directories, total = {}, set(), 0
-    for name in manifest["files"]:
-        directories.update(str(p) for p in Path(name).parents if str(p) != ".")
+    platform = platform or _platform_id()
+    key = (str(root), manifest_sha256, platform, core_api)
+    nothing = None, (), {}
+    manifest, directories, known = nothing if reread else _VERIFIED.get(key, nothing)
+    settled = time.time_ns() - 1_000_000_000
+    seen, total = {}, 0
+
+    def checked(path, relative, meta, digest):
+        """The file's bytes if it had to be read, else None."""
+        stamp = seen[relative] = _stamp(meta)
+        if known.get(relative) == stamp:
+            return None
+        raw = _read(path, MANIFEST_MAX if relative == "manifest.json" else FILE_MAX)
+        _need(
+            _sha(raw) == digest,
+            "manifest_digest" if relative == "manifest.json" else "member_digest",
+        )
+        return raw
+
+    index = root / "manifest.json"
+    raw = checked(index, "manifest.json", index.lstat(), manifest_sha256)
+    if raw is not None:
+        manifest = _manifest(raw, platform, core_api)
+        directories = {str(p) for name in manifest["files"] for p in Path(name).parents} - {"."}
+    prefix = len(str(root)) + 1
     for folder, names, leaves in os.walk(root, followlinks=False):
         for name in names + leaves:
-            path = Path(folder) / name
-            relative = str(path.relative_to(root))
-            meta = path.lstat()
+            path = os.path.join(folder, name)
+            relative = path[prefix:]
+            meta = os.lstat(path)
             if stat.S_ISDIR(meta.st_mode):
                 _need(relative in directories, "unexpected_directory")
                 continue
             _need(stat.S_ISREG(meta.st_mode), "runtime_alias")
             _need(relative == "manifest.json" or relative in manifest["files"], "unexpected_file")
-            value = _read(path, MANIFEST_MAX if relative == "manifest.json" else FILE_MAX)
-            total += len(value)
+            total += meta.st_size
             _need(total <= TOTAL_MAX, "expanded_size")
             if relative != "manifest.json":
-                _need(_sha(value) == manifest["files"][relative], "member_digest")
-                files[relative] = value
-    _need(set(files) == set(manifest["files"]), "missing_file")
+                checked(path, relative, meta, manifest["files"][relative])
+    _need(set(seen) == set(manifest["files"]) | {"manifest.json"}, "missing_file")
+    if len(_VERIFIED) >= 8:
+        _VERIFIED.clear()
+    _VERIFIED[key] = manifest, directories, {n: s for n, s in seen.items() if s[-1] < settled}
     return manifest
 
 
-def _release(raw):
-    release = _json(raw)
-    _keys(release, "schema version archive manifest_sha256")
-    _need(type(release["schema"]) is int and release["schema"] == 1, "release_schema")
-    archive = release["archive"]
-    _keys(archive, "url sha256 size")
-    record = _record(
-        dict(
-            version=release["version"],
-            archive_sha256=archive["sha256"],
-            manifest_sha256=release["manifest_sha256"],
-            manager_api=1,
-            core_api=1,
-            compat_profile=1,
-        )
-    )
-    _need(type(archive["size"]) is int and 0 < archive["size"] <= ARCHIVE_MAX, "archive_size")
-    prefix = r"https://github\.com/chaosfox26/framey/releases/download/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/decky-runtime-"
-    _need(
-        type(archive["url"]) is str
-        and re.fullmatch(prefix + re.escape(record["version"]) + r"\.zip", archive["url"]),
-        "release_origin",
-    )
-    return release, record
-
-
-def _archive(raw, release, record, platform, core_api):
-    archive = release["archive"]
-    _need(
-        type(raw) is bytes and len(raw) == archive["size"] and _sha(raw) == archive["sha256"],
-        "archive_digest",
-    )
-    with zipfile.ZipFile(io.BytesIO(raw)) as package:
-        entries = package.infolist()
-        _need(
-            len(entries) <= COUNT_MAX + 1 and sum(p.file_size for p in entries) <= TOTAL_MAX,
-            "archive_bounds",
-        )
-        files = {}
-        for item in entries:
-            name = item.filename
-            _need(
-                not item.flag_bits & 1
-                and name == item.orig_filename
-                and name.startswith("decky_runtime/"),
-                "archive_layout",
-            )
-            _need(
-                item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
-                "archive_compression",
-            )
-            relative = name[len("decky_runtime/") :]
-            _relative(relative)
-            _need(
-                not item.is_dir()
-                and relative not in files
-                and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG),
-                "archive_member",
-            )
-            _need(
-                item.file_size <= (MANIFEST_MAX if relative == "manifest.json" else FILE_MAX),
-                "member_size",
-            )
-            files[relative] = package.read(item)
-    _need(
-        "manifest.json" in files and _sha(files["manifest.json"]) == record["manifest_sha256"],
-        "manifest_digest",
-    )
-    manifest = _manifest(files["manifest.json"], platform, core_api)
-    _need(
-        manifest["version"] == record["version"]
-        and set(files) == set(manifest["files"]) | {"manifest.json"},
-        "archive_surface",
-    )
-    _need(all(_sha(files[n]) == digest for n, digest in manifest["files"].items()), "member_digest")
-    return manifest, files
+def _package():
+    try:
+        import fy_decky_package
+    except Exception:
+        raise RuntimeError("download_unavailable") from None
+    return fy_decky_package
 
 
 def verify_archive(data, metadata, *, platform=None, core_api=1):
     """Offline integrity/ABI/closure verification; no writes or executable imports."""
-    release, record = _release(metadata if type(metadata) is bytes else _encoded(metadata))
-    return _archive(data, release, record, platform or _platform_id(), core_api)[0]
+    package = _package()
+    release, record = package.release(
+        metadata if type(metadata) is bytes else _encoded(metadata), core_api
+    )
+    return package.unpack(data, release, record, platform or _platform_id(), core_api)[0]
 
 
 async def _await(value):
     return await value if inspect.isawaitable(value) else value
 
 
-class Handle:
-    def __init__(self, manager, record, entry, namespace):
-        self._owner = weakref.ref(manager)
-        self._nonce = manager.nonce
-        self.generation = manager.data["generation"]
-        self.record, self.version, self.root = (
-            dict(record),
-            record["version"],
-            manager.revision(record),
-        )
-        self.entry, self.namespace = entry, namespace
-
-
-class _Manager:
-    def __init__(self, host):
-        self._host = weakref.ref(host)
-        self.path = Path(host.CONF).parent / "decky-runtime.json"
-        self.base = Path(host.HOME) / ".local/share/framey/runtimes/decky"
-        self.nonce = uuid.uuid4().hex
-        self.lock, self.handle = asyncio.Lock(), None
-        self.calls = set()
-        self.enabled, self.error, self.blocked = False, None, False
-        try:
-            _directory(Path(host.HOME))
-            for parent in reversed((self.path.parent, *self.path.parent.parents)):
-                if os.path.lexists(parent):
-                    _need(stat.S_ISDIR(parent.lstat().st_mode), "state_parent_alias")
-            self.data = _state_file(self.path)
-        except (OSError, RuntimeError) as error:
-            self.data, self.blocked = _default(), True
-            self.error = self.detail(error)
-        self.persisted_enabled = self.data["enabled"]
-        self.phase = "error" if self.error else ("disabled" if self.present() else "absent")
-
-    def host(self):
-        host = self._host()
-        _need(host is not None, "host_closed")
-        return host
-
-    @staticmethod
-    def detail(error):
-        return dict(code=getattr(error, "code", "runtime_error"), message=str(error)[:300])
-
-    def revision(self, record):
-        return self.base / "versions" / record["archive_sha256"]
-
-    def present(self):
-        record = self.data["installed"]
-        return bool(
-            record and self.revision(record).is_dir() and not self.revision(record).is_symlink()
-        )
-
-    def snapshot(self):
-        return dict(
-            installed=self.present(),
-            enabled=self.enabled,
-            requested_enabled=self.persisted_enabled,
-            version=self.data["installed"]["version"] if self.data["installed"] else None,
-            previous_version=self.data["previous"]["version"] if self.data["previous"] else None,
-            generation=self.data["generation"],
-            phase=self.phase,
-            error=dict(self.error) if self.error else None,
-        )
-
-    def save(self):
-        _need(not self.blocked, "state_unreadable")
-        _directory(self.path.parent, create=True)
-        if os.path.lexists(self.path):
-            _read(self.path, STATE_MAX)  # Never replace an alias/nonregular state file.
-        raw = _encoded(self.data)
-        _need(len(raw) <= STATE_MAX, "state_size")
-        fd, temporary = tempfile.mkstemp(prefix=".decky-runtime-", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-            self.persisted_enabled = self.data["enabled"]
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-
-    def fence(self, *, persist_off):
-        self.enabled = False
-        self.data["generation"] += 1
-        _need(self.data["generation"] < 2**53 - 1, "generation_exhausted")
-        if persist_off:
-            self.data["enabled"] = False
-        self.save()
-
-    def check(self, generation):
-        _need(generation == self.data["generation"], "stale_generation")
-
-    async def fetch(self, url, limit):
-        job = asyncio.create_task(
-            asyncio.to_thread(self.host().fetch, url, {"User-Agent": "Framey"}, HOSTS, limit)
-        )
-        cancelled = False
-        while not job.done():
-            try:
-                await asyncio.shield(job)
-            except asyncio.CancelledError:
-                cancelled = True
-        raw = job.result()
-        if cancelled:
-            raise asyncio.CancelledError
-        _need(type(raw) is bytes and len(raw) <= limit, "download_size")
-        return raw
-
-    def erase(self, path):
-        _need(
-            path.parent == self.base / "versions" or path.parent == self.base, "owned_removal_path"
-        )
-        if not os.path.lexists(path):
-            return
-        _need(not path.is_symlink() and path.is_dir(), "removal_alias")
-        for folder, names, leaves in os.walk(path, followlinks=False):
-            os.chmod(folder, 0o700)
-            for name in names + leaves:
-                child = Path(folder) / name
-                _need(not child.is_symlink(), "removal_alias")
-        shutil.rmtree(path)
-
-    def install(self, raw, release, record):
-        archive = release["archive"]
-        _need(len(raw) == archive["size"] and _sha(raw) == archive["sha256"], "archive_digest")
-        host = self.host()
-        _, files = _archive(raw, release, record, host.PLATFORM, host.API_GENERATION)
-        versions = _directory(self.base / "versions", create=True)
-        destination = self.revision(record)
-        if os.path.lexists(destination):
-            verify_revision(
-                destination,
-                record["manifest_sha256"],
-                platform=host.PLATFORM,
-                core_api=host.API_GENERATION,
-            )
-            return
-        stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=self.base))
-        try:
-            for name, value in files.items():
-                target = stage / name
-                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(value)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            verify_revision(
-                stage,
-                record["manifest_sha256"],
-                platform=host.PLATFORM,
-                core_api=host.API_GENERATION,
-            )
-            for folder, _, _ in os.walk(stage):
-                if Path(folder) != stage:
-                    os.chmod(folder, 0o500)
-            os.rename(stage, destination)
-            os.chmod(destination, 0o500)
-            fd = os.open(versions, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        finally:
-            if stage.exists():
-                self.erase(stage)
-
-    def load(self, record):
-        root = self.revision(record)
-        verify_revision(
-            root,
-            record["manifest_sha256"],
-            platform=self.host().PLATFORM,
-            core_api=self.host().API_GENERATION,
-        )
-        namespace = "_framey_decky_runtime_" + self.nonce + "_" + str(self.data["generation"])
-        try:
-            spec = importlib.util.spec_from_file_location(
-                namespace, root / "__init__.py", submodule_search_locations=[str(root)]
-            )
-            package = importlib.util.module_from_spec(spec)
-            sys.modules[namespace] = package
-            spec.loader.exec_module(package)
-            spec = importlib.util.spec_from_file_location(
-                namespace + ".runtime", root / "runtime.py"
-            )
-            entry = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = entry
-            spec.loader.exec_module(entry)
-            _need(
-                type(getattr(entry, "ABI", None)) is int
-                and entry.ABI == 1
-                and callable(getattr(entry, "frontend_bundle", None))
-                and callable(getattr(entry, "shutdown", None)),
-                "entry_abi",
-            )
-            return Handle(self, record, entry, namespace)
-        except BaseException:
-            self.unload(namespace)
-            raise
-
-    @staticmethod
-    def unload(namespace):
-        for name in list(sys.modules):
-            if name == namespace or name.startswith(namespace + "."):
-                sys.modules.pop(name, None)
-
-    async def close_owner(self):
-        handle = self.handle
-        pending = tuple(task for task in self.calls if task is not asyncio.current_task())
-        for task in pending:
-            task.cancel()
-        errors = []
-        hook = getattr(self.host(), "decky_runtime_stop", None)
-        if hook:
-            try:
-                await _await(hook())
-            except Exception as error:
-                errors.append(error)
-        if handle:
-            try:
-                await _await(handle.entry.shutdown(self.host()))
-            except Exception as error:
-                errors.append(error)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        if errors:
-            raise errors[0]
-        if handle:
-            self.unload(handle.namespace)
-            self.handle = None
-
-    async def enable(self, *, download):
-        ticket = self.data["generation"]
-        generation = ticket
-        async with self.lock:
-            if self.enabled:
-                return self.snapshot()
-            try:
-                _need(not self.blocked, "state_unreadable")
-                self.check(ticket)
-                generation = ticket + 1
-                self.fence(persist_off=False)
-                self.phase, self.error = "enabling", None
-                record = self.data["installed"]
-                if record is None or not self.present():
-                    _need(download, "runtime_missing")
-                    self.phase = "installing"
-                    release, record = _release(await self.fetch(METADATA_URL, MANIFEST_MAX))
-                    self.check(generation)
-                    raw = await self.fetch(release["archive"]["url"], ARCHIVE_MAX)
-                    self.check(generation)
-                    self.install(raw, release, record)
-                    self.data["previous"], self.data["installed"] = self.data["installed"], record
-                    self.save()
-                self.check(generation)
-                self.handle = self.load(record)
-                startup = getattr(self.handle.entry, "startup", None)
-                if startup:
-                    await _await(startup(self.host()))
-                self.check(generation)
-                self.data["enabled"] = True
-                self.save()
-                self.enabled, self.phase = True, "enabled"
-                hook = getattr(self.host(), "decky_runtime_start", None)
-                if hook:
-                    await _await(hook())
-                self.check(generation)
-            except BaseException as error:
-                # A newer disable/remove owns its intent/error; never roll it back.
-                if self.handle:
-                    self.enabled = False
-                    try:
-                        await self.close_owner()
-                    except Exception as cleanup:
-                        self.error = self.detail(cleanup)
-                if self.data["generation"] == generation:
-                    self.enabled, self.data["enabled"], self.phase = False, False, "error"
-                    self.error = self.error or self.detail(error)
-                    try:
-                        self.save()
-                    except Exception as persist:
-                        self.error = self.detail(persist)
-                if isinstance(error, asyncio.CancelledError):
-                    raise
-            return self.snapshot()
-
-    def begin_disable(self, *, remove=False):
-        if (
-            not remove
-            and not self.enabled
-            and not self.handle
-            and self.phase in ("absent", "disabled")
-            and not self.data["enabled"]
-        ):
-            return True, None
-        persistence_error = None
-        try:
-            self.fence(persist_off=True)
-            self.phase, self.error = ("removing" if remove else "disabling"), None
-        except Exception as error:
-            self.enabled, self.phase, self.error = False, "error", self.detail(error)
-            persistence_error = error
-        return False, persistence_error
-
-    async def disable(self, *, remove=False, preparation=None):
-        done, persistence_error = (
-            preparation if preparation is not None else self.begin_disable(remove=remove)
-        )
-        if done:
-            return self.snapshot()
-        async with self.lock:
-            try:
-                # Even failed durable intent must not leave active services running.
-                await self.close_owner()
-                if persistence_error is not None:
-                    raise persistence_error
-                if remove:
-                    if self.base.exists():
-                        _directory(self.base)
-                        versions = self.base / "versions"
-                        if versions.exists():
-                            _directory(versions)
-                            for path in versions.iterdir():
-                                self.erase(path)
-                        for path in self.base.iterdir():
-                            if path.name.startswith(".stage-"):
-                                self.erase(path)
-                    self.data["installed"] = self.data["previous"] = None
-                    self.save()
-                self.phase = "disabled" if self.present() else "absent"
-            except Exception as error:
-                self.phase, self.error = "error", self.detail(error)
-            return self.snapshot()
-
-    async def shutdown(self):
-        if not self.enabled and not self.handle:
-            return
-        try:
-            self.fence(persist_off=False)
-            async with self.lock:
-                await self.close_owner()
-            self.phase = "disabled" if self.present() else "absent"
-        except Exception as error:
-            self.enabled, self.phase, self.error = False, "error", self.detail(error)
-
-
 def _get(host):
     state = _STATES.get(host)
     if state is None:
-        state = _STATES[host] = _Manager(host)
+        state = _STATES[host] = _manager_module().Manager(host)
     return state
 
 
+def _manager_module():
+    try:
+        import fy_decky_manager
+    except Exception:
+        raise RuntimeError("manager_unavailable") from None
+    return fy_decky_manager
+
+
+def __getattr__(name):
+    if name == "_Manager":
+        return _manager_module().Manager
+    raise AttributeError(name)
+
+
 def status(host):
-    return _get(host).snapshot()
+    try:
+        return _get(host).snapshot()
+    except RuntimeError as error:  # Framey must still open when Decky support is broken.
+        return dict(
+            installed=False,
+            enabled=False,
+            requested_enabled=False,
+            version=None,
+            previous_version=None,
+            generation=0,
+            phase="error",
+            error=dict(code=error.code, message=error.message),
+        )
 
 
 def allowed(host, manifest):
@@ -735,7 +400,7 @@ def acquire(host):
 def current(host, handle):
     state = _get(host)
     return (
-        type(handle) is Handle
+        handle is not None
         and state.enabled
         and state.handle is handle
         and handle._owner() is state
@@ -782,6 +447,8 @@ async def remove(host):
 
 
 async def shutdown(host):
+    if host not in _STATES:
+        return  # Decky support was never used, so there is nothing to end.
     await _settled(_get(host).shutdown())
 
 
@@ -805,11 +472,12 @@ def worker_descriptor(host):
     )
 
 
-def validate_worker_descriptor(descriptor, *, home=None, platform=None, core_api=1):
+def validate_worker_descriptor(descriptor, *, home=None, platform=None, core_api=None):
     """Validate the parent-issued fixed runtime descriptor before worker imports.
 
     SDK callers never accept this object from plugin call arguments. The default
-    HOME binding is the worker's owned environment; tests may supply owned HOME.
+    HOME binding is the worker's owned environment; tests may supply owned HOME. It is read
+    before any plugin code runs and then kept: some plugins point HOME at a Steam Deck's folder.
     """
     _keys(descriptor, "schema root manifest_sha256 generation version state_path")
     _need(type(descriptor["schema"]) is int and descriptor["schema"] == 1, "descriptor_schema")
@@ -823,9 +491,12 @@ def validate_worker_descriptor(descriptor, *, home=None, platform=None, core_api
         ),
         "descriptor_fields",
     )
-    home = _directory(Path.home() if home is None else Path(home))
+    if home is None:
+        home = _HOMES.get(descriptor["state_path"]) or Path.home()
+    home = _directory(Path(home))
     path = home / ".config/framey/decky-runtime.json"
     _need(descriptor["state_path"] == str(path), "descriptor_state_path")
+    _HOMES[str(path)] = home
     _directory(path.parent)
     state = _state_file(path)
     record = state["installed"]
@@ -841,7 +512,10 @@ def validate_worker_descriptor(descriptor, *, home=None, platform=None, core_api
     root = home / ".local/share/framey/runtimes/decky/versions" / record["archive_sha256"]
     _need(descriptor["root"] == str(root), "descriptor_root")
     manifest = verify_revision(
-        root, record["manifest_sha256"], platform=platform, core_api=core_api
+        root,
+        record["manifest_sha256"],
+        platform=platform,
+        core_api=record["core_api"] if core_api is None else core_api,
     )
     _need(manifest["version"] == record["version"], "descriptor_version")
     return manifest
@@ -876,6 +550,20 @@ async def _enable(host, arg=None):
         return dict(error=error.message, code="bad_request")
 
 
+async def update(host, arg=None):
+    try:
+        _keys(arg, "action")
+        _need(arg["action"] in ("check", "install", "back"), "bad_request")
+        state = _get(host)
+    except RuntimeError as error:
+        return dict(error=error.message, code="bad_request")
+    try:
+        import fy_decky_update
+    except Exception:
+        return dict(state.snapshot(), error=state.detail(RuntimeError("updater_unavailable")))
+    return await fy_decky_update.run(state, arg["action"])
+
+
 async def _remove(host, arg=None):
     try:
         _keys({} if arg is None else arg, "")
@@ -902,10 +590,11 @@ async def _frontend(host, arg=None):
 
 
 async def _code(host, arg, operation):
-    state = _get(host)
-    if operation == "revoke" and state.handle is None:
+    state = _STATES.get(host)
+    if operation == "revoke" and (state is None or state.handle is None):
         return {"revoked": True}  # The retired owner has already been fenced/drained.
     try:
+        state = _get(host)
         handle = state.handle if operation == "revoke" else acquire(host)
     except RuntimeError as error:
         return dict(error=error.message, code=error.code)
@@ -941,6 +630,7 @@ METHODS = dict(
     decky_runtime_status=_status,
     decky_runtime_enable=_enable,
     decky_runtime_remove=_remove,
+    decky_runtime_update=update,
     decky_runtime_frontend=_frontend,
     decky_code_issue=_issue,
     decky_code_touch=_touch,

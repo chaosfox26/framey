@@ -3,43 +3,16 @@ import os
 import re
 import sys
 import threading
-import urllib.parse
+
+from fy_redact import readable as scrub
 
 CAP = 32768
 LOG_LINES = 40
 WORKERS_MAX = 16
 FAILURES_MAX = 16
 IDS_MAX = 64
-TEXT_MAX = 300
 COUNT_MAX = (1 << 63) - 1
 PID = re.compile(r"[a-z0-9_-]{1,32}\Z")
-HOMES = re.compile(r"/home/[^/\s\"']+")
-MAC_HOMES = re.compile(r"/Users/[^/\s\"']+")
-WIN_HOMES = re.compile(r"(?i)([a-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+)[^\\/\s\"']+")
-MEDIA_HOMES = re.compile(r"/run/media/[^/\s\"']+")
-BEARER = re.compile(r"(?i)\bbearer\s+\S+")
-GITHUB = re.compile(r"\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}")
-KEYED = re.compile(
-    r"(?i)(?<![A-Za-z0-9])([A-Za-z0-9_.-]*(?:token|secret|password|passwd|authorization|api[_-]?key|cookie|[_-]key))([\"']?\s*[=:]\s*)[^\r\n]*"
-)
-USERINFO = re.compile(r"(://)[^/@\s]+@")
-PARAM = re.compile(r"([?&#])([^=&#\s<>\"']{1,100})=([^&#\s<>\"']*)")
-QUERY_SECRETS = frozenset(
-    (
-        "code",
-        "state",
-        "session",
-        "sessionid",
-        "session_id",
-        "auth",
-        "authorization",
-        "key",
-        "sig",
-        "signature",
-        "credential",
-    )
-)
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CAPS = {
     "workers_hard": 3,
     "worker_idle_s": 120,
@@ -51,31 +24,6 @@ CAPS = {
     "line_bytes": 1048576,
     "diag_bytes": CAP,
 }
-
-
-def scrub(text, home=""):
-    t = str(text)
-    if len(home) > 1:
-        t = re.sub(re.escape(home.rstrip("/\\")) + r"(?=$|[\\/\s\"'])", "~", t)
-    t = HOMES.sub("/home/<user>", t)
-    t = MAC_HOMES.sub("/Users/<user>", t)
-    t = WIN_HOMES.sub(lambda m: m.group(1) + "<user>", t)
-    t = MEDIA_HOMES.sub("/run/media/<user>", t)
-    t = USERINFO.sub(r"\1<hidden>@", t)
-    t = PARAM.sub(scrub_param, t)
-    t = BEARER.sub("<hidden>", t)
-    t = GITHUB.sub("<hidden>", t)
-    t = KEYED.sub(lambda m: m.group(1) + m.group(2) + "<hidden>", t)
-    return CONTROL.sub(" ", t)[:TEXT_MAX]
-
-
-def scrub_param(match):
-    key = urllib.parse.unquote_plus(match.group(2)).lower().replace("-", "_")
-    secret = key in QUERY_SECRETS or any(
-        part in key
-        for part in ("token", "secret", "password", "passwd", "api_key", "credential", "signature")
-    )
-    return match.group(1) + match.group(2) + "=<hidden>" if secret else match.group(0)
 
 
 def proc_stats(base="/proc/self"):
@@ -148,24 +96,22 @@ def workers_of(sup, home):
     return out
 
 
-def failures_of(cfg, home):
-    state = (
-        (cfg.get("modules") or {}).get("state") if isinstance(cfg.get("modules"), dict) else None
-    )
+def failures_of(cfg, live, home):
+    modules = cfg.get("modules") if isinstance(cfg.get("modules"), dict) else {}
+    saved = modules.get("state") if isinstance(modules.get("state"), dict) else {}
+    live = live if isinstance(live, dict) else {}
     out = {}
-    for pid, rec in state.items() if isinstance(state, dict) else []:
+    for pid, rec in [*live.items(), *saved.items()]:
         if len(out) >= FAILURES_MAX:
             break
-        if (
-            isinstance(pid, str)
-            and PID.match(pid)
-            and isinstance(rec, dict)
-            and (count(rec.get("fails")) or rec.get("last_error"))
-        ):
-            out[pid] = {
-                "fails": count(rec.get("fails")),
-                "last_error": scrub(rec.get("last_error") or "", home),
-            }
+        if not isinstance(pid, str) or not PID.match(pid) or pid in out:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        message = rec.get("msg") or rec.get("last_error")
+        if message or count(rec.get("fails")):
+            out[pid] = {"fails": count(rec.get("fails")), "last_error": scrub(message or "", home)}
+            out[pid].update({k: scrub(rec[k], home)[:20] for k in ("what", "stage") if rec.get(k)})
     return out
 
 
@@ -271,6 +217,7 @@ def snapshot(host, started_at=None):
         "sessions": {
             name: bool(attempt(lambda n=name: host.attached(n), False)) for name in ("main", "bar")
         },
+        "steam": attempt(lambda: host.use("fy_platform").get(host).report(), {}),
         "modules": {
             "count": len(ids),
             "disabled": len(disabled),
@@ -287,7 +234,7 @@ def snapshot(host, started_at=None):
             else 0,
         },
         "caps": caps,
-        "failures": failures_of(cfg, home),
+        "failures": failures_of(cfg, getattr(host, "FAILS", None), home),
         "updates": updates_of(cfg, disabled, frozen),
         "targets": attempt(lambda: len(targets.items), 0) if targets is not None else 0,
         "media": {
@@ -310,3 +257,7 @@ async def diag(host, arg=None):
 
 
 METHODS = {"diag": diag}
+
+
+def log_tail(host):
+    return list(host.TAIL)

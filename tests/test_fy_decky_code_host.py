@@ -56,6 +56,7 @@ class CodeHostTests(unittest.IsolatedAsyncioTestCase):
         admission = mock.patch.object(self.fy, "enabled", return_value=True)
         admission.start()
         self.addCleanup(admission.stop)
+
         async def issue(host, arg):
             return {"owner": arg["pid"]}
 
@@ -64,9 +65,7 @@ class CodeHostTests(unittest.IsolatedAsyncioTestCase):
             {"method": "decky_code_issue", "t": self.fy.new_tok("owner"), "arg": {"pid": "other"}}
         )
         self.assertTrue(allowed)
-        with mock.patch.object(
-            self.fy, "use", side_effect=lambda name: service if name == "fy_decky_runtime" else None
-        ):
+        with mock.patch.dict(self.fy.MODS, {"fy_decky_runtime": service}):
             self.assertEqual(await self.fy.core("decky_code_issue", arg), {"owner": "owner"})
 
     def test_closing_session_accepts_only_narrow_authenticated_revoke_shape(self):
@@ -155,6 +154,7 @@ class CodeHostTests(unittest.IsolatedAsyncioTestCase):
         import fy_decky_runtime
         from optional_backend_fixture import install_runtime
         from decky_runtime import importer as fy_decky_import
+
         archive = io.BytesIO()
         files = {
             "plugin.json": json.dumps({"name": "Owned graph", "api_version": 2, "flags": []}),
@@ -171,12 +171,18 @@ class CodeHostTests(unittest.IsolatedAsyncioTestCase):
             self.fy.HOME = Path(folder) / "home"
             self.fy.CONF = self.fy.HOME / ".config/framey/settings.json"
             package = ROOT / "decky_runtime"
-            payload = {path.relative_to(package).as_posix(): path.read_bytes()
-                       for path in package.rglob("*") if path.is_file()
-                       and "__pycache__" not in path.parts and path.name != "runtime-version.json"}
+            payload = {
+                path.relative_to(package).as_posix(): path.read_bytes()
+                for path in package.rglob("*")
+                if path.is_file()
+                and "__pycache__" not in path.parts
+                and path.name != "runtime-version.json"
+            }
             install_runtime(self.fy.HOME, payload)
             raw = archive.getvalue()
-            fy_decky_import.import_plugin(raw, hashlib.sha256(raw).hexdigest(), self.fy.PLUGINS / "owner", "owner")
+            fy_decky_import.import_plugin(
+                raw, hashlib.sha256(raw).hexdigest(), self.fy.PLUGINS / "owner", "owner"
+            )
             with (
                 mock.patch.dict(self.fy.MODS, {"fy_decky_runtime": fy_decky_runtime}, clear=True),
                 mock.patch.object(self.fy, "settings", return_value={"disabled": [], "prefs": {}}),
@@ -185,7 +191,9 @@ class CodeHostTests(unittest.IsolatedAsyncioTestCase):
                     enabled = await fy_decky_runtime.resume(self.fy.host)
                     self.assertTrue(enabled["enabled"], enabled)
                     token = self.fy.new_tok("owner")
-                    allowed, args = self.fy.authorize({"method": "decky_code_issue", "t": token, "arg": {}})
+                    allowed, args = self.fy.authorize(
+                        {"method": "decky_code_issue", "t": token, "arg": {}}
+                    )
                     self.assertTrue(allowed)
                     first = await self.fy.core("decky_code_issue", args)
                     self.assertIn("root", first, first)

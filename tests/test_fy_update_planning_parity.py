@@ -11,7 +11,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import fy_updates
-from test_fy_updates import FakeHost, SHA_A, SHA_B, plugin_zip, rel_json
+from updates_fixture import FakeHost, SHA_A, SHA_B, plugin_zip, rel_json
 
 
 class UpdatePlanningParityTests(unittest.IsolatedAsyncioTestCase):

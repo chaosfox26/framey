@@ -69,7 +69,7 @@ class Net:
         self.calls = []
         self.report = True
 
-    def __call__(self, url, headers=None, hosts=None, limit=5_000_000, progress=None):
+    def __call__(self, url, headers=None, hosts=None, limit=5_000_000, progress=None, to=None):
         self.calls.append(url)
         v = self.routes.get(url)
         if v is None:
@@ -93,8 +93,21 @@ class Net:
         self.routes["https://github.com/%s/%s/archive/%s.zip" % (owner, repo, sha)] = data
 
 
+def remove_tree(top):
+    """Delete a test folder, including the read-only folders an installed runtime has. Closing twice is fine."""
+    if not os.path.lexists(top):
+        return
+    for folder, names, _ in os.walk(top):
+        os.chmod(folder, 0o700)
+        for name in names:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+    shutil.rmtree(top)
+
+
 class Loader:
-    def __init__(self, prefs=None, files=None):
+    def __init__(self, prefs=None, files=None, prepare=None):
         self.base = pathlib.Path(tempfile.mkdtemp(prefix="fyj-")).resolve()
         self.home = self.base / "home"
         self.root = self.home / "framey"
@@ -114,12 +127,15 @@ class Loader:
         pathlib.Path.home = classmethod(lambda cls: self.home)
         self.net = Net()
         self.errors = io.StringIO()
+        if prepare:
+            prepare(self)  # Changes on disk that Framey finds when it starts.
         spec = importlib.util.spec_from_file_location(
             "framey_j%d" % next(COUNT), self.root / "framey.py"
         )
         self.fy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.fy)
         self.fy.fetch = self.net
+        self.fy.CDP = ("127.0.0.1", 9)  # Never the real Steam on this machine.
         self.fy.log = lambda *a: self.errors.write(" ".join(map(str, a)) + "\n")
         if prefs:
             self.prefs(**prefs)
@@ -197,7 +213,7 @@ class Loader:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-        shutil.rmtree(self.base, ignore_errors=True)
+        remove_tree(self.base)
 
 
 class Page:
@@ -504,8 +520,8 @@ async def attach(loader, name="main", page=None):
     page.toks = fy.TOKS
     page.fy = fy
     code, probe = (
-        (fy.main_code, "typeof window.Framey")
-        if name == "main"
+        (lambda: fy.main_code(name), "typeof window.Framey")
+        if name in ("main", "panel")
         else (fy.bar_code, "typeof window.FYBar")
     )
     task = asyncio.create_task(

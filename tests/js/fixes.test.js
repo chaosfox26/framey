@@ -36,7 +36,7 @@ const boot = (options = {}) => {
   env.content = () => env.panel().querySelector('[role="tabpanel"]');
   env.rail = () => env.panel().children[1];
   env.tabs = () => [...env.rail().children];
-  env.tab = name => env.tabs().find(t => t.textContent === name) || findShortcut(env.panel(), { Modules: "Manage plugins" }[name] || name);
+  env.tab = name => env.tabs().find(t => t.textContent === name) || findShortcut(env.panel(), { Modules: "Plugin tools" }[name] || name);
   env.goto = name => {
     env.tab("Plugins").click();
     env.tab(name).click();
@@ -267,7 +267,7 @@ t("destinations: focusable tabs use roving tabindex, selection and Enter, Space 
   assert.strictEqual(e.calls.length, repeats);
 });
 
-t("keyboard: Escape closes the panel, ArrowDown goes into the page and ArrowRight comes back", async () => {
+t("keyboard: Escape goes back and then closes the panel, ArrowDown goes into the page and ArrowRight comes back", async () => {
   const e = boot();
   e.FY.toggle();
   e.goto("Modules");
@@ -278,6 +278,8 @@ t("keyboard: Escape closes the panel, ArrowDown goes into the page and ArrowRigh
   assert.ok(e.content().contains(e.document.activeElement));
   e.key(e.content(), "ArrowRight");
   assert.strictEqual(e.document.activeElement.getAttribute("aria-selected"), "true");
+  e.key(e.document.activeElement, "Escape");
+  assert.strictEqual(e.FY.panelOpen, true, "Back is shown here, so Escape does the same");
   e.key(e.document.activeElement, "Escape");
   assert.strictEqual(e.FY.panelOpen, false);
   assert.strictEqual(e.panel().style.display, "none");
@@ -311,10 +313,13 @@ t("Modules: Escape closes the open sub-screen first, the panel only at the top, 
   assert.strictEqual(e.FY.panelOpen, true);
   assert.ok(e.control("Manage plugins"));
   e.key(e.document.activeElement, "Escape");
+  assert.strictEqual(e.FY.panelOpen, true, "Back is shown here, so Escape does the same");
+  assert.notStrictEqual(e.document.activeElement, e.document.body);
+  e.key(e.document.activeElement, "Escape");
   assert.strictEqual(e.FY.panelOpen, false);
 });
 
-t("sizing: paged content avoids scrolling, fixed destinations and controls are at least 48 px", async () => {
+t("sizing: paged content avoids scrolling, fixed destinations and controls are large enough", async () => {
   const e = boot();
   e.FY.toggle();
   const style = e.panel().style;
@@ -323,7 +328,7 @@ t("sizing: paged content avoids scrolling, fixed destinations and controls are a
   assert.equal(e.content().style.overflow, "hidden");
   assert.ok(/max-height/.test(e.panel().style.cssText));
   e.tabs().forEach(x => assert.ok(parseInt(x.style.height, 10) >= 48));
-  assert.ok(/min-height:48px/.test(read("fy-ui.js")));
+  assert.ok(/min-height:64px/.test(read("fy-ui.js")));
   const many = [];
   for (let i = 0; i < 12; i++) many.push(e.plugin("p" + i));
   e.FY.redraw();

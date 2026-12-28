@@ -4,12 +4,15 @@ import os
 import sys
 import threading
 
+import fy_platform
 
-LIBRARY = "/opt/steamvr/bin/linuxarm64/libopenvr_api.so"
-VERSION = b"IVROverlay_027"
-OWN_KEY = b"framey.panel"
-STEAM_KEY = b"valve.steam.gamepadui.main"
-BAR_KEY = b"valve.steam.gamepadui.bar"
+
+LIBRARY = fy_platform.OVERLAY_LIBRARY
+VERSION = fy_platform.OVERLAY_INTERFACE
+OWN_KEY = fy_platform.PANEL_OVERLAY.encode()
+STEAM_KEY = fy_platform.MAIN_OVERLAY.encode()
+BAR_KEY = fy_platform.BAR_OVERLAY.encode()
+OVERLAY, BACKGROUND = 2, 3  # Kinds of program, from Valve's openvr.h.
 STANDING = 1
 WIDTH_RATIO = 800 / 1280
 LAUNCHER_MIN_WIDTH = 382
@@ -18,6 +21,7 @@ LAUNCHER_HEIGHT = 140
 GAP = 0.04
 BAR_GAP = 0.01
 INTERACTIVE = 65536
+SILENT = "SteamVR connection is unavailable"
 
 
 class Matrix34(c.Structure):
@@ -31,25 +35,30 @@ class Vector2(c.Structure):
 _I = c.c_int32
 _H = c.c_uint64
 _P = c.POINTER
-_SIGNATURES = {
-    "find": (0, _I, (c.c_char_p, _P(_H))),
-    "key": (3, c.c_uint32, (_H, _P(c.c_char), c.c_uint32, _P(_I))),
-    "flag": (10, _I, (_H, _I, c.c_bool)),
-    "set_width": (21, _I, (_H, c.c_float)),
-    "width": (22, _I, (_H, _P(c.c_float))),
-    "transform": (32, _I, (_H, _I, _P(Matrix34))),
-    "show": (41, _I, (_H,)),
-    "hide": (42, _I, (_H,)),
-    "visible": (43, c.c_bool, (_H,)),
-    "coordinates": (44, _I, (_H, _I, Vector2, _P(Matrix34))),
-    "dashboard": (66, c.c_bool, ()),
+_TYPES = {
+    "find": (_I, (c.c_char_p, _P(_H))),
+    "key": (c.c_uint32, (_H, _P(c.c_char), c.c_uint32, _P(_I))),
+    "flag": (_I, (_H, _I, c.c_bool)),
+    "set_width": (_I, (_H, c.c_float)),
+    "width": (_I, (_H, _P(c.c_float))),
+    "transform": (_I, (_H, _I, _P(Matrix34))),
+    "show": (_I, (_H,)),
+    "hide": (_I, (_H,)),
+    "visible": (c.c_bool, (_H,)),
+    "coordinates": (_I, (_H, _I, Vector2, _P(Matrix34))),
+    "dashboard": (c.c_bool, ()),
 }
+_SIGNATURES = {name: (fy_platform.OVERLAY_SLOTS[name], *types) for name, types in _TYPES.items()}
 _SESSION = threading.RLock()
 _OWNER = None
 
 
 class _Failure(Exception):
-    pass
+    """`code` says what is not as expected; see WINDOW_PROBLEMS in fy_platform."""
+
+    def __init__(self, text, code="window_refused"):
+        super().__init__(text)
+        self.code = code
 
 
 def _frame(pose, width):
@@ -114,6 +123,7 @@ class NativeOverlay:
         self.error = (
             "Native panel is disabled" if not self.enabled else "Native panel has not been checked"
         )
+        self.problem = None
         self._closed = False
         self._initialized = False
         self._lib = None
@@ -127,6 +137,11 @@ class NativeOverlay:
     @property
     def last_error(self):
         return self.error
+
+    def _result_of(self, error=None):
+        """Record how the last operation ended: a _Failure, plain text, or None for success."""
+        self.error = None if error is None else str(error)
+        self.problem = None if error is None else getattr(error, "code", "window_refused")
 
     def _release(self):
         global _OWNER
@@ -162,10 +177,15 @@ class NativeOverlay:
                         or c.sizeof(Matrix34) != 48
                         or c.sizeof(Vector2) != 8
                     ):
-                        raise _Failure("Native panel ABI is unavailable")
+                        raise _Failure("Native panel ABI is unavailable", "interface_unavailable")
                     if _OWNER is not None and _OWNER is not self:
-                        raise _Failure("Native panel connection is already in use")
-                    lib = c.CDLL(LIBRARY, mode=os.RTLD_LOCAL | os.RTLD_NOW)
+                        raise _Failure("Native panel connection is already in use", "popup_closing")
+                    try:
+                        lib = c.CDLL(LIBRARY, mode=os.RTLD_LOCAL | os.RTLD_NOW)
+                    except OSError:
+                        raise _Failure(
+                            "Native panel connection is unavailable", "library_unavailable"
+                        ) from None
                     exports = (
                         ("VR_InitInternal2", c.c_uint32, [_P(_I), _I, c.c_char_p]),
                         ("VR_ShutdownInternal", None, []),
@@ -175,32 +195,53 @@ class NativeOverlay:
                     for name, restype, argtypes in exports:
                         fn = getattr(lib, name)
                         fn.restype, fn.argtypes = restype, argtypes
-                    err = _I(0)
-                    token = lib.VR_InitInternal2(c.byref(err), 2, None)
+                    err, token = _I(0), 0
+                    # An overlay's connection may start SteamVR. A background program's never
+                    # does, so ask as one first whether SteamVR is running.
+                    lib.VR_InitInternal2(c.byref(err), BACKGROUND, None)
+                    if not err.value:
+                        lib.VR_ShutdownInternal()
+                        token = lib.VR_InitInternal2(c.byref(err), OVERLAY, None)
                     if err.value:
-                        raise _Failure("SteamVR connection is unavailable")
+                        raise _Failure(SILENT, "steamvr_unavailable")
                     self._initialized = True
                     self._lib, self._shutdown, _OWNER = lib, lib.VR_ShutdownInternal, self
                     if not token:
-                        raise _Failure("SteamVR connection is unavailable")
+                        raise _Failure(SILENT, "steamvr_unavailable")
                     if not lib.VR_IsInterfaceVersionValid(VERSION):
-                        raise _Failure("Native panel ABI is unavailable")
+                        raise _Failure("Native panel ABI is unavailable", "interface_unavailable")
                     table = lib.VR_GetGenericInterface(b"FnTable:" + VERSION, c.byref(err))
                     if err.value or not table:
-                        raise _Failure("Native panel ABI is unavailable")
+                        raise _Failure("Native panel ABI is unavailable", "interface_unavailable")
                     slots = c.cast(table, _P(c.c_void_p))
                     for name, (index, restype, argtypes) in _SIGNATURES.items():
                         if not slots[index]:
-                            raise _Failure("Native panel ABI is unavailable")
+                            raise _Failure(
+                                "Native panel ABI is unavailable", "interface_unavailable"
+                            )
                         self._api[name] = c.CFUNCTYPE(restype, *argtypes)(slots[index])
-                    self.available, self.error = True, None
+                    self.available = True
+                    self._result_of()
                 except _Failure as e:
                     self._release()
-                    self.error = str(e)
+                    self._result_of(e)
+                except AttributeError:
+                    # The library opened, but a function Framey calls is gone.
+                    self._release()
+                    self._result_of(
+                        _Failure("Native panel connection is unavailable", "interface_unavailable")
+                    )
                 except Exception:
                     self._release()
-                    self.error = "Native panel connection is unavailable"
+                    self._result_of("Native panel connection is unavailable")
             return {"available": self.available, "error": self.error}
+
+    def rest(self):
+        """Leave SteamVR while the window is hidden. The next call connects again."""
+        with _SESSION:
+            self._release()
+            self._result_of()
+            return {"ok": True, "error": None}
 
     def close(self):
         with _SESSION:
@@ -210,7 +251,7 @@ class NativeOverlay:
 
     def _ready(self):
         if not self.probe()["available"]:
-            raise _Failure(self.error)
+            raise _Failure(self.error, self.problem or "window_refused")
 
     def _key_is(self, handle, key):
         buf, err = c.create_string_buffer(128), _I(0)
@@ -224,9 +265,9 @@ class NativeOverlay:
             or not handle.value
             or not self._key_is(handle.value, key)
         ):
-            raise _Failure(
-                "Framey panel is unavailable" if key == OWN_KEY else "Steam panel is unavailable"
-            )
+            if key == OWN_KEY:
+                raise _Failure("Framey panel is unavailable", "window_lost")
+            raise _Failure("Steam panel is unavailable", "steam_window_unavailable")
         return handle.value
 
     def _lookup(self, key):
@@ -234,12 +275,12 @@ class NativeOverlay:
             try:
                 self._ready()
                 handle = self._find(key)
-                self.error = None
+                self._result_of()
                 return handle
             except _Failure as e:
-                self.error = str(e)
+                self._result_of(e)
             except Exception:
-                self.error = "Native panel lookup failed"
+                self._result_of("Native panel lookup failed")
             return None
 
     def find_own(self):
@@ -250,19 +291,19 @@ class NativeOverlay:
 
     def _own(self, handle):
         if not self._key_is(handle, OWN_KEY):
-            raise _Failure("Framey panel changed before the operation")
+            raise _Failure("Framey panel changed before the operation", "window_lost")
 
     def _result(self, operation):
         with _SESSION:
             try:
                 self._ready()
                 operation()
-                self.error = None
+                self._result_of()
                 return {"ok": True, "error": None}
             except _Failure as e:
-                self.error = str(e)
+                self._result_of(e)
             except Exception:
-                self.error = "Native panel operation failed"
+                self._result_of("Native panel operation failed")
             return {"ok": False, "error": self.error}
 
     def _position(self, target_key, anchor, build_pose):
@@ -280,10 +321,10 @@ class NativeOverlay:
                 raise _Failure("Framey panel ownership is invalid")
             width, pose = c.c_float(), Matrix34()
             if self._api["width"](target, c.byref(width)):
-                raise _Failure("Target panel size is unavailable")
+                raise _Failure("Target panel size is unavailable", "steam_window_unavailable")
             coordinates = Vector2((c.c_float * 2)(*anchor))
             if self._api["coordinates"](target, STANDING, coordinates, c.byref(pose)):
-                raise _Failure("Target panel pose is unavailable")
+                raise _Failure("Target panel pose is unavailable", "steam_window_unavailable")
             own_width, positioned = build_pose(pose, width.value)
             if self._find(target_key) != target:
                 raise _Failure("Target panel changed before the operation")
@@ -345,12 +386,12 @@ class NativeOverlay:
                 visible = bool(
                     self._api["visible"](self._find(OWN_KEY)) if own else self._api["dashboard"]()
                 )
-                self.error = None
+                self._result_of()
                 return visible
             except _Failure as e:
-                self.error = str(e)
+                self._result_of(e)
             except Exception:
-                self.error = "Native panel visibility is unavailable"
+                self._result_of("Native panel visibility is unavailable")
             return False
 
     def dashboard_visible(self):
@@ -364,10 +405,10 @@ class NativeOverlay:
             try:
                 self._ready()
                 visible = bool(self._api["visible"](self._find(STEAM_KEY)))
-                self.error = None
+                self._result_of()
                 return visible
             except _Failure as error:
-                self.error = str(error)
+                self._result_of(error)
             except Exception:
-                self.error = "Target panel visibility is unavailable"
+                self._result_of("Target panel visibility is unavailable")
             return False

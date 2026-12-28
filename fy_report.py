@@ -1,17 +1,16 @@
 import asyncio
-import ipaddress
 import re
 import subprocess
 import sys
-import unicodedata
 import urllib.parse
+
+from fy_redact import strict as clean
 
 REPOSITORY = "https://github.com/chaosfox26/framey"
 TITLE_MAX = 160
 BODY_MAX = 10000
 DIAGNOSTICS_MAX = 1200
 URL_MAX = 7500
-INPUT_MAX = 40000
 DIAGNOSTIC_CODES = frozenset(
     (
         "core.callback_failed",
@@ -27,6 +26,7 @@ DIAGNOSTIC_CODES = frozenset(
         "api.resource_failed",
         "api.locale_failed",
         "api.notification_failed",
+        "api.compat_failed",
         "page.callback_failed",
         "page.render_failed",
         "page.cleanup_failed",
@@ -55,79 +55,11 @@ SOURCES = {
     "local": "Local Framey plugin",
     "Local Framey plugin": "Local Framey plugin",
 }
-SECRET = re.compile(
-    r"(?im)\b[\w.-]{0,80}(?:token|secret|password|passwd|authorization|cookie|session(?:[_ -]?id)?|api[_ -]?key|serial(?:[_ -]?number)?|user(?:[_ -]?name)?|host(?:[_ -]?name)?|machine[_ -]?id|device[_ -]?id)[\w.-]{0,40}[\"']?\s*[:=]\s*[^\n]*"
-)
-QUERY = re.compile(
-    r"(?i)([?&])(?:session(?:_id)?|state|code|auth|authorization|key|sig|signature|credential)=[^&#\s]*"
-)
-PRIVATE_KEY = re.compile(
-    r"-----BEGIN[^\r\n]*PRIVATE KEY-----.*?(?:-----END[^\r\n]*PRIVATE KEY-----|\Z)", re.DOTALL
-)
-AUTH = re.compile(r"(?i)\b(?:bearer|basic)\s+\S+")
-TOKEN = re.compile(
-    r"\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?|\b[A-Za-z0-9_-]{40,}\b"
-)
-URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]{0,31}://[^\s<>\"']+")
-WWW = re.compile(r"(?i)\bwww\.[^\s<>\"']+")
-MARKDOWN_LINK = re.compile(r"!?\[([^\]\n]{0,300})\]\([^\)\n]*\)")
-MAC = re.compile(r"(?i)(?<![\w])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![\w])")
-EMAIL = re.compile(r"(?i)(?:[\w.!#$%&'*+/=?^`{|}~-]+)@[\w.-]+")
-PATH = re.compile(r"(?i)(?:[a-z]:[\\/]|\\\\|(?<![\w])~/|(?<![\w])/)[^\s<>\"'`]*")
-IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
-IPV6 = re.compile(r"(?<![\w:])[0-9a-fA-F:]*:[0-9a-fA-F:]+(?:%[\w.-]+)?(?![\w:])")
 VERSION = re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\Z")
+TITLE = re.compile(r"Framey: [^\n]{1,100} problem")
+LEFT_OUT = re.compile(r"\[[a-z ]+ (?:removed|left out)\]")
 _opening = None
 _launching = False
-
-
-def clean(value, limit=300, multiline=False):
-    if not isinstance(value, str):
-        return ""
-
-    def normalized(text):
-        return "".join(
-            c
-            for c in unicodedata.normalize("NFKC", text)
-            if c in "\n\t" or unicodedata.category(c)[0] != "C"
-        )
-
-    text = normalized(value[:INPUT_MAX])
-    for _ in range(12):
-        decoded = normalized(urllib.parse.unquote(text))
-        if decoded == text:
-            break
-        text = decoded
-    else:
-        return "[encoded text removed]"
-    text = re.sub(r"(?:%[0-9a-fA-F]{2})+", "[encoded text removed]", text)
-    text = PRIVATE_KEY.sub("[private key removed]", text)
-    text = QUERY.sub(lambda match: match[1] + "[private parameter removed]", text)
-    text = SECRET.sub("[private field removed]", text)
-    text = AUTH.sub("[authentication removed]", text)
-    text = TOKEN.sub("[token removed]", text)
-    text = MARKDOWN_LINK.sub(lambda match: match[1] + " [link removed]", text)
-    text = URL.sub("[link removed]", text)
-    text = WWW.sub("[link removed]", text)
-    text = EMAIL.sub("[email removed]", text)
-    text = PATH.sub("[path removed]", text)
-    text = IPV4.sub("[address removed]", text)
-    text = MAC.sub("[address removed]", text)
-
-    def address(match):
-        try:
-            ipaddress.IPv6Address(match.group(0))
-        except ValueError:
-            return match.group(0)
-        return "[address removed]"
-
-    text = IPV6.sub(address, text)
-    text = text.replace("<", "(").replace(">", ")")
-    return (
-        "\n".join(line.strip() for line in text.splitlines())
-        if multiline
-        else " ".join(text.split())
-    )[:limit].strip()
 
 
 def repository(host):
@@ -162,7 +94,7 @@ def draft(host, arg):
     arg = arg if isinstance(arg, dict) else {}
     plugin = arg.get("plugin")
     plugin = plugin if isinstance(plugin, dict) else {}
-    name = clean(plugin.get("name"), 100) or ("Unknown plugin" if plugin else "Framey")
+    name = clean(plugin.get("name"), 100, words=False) or ("Unknown plugin" if plugin else "Framey")
     plugin_version = clean(plugin.get("version"), 80) or "Unknown"
     source = plugin.get("source")
     source = SOURCES.get(source, "Unknown") if isinstance(source, str) else "Unknown"
@@ -188,7 +120,7 @@ def draft(host, arg):
             "Framey Python runtime: %d.%d.%d" % sys.version_info[:3],
             "",
             "## Problem",
-            error + (" (" + code + ")" if code else ""),
+            error + ("\n(" + code + ")" if code else ""),
             "",
             "## Steps to reproduce",
             "1. ",
@@ -203,13 +135,18 @@ def draft(host, arg):
     )
     if source.startswith("Decky"):
         body += "\n\nDecky store browsing/static inspection only; the original package was not installed or executed by Framey."
+    for _ in range(4):  # cleaned again before it is sent, so show what that leaves
+        shown, body = body, clean(body, BODY_MAX, multiline=True)
+        if shown == body:
+            break
     repo = repository(host)
     return {
         "repository": repo,
-        "title": clean("Framey: " + name + " problem", TITLE_MAX),
+        "title": clean("Framey: " + name + " problem", TITLE_MAX, words=False),
         "body": body,
         "diagnostics": diagnostic_excerpt(arg.get("diagnostics")),
-        "notice": "Review and remove private details before sharing. No full logs are collected. Submit on GitHub only when you are ready.",
+        "notice": "Review and remove private details before sharing. No full logs are collected. Submit on GitHub only when you are ready."
+        + (" Some text was left out because it may be private." if LEFT_OUT.search(body) else ""),
         "warning": ""
         if repo
         else "Framey's issue repository is unavailable. You can still copy your report.",
@@ -218,7 +155,9 @@ def draft(host, arg):
 
 def link(host, arg):
     arg = arg if isinstance(arg, dict) else {}
-    title = clean(arg.get("title"), TITLE_MAX) or "Framey problem"
+    title = arg.get("title")
+    made = isinstance(title, str) and TITLE.fullmatch(title) is not None
+    title = clean(title, TITLE_MAX, words=not made) or "Framey problem"
     body = clean(arg.get("body"), BODY_MAX, multiline=True)
     diagnostics = clean(arg.get("diagnostics"), DIAGNOSTICS_MAX, multiline=True)
     if diagnostics:
@@ -267,6 +206,13 @@ async def report_link(host, arg=None):
         }
 
 
+def link_opener(host):
+    try:
+        return host.use("fy_platform").LINK_OPENER
+    except Exception:
+        return "/usr/bin/xdg-open"  # Reports matter most when a part of Framey is missing.
+
+
 async def report_open(host, arg=None):
     global _opening, _launching
     result = await report_link(host, arg)
@@ -284,7 +230,7 @@ async def report_open(host, arg=None):
     _launching = True
     try:
         process = await asyncio.create_subprocess_exec(
-            "/usr/bin/xdg-open",
+            link_opener(host),
             result["url"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

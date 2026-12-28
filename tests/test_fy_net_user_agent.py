@@ -7,6 +7,10 @@ from email.utils import formatdate
 from pathlib import Path
 from unittest import mock
 
+import sys
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+
 import fy_catalog
 from decky_runtime import catalog as fy_decky_catalog
 import fy_net

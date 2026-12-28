@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 import fy_steam_data as provider
 
 MAX_TARGETS = 64
+MAX_OPENING = 8  # Pages connected at the same time.
+IDLE_AFTER = 60.0  # Seconds without a read before the connections to Steam are closed.
 MAX_MESSAGE_BYTES = provider.MAX_BYTES + 65536
 MAX_ID = 2**53 - 1
 
@@ -455,6 +457,8 @@ class SteamCDPTransport:
         self._discovery_lock = asyncio.Lock()
         self._operations = set()
         self._disposing = None
+        self.idle_after = IDLE_AFTER
+        self._idle = None  # The timer, or the task closing connections once it has fired.
 
     @property
     def pending_count(self):
@@ -493,9 +497,59 @@ class SteamCDPTransport:
             and entry[0].current(entry[1])
         )
 
-    async def list_targets(self):
+    def _begin(self):
+        if isinstance(self._idle, asyncio.TimerHandle):
+            self._idle.cancel()
+            self._idle = None
         operation = asyncio.get_running_loop().create_future()
         self._operations.add(operation)
+        return operation
+
+    def _finish(self, operation):
+        self._operations.discard(operation)
+        if not operation.done():
+            operation.set_result(None)
+        if self._idle is None and not self._operations and self._channels and not self._disposed:
+            loop = asyncio.get_running_loop()
+            self._idle = loop.call_later(self.idle_after, self._close_idle)
+
+    def _close_idle(self):
+        async def close():
+            try:
+                async with self._discovery_lock:
+                    if self._operations or self._disposed:
+                        return
+                    channels = list(self._channels.values())
+                    self._channels.clear()
+                    await asyncio.gather(
+                        *(channel.close() for channel in channels), return_exceptions=True
+                    )
+            finally:
+                self._idle = None
+
+        self._idle = asyncio.create_task(close())
+
+    async def _open(self, tabs):
+        """Connect to these pages together: one at a time, a read could run out of time."""
+        room = asyncio.Semaphore(max(1, min(MAX_OPENING, self.max_pending // 2)))
+
+        async def start(tab):
+            async with room:
+                channel = self._channels[tab["id"]] = _Channel(self, tab)
+                try:
+                    await channel.start()
+                except BaseException:
+                    if self._channels.get(tab["id"]) is channel:
+                        del self._channels[tab["id"]]
+                    raise
+
+        # Every page is waited for, even after one fails or the read is cancelled.
+        for result in await asyncio.gather(*map(start, tabs), return_exceptions=True):
+            if isinstance(result, BaseException):
+                raise result
+
+    async def list_targets(self):
+        operation = self._begin()
         generation = self._grant_generation
         try:
             self._check(generation)
@@ -537,19 +591,13 @@ class SteamCDPTransport:
                         await channel.close()
                         self._check(generation)
                         self._channels.pop(identifier, None)
-                for identifier, tab in selected.items():
-                    if identifier not in self._channels:
-                        channel = _Channel(self, tab)
-                        self._channels[identifier] = channel
-                        try:
-                            await channel.start()
-                        except BaseException:
-                            if self._channels.get(identifier) is channel:
-                                self._channels.pop(identifier, None)
-                            raise
-                        self._check(generation)
-                    else:
-                        self._channels[identifier].grant(tab)
+                new = [
+                    tab for identifier, tab in selected.items() if identifier not in self._channels
+                ]
+                for identifier, channel in self._channels.items():
+                    channel.grant(selected[identifier])
+                await self._open(new)
+                self._check(generation)
                 leases = []
                 for channel in self._channels.values():
                     snapshot = channel.snapshot()
@@ -558,13 +606,10 @@ class SteamCDPTransport:
                     leases.append(lease)
                 return leases
         finally:
-            self._operations.discard(operation)
-            if not operation.done():
-                operation.set_result(None)
+            self._finish(operation)
 
     async def evaluate(self, lease, expression):
-        operation = asyncio.get_running_loop().create_future()
-        self._operations.add(operation)
+        operation = self._begin()
         try:
             if not self.is_current(lease):
                 raise TransportFailure("stale_context")
@@ -597,11 +642,11 @@ class SteamCDPTransport:
                 raise TransportFailure("stale_context")
             return result
         finally:
-            self._operations.discard(operation)
-            if not operation.done():
-                operation.set_result(None)
+            self._finish(operation)
 
     async def _dispose(self):
+        if self._idle is not None:
+            await asyncio.gather(self._idle, return_exceptions=True)
         await asyncio.gather(
             *(channel.close() for channel in tuple(self._channels.values())), return_exceptions=True
         )
@@ -616,6 +661,9 @@ class SteamCDPTransport:
 
     async def dispose(self):
         self._disposed = True
+        if isinstance(self._idle, asyncio.TimerHandle):
+            self._idle.cancel()
+            self._idle = None
         for channel in self._channels.values():
             channel.disconnect()
         if self._disposing is None:

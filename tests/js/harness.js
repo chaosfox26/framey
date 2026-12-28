@@ -5,6 +5,18 @@ const { spawnSync } = require("child_process");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const TOK = "core-token-for-tests";
+/* Some pages are several files. Tests ask for them together, by the first or the page's own name, and get them in the
+   order framey.py loads them. A file that is not in this copy yet is left out. */
+const here = files => files.filter(file => fs.existsSync(path.join(ROOT, file)));
+const START = here(["inject.js", "fy-registry.js", "fy-shell.js", "fy-launcher.js"]);
+const PAGE_PARTS = here(["fy-page-kit.js", "fy-window-kit.js", "fy-page-results.js", "fy-versions.js", "fy-upstream.js", "fy-plugin-actions.js", "fy-plugins-window.js"]);
+const SETTINGS_PARTS = here(["fy-settings-updates.js", "fy-settings-decky.js", "fy-settings-panel.js", "fy-settings-window.js"]);
+const STORE_PARTS = here(["fy-store-data.js", "fy-store-job.js", "fy-store-view.js", "fy-store-panel.js", "fy-store-window.js", "fy-catalog.js", "fy-decky-store.js"]);
+const PARTS = {
+  "fy-modules.js": [...PAGE_PARTS, "fy-modules.js"],
+  "fy-settings.js": [...PAGE_PARTS, ...SETTINGS_PARTS, "fy-settings.js"],
+  "fy-catalog.js": STORE_PARTS,
+};
 const LAZY = { picker: "fy-picker.js", dev: "fy-dev.js" };
 const nativeLike = f => (typeof f === "function" ? f.bind(null) : f);
 const winOf = new WeakMap();
@@ -59,8 +71,9 @@ const makeDom = (options = {}) => {
   const text = file => fs.readFileSync(path.isAbsolute(file) ? file : path.join(ROOT, file), "utf8");
   const wrap = src => "(function(__fyt,__FY,__trusted){" + src + "\n})(" + JSON.stringify(TOK) + ",window.__S.FY,window.__S.trusted)";
   const ev = window.eval;
-  const load = file => {
-    if (file === "inject.js") { if (!window.Framey) (0, ev)("(function(__fyt){" + text(file) + "\n;window.__S={FY:__FY,trusted:__trusted,K:__FY&&__FY._k(__fyt)};window.__bindFramey=(...a)=>window.__S.K.bind(...a);})(" + JSON.stringify(TOK) + ")"); }
+  const load = file => (PARTS[file] || [file]).filter(part => !(options.without || []).includes(part)).forEach(loadOnly);
+  const loadOnly = file => {
+    if (file === "inject.js") { if (!window.Framey) (0, ev)("(function(__fyt){" + START.map(text).join("\n") + "\n;window.__S={FY:__FY,trusted:__trusted,K:__FY&&__FY._k(__fyt)};window.__bindFramey=(...a)=>window.__S.K.bind(...a);})(" + JSON.stringify(TOK) + ")"); }
     else (0, ev)(wrap(text(file)));
   };
   const env = {
@@ -69,6 +82,7 @@ const makeDom = (options = {}) => {
     calls,
     clock,
     load,
+    loadOnly,
     answer(call, value) {
       window.Framey._reply(call.gen, call.id, value);
     },
@@ -131,4 +145,4 @@ print(json.dumps({name: value(assignments[name]) for name in sys.argv[2:]}))
   return JSON.parse(result.stdout);
 };
 
-module.exports = { makeDom, ROOT, TOK, nativeLike, registerAs, readLoaderConstants };
+module.exports = { makeDom, ROOT, TOK, START, PAGE_PARTS, SETTINGS_PARTS, STORE_PARTS, nativeLike, registerAs, readLoaderConstants };

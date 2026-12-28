@@ -48,6 +48,11 @@ const createFrameyDeckyProvider = function () {
 			"not_owned",
 			"bad_response",
 		]);
+		const WAITING = {
+			starting: "This plugin is starting. That can take a few seconds.",
+			waiting: "Waiting for this plugin to answer.",
+			ready: "",
+		};
 		const codeError = code => Object.assign(new Error(code), { code });
 		const codeFailure = error => codeError(error && CODE_FAILURES.has(error.code) ? error.code : "code_unavailable");
 		const codeSnapshot = lease => Object.freeze({ root: lease.root, entry: lease.entry, token: lease.token, ttl: 600 });
@@ -63,6 +68,9 @@ const createFrameyDeckyProvider = function () {
 			const root = lease.root.match(new RegExp("^http://127\\.0\\.0\\.1:([1-9][0-9]{0,4})/g/" + lease.token + "/$"));
 			return !!root && Number(root[1]) <= 65535 && lease.entry === lease.root + "dist/index.js";
 		};
+		// Framey lends a plugin's files for 600 seconds and alone decides when that has ended. Its
+		// clock stops while the headset sleeps and Date.now() does not, so no time is judged here.
+		const NOT_ENDED = new Set(["busy", "rate_limited", "code_unavailable"]);
 		const codeLeases = new Map();
 		let codeCurrent = null,
 			codePending = null,
@@ -94,26 +102,20 @@ const createFrameyDeckyProvider = function () {
 			try {
 				entry = codeOwned(token);
 				if (entry.revoking) throw codeError("not_owned");
-				if (Date.now() >= entry.expires) {
-					codeDrop(entry, "code_expired", true);
-					throw codeError("code_expired");
-				}
 				if (entry.touching) return entry.touching;
-				const deadline = entry.expires;
 				entry.touching = rpc("decky_code_touch", { pid: key, token })
 					.then(reply => {
 						if (!alive()) throw disposed();
 						if (codeLeases.get(token) !== entry || entry.revoking) throw codeError("not_owned");
-						if (Date.now() >= deadline) throw codeError("code_expired");
 						if (!steamShape(reply, ["renewed", "ttl"]) || reply.renewed !== true || reply.ttl !== 600)
 							throw codeError("bad_response");
-						entry.expires = Date.now() + 600000;
 						return Object.freeze({ renewed: true, ttl: 600 });
 					})
 					.catch(error => {
 						if (!alive()) throw disposed();
 						const failure = codeFailure(error);
-						if (!entry.revoking) codeDrop(entry, failure.code, true);
+						// The heartbeat asks again; there is time for two misses.
+						if (!entry.revoking && !NOT_ENDED.has(failure.code)) codeDrop(entry, failure.code, true);
 						throw failure;
 					})
 					.finally(() => {
@@ -130,9 +132,7 @@ const createFrameyDeckyProvider = function () {
 				codeTimer = 0;
 				if (!alive()) return;
 				for (const entry of codeLeases.values()) {
-					if (entry.revoking) continue;
-					if (Date.now() >= entry.expires) codeDrop(entry, "code_expired", true);
-					else codeTouch(entry.lease.token).catch(() => {});
+					if (!entry.revoking) codeTouch(entry.lease.token).catch(() => {});
 				}
 				codeArm();
 			}, 240000);
@@ -150,7 +150,6 @@ const createFrameyDeckyProvider = function () {
 						codePending = null;
 						if (codeCurrent) codeDrop(codeCurrent, "stale_caller", true);
 					}
-					if (codeCurrent && Date.now() >= codeCurrent.expires) codeDrop(codeCurrent, "code_expired", true);
 					if (generation !== codeGeneration) return NativePromise.reject(codeError("stale_caller"));
 					if (codeCurrent && !codeCurrent.revoking) return NativePromise.resolve(codeSnapshot(codeCurrent.lease));
 					if (!codePending) {
@@ -172,7 +171,6 @@ const createFrameyDeckyProvider = function () {
 								}
 								const entry = {
 									lease: codeSnapshot(reply),
-									expires: Date.now() + 600000,
 									touching: null,
 									revoking: null,
 								};
@@ -204,10 +202,6 @@ const createFrameyDeckyProvider = function () {
 						if (extra.length) throw codeError("invalid_arguments");
 						entry = codeOwned(token);
 						if (entry.revoking) return entry.revoking;
-						if (Date.now() >= entry.expires) {
-							codeDrop(entry, "code_expired", true);
-							return NativePromise.resolve(Object.freeze({ revoked: true }));
-						}
 						entry.revoking = rpc("decky_code_revoke", { pid: key, token })
 							.then(reply => {
 								if (!alive()) throw disposed();
@@ -273,6 +267,11 @@ const createFrameyDeckyProvider = function () {
 			notice.style.cssText = "font:14px sans-serif;color:#ff7fdc;flex:none";
 			surface.style.cssText = "flex:1;min-height:0";
 			container.replaceChildren(notice, surface);
+			let about = "",
+				waiting = "";
+			const say = () => {
+				if (alive() && epoch === mountEpoch) notice.textContent = waiting || about;
+			};
 			const owned = createFrameyDeckyHost(api, {
 				name: descriptor.name,
 				apiVersion: descriptor.apiVersion,
@@ -289,16 +288,20 @@ const createFrameyDeckyProvider = function () {
 					? { assets: createFrameyDeckyAssets(descriptor.name, descriptor.assets) }
 					: {}),
 				onStatus(state) {
-					if (!alive() || epoch !== mountEpoch) return;
 					const unavailable = state.unsupported.some(name => name !== "layout.overflow"),
 						overflow = state.unsupported.includes("layout.overflow");
-					notice.textContent =
+					about =
 						"Experimental compatibility · " +
 						(state.panel === "failed"
 							? "Panel could not be loaded"
 							: (unavailable ? "Some plugin features are unavailable. " : "") +
 								(overflow ? "Scroll to see all controls. " : "") +
 								"Steam page integration has not been verified");
+					say();
+				},
+				onBackend(state, why) {
+					waiting = WAITING[state] ?? why;
+					say();
 				},
 			});
 			host = owned;

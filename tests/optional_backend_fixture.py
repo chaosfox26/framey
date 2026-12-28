@@ -6,6 +6,26 @@ import json
 from pathlib import Path
 import zipfile
 
+PACKAGE = Path(__file__).resolve().parents[1] / "decky_runtime"
+
+
+def package_files():
+    """The repository's own runtime package, as the release builder would ship it."""
+    return {
+        path.relative_to(PACKAGE).as_posix(): path.read_bytes()
+        for path in PACKAGE.rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.name != "runtime-version.json"
+    }
+
+
+def unlock(root):
+    """Make an installed revision writable, for tests that damage or remove it."""
+    root = Path(root)
+    for folder in (root, *(path for path in root.rglob("*") if path.is_dir())):
+        folder.chmod(0o700)
+
 
 def install_runtime(home, files, *, version="0.1.0", generation=7):
     home = Path(home)
@@ -34,6 +54,8 @@ def install_runtime(home, files, *, version="0.1.0", generation=7):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(raw)
     (root / "manifest.json").write_bytes(manifest_raw)
+    for folder in (root, *(path for path in root.rglob("*") if path.is_dir())):
+        folder.chmod(0o500)
     record = dict(
         version=version,
         archive_sha256=archive_sha,

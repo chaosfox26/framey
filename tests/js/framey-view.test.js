@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { JSDOM } = require("jsdom");
+const { JSDOM } = require(process.env.FRAMEY_JSDOM ? require.resolve("jsdom", { paths: [process.env.FRAMEY_JSDOM] }) : "jsdom");
 const fs = require("node:fs");
 const path = require("node:path");
 const runtimePath = path.resolve(__dirname, "../../decky_runtime/compat/framey-view.js");

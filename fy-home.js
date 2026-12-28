@@ -1,0 +1,137 @@
+/* The Framey window: three tabs, and where the person was. Each tab is a page of its own in fy-home-*.js. */
+(() => {
+	const framey = __FY;
+	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
+	const kit = core && core.homeKit;
+	if (!kit || !framey.pages || framey.pages.home) return;
+	const { add, node, obj } = kit;
+	const TABS = [
+		["plugins", "Plugins"],
+		["store", "Store"],
+		["settings", "Settings"],
+	];
+	let live = null;
+	const leave = () => {
+		if (live) live.close();
+		live = null;
+	};
+	/* Every opening is a new window to the browser, so the place is kept in storage they share. Only the tab, page and
+	   plugin are kept, and only while the person is likely to want them back. */
+	const KEEP = 30 * 60000;
+	const remember = value => {
+		try {
+			localStorage.setItem("fyHome", JSON.stringify({ ...value, at: Date.now() }));
+		} catch (error) {
+			core.diagnostic("core.storage_failed");
+		}
+	};
+	const recall = () => {
+		try {
+			const place = obj(JSON.parse(localStorage.getItem("fyHome") || "{}")),
+				age = Date.now() - place.at;
+			return age >= 0 && age < KEEP ? place : {};
+		} catch (error) {
+			return {};
+		}
+	};
+	/* An install is over. If the person is still due to land on that plugin, they no longer are. */
+	const forget = id => {
+		if (recall().added === id) remember({ tab: "plugins" });
+	};
+	/* Whether opening Framey now would lead to that new plugin. */
+	const landing = id => recall().added === id;
+	/* Opens Framey on one place, such as the Updates screen, from a message. The strip of tiles asks for the window. */
+	core.openHome = place => {
+		remember(place);
+		if (core.singleWindow()) framey.open("#home");
+		else if (core.panelLayout() === "compact") core.call("panel_launch", { route: "#home" });
+		else framey.open("#settings");
+	};
+	/* After a plugin is turned on, off, added or removed, the service loads this whole window again. The message, and the
+	   updates that were found, are handed over once to the window that comes next. */
+	const { session } = core.tools;
+	const born = Math.random();
+	const carry = (message, tone, checked, left) =>
+		session("fyHomeNews", JSON.stringify({ message, tone, checked, left, by: born, at: Date.now() }));
+	const forgetNews = () => session("fyHomeNews", "");
+	const carried = () => {
+		const found = core.tools.safe(() => obj(JSON.parse(session("fyHomeNews") || "{}")), "core.storage_failed") || {};
+		return found.by !== born && Date.now() - found.at < 20000 ? found : {};
+	};
+
+	const render = box => {
+		leave();
+		box.classList.add("fyh");
+		const ui = kit.make(box);
+		live = ui;
+		const { act, button, closer, foot, report: reportProblem, show } = ui;
+		const tabsBar = current => {
+			const bar = node("fyh-top");
+			if (typeof window.FY_ICON_URL === "string" && window.FY_ICON_URL) {
+				const logo = document.createElement("img");
+				logo.className = "fyh-logo";
+				logo.alt = "";
+				logo.src = window.FY_ICON_URL;
+				bar.append(logo);
+			}
+			TABS.forEach(([id, label]) => {
+				const e = button("fyh-tab fyh-way", label, () => tab(id), node("", label));
+				e.setAttribute("aria-current", id === current ? "page" : "false");
+				e.setAttribute("aria-selected", String(id === current));
+				bar.append(e);
+			});
+			return add(bar, closer());
+		};
+		const loading = id => show([tabsBar(id), node("fyh-none fyh-late", "Loading…")]);
+		const unavailable = (id, message) =>
+			show([
+				tabsBar(id),
+				node("fyh-none", message),
+				foot(
+					act("Try again", () => tab(id), "fyh-go"),
+					act("Report", () => reportProblem(message, "home_load_failed")),
+				),
+			]);
+		const tab = (id, at, message, tone) => {
+			const page = ui.pages[id];
+			if (!page) return unavailable(id, "This page did not load. Update or reinstall Framey.");
+			return page.open(at, message, tone);
+		};
+
+		const news = carried(),
+			checked = obj(news.checked);
+		Object.assign(ui, {
+			tab,
+			tabsBar,
+			loading,
+			unavailable,
+			remember,
+			forget,
+			landing,
+			carry,
+			forgetNews,
+			checked,
+			pages: {},
+		});
+		TABS.forEach(([id]) => {
+			const page = core.homePages && core.homePages[id];
+			if (page) ui.pages[id] = page(ui);
+		});
+		const past = recall(),
+			wanted = core.homePlugin || past.plugin;
+		core.homePlugin = "";
+		const land = () => {
+			if (news.left && ui.pages.plugins) return ui.pages.plugins.leftBehind(obj(news.left));
+			if ((wanted || past.added) && ui.pages.plugins) {
+				ui.loading("plugins");
+				return wanted ? ui.pages.plugins.find(wanted, news.message, news.tone) : ui.pages.plugins.added(past.added);
+			}
+			if (past.tab === "store" || past.tab === "settings") return tab(past.tab, past.section || past.page);
+			return tab("plugins", past.page, news.message, news.tone);
+		};
+		const landed = land();
+		forgetNews();
+		return landed;
+	};
+	framey.pages.home = Object.freeze({ render, leave, dispose: leave });
+})();

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { compatSource } from "../js/decky-compat-source.cjs";
 import { spawnSync } from "node:child_process";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -23,17 +24,11 @@ test("generated-session output crosses the real SDK, protocol and isolated brows
 	const check = (name, pass, detail) => checks.push({ name, pass, detail });
 	try {
 		await page.setContent('<!doctype html><body><div id="a"></div><div id="b"></div></body>');
-		const read = rel =>
-			readFileSync(
-				rel === "decky_runtime/compat/decky-host.js" && process.env.FRAMEY_HOST_SOURCE
-					? process.env.FRAMEY_HOST_SOURCE
-					: resolve(root, rel),
-				"utf8",
-			);
+		const read = rel => readFileSync(resolve(root, rel), "utf8");
 		await page.addScriptTag({
 			content:
 				"window.fyCall=(function(){}).bind(null);(function(__fyt){" +
-				read("inject.js") +
+				["inject.js", "fy-registry.js", "fy-shell.js", "fy-launcher.js"].map(read).join("\n") +
 				"\n;window.__S={FY:__FY,trusted:__trusted,K:__FY&&__FY._k(__fyt)};window.__bindFramey=(...args)=>window.__S.K.bind(...args);})(" +
 				JSON.stringify(token) +
 				");",
@@ -47,11 +42,7 @@ test("generated-session output crosses the real SDK, protocol and isolated brows
 				",window.__S.FY,window.__S.trusted);",
 		});
 		await page.addScriptTag({
-			content:
-				read("decky_runtime/compat/framey-view.js") +
-				"\n" +
-				read("decky_runtime/compat/decky-host.js") +
-				"\nwindow.makeView=createFrameyViewRuntime;window.makeHost=createFrameyDeckyHost;",
+			content: compatSource() + "\nwindow.makeView=createFrameyViewRuntime;window.makeHost=createFrameyDeckyHost;",
 		});
 		const ready = await page.evaluate(async external => {
 			window.sinks = { terminal65: [], other65: [] };
@@ -262,7 +253,12 @@ test("generated-session output crosses the real SDK, protocol and isolated brows
 		);
 		// Re-evaluate the real core scripts. Initialization guards must retain old disposal.
 		await page.addScriptTag({
-			content: "(function(__fyt){" + read("inject.js") + "\n})(" + JSON.stringify(token) + ");",
+			content:
+				"(function(__fyt){" +
+				["inject.js", "fy-registry.js", "fy-shell.js", "fy-launcher.js"].map(read).join("\n") +
+				"\n})(" +
+				JSON.stringify(token) +
+				");",
 		});
 		await page.addScriptTag({
 			content:

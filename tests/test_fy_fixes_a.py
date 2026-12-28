@@ -88,7 +88,7 @@ class MigrationRestoreTests(Base):
             await fy.backend("m", "x", 1)
         self.assertEqual(caught.exception.stage, "migrate")
         self.assertEqual(json.loads((cfg / "settings.json").read_text()), {"before": 1})
-        self.assertTrue((cfg / "settings.json.premigrate").exists())
+        self.assertFalse((cfg / "settings.json.premigrate").exists())
         self.assertEqual(fy.module_state("m")["ver"], "1.0.0")
 
     async def test_the_host_exposes_restore_snapshot_for_the_supervisor(self):
@@ -151,21 +151,19 @@ class AuthorizationTests(Base):
     async def test_every_plugin_scoped_method_uses_the_pid_of_the_token_never_the_one_in_the_message(self):
         loader = await self.start()
         fy = loader.fy
-        page, _ = await self.attach(loader)
         net, files, store, targets, browser, steam, manager = (fy.use(m) for m in ("fy_net", "fy_files", "fy_store", "fy_targets", "fy_browser", "fy_steam", "fy_decky_runtime"))
         from test_fy_decky_runtime import payload
 
-        package = H.REPO / "decky_runtime"
-        archive, release = payload(
-            entry=(package / "runtime.py").read_text(),
-            extra={name: (package / name).read_bytes() for name in ("code.py", "http.py")},
-        )
+        from optional_backend_fixture import package_files
+
+        archive, release = payload(extra=package_files())
         loader.net.routes[manager.METADATA_URL] = json.dumps(release).encode()
         loader.net.routes[release["archive"]["url"]] = archive
         state = await manager.set_enabled(fy.host, True)
         self.assertTrue(state["enabled"], state)
         handle = manager.acquire(fy.host)
         self.assertTrue(manager.current(fy.host, handle))
+        page, _ = await self.attach(loader)
         # Exercise real core admission and the package's real dispatch. Only the
         # effectful handlers are spies; no listener, original or network runs.
         code = importlib.import_module(handle.namespace + ".code")
@@ -529,7 +527,7 @@ class BackendStartTests(U.Base):
         r = await loader.core("update", "a")
         self.assertIn("could not start", r["error"])
         self.assertIn("previous version was restored", r["error"])
-        self.assertIn("boom", r["error"])
+        self.assertIn("boom", r["detail"])
         self.assertEqual((loader.dir / "main.js").read_text(), "OLD")
         self.assertEqual((loader.dir / ".version").read_text(), U.OLD)
         self.assertEqual(self.leftovers(loader), [])
@@ -798,7 +796,7 @@ class ClockTests(Base):
     async def test_a_stored_time_in_the_future_does_not_disable_the_auto_check_for_ever(self):
         loader = await self.start(plugins=())
         fy = loader.fy
-        up = fy.upd()
+        up = fy.upd().auto
         state = {"prefs": {"autocheck": True}, "updates": {"last": 10**12, "next_ok": 10**12}}
         self.assertTrue(up.due(1_800_000_000, 86400, state))
         self.assertFalse(up.due(1_800_000_000, 86400, {"prefs": {"autocheck": True}, "updates": {"last": 1_800_000_000 - 60, "next_ok": 1_800_000_000 + 600}}))

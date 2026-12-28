@@ -7,6 +7,7 @@ import re
 LINE_MAX = 1048576
 PAYLOAD_MAX = 786432
 EVENT_MAX = 16384
+EXIT_MEMORY = 4
 EVENT_NAME = re.compile(r"[a-z0-9_.-]{1,40}\Z")
 
 

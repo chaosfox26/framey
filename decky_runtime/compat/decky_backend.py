@@ -16,6 +16,7 @@ import pwd
 import re
 import sys
 import tempfile
+import traceback
 import types
 from pathlib import Path
 
@@ -27,12 +28,13 @@ except ImportError:
 
 _active_backend = None
 
-# Only the audited generated Terminal event family receives an envelope.
-# Keep SDK/protocol wire admission, payload/rate/drop accounting and owner routing intact.
+# Decky allows any event name; Framey's own events carry only plain ones. Other names
+# travel inside an envelope, with Framey's size, rate and owner checks unchanged.
 _COMPAT_EVENT_WIRE = "decky.compat.event"
-_TERMINAL_OUTPUT = re.compile(
-    r"terminal_output#[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
-)
+_PLAIN_EVENT = re.compile(r"[a-z0-9_.-]{1,40}\Z")
+
+# The words Framey itself looks for in an error to know that memory ran out.
+_RAN_OUT = re.compile(r"\bMemoryError\b|can't start new thread|Cannot allocate memory")
 
 
 def _settings_number(value):
@@ -138,11 +140,29 @@ def _worker_user():
     return pwd.getpwuid(_worker_user_id()).pw_name
 
 
+def _user_name():
+    try:
+        return _worker_user()
+    except (KeyError, RuntimeError):  # No account name must not stop a plugin starting.
+        return os.environ.get("USER", "")
+
+
 def _worker_ssl_context():
     """Return a fresh verified TLS client context using platform trust defaults."""
     if ssl is None:
         raise ImportError("TLS support is unavailable in this Python runtime")
-    return ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+    context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+    native_wrap_bio = context.wrap_bio
+
+    def wrap_bio(incoming, outgoing, server_side=False, server_hostname=None, session=None):
+        # The headset's Python 3.14.3 accepts any trusted site's certificate when an
+        # in-memory client names no host. Later releases refuse, as wrap_socket does.
+        if context.check_hostname and not server_hostname and not server_side:
+            raise ValueError("check_hostname requires server_hostname")
+        return native_wrap_bio(incoming, outgoing, server_side, server_hostname, session)
+
+    context.wrap_bio = wrap_bio
+    return context
 
 
 def _helpers_module():
@@ -191,6 +211,7 @@ class DeckyBackend:
         self._patch_home = Path.home()
         self._plugin = None
         self._main_task = None
+        self._main_again = False  # It ran out of memory: the next call starts it once more.
         self._saved_modules = {}
         self._local_names = set()
         self._saved_path = None
@@ -219,7 +240,7 @@ class DeckyBackend:
         if not isinstance(manifest, dict) or not isinstance(package, dict):
             raise ValueError("Decky package metadata must be objects")
         flags = manifest.get("flags", [])
-        if not isinstance(flags, list) or flags:
+        if not isinstance(flags, list) or any(flag != "debug" for flag in flags):
             raise ValueError("This Framey profile supports only plugins with no privilege flags")
         api_version = manifest.get("api_version", 0)
         if type(api_version) is not int or api_version < 0:
@@ -265,7 +286,11 @@ class DeckyBackend:
         if self.emit is None:
             raise NotImplementedError("No Framey event transport is configured")
         payload = list(args)
-        if isinstance(event, str) and _TERMINAL_OUTPUT.fullmatch(event):
+        if (
+            isinstance(event, str)
+            and event
+            and (event == _COMPAT_EVENT_WIRE or not _PLAIN_EVENT.fullmatch(event))
+        ):
             payload = {"v": 1, "name": event, "args": payload}
             event = _COMPAT_EVENT_WIRE
         result = self.emit(event, payload)
@@ -313,12 +338,13 @@ class DeckyBackend:
             "DECKY_PLUGIN_VERSION": metadata["version"],
             "DECKY_HOME": str(self.config.parent / "legacy-decky"),
             "DECKY_USER_HOME": str(Path.home()),
-            "DECKY_USER": os.environ.get("USER", ""),
+            "DECKY_USER": _user_name(),
             "DECKY_VERSION": "Framey compatibility (Decky Loader is not installed)",
         }
         for name, value in constants.items():
             setattr(module, name, value)
             os.environ[name] = value
+        module.HOME, module.USER = constants["DECKY_USER_HOME"], constants["DECKY_USER"]
         module.logger = self.logger or logging.getLogger("framey.decky." + metadata["name"])
         module.emit = self._emit
         module.migrate_settings = self._migrate
@@ -365,13 +391,36 @@ class DeckyBackend:
             return await result
         return result
 
+    async def _start_main(self):
+        self._main_again = False
+        self._main_task = asyncio.create_task(self._invoke("_main"))
+        # Let immediate initialization complete without awaiting a long-running loop.
+        await asyncio.sleep(0)
+        self._check_main()
+
     def _check_main(self):
         if self._main_task is not None and self._main_task.done():
             if self._main_task.cancelled():
                 raise RuntimeError("Decky plugin main task was cancelled")
-            error = self._main_task.exception()
-            if error is not None:
-                raise error
+            try:
+                self._main_task.result()
+            except BaseException as error:
+                if _RAN_OUT.search("".join(traceback.format_exception(error))):
+                    # Framey makes room each time it hears this, so say it once for each failure.
+                    # Letting go of the task also frees what the failed _main still held.
+                    self._main_task, self._main_again = None, True
+                raise
+
+    def own_jobs(self):
+        """The plugin's unfinished tasks that run its own code, its _main among them."""
+        found = set()
+        for task in asyncio.all_tasks():
+            code = getattr(task.get_coro(), "cr_code", None)
+            if task is self._main_task or (
+                code is not None and code.co_filename.startswith(str(self.root) + os.sep)
+            ):
+                found.add(task)
+        return found
 
     async def start(self):
         """Validate, import, migrate and schedule the original backend explicitly."""
@@ -407,10 +456,7 @@ class DeckyBackend:
                 await self._invoke("_migration")
             self._state = "running"
             if hasattr(self._plugin, "_main"):
-                self._main_task = asyncio.create_task(self._invoke("_main"))
-                # Let immediate initialization complete without awaiting a long-running loop.
-                await asyncio.sleep(0)
-                self._check_main()
+                await self._start_main()
             return metadata
         except BaseException:
             try:
@@ -441,6 +487,8 @@ class DeckyBackend:
             raise ValueError("RPC argument protocol does not match this plugin's api_version")
         if self._state != "running":
             raise RuntimeError("Decky backend is not running")
+        if self._main_again:
+            await self._start_main()
         self._check_main()
         result = await self._invoke(method, **args) if legacy else await self._invoke(method, *args)
         if result_envelope_version == 1:

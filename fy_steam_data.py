@@ -8,35 +8,32 @@ import asyncio
 import json
 import math
 
+from fy_platform import APP_CATEGORIES, page_script
+
 MAX_TARGETS = 64
 MAX_APPS = 4096
 MAX_BYTES = 2 * 1024 * 1024
 MAX_APP_ID = 2**32 - 1
 FOCUS_FIELDS = ("focusedAppId", "focusedWindowId", "focusedOverlayAppId", "focusedOverlayPid")
-CATEGORY_FIELDS = (
-    "steamDeckCategory",
-    "steamOsCategory",
-    "steamMachineCategory",
-    "steamFrameCategory",
-)
+CATEGORY_FIELDS = tuple(APP_CATEGORIES)
 
-PROBE = """(() => { // framey-steam-probe-v1
+PROBE = page_script("""(() => { // framey-steam-probe-v1
   try {
-    const a = window.appStore, s = window.FocusedAppWindowStore;
+    const a = window.@APP_STORE@, s = window.@FOCUS_STORE@;
     return {apps: !!(a && typeof a === 'object' && !Array.isArray(a) &&
-      window.SteamClient && window.SteamClient.Apps && typeof window.SteamClient.Apps === 'object' &&
-      Array.isArray(a.allApps) && typeof a.GetAppOverviewByAppID === 'function'),
+      window.@CLIENT@ && window.@CLIENT@.Apps && typeof window.@CLIENT@.Apps === 'object' &&
+      Array.isArray(a.@APP_LIST@) && typeof a.@APP_LOOKUP@ === 'function'),
       focus: !!(s && typeof s === 'object' && !Array.isArray(s) &&
-        ['GetFocusedAppID','GetFocusedWindowID','GetFocusedOverlayAppID','GetFocusedOverlayPID']
+        @FOCUS_GETTERS@
         .every(k => typeof s[k] === 'function'))};
   } catch { return {providerError:'context_unavailable'}; }
-})()"""
+})()""")
 
-FOCUS = """(() => {
+FOCUS = page_script("""(() => {
   try {
-    const s = window.FocusedAppWindowStore;
+    const s = window.@FOCUS_STORE@;
     if (!s || typeof s !== 'object' || Array.isArray(s)) return {providerError:'capability_unavailable'};
-    const keys = ['GetFocusedAppID','GetFocusedWindowID','GetFocusedOverlayAppID','GetFocusedOverlayPID'];
+    const keys = @FOCUS_GETTERS@;
     if (!keys.every(k => typeof s[k] === 'function')) return {providerError:'capability_unavailable'};
     const v = keys.map(k => s[k]());
     if (!v.every(x => x == null || (typeof x === 'string' && x.length <= 256) ||
@@ -45,7 +42,7 @@ FOCUS = """(() => {
     return {status:v.every(empty) ? 'empty':'present', focusedAppId:v[0] ?? null,
       focusedWindowId:v[1] ?? null, focusedOverlayAppId:v[2] ?? null, focusedOverlayPid:v[3] ?? null};
   } catch { return {providerError:'provider_read_failed'}; }
-})()"""
+})()""")
 
 # This projection references only the fields whose cached getter bodies were mapped.
 _PROJECT = """const project = a => {
@@ -56,36 +53,36 @@ _PROJECT = """const project = a => {
       if (!Number.isInteger(v) || v < 0 || v > 2147483647) throw new Error('shape');
       return v;
     };
-    return {appId:a.appid, steamDeckCategory:category(a.steam_deck_compat_category),
-      steamOsCategory:category(a.steam_os_compat_category),
-      steamMachineCategory:category(a.steam_machine_compat_category),
-      steamFrameCategory:category(a.steam_frame_compat_category)};
+    return {appId:a.appid, CATEGORIES};
   };
-  const partial = a => Object.values(a).some(v => v === null);"""
+  const partial = a => Object.values(a).some(v => v === null);""".replace(
+    "CATEGORIES",
+    ",\n      ".join("%s:category(a.%s)" % pair for pair in APP_CATEGORIES.items()),
+)
 
-VISIBLE_APPS = """(() => {
+VISIBLE_APPS = page_script("""(() => {
   try {
-    const store = window.appStore;
-    const list = store && store.allApps;
+    const store = window.@APP_STORE@;
+    const list = store && store.@APP_LIST@;
     if (!Array.isArray(list)) return {providerError:'capability_unavailable'};
     PROJECT
     const apps = list.slice(0,4096).map(project);
     return {status:list.length === 0 ? 'empty' : apps.some(partial) ? 'partial':'present',
       apps, visibleCount:list.length, truncated:list.length > 4096};
   } catch { return {providerError:'provider_read_failed'}; }
-})()""".replace("PROJECT", _PROJECT)
+})()""").replace("PROJECT", _PROJECT)
 
-_LOOKUP = """(() => {
+_LOOKUP = page_script("""(() => {
   try {
-    const store = window.appStore;
-    if (!store || typeof store.GetAppOverviewByAppID !== 'function') return {providerError:'capability_unavailable'};
-    const a = store.GetAppOverviewByAppID(APP_ID);
+    const store = window.@APP_STORE@;
+    if (!store || typeof store.@APP_LOOKUP@ !== 'function') return {providerError:'capability_unavailable'};
+    const a = store.@APP_LOOKUP@(APP_ID);
     if (a === null) return {status:'not_found',app:null};
     PROJECT
     const app = project(a);
     return {status:partial(app) ? 'partial':'present',app};
   } catch { return {providerError:'provider_read_failed'}; }
-})()""".replace("PROJECT", _PROJECT)
+})()""").replace("PROJECT", _PROJECT)
 
 
 class ProviderFailure(Exception):

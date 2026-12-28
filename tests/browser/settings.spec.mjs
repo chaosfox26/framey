@@ -5,6 +5,9 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
 const files = [
 	"inject.js",
+	"fy-registry.js",
+	"fy-shell.js",
+	"fy-launcher.js",
 	"fy-api.js",
 	"fy-ui.js",
 	"fy-pages.js",
@@ -230,7 +233,9 @@ test("launcher-owned Options routes render directly in the real shared window", 
 	await expect(content.getByRole("switch", { name: "Check automatically", exact: true })).toBeVisible();
 });
 
-test("Decky download failure stays off and the disabled Store points directly to Settings", async ({ page }, testInfo) => {
+test("Decky download failure stays off and the disabled Store points directly to Settings", async ({
+	page,
+}, testInfo) => {
 	await openSettings(page, "decky", 488, 493);
 	const box = page.locator("#settings-fixture");
 	await box.getByRole("switch", { name: "Enable Decky compatibility" }).click();

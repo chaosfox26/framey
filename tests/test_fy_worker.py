@@ -29,6 +29,8 @@ class LimitDataTests(unittest.TestCase):
                 raise error
             mod.calls.append((which, value))
 
+        mod.RLIM_INFINITY, mod.share = -1, -1
+        mod.getrlimit = lambda which: (mod.share, -1)
         mod.setrlimit = setrlimit
         return mod
 
@@ -43,6 +45,13 @@ class LimitDataTests(unittest.TestCase):
         with self.status(100 << 10), mock.patch.dict(sys.modules, {"resource": mod}):
             self.assertEqual(fy_worker.limit_data(16), (True, None))
         self.assertEqual(mod.calls[0][1][0], (100 << 20) + (16 << 20))
+
+    def test_a_smaller_share_from_framey_is_kept(self):
+        mod = self.resource()
+        mod.share = 30 << 20
+        with self.status(20 << 10), mock.patch.dict(sys.modules, {"resource": mod}):
+            self.assertEqual(fy_worker.limit_data(32), (True, None))
+        self.assertEqual(mod.calls, [(2, (30 << 20, 52 << 20))])
 
     def test_unreadable_vmdata_reports_reason(self):
         mod = self.resource()

@@ -23,6 +23,12 @@ def frontend_bundle():
         "compat/decky-menus.js",
         "compat/decky-sidebar.js",
         "compat/decky-modules.js",
+        "compat/decky-bridge.js",
+        "compat/decky-toasts.js",
+        "compat/decky-routes.js",
+        "compat/decky-dialogs.js",
+        "compat/decky-controls.js",
+        "compat/decky-frame.js",
         "compat/decky-host.js",
         "frontend/store.js",
         "client.js",
@@ -76,38 +82,60 @@ async def catalog_dispatch(
         _LEASE.reset(token)
 
 
+def _give_back_memory():
+    """Return what loading used but nothing needs. Python alone keeps it for the process's life."""
+    import ctypes
+    import gc
+
+    gc.collect()
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (AttributeError, OSError):
+        pass  # Not every C library has it; the plugin works the same without.
+
+
 class _BackendAdapter:
     def __init__(self, vendor_root, framey_api):
-        from .compat import decky_backend, decky_patches
+        from .compat import decky_backend, decky_calls, decky_log, decky_patches
 
         self._bridge = decky_backend.DeckyBackend(
             vendor_root,
             framey_api.dirs.config,
             framey_api.dirs.data,
             framey_api.dirs.logs,
-            logger=framey_api.log,
+            logger=decky_log.plugin_logger(framey_api.PLUGIN, framey_api.log),
             emit=framey_api.events.emit,
             patch_registry=decky_patches,
         )
+        # Private to Framey. Long calls also work under a core that does not have it.
+        self._calls = decky_calls.DeckyCalls(self._invoke, getattr(framey_api, "_busy", None))
+        self._jobs = decky_calls.OwnJobs(self._bridge.own_jobs, getattr(framey_api, "_jobs", None))
 
     async def start(self):
-        return await self._bridge.start()
+        result = await self._bridge.start()
+        self._jobs.look()
+        _give_back_memory()
+        return result
+
+    async def _invoke(self, method, args, legacy):
+        try:
+            return await self._bridge.call(method, args, legacy)
+        finally:
+            self._jobs.look()
 
     async def call(self, method, envelope):
+        if type(envelope) is dict and set(envelope) == {"ticket"}:
+            return await self._calls.collect(envelope["ticket"])
         if (
             type(envelope) is not dict
             or set(envelope) != {"args", "legacy"}
             or type(envelope["legacy"]) is not bool
         ):
             raise ValueError("A compatibility call envelope is required")
-        return await self._bridge.call(
-            method,
-            envelope["args"],
-            legacy=envelope["legacy"],
-            result_envelope_version=1,
-        )
+        return await self._calls.start(method, envelope["args"], envelope["legacy"])
 
     async def stop(self):
+        await self._calls.stop()
         await self._bridge.stop()
 
 

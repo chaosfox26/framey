@@ -23,7 +23,7 @@ class KeptCopyLinkTests(unittest.TestCase):
         self.dest = self.plugins / "demo"
         self.dest.mkdir()
         (self.dest / "plugin.json").write_text('{"version": "2"}')
-        for p in (mock.patch.object(framey, "PLUGINS", self.plugins), mock.patch.object(framey, "log"), mock.patch.object(framey, "heal_loader")):
+        for p in (mock.patch.object(framey, "PLUGINS", self.plugins), mock.patch.object(framey, "log"), mock.patch.object(framey, "heal_loader", return_value=False)):
             p.start()
             self.addCleanup(p.stop)
 

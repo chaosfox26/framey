@@ -3,43 +3,21 @@ import json
 import re
 import urllib.parse
 
+import fy_platform
 
-KEY = "framey.panel"
+KEY = fy_platform.PANEL_OVERLAY
 OWNER = "FrameyOverlayBrowser/1"
 DEADLINE = 8
 MESSAGE_MAX = 65536
 EVENT_MAX = 64
 TARGET_MAX = 256
+LOADING = 60000  # Milliseconds after a page opens in which a missing part may still be loading.
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 
 
 class _Failure(Exception):
     def __init__(self, code):
         self.code = code
-
-
-def _shared_target(target):
-    if (
-        not isinstance(target, dict)
-        or target.get("title") != "SharedJSContext"
-        or target.get("type") != "page"
-    ):
-        return False
-    raw = target.get("url")
-    if not isinstance(raw, str) or len(raw) > 4096 or any(ord(c) < 32 for c in raw):
-        return False
-    try:
-        url = urllib.parse.urlsplit(raw)
-        return (
-            url.scheme == "https"
-            and url.netloc == "steamloopback.host"
-            and url.hostname == "steamloopback.host"
-            and not url.username
-            and not url.password
-            and url.port is None
-        )
-    except ValueError:
-        return False
 
 
 def _websocket(target):
@@ -57,7 +35,7 @@ def _websocket(target):
         url = urllib.parse.urlsplit(raw)
         if (
             url.scheme != "ws"
-            or url.netloc != "127.0.0.1:8080"
+            or url.netloc != "%s:%d" % (fy_platform.DEBUG_HOST, fy_platform.DEBUG_PORT)
             or url.path != "/devtools/page/" + identifier
             or url.query
             or url.fragment
@@ -80,20 +58,20 @@ def _expression(action, layout="window", launcher_width=382):
             "action": action,
             "layout": layout,
             "width": launcher_width if layout == "compact" else 800,
+            "loading": LOADING,
         },
         ensure_ascii=True,
         allow_nan=False,
     )
-    return """(async () => {
+    return fy_platform.page_script("""(async () => {
   const config = CONFIG;
   const failure = code => ({ok: false, code});
   if (config.action === 'target') {
     try {
-      if (location.origin !== 'https://steamloopback.host') return failure('target_context_unavailable');
-      const store = window.FocusedAppWindowStore;
+      if (location.origin !== '@PAGE_ORIGIN@') return failure('target_context_unavailable');
+      const store = window.@FOCUS_STORE@;
       if (!store || typeof store !== 'object' || Array.isArray(store)) return failure('target_context_unavailable');
-      const getters = ['GetFocusedAppID', 'GetFocusedWindowID', 'GetFocusedOverlayAppID',
-                       'GetFocusedOverlayPID'].map(name => store[name]);
+      const getters = @FOCUS_GETTERS@.map(name => store[name]);
       if (!getters.every(getter => typeof getter === 'function')) return failure('target_context_unavailable');
       const values = getters.map(getter => getter.call(store));
       if (!values.every(value => value == null || typeof value === 'string' ||
@@ -104,13 +82,13 @@ def _expression(action, layout="window", launcher_width=382):
       return failure('target_context_unavailable');
     }
   }
-  if (location.origin !== 'https://steamloopback.host') return failure('context_changed');
+  if (location.origin !== '@PAGE_ORIGIN@') return failure('context_changed');
   const owned = value => value && typeof value === 'object' &&
     value.owner === config.owner && value.key === config.key && value.popup !== window;
   let record = window.__frameyPanelHost;
   if (record !== undefined && !owned(record)) return failure('ownership_conflict');
-  const manager = window.g_PopupManager;
-  const factory = manager && manager.constructor && manager.constructor.CreatePopup;
+  const manager = window.@POPUP_MANAGER@;
+  const factory = manager && manager.constructor && manager.constructor.@POPUP_FACTORY@;
   if (record && record.popup && record.popup.closed === true && window.__frameyPanelHost === record) {
     delete window.__frameyPanelHost;
     record = undefined;
@@ -126,7 +104,10 @@ def _expression(action, layout="window", launcher_width=382):
     return config.action === 'show' ? failure('popup_missing') : {ok: true, absent: true};
   }
   if (!record) {
-    if (typeof factory !== 'function') return failure('factory_unavailable');
+    if (typeof factory !== 'function') {
+      const age = window.performance && performance.now();
+      return failure(age < config.loading ? 'page_loading' : 'factory_unavailable');
+    }
     record = {owner: config.owner, key: config.key, layout: config.layout, width: config.width,
               popup: null, element: null,
               state: 'creating', pending: null, busy: false};
@@ -135,7 +116,7 @@ def _expression(action, layout="window", launcher_width=382):
     record.pending = (async () => {
       try {
         const result = await factory.call(manager.constructor, 'Framey_Panel', {
-          browserType: 1, eCreationFlags: 2, strVROverlayKey: config.key,
+          browserType: 1, eCreationFlags: 2, @WINDOW_KEY@: config.key,
           title: 'Framey', dimensions: {
             width: config.width,
             height: config.layout === 'compact' ? 140 : 720, left: 0, top: 0
@@ -144,16 +125,16 @@ def _expression(action, layout="window", launcher_width=382):
         if (!result || !result.popup || result.popup === window) { record.state = 'failed'; return; }
         record.popup = result.popup;
         record.element = result.element;
-        const native = record.popup.SteamClient && record.popup.SteamClient.Window;
+        const native = record.popup.@CLIENT@ && record.popup.@CLIENT@.Window;
         if (window.__frameyPanelHost !== record) {
           // Only this just-created reference is ours; never touch its replacement.
-          if (native && typeof native.Close === 'function') await native.Close();
+          if (native && typeof native.@WINDOW_CLOSE@ === 'function') await native.@WINDOW_CLOSE@();
           record.state = 'failed'; return;
         }
-        if (!native || typeof native.HideWindow !== 'function') {
+        if (!native || typeof native.@WINDOW_HIDE@ !== 'function') {
           record.state = 'failed'; return;
         }
-        await native.HideWindow();
+        await native.@WINDOW_HIDE@();
         record.state = 'ready';
       } catch {
         record.state = 'failed';
@@ -171,8 +152,8 @@ def _expression(action, layout="window", launcher_width=382):
     if (record.state !== 'ready' && config.action !== 'close') return failure('creation_failed');
     if (created && config.action === 'ensure') return {ok: true, created: true, requested: 'hide'};
     if (record.busy) return failure('popup_busy');
-    const native = record.popup && record.popup.SteamClient && record.popup.SteamClient.Window;
-    const method = config.action === 'show' ? 'ShowWindow' : config.action === 'close' ? 'Close' : 'HideWindow';
+    const native = record.popup && record.popup.@CLIENT@ && record.popup.@CLIENT@.Window;
+    const method = config.action === 'show' ? '@WINDOW_SHOW@' : config.action === 'close' ? '@WINDOW_CLOSE@' : '@WINDOW_HIDE@';
     if (!native || typeof native[method] !== 'function') return failure('window_api_unavailable');
     record.busy = true;
     try {
@@ -198,7 +179,7 @@ def _expression(action, layout="window", launcher_width=382):
   } catch {
     return failure('window_command_failed');
   }
-})()""".replace("CONFIG", config, 1)
+})()""").replace("CONFIG", config, 1)
 
 
 class OverlayBrowser:
@@ -221,10 +202,10 @@ class OverlayBrowser:
                     targets = await self.host.tabs()
                     if not isinstance(targets, list) or len(targets) > TARGET_MAX:
                         raise _Failure("context_unavailable")
-                    matches = [target for target in targets if _shared_target(target)]
-                    if len(matches) != 1:
+                    page = fy_platform.shared_page(targets)
+                    if page is None:
                         raise _Failure("context_unavailable")
-                    endpoint = _websocket(matches[0])
+                    endpoint = _websocket(page)
                     ws = await self.host.WS.open(endpoint)
                     self._serial += 1
                     request_id = self._serial
@@ -281,6 +262,7 @@ class OverlayBrowser:
                                 "ownership_conflict",
                                 "popup_missing",
                                 "factory_unavailable",
+                                "page_loading",
                                 "creation_failed",
                                 "popup_busy",
                                 "window_api_unavailable",

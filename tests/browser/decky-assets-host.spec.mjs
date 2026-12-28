@@ -1,11 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-const root = resolve(import.meta.dirname, "../..");
+import { compatSource } from "../js/decky-compat-source.cjs";
 const helpers =
-	["framey-view.js", "decky-assets.js", "decky-host.js"]
-		.map(name => readFileSync(resolve(root, "decky_runtime/compat", name), "utf8"))
-		.join("\n") +
+	compatSource() +
 	"\nwindow.makeHost=createFrameyDeckyHost;window.makeView=createFrameyViewRuntime;window.makeAssets=createFrameyDeckyAssets;";
 const png =
 	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEUlEQVR4nGPQSNnyH4QZMBgArYsNewfxoK0AAAAASUVORK5CYII=";

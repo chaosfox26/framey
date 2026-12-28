@@ -138,7 +138,7 @@ const main = (opts = {}) => {
   const goto = name => {
     const root = ["Settings", "Plugins", "Browse"].includes(name) ? null : ["Store", "Decky Store"].includes(name) ? "Browse" : "Plugins";
     if (root) [...panel().querySelectorAll('[role="tab"]')].find(c => c.textContent === root).click();
-    const label = { Modules: "Manage plugins", Store: "Framey Store", "Decky Store": "Decky catalog", Fan: "Fan Control", Curve: "Curve editor" }[name] || name;
+    const label = { Modules: "Plugin tools", Store: "Framey Store", "Decky Store": "Decky catalog", Fan: "Fan Control", Curve: "Curve editor" }[name] || name;
     const target = [...panel().querySelectorAll('[role="tab"]')].find(c => c.textContent === label) || findShortcut(panel(), label);
     target.click();
   };
@@ -210,18 +210,18 @@ const t = (name, fn) => tests.push([name, fn]);
 t("shortcuts: saved order from state_get, hidden plugins omitted, management last", async () => {
   const m = main({ state: { order: ["fan", "beta", "alpha"], hidden: ["beta"] } });
   m.FY.toggle();
-  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Beta", "Manage plugins"], "before the reply: registration order");
+  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Beta", "Plugin tools"], "before the reply: registration order");
   await settle();
-  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Plugin tools"]);
   assert.equal(m.sent("state_get").length, 1);
 });
 
 t("shortcuts before the state reply use registration order and group pages under their plugin", async () => {
   const m = main();
   m.FY.toggle();
-  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Beta", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Beta", "Plugin tools"]);
   await settle();
-  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Fan Control", "Curve editor", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Fan Control", "Curve editor", "Plugin tools"]);
 });
 
 t("hidden plugin keeps running, its shortcuts and pages are omitted, Framey.open still reaches it", async () => {
@@ -229,13 +229,13 @@ t("hidden plugin keeps running, its shortcuts and pages are omitted, Framey.open
   m.FY.toggle();
   await settle();
   assert.ok(m.FY.plugins.some(p => p.id === "fan" && !p.dead));
-  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Plugin tools"]);
   m.FY.open("fan");
   assert.ok(m.text().includes("home of fan"));
   m.FY.open("fan:cfg");
   assert.ok(m.text().includes("curve page"));
   m.goto("Plugins");
-  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Plugin tools"]);
 });
 
 t("reorder and hide replies from the Modules methods update open shortcuts without reopening", async () => {
@@ -244,21 +244,21 @@ t("reorder and hide replies from the Modules methods update open shortcuts witho
   await settle();
   m.FY._k(TOK).call("mod_order", { id: "fan", delta: -1 });
   await settle();
-  assert.deepEqual(m.rail(), ["Alpha", "Fan Control", "Curve editor", "Beta", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Alpha", "Fan Control", "Curve editor", "Beta", "Plugin tools"]);
   m.FY._k(TOK).call("mod_hide", { id: "alpha", hidden: true });
   await settle();
-  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Beta", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Beta", "Plugin tools"]);
   assert.equal(m.sent("state_get").length, 1);
   m.FY._k(TOK).call("list");
   await settle();
-  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Beta", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Beta", "Plugin tools"]);
 });
 
 t("a junk state reply is ignored and shortcuts keep their order", async () => {
   const m = main({ methods: { state_get: () => ({ error: "state unavailable", code: "x" }) } });
   m.FY.toggle();
   await settle();
-  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Beta", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Fan Control", "Curve editor", "Alpha", "Beta", "Plugin tools"]);
   const n = main({ methods: { state_get: () => ({ order: "no", hidden: {} }) } });
   n.FY.toggle();
   await settle();
@@ -284,10 +284,10 @@ t("Modules and Settings delegate while missing catalog pages offer recovery", as
   assert.ok(pagedText(m.panel()).includes("Check for updates") && pagedText(m.panel()).includes("Update all"));
   assert.equal(m.w.sessionStorage.fyTab, "#modules");
   m.goto("Store");
-  assert.ok(m.text().includes("Store is not available") && m.controls().some(e => e.textContent === "Open Modules"));
+  assert.ok(m.text().includes("Store is not available") && m.controls().some(e => e.textContent === "Open Plugin tools"));
   assert.equal(m.w.sessionStorage.fyTab, "#discover");
   m.goto("Decky Store");
-  assert.ok(m.text().includes("Decky Store is not available") && m.controls().some(e => e.textContent === "Open Modules"));
+  assert.ok(m.text().includes("Decky Store is not available") && m.controls().some(e => e.textContent === "Open Plugin tools"));
   assert.equal(m.w.sessionStorage.fyTab, "#decky-store");
   m.goto("Settings");
   await settle();
@@ -301,11 +301,11 @@ t("without fy-modules.js and fy-settings.js the panel still opens and says the p
   const m = main({ plugins: [ALPHA], bare: true });
   m.FY.toggle();
   m.goto("Modules");
-  assert.ok(m.text().includes("Modules is not available"));
+  assert.ok(m.text().includes("Plugin tools is not available"));
   m.goto("Store");
-  assert.ok(m.text().includes("Store is not available") && m.controls().some(e => e.textContent === "Open Modules"));
+  assert.ok(m.text().includes("Store is not available") && m.controls().some(e => e.textContent === "Open Plugin tools"));
   m.goto("Decky Store");
-  assert.ok(m.text().includes("Decky Store is not available") && m.controls().some(e => e.textContent === "Open Modules"));
+  assert.ok(m.text().includes("Decky Store is not available") && m.controls().some(e => e.textContent === "Open Plugin tools"));
   m.goto("Settings");
   assert.ok(m.text().includes("Settings is not available"));
   m.goto("Alpha");
@@ -374,10 +374,10 @@ t("saved tab is restored when the panel opens again and falls back to the first 
 t("a panel page registered while the panel is open appears at once", async () => {
   const m = main({ plugins: [ALPHA] });
   m.FY.toggle();
-  assert.deepEqual(m.rail(), ["Alpha", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Alpha", "Plugin tools"]);
   const api = apiOf(m, "alpha");
   api.pages.register({ id: "p", title: "Extra page", render(b) { b.append(m.FY.el("", "extra")); } });
-  assert.deepEqual(m.rail(), ["Alpha", "Extra page", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Alpha", "Extra page", "Plugin tools"]);
 });
 
 t("open and close push Framey._panel, the loader notice and api.visible; reopening an open panel does not repeat them", async () => {
@@ -558,6 +558,11 @@ t("reinjection: window and document listeners do not pile up, and the pagehide h
 
 t("idle: opening, visiting every page and closing leaves no timer, interval or extra listener behind", async () => {
   const m = main();
+  /* This test loads only some of the window's files, and Framey says once which are missing. Let that message go first. */
+  m.FY.toggle();
+  await settle();
+  m.FY.toggle();
+  m.env.clock.tick(9000);
   const base = m.env.clock.pending();
   const idle = m.spy.page();
   m.FY.toggle();
@@ -578,7 +583,7 @@ t("safe mode: only the panel files are injected, no plugins, the Modules page sh
   const m = main({ safe: true, plugins: [], state: { safe: true }, methods: { list: () => [] } });
   m.FY.toggle();
   await settle();
-  assert.deepEqual(m.rail(), ["Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Plugin tools"]);
   assert.equal(m.FY.plugins.length, 0);
   assert.equal(typeof m.FY.pages, "object");
   assert.equal(m.FY.panelPages, undefined);
@@ -604,7 +609,7 @@ t("the stale reply rule still holds across the new state adoption: a reply from 
   await settle();
   m.FY._reply("forged.gen:_core.0", req.id, { order: ["beta"], hidden: ["alpha"] });
   await settle();
-  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Fan Control", "Curve editor", "Manage plugins"]);
+  assert.deepEqual(m.rail(), ["Alpha", "Beta", "Fan Control", "Curve editor", "Plugin tools"]);
   assert.ok(await Promise.race([old.then(() => true), new Promise(r => setImmediate(() => r(true)))]));
 });
 

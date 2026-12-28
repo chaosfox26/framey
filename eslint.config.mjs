@@ -42,6 +42,19 @@ export default [
 		languageOptions: { globals: { module: "readonly" } },
 	},
 	{
+		files: ["decky_runtime/compat/decky-host.js"],
+		languageOptions: {
+			globals: {
+				createFrameyDeckyBridge: "readonly",
+				createFrameyDeckyControls: "readonly",
+				createFrameyDeckyDialogs: "readonly",
+				createFrameyDeckyFrame: "readonly",
+				createFrameyDeckyRoutes: "readonly",
+				createFrameyDeckyToasts: "readonly",
+			},
+		},
+	},
+	{
 		files: ["decky_runtime/client.js"],
 		languageOptions: {
 			globals: {
@@ -59,7 +72,10 @@ export default [
 	{
 		files: ["decky_runtime/frontend/store.js"],
 		rules: {
-			"no-unused-vars": ["error", { varsIgnorePattern: "^createFrameyDeckyStore$", args: "none", caughtErrors: "none" }],
+			"no-unused-vars": [
+				"error",
+				{ varsIgnorePattern: "^createFrameyDeckyStore$", args: "none", caughtErrors: "none" },
+			],
 		},
 	},
 	{

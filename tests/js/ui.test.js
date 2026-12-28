@@ -34,14 +34,14 @@ const t = (name, fn) => {
 };
 const rowsOf = l => [...l.querySelectorAll('[role="option"]')];
 
-t("style: one injected sheet, ring and 48px targets, idempotent load", () => {
+t("style: one injected sheet, ring and 64px targets, idempotent load", () => {
   const { d, load, FY } = boot();
   load("fy-ui.js");
   const s = d.querySelectorAll("#fy-ui-style");
   assert.equal(s.length, 1);
   assert.equal(s[0].dataset.fy, "core");
   assert.ok(s[0].textContent.includes(":focus-visible"));
-  assert.ok(s[0].textContent.includes("min-height:48px") && s[0].textContent.includes("min-width:48px"));
+  assert.ok(s[0].textContent.includes("min-height:64px") && s[0].textContent.includes("min-width:64px"));
   assert.equal(FY.ext.length, 1);
 });
 
@@ -763,7 +763,7 @@ t("callback isolation: throwing input preserves commit ordering and later action
   assert.ok(!JSON.stringify(w.__S.K.diagnostics()).includes("fixture"));
 });
 
-t("callback isolation: toggle and list failures preserve value and stay out of popups", () => {
+t("callback isolation: toggle and list failures keep the choice and say it failed, without the raw reason", () => {
   const { api, mount, w, d } = boot();
   const toggle = mount(api.ui.toggle({ label: "Option", onchange() { throw new Error("fixture toggle failure"); } }));
   const list = mount(api.ui.list({ items: [{ id: "selected", label: "Choice" }], onselect() { throw new Error("fixture list failure"); } }));
@@ -771,7 +771,7 @@ t("callback isolation: toggle and list failures preserve value and stay out of p
   assert.equal(toggle.value, true);
   assert.equal(list.selected, "selected");
   assert.equal(diagnosticCount(w, "ui.callback_failed"), 2);
-  assert.equal(d.querySelector('[role="status"]'), null);
+  assert.deepEqual([...d.querySelector('[role="status"]').children].map(x => x.textContent), Array(2).fill("Action failed. Try again or report the problem to Framey."));
 });
 
 t("callback reentrancy: programmatic input replacement cancels the user commit", () => {
@@ -875,14 +875,21 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(button.getAttribute("aria-busy"), "false");
     assert.equal(d.querySelector('[role="status"]'), null);
   });
-  await asyncTest("callback diagnostics: rejected control promises are isolated without popups", async () => {
+  await asyncTest("a switch or slider whose action fails says so once, without the raw reason", async () => {
     const { api, mount, d, w } = boot();
     const toggle = mount(api.ui.toggle({ label: "Option", onchange() { return Promise.reject(new Error("fixture sensitive asynchronous detail")); } }));
     toggle.click(); await flush();
     assert.equal(toggle.value, true);
     assert.equal(diagnosticCount(w, "ui.callback_failed"), 1);
-    assert.equal(d.querySelector('[role="status"]'), null);
+    const said = d.querySelector('[role="status"]');
+    assert.equal(said.children.length, 1);
+    assert.equal(said.textContent, "Action failed. Try again or report the problem to Framey.");
     assert.ok(!JSON.stringify(w.__S.K.diagnostics()).includes("fixture"));
+    let drags = 0;
+    const slider = mount(api.ui.slider({ label: "Level", value: 5, oninput() { drags++; return Promise.reject(new Error("fixture drag")); } }));
+    slider.dispatchEvent(new w.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); await flush();
+    assert.equal(drags, 1);
+    assert.equal(said.children.length, 1, "a drag must not fill the screen with messages");
   });
   await asyncTest("button diagnostics: hostile thrown getters cannot escape or disclose raw details", async () => {
     const { api, mount, d, w } = boot();

@@ -75,13 +75,15 @@ class Runtime:
         self.VR_GetGenericInterface = Export(self.interface)
 
     def initialize(self, err, app, info):
-        self.init += 1
+        # As Valve's header says: only a background program (3) never starts SteamVR.
+        self.app = app
+        self.init += app != 3
         self.calls.append(("init", app, info))
         c.cast(err, c.POINTER(c.c_int32))[0] = self.init_error
         return self.token
 
     def shutdown(self):
-        self.shut += 1
+        self.shut += self.app != 3
 
     def interface_version(self, version):
         self.calls.append(("version", version))
@@ -162,6 +164,40 @@ class NativeOverlayTests(unittest.TestCase):
             self.assertTrue(fo.NativeOverlay.supported())
         self.loader.assert_not_called()
         self.assertEqual(self.runtime.init, 0)
+
+    def test_each_kind_of_steamvr_change_has_its_own_code(self):
+        self.assertIsNone(self.native.problem)
+        self.runtime.version = False
+        self.native.probe()
+        self.assertEqual(self.native.problem, "interface_unavailable")
+        self.runtime.version, self.runtime.init_error = True, 100
+        self.native.probe()
+        self.assertEqual(self.native.problem, "steamvr_unavailable")
+        self.runtime.init_error = 0
+        self.loader.side_effect = OSError("private words")
+        self.native.probe()
+        self.assertEqual(self.native.problem, "library_unavailable")
+        self.loader.side_effect = None
+        self.native.probe()
+        self.assertIsNone(self.native.problem)
+        self.runtime.handles.pop(fo.STEAM_KEY)
+        self.assertFalse(self.native.position_right()["ok"])
+        self.assertEqual(self.native.problem, "steam_window_unavailable")
+        self.runtime.handles = {fo.STEAM_KEY: 101}
+        self.assertFalse(self.native.show_own()["ok"])
+        self.assertEqual(self.native.problem, "window_lost")
+
+    def test_it_asks_as_a_background_program_first_so_it_never_starts_steamvr(self):
+        self.runtime.init_error = 121  # NoServerForBackgroundApp
+        self.assertFalse(self.native.probe()["available"])
+        self.assertEqual(self.native.problem, "steamvr_unavailable")
+        self.assertEqual(self.runtime.init, 0, "connecting as an overlay would start SteamVR")
+        self.runtime.init_error = 0
+        self.assertTrue(self.native.probe()["available"])
+        self.assertEqual(
+            [call for call in self.runtime.calls if call[0] == "init"],
+            [("init", 3, None), ("init", 3, None), ("init", 2, None)],
+        )
 
     def test_exact_027_table_and_exports(self):
         self.assertTrue(self.native.probe()["available"])

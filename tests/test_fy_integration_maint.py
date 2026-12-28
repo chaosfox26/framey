@@ -116,7 +116,7 @@ class MethodTests(Base):
             self.assertEqual(self.maint_events(page), [])
             self.assertEqual([m["id"] for m in await loader.core("list")], ["a"])
             self.assertIn("fy_maint unavailable", loader.errors.getvalue())
-            await fy.upd()._check_all(fy.now())
+            await fy.upd().auto.check_all(fy.now())
             await self.idle(loader)
 
 
@@ -202,7 +202,7 @@ class PiggybackTests(Base):
 class BackgroundTests(Base):
     async def cycle(self, loader):
         fy = loader.fy
-        await fy.upd()._check_all(fy.now())
+        await fy.upd().auto.check_all(fy.now())
         await self.idle(loader)
 
     async def test_the_existing_auto_check_consults_the_background_flag_and_no_timer_is_added(self):
@@ -221,7 +221,7 @@ class BackgroundTests(Base):
         self.assertTrue(fy.now() + week - 5 <= nxt <= fy.now() + week + 86400 + 5)
         await self.cycle(loader)
         self.assertEqual(len(maint_calls(loader)), 2)
-        self.assertIsNone(up._timer)
+        self.assertIsNone(up.auto.timer)
         source = (HERE.parent / "fy_maint.py").read_text()
         self.assertNotIn("call_later", source)
         self.assertNotIn("call_at", source)

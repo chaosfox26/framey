@@ -8,6 +8,10 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import sys
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+
 from decky_runtime import catalog as decky
 import fy_net
 from test_fy_net import Base, PUBLIC, local_opener, read_head, serve_script
@@ -28,7 +32,7 @@ class DeckyNetworkPlatform(Base):
     def setUp(self):
         super().setUp()
         root = Path(self.tmp.name)
-        self.host = types.SimpleNamespace(HOME=root, CONF=root / "settings.json", PLATFORM="linux-aarch64",
+        self.host = types.SimpleNamespace(HOME=root, PLUGINS=root / "plugins", CONF=root / "settings.json", PLATFORM="linux-aarch64",
                                           now=lambda: 1_790_000_000.0,
                                           settings=lambda: {"prefs": {"dev": {"enabled": False}}})
         self.catalog = decky.DeckyCatalog(self.host)

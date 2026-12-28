@@ -2,9 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
-const path = require("node:path");
-const hostPath = process.env.FRAMEY_HOST_SOURCE || path.resolve(__dirname, "../../decky_runtime/compat/decky-host.js");
-const { createFrameyDeckyHost } = require(hostPath);
+const createFrameyDeckyHost = require("./decky-compat-source.cjs").loadHost();
 const plain = value => JSON.parse(JSON.stringify(value));
 
 // Execute the unchanged owned host and load only this test's synthetic factory.

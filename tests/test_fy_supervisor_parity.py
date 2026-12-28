@@ -2,7 +2,10 @@ import asyncio
 import unittest
 from unittest import mock
 
-from test_fy_supervisor import BackendError, EventHub, SupCase, fy_supervisor
+from supervisor_fixture import SupCase
+import fy_backend_events
+import fy_backend_start
+from fy_supervisor import BackendError, EventHub
 
 
 class SupervisorParityTests(SupCase):
@@ -111,15 +114,15 @@ async def call(method, arg):
 
     async def test_cancelled_launch_releases_reservation_and_fails_its_caller(self):
         self.reg("a", "ok", timeout=5)
-        launch = self.sup._launch
+        launch = self.sup.processes.launch
         entered, resume = asyncio.Event(), asyncio.Event()
 
-        async def gated_launch(w, dirs):
+        async def gated_launch(*args):
             entered.set()
             await resume.wait()
-            return await launch(w, dirs)
+            return await launch(*args)
 
-        self.sup._launch = gated_launch
+        self.sup.processes.launch = gated_launch
         active = asyncio.create_task(self.sup.call("a", "echo", "old"))
         self.addAsyncCleanup(self.finish_tasks, active)
         await asyncio.wait_for(entered.wait(), 2)
@@ -136,7 +139,7 @@ async def call(method, arg):
     async def test_caller_cancelled_as_startup_finishes_still_arms_one_idle_timer(self):
         self.reg("a", "ok", idle=0.2)
         entered, resume = asyncio.Event(), asyncio.Event()
-        start_hooks = self.sup._start_hooks
+        run = fy_backend_start.Start.run
         host_loop, idle_timers = self.host.loop, []
         supervisor = self.sup
 
@@ -150,13 +153,16 @@ async def call(method, arg):
                     idle_timers.append(timer)
                 return timer
 
-        async def gated_hooks(w, dirs):
-            await start_hooks(w, dirs)
+        async def gated_run(start):
+            result = await run(start)
             entered.set()
             await resume.wait()
+            return result
 
         self.host.loop = RecordingLoop
-        self.sup._start_hooks = gated_hooks
+        patcher = mock.patch.object(fy_backend_start.Start, "run", gated_run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         caller = asyncio.create_task(self.sup.call("a", "echo", "unused"))
         self.addAsyncCleanup(self.finish_tasks, caller)
         await asyncio.wait_for(entered.wait(), 2)
@@ -178,16 +184,16 @@ async def call(method, arg):
         self.host.prefs["workers_max"] = 1
         self.reg("a", "startup_fail")
         self.reg("b", "ok")
-        kill = self.sup._kill
+        kill = self.sup.processes.kill
         terminating, resume = asyncio.Event(), asyncio.Event()
 
-        async def gated_kill(w, proc):
-            if w.pid == "a":
+        async def gated_kill(proc):
+            if proc is self.worker("a").proc:
                 terminating.set()
                 await resume.wait()
-            await kill(w, proc)
+            await kill(proc)
 
-        self.sup._kill = gated_kill
+        self.sup.processes.kill = gated_kill
         active = asyncio.create_task(self.sup.call("a", "echo", 1))
         self.addAsyncCleanup(self.finish_tasks, active)
         await asyncio.wait_for(terminating.wait(), 2)
@@ -229,7 +235,7 @@ def unload(reason):
         self.assertEqual(cm.exception.stage, "startup")
         self.assertEqual(self.host.snapshots, ["a"])
         self.assertEqual(self.host.restored, ["a"])
-        self.assertEqual(self.host.dropped, [])
+        self.assertEqual(self.host.dropped, ["a"])
         self.assertEqual(self.host.states["a"], {"ver": "0.9.0", "data_v": 1})
 
     async def test_cancelling_uninstall_still_stops_the_worker(self):
@@ -341,7 +347,7 @@ class EventLossParityTests(unittest.TestCase):
     def test_remote_and_rate_losses_are_combined_once(self):
         clock = [0.0]
         hub = EventHub(lambda: None, clock=lambda: clock[0])
-        with mock.patch.object(fy_supervisor, "EVENT_RATE", 1):
+        with mock.patch.object(fy_backend_events, "EVENT_RATE", 1):
             self.assertTrue(hub.put("a", "first", None))
             self.assertFalse(hub.put("a", "rate", None, dropped=7))
             self.assertEqual(hub.take()[0]["dropped"], 8)
@@ -351,7 +357,7 @@ class EventLossParityTests(unittest.TestCase):
 
     def test_remote_and_queue_losses_are_combined_once(self):
         hub = EventHub(lambda: None)
-        with mock.patch.object(fy_supervisor, "EVENT_QUEUE", 2):
+        with mock.patch.object(fy_backend_events, "EVENT_QUEUE", 2):
             self.assertTrue(hub.put("a", "oldest", None))
             self.assertTrue(hub.put("a", "second", None))
             self.assertTrue(hub.put("a", "third", None, dropped=4))

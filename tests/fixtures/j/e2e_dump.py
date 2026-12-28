@@ -1,13 +1,15 @@
 import asyncio
+import atexit
 import json
 import os
 import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parents[1])]
 
 import jharness as H
+from optional_backend_fixture import install_runtime, package_files
 
 FAN = pathlib.Path(os.environ.get("FRAMEY_FAN_MAIN", str(HERE / "legacy_plugin.js")))
 
@@ -22,11 +24,15 @@ EVIL = "}); window.__leak = this; (function(){"
 SNOOP = "window.__snoop = Array.prototype.slice.call(arguments.callee.caller.arguments);"
 
 L = H.Loader()
+atexit.register(H.remove_tree, L.base)
 L.plugin("fan", {"name": "Fan", "short": "Fan"}, main=FAN.read_text(encoding="utf8"))
 L.plugin("beta", {"name": "Beta", "short": "Beta"}, main=BETA)
 L.plugin("evil", {"name": "Evil", "short": "Evil"}, main=EVIL)
 L.plugin("snoop", {"name": "Snoop", "short": "Snoop"}, main=SNOOP)
 fy = L.fy
+install_runtime(L.home, package_files())
+decky = fy.use("fy_decky_runtime")
+asyncio.run(decky.resume(fy.host))
 main = []
 for expr, pid in fy.main_code():
     if isinstance(expr, tuple):
@@ -53,5 +59,6 @@ out = {
     "main": main,
     "bar": bar,
     "events": calls,
+    "decky": {"status": decky.status(fy.host), "frontend": decky.frontend(fy.host)},
 }
 sys.stdout.write(json.dumps(out))

@@ -131,7 +131,7 @@ test("a missing Store module offers a working route back to module management", 
   const e = cleanup(t, fresh());
   e.window.Framey.open("#discover");
   assert.ok(e.document.body.textContent.includes("Store is not available."));
-  const button = [...e.document.querySelectorAll('[role="button"]')].find(x => x.textContent === "Open Modules");
+  const button = [...e.document.querySelectorAll('[role="button"]')].find(x => x.textContent === "Open Plugin tools");
   assert.ok(button);
   button.click();
   assert.equal(e.window.sessionStorage.fyTab, "#modules");
@@ -176,7 +176,7 @@ test("a current plugin render rejection is contained and reported as a render fa
   });
   e.window.Framey.open("a");
   await new Promise(resolve => setImmediate(resolve));
-  assert.ok(e.document.body.textContent.includes("Module error: render failed."));
+  assert.ok(e.document.body.textContent.includes("This page did not load."));
   const failure = e.sent("fail").at(-1);
   assert.deepEqual(failure.arg, { id: "a", what: "render", msg: "render failed" });
 });
@@ -234,7 +234,7 @@ test("Decky Store has a reserved id and a missing-renderer recovery route", t =>
   assert.throws(() => e.window.__bindFramey("decky-store", "tok-decky-store-0000", {}), /reserved/);
   e.window.Framey.open("#decky-store");
   assert.ok(e.document.body.textContent.includes("Decky Store is not available."));
-  const recover = [...e.document.querySelectorAll('[role="button"]')].find(x => x.textContent === "Open Modules");
+  const recover = [...e.document.querySelectorAll('[role="button"]')].find(x => x.textContent === "Open Plugin tools");
   assert.ok(recover); recover.click();
   assert.equal(e.window.sessionStorage.fyTab, "#modules");
 });
@@ -543,7 +543,7 @@ test("render containment never inspects a thrown value with a hostile message ge
   e.window.__bindFramey("a", "tok-a-0000", { name: "a" }).register({ render() { throw failure; } });
   assert.doesNotThrow(() => e.window.Framey.open("a"));
   assert.equal(inspected, 0);
-  assert.ok(e.document.body.textContent.includes("Module error: render failed."));
+  assert.ok(e.document.body.textContent.includes("This page did not load."));
   assert.deepEqual(e.sent("fail").at(-1).arg, { id: "a", what: "render", msg: "render failed" });
   assert.ok(plain(e.window.__S.K.diagnostics()).some(row => row.code === "core.callback_failed" && row.count === 1));
 });

@@ -91,18 +91,30 @@ class BridgeTests(unittest.TestCase):
             self.transport.packets[-1]["payload"], [{"type": "update_status", "data": "synthetic"}]
         )
 
-    def test_noncanonical_ids_and_arbitrary_names_stay_rejected(self):
+    def test_names_framey_does_not_carry_travel_inside_the_envelope(self):
         for name in [
-            NAME + "\n",
-            NAME + "x",
+            "timerDone",
+            "download/progress",
+            "state:changed",
+            "has space",
+            "\u00e9v\u00e9nement",
+            "n" * 60,
             NAME.upper(),
-            "terminal_output#1",
-            "terminal_output#" + ID.replace("-4234-", "-1234-"),
-            "terminal_output#" + ID.replace("-8234-", "-7234-"),
-            "terminal_output#" + "a" * 36,
+            WIRE,
         ]:
+            with self.subTest(name=name):
+                self.assertTrue(self.emit(name, 1, {"ok": True}))
+                packet = self.transport.packets[-1]
+                self.assertEqual(packet["name"], WIRE)
+                self.assertEqual(
+                    packet["payload"], {"v": 1, "name": name, "args": [1, {"ok": True}]}
+                )
+        self.assertEqual(self.transport.dropped, 0)
+
+    def test_names_that_are_not_text_stay_rejected(self):
+        for name in ["", None, False, 7]:
             self.assertFalse(self.emit(name, "x"))
-        self.assertEqual(self.transport.dropped, 7)
+        self.assertEqual(self.transport.dropped, 4)
         self.assertFalse(self.transport.packets)
 
     def test_full_envelope_size_budget_and_drop_report(self):

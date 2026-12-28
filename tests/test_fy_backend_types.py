@@ -153,7 +153,8 @@ class DeckyAssessmentTypesTest(unittest.IsolatedAsyncioTestCase):
             return data
 
         with tempfile.TemporaryDirectory() as tmp:
-            host = types.SimpleNamespace(HOME=Path(tmp), PLATFORM="linux-aarch64", now=lambda: 1790000000)
+            host = types.SimpleNamespace(HOME=Path(tmp), PLUGINS=Path(tmp) / "plugins",
+                                         PLATFORM="linux-aarch64", now=lambda: 1790000000)
             service = fy_decky_catalog.DeckyCatalog(host, fetcher=metadata, archive_fetcher=archive)
             reply = await service.assess()
             self.assert_matches(reply, annotation)

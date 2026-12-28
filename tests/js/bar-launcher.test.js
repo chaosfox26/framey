@@ -60,6 +60,24 @@ test("bar clicks send the current icon center in bar viewport coordinates", () =
   } finally { env.close(); }
 });
 
+test("while Framey is opening the button says so, and stops when told", () => {
+  const env = boot();
+  try {
+    const bar = env.window.FYBar;
+    assert.equal(env.button.getAttribute("aria-busy"), null);
+    bar.busy(true);
+    assert.equal(env.button.classList.contains("fy-busy"), true);
+    assert.equal(env.button.getAttribute("aria-busy"), "true");
+    assert.equal(env.button.textContent, "Opening Framey");
+    bar.busy(false);
+    assert.equal(env.button.classList.contains("fy-busy"), false);
+    assert.equal(env.button.getAttribute("aria-busy"), null);
+    assert.equal(env.button.textContent, "Framey");
+    const style = env.document.getElementById("fy-bar-style").textContent;
+    assert.match(style, /fy-busy>span\{animation:[^}]*\.6s/, "a quick opening shows nothing extra");
+  } finally { env.close(); }
+});
+
 test("bar anchor positions outside the viewport are clamped", () => {
   const env = boot(800);
   try {

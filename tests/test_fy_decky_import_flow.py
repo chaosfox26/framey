@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import errno
 import hashlib
 import importlib.util
 import io
@@ -83,7 +84,9 @@ class ImportHost:
         return self.health
 
 
-class DeckyImportFlow(unittest.IsolatedAsyncioTestCase):
+class ImportCase(unittest.IsolatedAsyncioTestCase):
+    """A Decky Store with one made-up plugin, imported by the real file swap."""
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="fy-decky-import-flow-")
         self.addCleanup(self.temporary.cleanup)
@@ -146,6 +149,8 @@ class DeckyImportFlow(unittest.IsolatedAsyncioTestCase):
     def destination(self):
         return self.host.PLUGINS / "decky-31"
 
+
+class DeckyImportFlow(ImportCase):
     async def test_selected_nondefault_original_version_is_wrapped_with_bound_receipt(self):
         selected = await self.selection()
         result = await self.invoke(selected)
@@ -172,6 +177,28 @@ class DeckyImportFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt["version"], "1.0.0")
         self.assertFalse(receipt["runtime_verified"])
         self.assertIsNone(FRAMEY.source({"id": "decky-31"})[0])
+
+    async def test_bad_neighbours_are_counted_and_do_not_stop_browsing_or_importing(self):
+        self.feed += [{"id": 50 + n, "name": "Neighbour", "versions": []} for n in range(3)]
+        self.feed += [{"id": 40, "name": None, "versions": []}, {"id": 41}]
+        line = "2 entries in the Decky list could not be read, so they are left out."
+        reply = await self.catalog.list({"source": "decky_stable"})
+        self.assertEqual((reply["total"], reply["skipped"]), (4, 2))
+        self.assertEqual(reply["warning"], line)
+        await provider.shutdown(self.host)
+        provider._CLOSING.discard(self.host)
+        reopened = await self.catalog.list({"source": "decky_stable"})
+        self.assertEqual((reopened["origin"], reopened["warning"]), ("cache", line))
+        self.host.clock += 86401
+        self.feed = "offline"
+        older = await self.catalog.list({"source": "decky_stable"})
+        self.assertIn("refresh failed", older["warning"])
+        self.assertIn(line, older["warning"])
+        self.feed = [{"id": 31, "name": "Original fixture", "versions": [
+            {"name": "1.0.0", "hash": self.hashes["1.0.0"]}]}, {"id": 40}]
+        self.host.clock += 901
+        self.assertIn("1 entry in the Decky list could not be read, so it is left out.", (await self.catalog.list({"source": "decky_stable"}))["warning"])
+        self.assertEqual((await self.invoke(await self.selection()))["ok"], "decky-31")
 
     async def test_unconfirmed_or_wrong_profile_never_downloads_or_installs(self):
         selected = await self.selection()
@@ -248,6 +275,32 @@ class DeckyImportFlow(unittest.IsolatedAsyncioTestCase):
         self.host.waiting.add("decky-31")
         self.assertEqual((await self.invoke(selected))["code"], "pending")
         self.assertEqual(self.downloads, [])
+
+    async def test_a_crash_just_before_the_end_does_not_block_the_import_for_good(self):
+        # Framey reserves the folder a moment before filling it, so a cut there leaves it empty.
+        self.destination().mkdir()
+        selected = await self.selection()
+        row = (await self.catalog.details({"source": "decky_stable", "id": "decky-31"}))["entry"]
+        self.assertFalse(row["installed"])
+        self.assertEqual((await self.invoke(selected)).get("ok"), "decky-31")
+
+    async def test_a_restart_clears_what_a_cut_import_left(self):
+        copy = self.root / "after-cut"
+        selected = await self.selection()
+
+        def cut_during_swap(pid, fill, **options):
+            def filled(stage):
+                fill(stage)
+                shutil.copytree(self.host.ROOT, copy / "loader")
+                for path in self.host.ROOT.parent.glob(".*"):
+                    shutil.copytree(path, copy / path.name)
+            return FRAMEY.stage_swap(pid, filled, **options)
+
+        self.host.stage_swap = cut_during_swap
+        self.assertEqual((await self.invoke(selected)).get("ok"), "decky-31")
+        with mock.patch.multiple(FRAMEY, ROOT=copy / "loader", PLUGINS=copy / "loader/plugins"):
+            FRAMEY.recover()
+        self.assertEqual([p.name for p in copy.rglob("*")], ["loader", "plugins"])
 
     async def test_broken_destination_symlink_is_never_replaced(self):
         self.destination().symlink_to(self.root / "not-there")
@@ -365,7 +418,7 @@ class DeckyImportFlow(unittest.IsolatedAsyncioTestCase):
                 raise OSError("controlled cleanup failure")
             return rmtree(path, *args, **kwargs)
 
-        with mock.patch.object(fy_catalog.shutil, "rmtree", fail_owned_cleanup):
+        with mock.patch.object(shutil, "rmtree", fail_owned_cleanup):
             result = await self.invoke(await self.selection())
         self.assertEqual(result.get("code"), "load_failed", result)
         self.assertTrue(retained)
@@ -418,6 +471,111 @@ class DeckyImportFlow(unittest.IsolatedAsyncioTestCase):
         result = await self.invoke(selected)
         self.assertEqual(result["code"], "runtime_unavailable")
         self.assertEqual(self.downloads, [])
+
+    async def test_an_imported_plugin_is_listed_as_installed_until_it_is_removed(self):
+        selected = await self.selection()
+        await self.invoke(selected)
+        row = (await self.catalog.list({"source": "decky_stable"}))["rows"][0]
+        self.assertTrue(row["installed"])
+        self.assertTrue(row["catalog_managed"])
+        self.assertEqual(row["installed_version"], "1.0.0")
+        shutil.rmtree(self.destination())
+        entry = (await self.catalog.details({"source": "decky_stable", "id": "decky-31"}))["entry"]
+        self.assertFalse(entry["installed"])
+        self.assertEqual(entry["installed_version"], "")
+        self.assertEqual(entry["identity"], selected["identity"])
+
+    async def test_failed_import_gives_the_real_reason_and_logs_the_private_one(self):
+        logged = []
+        self.host.log = lambda *parts: logged.append(" ".join(map(str, parts)))
+        self.host.health = "No module named made_up_helper"
+        result = await self.invoke(await self.selection())
+        self.assertNotIn("made_up_helper", result["error"])
+        self.assertIn("log", result["error"])
+        self.assertTrue(any("made_up_helper" in line for line in logged), logged)
+
+        def replace(pid):
+            self.destination().rename(self.host.PLUGINS / "saved-import")
+            self.destination().mkdir()
+
+        self.host.health = ""
+        self.host.on_swap = replace
+        result = await self.invoke(await self.selection())
+        self.assertIn("changed", result["error"])
+
+    async def test_import_can_be_cancelled_until_it_is_in_place(self):
+        selected = await self.selection()
+        clean = sorted(p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents)
+
+        def cancel():
+            self.catalog.jobs.job.cancel()
+
+        for stage in ("download", "verify", "install"):
+            job_type, moved = type(self.catalog.jobs.job or fy_catalog.current_job()), []
+            original = job_type.stage
+
+            def at_stage(job, name):
+                original(job, name)
+                moved.append(name)
+                if name == stage:
+                    cancel()
+
+            with mock.patch.object(job_type, "stage", at_stage):
+                result = await self.invoke(selected)
+            self.assertEqual(result.get("code"), "cancelled", (stage, result))
+            self.assertEqual(moved[-1], stage)
+            left = sorted(p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents)
+            self.assertEqual(left, clean, stage)
+            self.assertEqual(self.host.reloads, [])
+        late = []
+
+        def too_late(pid):
+            with self.assertRaises(fy_catalog.CatalogError) as refused:
+                self.catalog.jobs.job.cancel()
+            late.append(refused.exception.code)
+
+        self.host.on_reload = too_late
+        result = await self.invoke(selected)
+        self.assertEqual((result.get("ok"), late), ("decky-31", ["too_late"]))
+        last = self.catalog.jobs.last
+        self.assertEqual((last["state"], last["action"], last["id"]), ("ok", "import", "decky-31"))
+
+    async def test_a_full_disk_is_named_and_nothing_is_left_behind(self):
+        selected = await self.selection()
+
+        def no_space(*args, **kwargs):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def files():
+            return sorted(p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents)
+
+        before = files()
+        for target in ("tempfile.mkdtemp", "decky_runtime.importer._Files.copy", "shutil.copyfile"):
+            with self.subTest(target=target):
+                with mock.patch(target, no_space):
+                    result = await self.invoke(selected)
+                self.assertEqual(result.get("code"), "storage_full", result)
+                self.assertIn("Nothing was changed", result["error"])
+                self.assertEqual(files(), before)
+
+    async def test_an_older_package_that_cannot_be_cancelled_says_so(self):
+        selected, holding, release = await self.selection(), asyncio.Event(), asyncio.Event()
+
+        async def older_dispatch(host, operation, arg, lease, **_):
+            holding.set()
+            await release.wait()
+            return {"ok": arg["id"], "version": "1.0.0"}
+
+        self.lease.entry = SimpleNamespace(catalog_dispatch=older_dispatch)
+        task = asyncio.ensure_future(self.invoke(selected))
+        await asyncio.wait_for(holding.wait(), 5)
+        self.assertFalse(self.catalog.jobs.last["can_cancel"])
+        refused = await self.catalog.cancel({"job": self.catalog.jobs.last["job"]})
+        self.assertEqual(refused.get("code"), "cannot_cancel", refused)
+        self.assertIn("carries on", refused["error"])
+        self.assertEqual(self.catalog.jobs.last["state"], "running")
+        release.set()
+        self.assertEqual((await task)["ok"], "decky-31")
 
     async def test_legacy_install_still_refuses_decky(self):
         selected = await self.selection()
@@ -499,7 +657,7 @@ class ImportLoaderCapability(unittest.TestCase):
         for name in RUNTIME_FILES:
             self.assertNotIn(name, FRAMEY.MANIFEST)
         self.assertEqual(FRAMEY.OWNER.get("catalog_import"), "fy_catalog")
-        self.assertIn("catalog_import", FRAMEY.LOCKED)
+        self.assertNotIn("catalog_import", FRAMEY.LOCKED)  # The Store takes the lock itself, only while files change.
         self.assertIn("catalog_import", FRAMEY.RELOAD)
         self.assertIn("fy_decky_runtime.py", FRAMEY.MANIFEST)
 

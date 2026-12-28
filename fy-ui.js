@@ -5,39 +5,39 @@
 	const style = document.createElement("style");
 	style.id = "fy-ui-style";
 	style.dataset.fy = "core";
+	/* The look every plugin gets for free. The ring is drawn on top, so a plugin's own colours stay as they are. */
 	style.textContent = [
-		".fy-c{box-sizing:border-box;display:flex;align-items:center;gap:12px;min-width:48px;min-height:48px;padding:0 16px;overflow-wrap:anywhere;border-radius:14px;background:#2a2a3a;color:#fff;font:700 20px sans-serif;cursor:pointer;user-select:none;outline:0}",
-		".fy-c:focus-visible{outline:4px solid #8fb0ff;outline-offset:2px}",
-		".fy-c[aria-disabled=true]{opacity:.4;cursor:default}",
+		'.fy-c{--fy-fill:#1d1d2b;position:relative;box-sizing:border-box;display:flex;align-items:center;gap:14px;min-width:64px;min-height:64px;padding:0 20px;overflow-wrap:anywhere;border:3px solid transparent;border-radius:22px;background:var(--fy-fill);color:#fff;font:600 22px/1.25 "Motiva Sans","Noto Sans",system-ui,sans-serif;cursor:pointer;user-select:none;outline:0!important}',
+		'.fy-c:not([aria-disabled=true]):is(:hover,:focus-visible)::after{content:"";position:absolute;inset:-3px;padding:3px;border-radius:inherit;background:var(--fy-ring,linear-gradient(135deg,#5585ff,#d940b8));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}',
+		".fy-c[aria-disabled=true]{opacity:.45;cursor:default}",
+		".fy-c[aria-busy=true]{border-color:#7565dd;opacity:.75}",
 		".fy-b{justify-content:center;text-align:center}",
-		".fy-p{background:#5585ff}",
+		".fy-b:active{transform:scale(.985)}",
+		".fy-p{--fy-fill:#4168d8;--fy-ring:#fff}",
 		".fy-l{flex:1;min-width:0;overflow-wrap:anywhere}",
-		".fy-tr{display:flex;box-sizing:border-box;width:64px;height:32px;padding:4px;border-radius:16px;background:#101018}",
-		".fy-kn{width:24px;height:24px;border-radius:12px;background:#8a8aa0}",
-		".fy-sw[aria-checked=true] .fy-tr{justify-content:flex-end;background:#5585ff}",
+		".fy-tr{display:flex;flex:none;box-sizing:border-box;width:72px;height:40px;padding:5px;border-radius:20px;background:#33334a}",
+		".fy-kn{width:30px;height:30px;border-radius:15px;background:#8f8fa6}",
+		".fy-sw[aria-checked=true] .fy-tr{justify-content:flex-end;background:#41569c}",
 		".fy-sw[aria-checked=true] .fy-kn{background:#fff}",
-		".fy-rw{position:relative;flex:2;height:48px;margin:0 20px;display:flex;align-items:center;touch-action:none}",
-		".fy-ra{width:100%;height:14px;border-radius:7px;background:#101018;overflow:hidden}",
-		".fy-fi{height:100%;background:#5585ff}",
-		".fy-th{position:absolute;top:4px;width:40px;height:40px;margin-left:-20px;border-radius:20px;background:#5585ff}",
-		".fy-v{min-width:64px;text-align:right;color:#8fb0ff}",
+		".fy-sl{padding:0 6px 0 20px;flex-wrap:wrap;column-gap:14px;row-gap:0}",
+		".fy-sl .fy-l{flex:1 1 130px}",
+		".fy-sg{display:flex;align-items:center;flex:3 1 300px;min-width:0}",
+		".fy-st{flex:none;width:58px;height:58px;display:grid;place-items:center;border-radius:19px;font-size:34px;line-height:1;color:#c8c8d8}",
+		".fy-st:hover{background:#33334a;color:#fff}",
+		".fy-st:active{background:#41569c}",
+		".fy-st[data-end]{opacity:.3}",
+		".fy-rw{position:relative;flex:1;height:58px;margin:0 24px;display:flex;align-items:center;touch-action:none}",
+		".fy-ra{width:100%;height:12px;border-radius:6px;background:#33334a;overflow:hidden}",
+		".fy-fi{height:100%;background:linear-gradient(90deg,#5585ff,#9b6fe0)}",
+		".fy-th{position:absolute;top:9px;width:40px;height:40px;margin-left:-20px;border-radius:20px;background:#fff}",
+		".fy-v{min-width:56px;padding-right:8px;text-align:right;color:#a9a9bd}",
 		".fy-ls{display:flex;flex-direction:column;gap:6px;overflow:auto}",
-		".fy-o{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:8px 16px;font-weight:400}",
-		".fy-o[aria-selected=true]{background:#5585ff}",
-		".fy-sub{font-size:16px;color:#c8c8d8}",
+		".fy-o{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:6px 20px}",
+		".fy-o[aria-selected=true]{--fy-fill:#2b3a6e}",
+		".fy-sub{font-size:19px;font-weight:400;color:#a9a9bd}",
 		".fy-o>div{min-width:0;max-width:100%;overflow-wrap:anywhere}",
-		".fy-em{padding:12px;font:18px sans-serif;color:#8a8aa0}",
-		".fy-g{display:flex;gap:10px;align-items:stretch}",
-		'.fy-panel[data-fy-navigation="single"]{background:#0e141b!important;border-radius:6px!important;box-shadow:0 8px 24px #0007!important}',
-		'.fy-panel[data-fy-navigation="single"]>.fy-panel-header{border-bottom:1px solid #707d8b55;padding-bottom:6px}',
-		'.fy-panel[data-fy-navigation="single"]>.fy-panel-header>img,.fy-panel[data-fy-navigation="single"]>.fy-panel-header>[aria-label="Back"],.fy-panel[data-fy-navigation="single"]>[role="tablist"],.fy-panel[data-fy-navigation="single"]>[aria-label="Page navigation"]{display:none!important}',
-		'.fy-panel[data-fy-navigation="single"] [role="button"],.fy-panel[data-fy-navigation="single"] [role="switch"]{border-radius:5px!important;border:1px solid #707d8b!important;background:linear-gradient(170deg,#303b47,#242f3b 45%,#1d2732)!important;box-shadow:inset 0 1px 0 #ffffff33,0 2px 2px #202126,0 4px 5px #0005;font-size:16px!important;transition:transform 90ms,box-shadow 90ms}',
-		'.fy-panel[data-fy-navigation="single"] [role="button"]:hover,.fy-panel[data-fy-navigation="single"] [role="switch"]:hover{border-color:#5585ff!important}',
-		'.fy-panel[data-fy-navigation="single"] [aria-pressed="true"],.fy-panel[data-fy-navigation="single"] .fy-p{border-color:#5585ff!important;background:#172d49!important}',
-		'.fy-panel[data-fy-navigation="single"] [role="button"]:active,.fy-panel[data-fy-navigation="single"] [role="switch"]:active{transform:translateY(2px);filter:none;border-color:#536170!important;background:#0e141b!important;box-shadow:inset 0 2px 4px #0007,inset 0 -1px 0 #ffffff12}',
-		'.fy-panel[data-fy-navigation="single"] input:not([type="range"]),.fy-panel[data-fy-navigation="single"] select,.fy-panel[data-fy-navigation="single"] textarea{box-sizing:border-box;min-width:0;background:#101822;color:#fff;border:1px solid #707d8b;border-radius:4px;caret-color:#9bbcff}',
-		'@media(prefers-reduced-motion:reduce){.fy-panel[data-fy-navigation="single"] [role="button"],.fy-panel[data-fy-navigation="single"] [role="switch"]{transition:none}}',
-		'.fy-panel[data-fy-navigation="single"]>[role="tabpanel"]{padding:0!important}',
+		".fy-em{padding:14px;font-size:20px;color:#a9a9bd}",
+		".fy-g{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}",
 	].join("");
 
 	const diagnostic = code => {
@@ -55,14 +55,19 @@
 		diagnostic("ui.callback_failed");
 		return true;
 	};
-	const invoke = (options, name, ...args) => {
+	const sayFailed = () => framey.toast("Action failed. Try again or report the problem to Framey.", 4000);
+	/* A finished choice says when it failed. A drag only counts the problem, or it would fill the screen. */
+	const invoke = (options, name, control, ...args) => {
+		const failed = error => {
+			if (callbackFailed(error) && name !== "oninput" && active(control)) sayFailed();
+		};
 		try {
 			const callback = options[name];
 			if (typeof callback !== "function") return;
 			const result = callback.apply(options, args);
-			if (result && typeof result.then === "function") Promise.resolve(result).then(undefined, callbackFailed);
+			if (result && typeof result.then === "function") Promise.resolve(result).then(undefined, failed);
 		} catch (error) {
-			callbackFailed(error);
+			failed(error);
 		}
 	};
 
@@ -141,8 +146,7 @@
 				};
 				const failed = err => {
 					done();
-					if (callbackFailed(err) && active(e))
-						framey.toast("Action failed. Try again or report the problem to Framey.", 4000);
+					if (callbackFailed(err) && active(e)) sayFailed();
 				};
 				busy = true;
 				draw();
@@ -181,7 +185,7 @@
 		press(e, () => {
 			v = !v;
 			draw();
-			invoke(o, "onchange", v);
+			invoke(o, "onchange", e, v);
 		});
 		return e;
 	};
@@ -197,7 +201,7 @@
 			const bounded = Math.min(max, Math.max(min, min + Math.round((x - min) / step) * step));
 			return Math.min(max, Math.max(min, dec <= 100 ? +bounded.toFixed(dec) : +bounded.toPrecision(15)));
 		};
-		const e = mk(id, "fy-c", "");
+		const e = mk(id, "fy-c fy-sl", "");
 		const rw = mk(id, "fy-rw", ""),
 			fill = mk(id, "fy-fi", ""),
 			thumb = mk(id, "fy-th", ""),
@@ -205,7 +209,14 @@
 		const rail = mk(id, "fy-ra", "");
 		rail.append(fill);
 		rw.append(rail, thumb);
-		e.append(mk(id, "fy-l", "", txt(o.label)), rw, val);
+		/* Minus and plus for a shaky pointer. The arrow keys do the same, so these stay out of the key order. */
+		const less = mk(id, "fy-st", "", "\u2212"),
+			more = mk(id, "fy-st", "", "+");
+		const track = mk(id, "fy-sg", "");
+		less.setAttribute("aria-hidden", "true");
+		more.setAttribute("aria-hidden", "true");
+		track.append(less, rw, more);
+		e.append(mk(id, "fy-l", "", txt(o.label)), track, val);
 		e.setAttribute("role", "slider");
 		e.setAttribute("aria-label", txt(o.label));
 		e.setAttribute("aria-valuemin", String(min));
@@ -222,6 +233,8 @@
 			}
 			fill.style.width = p + "%";
 			thumb.style.left = p + "%";
+			less.toggleAttribute("data-end", v <= min);
+			more.toggleAttribute("data-end", v >= max);
 			val.textContent = t;
 			e.setAttribute("aria-valuenow", String(v));
 			e.setAttribute("aria-valuetext", t);
@@ -231,7 +244,7 @@
 			if (x === v) return false;
 			v = x;
 			draw();
-			invoke(o, "oninput", v);
+			invoke(o, "oninput", e, v);
 			return true;
 		};
 		Object.defineProperty(e, "value", {
@@ -269,7 +282,7 @@
 		const commit = () => {
 			if (!dirty) return;
 			dirty = false;
-			if (active(e) && !off(e)) invoke(o, "onchange", v);
+			if (active(e) && !off(e)) invoke(o, "onchange", e, v);
 		};
 		const keys = new Set(["ArrowRight", "ArrowLeft", "Home", "End", "PageUp", "PageDown"]);
 		e.addEventListener("keydown", ev => {
@@ -289,6 +302,48 @@
 			if (ev.target === e && keys.has(ev.key)) commit();
 		});
 		e.addEventListener("blur", commit);
+		/* One press is one step. Holding keeps going. The plugin hears the final value once, on letting go. */
+		const nudge = (control, way) => {
+			let timer = 0,
+				held = false;
+			const step1 = () => {
+				if (!active(e) || off(e)) return stop();
+				const before = revision;
+				if (set(v + way * step) && revision === before) dirty = true;
+			};
+			const stop = () => {
+				clearTimeout(timer);
+				timer = 0;
+			};
+			const again = () => {
+				held = true;
+				step1();
+				timer = active(e) && !off(e) ? setTimeout(again, 90) : 0;
+			};
+			control.addEventListener("pointerdown", ev => {
+				if ((ev.button != null && ev.button !== 0) || !__trusted(ev)) return;
+				held = false;
+				stop();
+				timer = setTimeout(again, 450);
+			});
+			["pointerup", "pointerleave", "pointercancel"].forEach(name =>
+				control.addEventListener(name, () => {
+					stop();
+					if (held) commit();
+				}),
+			);
+			control.addEventListener("click", ev => {
+				stop();
+				if (held || !__trusted(ev)) {
+					held = false;
+					return;
+				}
+				step1();
+				commit();
+			});
+		};
+		nudge(less, -1);
+		nudge(more, 1);
 		const at = ev => {
 			const r = rw.getBoundingClientRect();
 			if (r.width > 0) set(min + ((ev.clientX - r.left) / r.width) * (max - min));
@@ -300,7 +355,7 @@
 				p = pointer;
 			from = pointer = null;
 			release(p);
-			if (changed && active(e) && !off(e)) invoke(o, "onchange", v);
+			if (changed && active(e) && !off(e)) invoke(o, "onchange", e, v);
 		};
 		rw.addEventListener("pointerdown", ev => {
 			if (!active(e) || off(e) || from !== null || (ev.button != null && ev.button !== 0) || !__trusted(ev)) return;
@@ -352,7 +407,7 @@
 				sel.add(it.id);
 			}
 			mark();
-			invoke(o, "onselect", value());
+			invoke(o, "onselect", e, value());
 		};
 		e.setItems = next => {
 			const focused = e.contains(document.activeElement),

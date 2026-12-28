@@ -9,7 +9,7 @@ const boot = (t, layout, trusted = "off") => {
   e.K = e.FY._k(TOK);
   e.panel = e.document.querySelector('[role="region"][aria-label="Framey"]');
   e.content = e.panel.querySelector('[role="tabpanel"]');
-  e.button = text => [...e.panel.querySelectorAll('[role="button"]')].find(x => x.textContent === text);
+  e.button = text => [...e.panel.querySelectorAll('[role="button"]')].find(x => (x.getAttribute("aria-label") || x.textContent) === text);
   e.tabs = () => [...e.panel.querySelectorAll('[role="tab"]')];
   return e;
 };
@@ -21,7 +21,7 @@ test("group navigation keeps installed plugins and catalogs out of the permanent
   e.FY.open("#plugins");
   assert.deepEqual(e.tabs().map(x => x.textContent), ["Plugins", "Browse", "Settings"]);
   assert.ok(e.button("Sound controls for a very long plugin name"));
-  assert.ok(e.button("Manage plugins"));
+  assert.ok(e.button("Plugin tools"));
   assert.equal(e.button("Framey Store"), undefined);
   e.tabs()[1].click();
   assert.equal(e.K.tab(), "#browse");
@@ -259,6 +259,6 @@ test("missing compact catalog keeps recovery reachable through pages without scr
   assert.ok(e.content.textContent.includes("Store is not available"));
   e.button("Next").click();
   e.button("Next").click();
-  e.button("Open Modules").click();
+  e.button("Open Plugin tools").click();
   assert.equal(e.K.tab(), "#modules");
 });

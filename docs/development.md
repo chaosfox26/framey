@@ -33,6 +33,7 @@ messages. A short implementation is useful only when its behavior remains clear.
 | Backend lifecycle | `fy_supervisor.py`, `fy_worker.py` | Bound queues and calls, start and stop workers, report lost events, release process resources |
 | Plugin API | `fy_sdk.py`, `types/` | Define native plugin contracts without exposing private loader operations |
 | Settings and packages | `fy_state.py`, `fy_store.py`, `fy_pkg.py` | Validate and persist state, stage changes, preserve recovery data |
+| Protected components | `fy_protected.py` | Verify a signed release, swap the user files and run the root-owned helper; privileged commands, trusted paths and the publisher identity stay in `framey.py` |
 | Networking and updates | `fy_net.py`, `fy_updates.py`, `fy_maint.py` | Enforce network limits, server cooldowns, installation and recovery rules |
 | Catalogs | `fy_catalog.py`, `fy_decky_catalog.py`, `fy_decky_import.py` | Keep native installation, read-only Decky inspection and confirmed experimental import as separate operations |
 | Files, media and targets | `fy_files.py`, `fy_media.py`, `fy_targets.py` | Validate access, bound results, revoke resources and target registrations |

@@ -1,21 +1,19 @@
-import ast
+import pathlib
 import socket
-import time
+import sys
 import types
 import unittest
 import urllib.request
-from pathlib import Path
 from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+import fy_fetch
 
 
 class PinnedUpdateTransportSocketLifetime(unittest.TestCase):
     def setUp(self):
-        path = Path(__file__).resolve().parents[1] / "framey.py"
-        source = ast.parse(path.read_text())
-        self.namespace = {"time": time, "socket": socket, "urllib": urllib, "PINS": {}, "FETCH_S": 2}
-        for name in ("pinned_https", "fetch"):
-            node = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == name)
-            exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), self.namespace)
+        self.host = types.SimpleNamespace(PINS={}, GITHUB=(), FETCH_S=2)
 
     def fetch(self, response, **kwargs):
         client, server = socket.socketpair()
@@ -26,9 +24,9 @@ class PinnedUpdateTransportSocketLifetime(unittest.TestCase):
         addresses = ["93.184.216.34"]
         connect = mock.Mock(return_value=client)
         network = types.SimpleNamespace(_resolve=mock.Mock(return_value=addresses), _connect=connect)
-        self.namespace["use"] = lambda name: network
+        self.host.use = lambda name: network
         with mock.patch.object(urllib.request, "getproxies", return_value={}):
-            result = self.namespace["fetch"]("https://metadata.example/releases/latest", **kwargs)
+            result = fy_fetch.fetch(self.host, "https://metadata.example/releases/latest", **kwargs)
         self.assertEqual(connect.call_args.args[:4], ("https", "metadata.example", 443, addresses))
         self.assertEqual(client.fileno(), -1)
         return result
@@ -55,8 +53,10 @@ class PinnedUpdateTransportSocketLifetime(unittest.TestCase):
             self.fetch(response)
 
     def test_expired_total_deadline_is_still_refused(self):
-        values = iter((0, 0, 3))
-        self.namespace["time"] = types.SimpleNamespace(monotonic=lambda: next(values))
+        values = iter((0, 3))
+        clock = mock.patch.object(fy_fetch, "time", types.SimpleNamespace(monotonic=lambda: next(values)))
+        clock.start()
+        self.addCleanup(clock.stop)
         response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
         with self.assertRaisesRegex(TimeoutError, "download too slow"):
             self.fetch(response)

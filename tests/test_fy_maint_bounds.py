@@ -5,7 +5,7 @@ import threading
 import unittest
 from unittest import mock
 
-import test_fy_maint as support
+import maint_fixture as support
 
 fm = support.fm
 

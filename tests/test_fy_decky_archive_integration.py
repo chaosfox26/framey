@@ -59,7 +59,10 @@ class DeckyArchiveBoundaryIntegration(unittest.IsolatedAsyncioTestCase):
     def runtime_guards(self):
         stack = contextlib.ExitStack()
         guards = {}
-        for name in ("stage_swap", "helper", "load_backends"):
+        guards["run_helper"] = stack.enter_context(mock.patch.object(
+            self.fy.use("fy_protected"), "run_helper", side_effect=AssertionError("Unexpected run_helper")
+        ))
+        for name in ("stage_swap", "load_backends"):
             guards[name] = stack.enter_context(mock.patch.object(
                 self.fy, name, side_effect=AssertionError("read-only boundary invoked " + name)))
         for name in ("reload", "page_reload"):

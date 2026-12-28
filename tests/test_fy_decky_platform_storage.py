@@ -35,7 +35,7 @@ class DeckyPlatformCacheTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(temporary.name)
         self.clock = 1_000_000
         self.state = {"prefs": {"dev": {"enabled": True}}}
-        self.host = SimpleNamespace(HOME=self.root, CONF=self.root / "framey" / "settings.json",
+        self.host = SimpleNamespace(HOME=self.root, PLUGINS=self.root / "plugins", CONF=self.root / "framey" / "settings.json",
                                     PLATFORM="linux-aarch64", now=lambda: self.clock, settings=lambda: self.state)
         self.body = feed()
         self.failure = None

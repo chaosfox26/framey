@@ -2,7 +2,17 @@ import { test, expect } from "@playwright/test";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 const root = resolve(import.meta.dirname, "../..");
-const files = ["inject.js", "fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js"];
+const files = [
+	"inject.js",
+	"fy-registry.js",
+	"fy-shell.js",
+	"fy-launcher.js",
+	"fy-api.js",
+	"fy-ui.js",
+	"fy-pages.js",
+	"fy-strings-en.js",
+	"fy-modules.js",
+];
 const src =
 	"(function(__fyt){" +
 	files.map(f => readFileSync(root + "/" + f, "utf8")).join("\n") +

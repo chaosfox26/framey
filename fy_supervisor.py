@@ -3,15 +3,17 @@ import collections
 import inspect
 import itertools
 import math
-import os
 import re
-import signal
-import sys
-import time
 from pathlib import Path
 
 import fy_proto
 import fy_store
+from fy_backend_events import EventHub
+from fy_backend_process import ErrorLog, Processes, clear_temp, overloaded, read_line
+from fy_backend_requests import HOST_OPS, answer
+from fy_backend_room import MoreMemory, Room, about_memory, at_work, title
+from fy_backend_rules import LIMITS, BackendError, identity, limits
+from fy_backend_start import Start
 
 MAX_WORKERS = 3
 DEFAULT_WORKERS = 3
@@ -19,112 +21,17 @@ QUEUE_MAX = 16
 HOST_MAX = 4
 SLOT_WAIT = 5.0
 PING_GRACE = 2.0
-TERM_WAIT = 3.0
-KILL_WAIT = 3.0
 EXIT_WAIT = 1.0
 UNLOAD_WAIT = 3.5
 UNINSTALL_WAIT = 10.5
-HOOK_GRACE = 0.5
-HOST_TIMEOUT = 65.0
 CRASH_WINDOW = 300.0
 CRASH_MAX = 3
+END_WAIT = 8.0
+CHECK = "__ping__"  # framey.py calls this while its lock is held, so it never waits for room
 BACKOFF = (1.0, 5.0, 30.0)
-ERR_MAX = 65536
-EVENT_QUEUE = 64
-EVENT_RATE = 50
-LIMITS = {
-    "timeout": (10, 1, 60),
-    "idle": (120, 10, 3600),
-    "concurrency": (1, 1, 8),
-    "memory_mb": (32, 16, 64),
-    "startup_timeout": (10, 1, 60),
-}
-MEMORY_SUM = 100
-ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR") + (
-    ("SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "TMP") if os.name == "nt" else ()
-)
-HOST_OPS = ("fetch", "resource", "files", "log")
 REASONS = frozenset(("reload", "disable", "update", "idle", "lru", "shutdown", "uninstall"))
-META_KEYS = ("id", "name", "version", "api", "data_version")
+RESTING = ("idle", "lru")  # Framey's own stops; a call that arrives meanwhile waits for a restart
 PLUGIN_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
-
-
-class BackendError(RuntimeError):
-    def __init__(self, code, message, stage=None, trace=None):
-        message = str(message)[:300]
-        super().__init__(message)
-        self.code, self.message, self.stage, self.trace = code, message, stage, trace
-
-
-class EventHub:
-    def __init__(self, notify, clock=time.monotonic):
-        self.notify, self._clock = notify, clock
-        self._queues, self._dropped, self._rate = {}, {}, {}
-        self._seq = itertools.count()
-        self._size = 0
-
-    def put(self, pid, name, payload, dropped=0):
-        if not isinstance(dropped, int) or isinstance(dropped, bool) or dropped < 0:
-            self._dropped[pid] = self._dropped.get(pid, 0) + 1
-            return False
-        if dropped:
-            self._dropped[pid] = self._dropped.get(pid, 0) + dropped
-        if not fy_proto.event_ok(name, payload):
-            self._dropped[pid] = self._dropped.get(pid, 0) + 1
-            return False
-        now = self._clock()
-        window = self._rate.get(pid)
-        if window is None or now - window[0] >= 1.0:
-            window = self._rate[pid] = [now, 0]
-        if window[1] >= EVENT_RATE:
-            self._dropped[pid] = self._dropped.get(pid, 0) + 1
-            return False
-        window[1] += 1
-        queue = self._queues.setdefault(pid, collections.deque())
-        if len(queue) >= EVENT_QUEUE:
-            queue.popleft()
-            self._size -= 1
-            self._dropped[pid] = self._dropped.get(pid, 0) + 1
-        was_empty = self._size == 0
-        queue.append((next(self._seq), name, payload))
-        self._size += 1
-        if was_empty:
-            self.notify()
-        return True
-
-    def take(self, limit=10):
-        out = []
-        while len(out) < limit and self._size:
-            pid = min(
-                (p for p, q in self._queues.items() if q), key=lambda p: self._queues[p][0][0]
-            )
-            _, name, payload = self._queues[pid].popleft()
-            self._size -= 1
-            if not self._queues[pid]:
-                del self._queues[pid]
-            out.append(
-                {
-                    "plugin": pid,
-                    "name": name,
-                    "payload": payload,
-                    "dropped": self._dropped.pop(pid, 0),
-                }
-            )
-        return out
-
-    def clear(self, pid=None):
-        if pid is None:
-            self._queues.clear()
-            self._dropped.clear()
-            self._rate.clear()
-            self._size = 0
-            return
-        self._size -= len(self._queues.pop(pid, ()))
-        self._dropped.pop(pid, None)
-        self._rate.pop(pid, None)
-
-
-Dirs = collections.namedtuple("Dirs", "config data runtime logs")
 
 
 class _W:
@@ -137,77 +44,45 @@ class _W:
         self.pending, self.waiters = {}, collections.deque()
         self.host_tasks = set()
         self.inflight = 0
-        self.starting = self.stopping = self.snap = False
+        self.cut_short = False  # it last stopped early, for a plugin that had waited for room
+        self.renewing = False  # Framey itself starts it again, because it ran out of memory
+        self.checks = set()  # waiters that are only Framey's own check
+        self.told = 0  # jobs no call waits for, as the worker reports
+        self.program = None  # (number, name) of a program it runs, as last looked up
+        self.open = 0  # jobs that run on after their call has answered, as the worker reports
+        self.errors = self.short = None  # its error output; what was said when memory ran out
+        self.grown = collections.deque()  # when it was given more memory lately
+        self.start = None
+        self.renew = False  # to be started again, because it ran out of memory
+        self.starting = self.stopping = False
         self.uninstalling = False
         self.epoch = 0
         self.boot = None
+        self.stop_reason = None
+        self.resting = self.evicted = self.deaf = False
         self.crashes = collections.deque()
         self.crash_total = self.calls = self.used = 0
         self.last_error = self.last_used = self.limits_applied = self.limits_reason = self.why = (
             None
         )
+        self.note = None  # why Framey itself rested this backend, in words
 
-
-def _number(value, key):
-    default, low, high = LIMITS[key]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
-        return default
-    return min(max(value, low), high)
-
-
-def _limits(meta):
-    b = meta.get("backend") if isinstance(meta.get("backend"), dict) else {}
-    return {
-        "timeout": _number(b.get("timeout", meta.get("timeout")), "timeout"),
-        "idle": _number(b.get("idle"), "idle"),
-        "keepalive": b.get("keepalive") is True,
-        "concurrency": int(_number(b.get("concurrency"), "concurrency")),
-        "memory_mb": int(_number(b.get("memory_mb"), "memory_mb")),
-        "startup_timeout": _number(b.get("startup_timeout"), "startup_timeout"),
-    }
-
-
-def _meta(meta):
-    out = {}
-    for key in META_KEYS:
-        value = meta.get(key)
-        if isinstance(value, str):
-            out[key] = value[:200]
-        elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            out[key] = value
-    if "decky_compat" in meta or meta.get("_framey_decky_managed") is True:
-        marker = meta.get("decky_compat")
-        out["decky_compat"] = {
-            key: marker[key]
-            for key in ("profile", "runtime_abi", "wrapper_version")
-            if isinstance(marker, dict) and type(marker.get(key)) is int
-        }
-    return out
+    @property
+    def jobs(self):
+        return self.told + (self.program is not None)  # what no call waits for: it rests last
 
 
 async def _aw(value):
     return await value if inspect.isawaitable(value) else value
 
 
-def _rss(os_pid):
-    if not os_pid or not sys.platform.startswith("linux"):
-        return None
-    try:
-        with open("/proc/%d/status" % os_pid) as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1])
-    except (OSError, ValueError, IndexError):
-        pass
-    return None
-
-
 class Supervisor:
     def __init__(self, host, spawn=None):
-        self.host, self._spawn = host, spawn
+        self.host, self.processes = host, Processes(spawn)
         self._ws, self._tasks, self._freed, self._old = {}, set(), [], set()
         self._seq = itertools.count(1)
         self._closed = self._runtime_warned = False
+        self.memory = Room(host.log)
         self.events = EventHub(getattr(host, "events_ready", None) or (lambda: None))
 
     def register(self, pid, plugin_dir, meta):
@@ -215,7 +90,8 @@ class Supervisor:
             raise ValueError("bad plugin id")
         meta = meta if isinstance(meta, dict) else {}
         w = self._ws.get(pid) or self._ws.setdefault(pid, _W(pid))
-        w.dir, w.meta, w.lim = Path(plugin_dir), _meta(meta), _limits(meta)
+        w.dir, w.meta, w.lim = Path(plugin_dir), identity(meta), limits(meta)
+        w.stop_reason = None
         w.meta.setdefault("id", pid)
         backend = meta.get("backend")
         declared = backend.get("memory_mb") if isinstance(backend, dict) else None
@@ -226,16 +102,17 @@ class Supervisor:
         ):
             self.host.log("[%s] memory_mb %s clamped to %d" % (pid, declared, w.lim["memory_mb"]))
 
-    def forget(self, pid):
+    def forget(self, pid, reason=None):
         w = self._ws.pop(pid, None)
         self.events.clear(pid)
+        self.memory.forget(pid)
         if w is not None:
             w.epoch += 1
             if w.proc is not None or w.starting:
                 self._old.add(w)
             self._cancel_timer(w)
             self._fail_waiters(w, BackendError("forgotten", "module removed"))
-            self._stopper(w, "uninstall")
+            self._stopper(w, reason or w.stop_reason or "reload")
 
     def stuck(self, pid):
         w = self._ws.get(pid)
@@ -245,12 +122,13 @@ class Supervisor:
         out = {}
         for pid, w in self._ws.items():
             out[pid] = {
-                "state": w.state,
+                "state": "starting" if w.starting and w.proc is None else w.state,
                 "os_pid": w.os_pid,
-                "rss_kb": _rss(w.os_pid) if self._spawn is None else None,
+                "rss_kb": self.processes.memory(w.os_pid),
                 "calls": w.calls,
                 "crashes": w.crash_total,
                 "last_error": dict(w.last_error) if w.last_error else None,
+                "note": w.note,
                 "last_used": w.last_used,
                 "limits_applied": w.limits_applied,
                 "limits_warning": "memory cap not applied: %s" % (w.limits_reason or "unknown")
@@ -273,7 +151,7 @@ class Supervisor:
             raise BackendError(
                 "too_large", "argument is %d bytes; limit is %d" % (size, fy_proto.PAYLOAD_MAX)
             )
-        await self._acquire(w)
+        await self._acquire(w, check=method == CHECK)
         w.calls += 1
         try:
             return await self._run(w, method, arg)
@@ -284,9 +162,13 @@ class Supervisor:
         w = self._ws.get(pid)
         if w is not None:
             w.epoch += 1
+            w.stop_reason, w.resting = reason, False
             self._fail_waiters(w, self._stopped())
             self._wake()
             await self._join(self._stopper(w, reason))
+            if w.start is not None and w.start.copied:
+                await self._settled(w)  # its settings are being put back
+            await self._until_exit([w], END_WAIT)
 
     async def restart(self, pid):
         w = self._get(pid)
@@ -341,6 +223,7 @@ class Supervisor:
                 self._fail_waiters(w, self._stopped())
                 self._wake()
                 await self._join(self._stopper(w, "uninstall"))
+                await self._settled(w)
         purged = False
         if purge and do_purge:
             try:
@@ -373,12 +256,15 @@ class Supervisor:
         await self._until_exit(live, total)
         left = [w for w in live if w.proc is not None]
         for w in left:
-            self._signal(w, w.proc, False)
+            self.processes.signal(w.proc, False)
         await self._until_exit(left, 1.0)
         left = [w for w in left if w.proc is not None]
         for w in left:
-            self._signal(w, w.proc, True)
+            self.processes.signal(w.proc, True)
         await self._until_exit(left, 1.0)
+        undoing = [w.boot for w in every if w.boot is not None and not w.boot.done()]
+        if undoing:
+            await asyncio.wait(undoing, timeout=1.0)
 
     def _get(self, pid):
         w = self._ws.get(pid)
@@ -397,28 +283,26 @@ class Supervisor:
         if task is not None:
             await asyncio.wait({task})
 
+    async def _settled(self, w):
+        if w.boot is not None:
+            await asyncio.wait({w.boot}, timeout=END_WAIT)
+        await self._until_exit([w], END_WAIT)
+
     async def _until_exit(self, ws, timeout):
         futs = [w.exited for w in ws if w.exited is not None and not w.exited.done()]
         if futs:
             await asyncio.wait(futs, timeout=timeout)
 
     def _paths(self, pid):
-        home = Path(self.host.HOME)
-        xdg = fy_store.runtime_root()
-        if not xdg:
+        dirs = fy_store.dirs(pid, home=self.host.HOME)
+        if dirs.runtime is None:
             if not self._runtime_warned:
                 self._runtime_warned = True
                 self.host.log(
                     "XDG_RUNTIME_DIR is not set and /run/user/<uid> is not a private directory; backends will not start"
                 )
             raise BackendError("runtime", "XDG_RUNTIME_DIR is not set")
-        runtime = Path(xdg) / "framey" / pid
-        return Dirs(
-            home / ".config" / "framey" / "plugins" / pid,
-            home / ".local" / "share" / "framey" / pid,
-            runtime,
-            home / ".local" / "state" / "framey" / pid,
-        )
+        return dirs
 
     def _cap(self):
         try:
@@ -432,8 +316,9 @@ class Supervisor:
         )
 
     def _prune(self, w, now):
-        while w.crashes and now - w.crashes[0] > CRASH_WINDOW:
-            w.crashes.popleft()
+        for times in (w.crashes, w.grown):
+            while times and now - times[0] > CRASH_WINDOW:
+                times.popleft()
 
     def _gone(self, w, epoch):
         return self._closed or w.epoch != epoch or self._ws.get(w.pid) is not w
@@ -461,16 +346,19 @@ class Supervisor:
             if wait > 0:
                 raise BackendError("backoff", "module crashed; try again in %d s" % math.ceil(wait))
 
-    async def _acquire(self, w, uninstall=False):
+    async def _acquire(self, w, uninstall=False, check=False):
         if self._closed or self._ws.get(w.pid) is not w:
             raise self._stopped()
-        if w.stopping or (w.uninstalling and not uninstall):
+        if (w.stopping and not w.resting) or (w.uninstalling and not uninstall):
             raise BackendError("stopped", "module is being stopped")
         self._gate(w)
         if len(w.waiters) >= QUEUE_MAX:
             raise BackendError("busy", "module busy; too many pending calls")
         fut = asyncio.get_running_loop().create_future()
         w.waiters.append(fut)
+        if check:
+            w.checks.add(fut)
+            fut.add_done_callback(w.checks.discard)
         self._pump(w)
         try:
             await fut
@@ -490,13 +378,14 @@ class Supervisor:
         self._pump(w)
 
     def _pump(self, w):
-        if self._closed or self._ws.get(w.pid) is not w:
+        if self._closed or self._ws.get(w.pid) is not w or w.evicted:
             return
-        try:
-            self._gate(w)
-        except BackendError as error:
-            self._fail_waiters(w, error)
-            return
+        if not w.starting:
+            try:
+                self._gate(w)
+            except BackendError as error:
+                self._fail_waiters(w, error)
+                return
         while w.waiters:
             fut = w.waiters[0]
             if fut.done():
@@ -534,15 +423,40 @@ class Supervisor:
             w.timer.cancel()
             w.timer = None
 
+    def _quiet(self, w):
+        return w.state == "ready" and not (w.inflight or w.open or w.waiters)
+
     def _arm(self, w):
         self._cancel_timer(w)
-        if w.state == "ready" and w.inflight == 0 and not w.waiters and not w.lim["keepalive"]:
+        if w.renew and w.state == "ready" and not (w.inflight or w.open or w.uninstalling):
+            w.renew = False
+            self._task(self._start_again(w, self._stopper(w, "lru")))
+        elif self._quiet(w) and not w.lim["keepalive"]:
             w.timer = self.host.loop().call_later(w.lim["idle"], self._idle, w)
 
     def _idle(self, w):
         w.timer = None
-        if w.state == "ready" and w.inflight == 0 and not w.waiters:
+        if self._quiet(w):
+            w.timer = self._task(self._rest_unused(w))
+
+    async def _rest_unused(self, w):
+        looked = await self._look()
+        if not looked or w.program is not None:  # resting would end one a person may still use
+            if looked:
+                await self.processes.program_ended(w.program[0])
+            w.timer = None
+            self._arm(w)
+        elif self._quiet(w):
+            w.timer = None  # stopping cancels the timer, which is this task
             self._stopper(w, "idle")
+
+    async def _look(self):  # for programs of their own; only when somebody may have to rest
+        found = await self.processes.programs({x.os_pid for x in self._running()})
+        if found is None:
+            return False
+        for x in self._running():
+            x.program = found.get(x.pid)
+        return True
 
     async def _boot_task(self, w):
         try:
@@ -551,13 +465,16 @@ class Supervisor:
             self._fail_waiters(w, self._stopped())
             await self._terminate(w)
             raise
+        except MoreMemory:
+            pass  # its callers keep waiting: _pump starts it again below, with more room
         except BackendError as e:
             self._fail_waiters(w, e)
         except Exception as e:
             self._fail_waiters(w, BackendError("start", "backend could not start: %s" % e))
             await self._terminate(w)
         finally:
-            w.starting, w.boot = False, None
+            w.starting = w.renewing = False
+            w.boot = None
             if w.proc is None:
                 if w.state == "starting":
                     w.state = "stopped"
@@ -578,236 +495,179 @@ class Supervisor:
     def _memory(self):
         return sum(x.lim["memory_mb"] for x in self._running())
 
-    def _victim(self, w):
-        idle = [
-            x
-            for x in self._ws.values()
-            if x is not w and x.state == "ready" and x.inflight == 0 and not x.waiters
-        ]
-        pool = [x for x in idle if not x.lim["keepalive"]] or idle
-        return min(pool, key=lambda x: x.used) if pool else None
+    def _victim(self, w, waited=False):
+        return self.memory.victim(
+            [x for x in self._ws.values() if x is not w and self._quiet(x)], waited
+        )
+
+    async def _rest(self, victim, w, waited=False):
+        victim.note = "Rested to make room for %s." % title(w)
+        stopper = self._stopper(victim, "lru")
+        victim.cut_short = waited
+        await self._join(stopper)
+
+    def _ran_out(self, w, error):
+        if not about_memory(error):
+            return error
+        if w.short is None:  # a process is counted once, however often it tells of its failure
+            now = self.host.mono()
+            self._prune(w, now)
+            w.short = self.memory.ran_out(w, error, len(w.grown))
+            more = isinstance(w.short, MoreMemory)
+            if more:
+                w.grown.append(now)
+            if w.state == "ready" and w.proc is not None and not w.stopping:
+                w.renew = True  # it may be half broken now, so it ends once nothing is running
+                if more:
+                    self._task(self._grow(w))
+        said = w.short
+        return type(said)(said.code, said.message, stage=error.stage, trace=error.trace)
+
+    async def _start_again(self, w, stopper):
+        epoch, more = w.epoch, isinstance(w.short, MoreMemory)
+        await self._join(stopper)
+        if more and w.state == "stopped" and not w.starting and not self._gone(w, epoch):
+            w.starting = w.renewing = True
+            w.boot = self._task(self._boot_task(w))
+
+    async def _grow(self, w):
+        await self._look()
+        while w.state == "ready" and self.memory.refusal(self._running(), w):
+            victim, _ = self._victim(w)
+            if victim is None:
+                break
+            await self._rest(victim, w)
+        self.memory.share(self._running())
 
     async def _room(self, w, epoch):
+        evicted = []
+        try:
+            await self._make_room(w, epoch, evicted)
+        finally:
+            w.note = None
+            for victim in evicted:
+                victim.evicted = False
+                self._pump(victim)
+
+    async def _make_room(self, w, epoch, evicted):
         loop = asyncio.get_running_loop()
-        end = loop.time() + SLOT_WAIT
-        while self._live() >= self._cap() or self._memory() + w.lim["memory_mb"] > MEMORY_SUM:
+        end, looked = loop.time() + SLOT_WAIT, False
+        while True:
+            refusal = self.memory.refusal(self._running(), w)
+            if refusal is None and self._live() < self._cap():
+                break
             if self._gone(w, epoch):
                 raise self._stopped()
-            victim = self._victim(w)
-            if victim is not None:
-                await self._join(self._stopper(victim, "lru"))
+            if not looked:
+                await self._look()
+                looked = True
                 continue
-            if self._memory() + w.lim["memory_mb"] > MEMORY_SUM:
-                raise BackendError(
-                    "memory",
-                    "memory limit reached: running modules use %d MB of %d MB"
-                    % (self._memory(), MEMORY_SUM),
-                )
-            left = end - loop.time()
-            fut = loop.create_future()
+            waited = loop.time() >= end
+            crowded = refusal is None  # memory is fine: only the number of plugins is in the way
+            victim, why = self._victim(w, waited or crowded)
+            if victim is not None:
+                victim.evicted = True
+                evicted.append(victim)
+                await self._rest(victim, w, waited and not crowded)
+                continue
+            error, may_wait = refusal or (
+                BackendError("busy_workers", "too many modules running; try again shortly"),
+                True,
+            )
+            if why and may_wait:
+                error = BackendError("memory", why)
+            others = [x for x in self._running() if x is not w]
+            error = BackendError(error.code, error.message + at_work(others))
+            if (
+                not may_wait
+                or waited
+                or not (w.renewing or any(x not in w.checks for x in w.waiters))
+            ):
+                raise error
+            w.note = "Waiting for room. It starts by itself in a few seconds."
+            fut, looked = loop.create_future(), False
             self._freed.append(fut)
             try:
-                if left <= 0:
-                    raise asyncio.TimeoutError
-                await asyncio.wait_for(fut, left)
+                await asyncio.wait_for(fut, end - loop.time())
             except asyncio.TimeoutError:
-                raise BackendError("busy_workers", "too many modules running; try again shortly")
+                pass
             finally:
                 if fut in self._freed:
                     self._freed.remove(fut)
         w.state = "starting"
 
-    def _errlog(self, logs, chunk):
-        logs.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = logs / "worker.err"
-        try:
-            if path.stat().st_size + len(chunk) > ERR_MAX:
-                os.replace(path, path.with_name(path.name + ".1"))
-        except OSError:
-            pass
-        with open(path, "ab") as f:
-            f.write(chunk)
-
-    async def _drain(self, proc, logs):
-        while True:
-            chunk = await proc.stderr.read(4096)
-            if not chunk:
-                return
-            try:
-                self._errlog(logs, chunk)
-            except OSError:
-                pass
-
-    async def _launch(self, w, dirs):
-        argv = [sys.executable, "-I", "-B", str(Path(self.host.ROOT) / "fy_worker.py")]
-        env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
-        env.update(FRAMEY_PLUGIN=w.pid, PYTHONDONTWRITEBYTECODE="1")
-        dirs.data.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if self._spawn is not None:
-            return await _aw(self._spawn(argv, env, str(dirs.data)))
-        return await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-            cwd=str(dirs.data),
-            close_fds=True,
-            limit=fy_proto.LINE_MAX + 2,
-            start_new_session=os.name != "nt",
-        )
-
-    def _init_message(self, w, dirs):
-        message = {
-            "plugin": w.pid,
-            "file": str(w.dir / "backend.py"),
-            "dirs": {k: str(v) if v is not None else None for k, v in dirs._asdict().items()},
-            "meta": dict(w.meta),
-            "runtime": {
-                "framey": self.host.VERSION,
-                "api": self.host.API_GENERATION,
-                "platform": self.host.PLATFORM,
-                "python": "%d.%d.%d" % sys.version_info[:3],
-            },
-            "limits": {
-                "startup_timeout": w.lim["startup_timeout"],
-                "timeout": w.lim["timeout"],
-                "concurrency": w.lim["concurrency"],
-                "memory_mb": w.lim["memory_mb"],
-            },
-        }
-
-        runtime = getattr(self.host, "backend_runtime", None)
-        if callable(runtime):
-            descriptor = runtime(w.pid)
-            if descriptor is not None:
-                message["runtime"]["decky_runtime"] = descriptor
-        return message
-
-    async def _abort(self, w, proc=None):
+    async def _aborted(self, w, proc=None):
         if proc is not None:
-            self._signal(w, proc, True)
-            try:
-                await asyncio.wait_for(proc.wait(), KILL_WAIT)
-            except asyncio.TimeoutError:
-                pass
+            await self.processes.kill_now(proc)
         if w.state == "starting":
             w.state = "stopped"
         self._wake()
-        raise self._stopped()
+        return self._stopped()
+
+    async def _alone(self, w):
+        end = asyncio.get_running_loop().time() + END_WAIT
+        while earlier := next((x for x in self._old if x.pid == w.pid and x is not w), None):
+            left = end - asyncio.get_running_loop().time()
+            ending = [x for x in (earlier.boot, earlier.exited) if x is not None and not x.done()]
+            if left <= 0 or not ending:
+                raise BackendError(
+                    "busy", "The earlier copy of this plugin is still stopping. Try again shortly."
+                )
+            await asyncio.wait(ending, timeout=left, return_when=asyncio.FIRST_COMPLETED)
 
     async def _boot(self, w):
-        epoch = w.epoch
+        epoch, w.start = w.epoch, None
         self._gate(w)
         if not (w.dir / "backend.py").is_file():
             raise BackendError("no_backend", "module has no backend")
         dirs = self._paths(w.pid)
+        await self._alone(w)
         await self._room(w, epoch)
         if self._gone(w, epoch):
-            await self._abort(w)
+            raise await self._aborted(w)
         self._gate(w)
         try:
-            proc = await self._launch(w, dirs)
+            proc = await self.processes.launch(self.host.ROOT, w.pid, dirs.data, dirs.logs)
         except OSError as e:
             self._crashed(w, "could not start backend: %s" % e)
             raise BackendError("spawn", "could not start backend: %s" % e)
         if self._gone(w, epoch):
-            await self._abort(w, proc)
+            raise await self._aborted(w, proc)
         w.proc, w.os_pid, w.stopping, w.why = proc, proc.pid, False, None
+        w.open = w.told = 0
+        w.note, w.short, w.renew = None, None, False
+        self.memory.share(self._running())
         w.exited = asyncio.get_running_loop().create_future()
-        reader = self._task(self._read(w, proc))
-        if getattr(proc, "stderr", None) is not None:
-            self._task(self._drain(proc, dirs.logs))
+        reader = self._task(self._read(w, proc, dirs.logs))
+        stderr = getattr(proc, "stderr", None)
+        w.errors = ErrorLog(stderr, dirs.logs) if stderr is not None else None
         self._task(self._reap(w, proc, reader))
+
+        def ask(message, timeout):
+            return self._request(w, message, timeout)
+
+        start = w.start = Start(self.host, w.pid, w.dir, w.meta, w.lim, dirs, ask)
         try:
-            await self._start_hooks(w, dirs)
-        except BackendError as e:
+            result = await start.run()
+            w.limits_applied = result.get("limits_applied")
+            w.limits_reason = result.get("limits_reason")
+        except BackendError as error:
+            e = self._ran_out(w, error)
+            again = isinstance(e, MoreMemory)
             if w.proc is proc and not w.stopping:
                 w.last_error = {"code": e.code, "message": e.message, "stage": e.stage}
-                w.state = "failed"
+                w.state = "starting" if again else "failed"
                 await self._terminate(w)
-            if w.snap:
-                await self._restore(w)
-            raise
+            if await self._ended(w, proc):
+                await start.undo()
+            else:
+                self.host.log("[%s] did not end: its earlier settings are kept aside" % w.pid)
+            raise e from None
         if self._gone(w, epoch) or w.proc is not proc or w.stopping:
             raise self._stopped()
         w.state = "ready"
+        self.memory.share(self._running())
         self._arm(w)
-
-    async def _start_hooks(self, w, dirs):
-        host, meta = self.host, w.meta
-        try:
-            rec = host.module_state(w.pid)
-        except Exception:
-            rec = None
-        rec = rec if isinstance(rec, dict) else {}
-        ver, data_v = meta.get("version"), meta.get("data_version")
-        data_v = data_v if isinstance(data_v, int) else None
-        due = bool(rec.get("ver")) and (rec.get("ver") != ver or rec.get("data_v") != data_v)
-        base = self._init_message(w, dirs)
-        w.snap = False
-        if due:
-            try:
-                await _aw(host.snapshot_settings(w.pid))
-            except Exception as e:
-                raise BackendError("stage", "could not back up settings: %s" % e, stage="migrate")
-            w.snap = True
-            await self._hook(
-                w,
-                dict(
-                    base,
-                    op="migrate",
-                    from_version=rec.get("ver"),
-                    to_version=ver,
-                    data_from=rec.get("data_v"),
-                    data_to=data_v,
-                ),
-                "migrate",
-            )
-        result = await self._hook(w, dict(base, op="startup"), "startup")
-        w.limits_applied, w.limits_reason = (
-            result.get("limits_applied"),
-            result.get("limits_reason"),
-        )
-        if due or (ver and not rec.get("ver")):
-            try:
-                host.set_module_state(
-                    w.pid, dict(rec, ver=ver, data_v=data_v, ok_at=int(host.now()), fails=0)
-                )
-            except Exception as e:
-                host.log("[%s] could not save module state: %s" % (w.pid, e))
-        if due and getattr(host, "drop_snapshot", None):
-            try:
-                await _aw(host.drop_snapshot(w.pid))
-            except Exception:
-                pass
-
-    async def _restore(self, w):
-        restore = getattr(self.host, "restore_snapshot", None)
-        if restore is None:
-            return
-        try:
-            await _aw(restore(w.pid))
-        except Exception as e:
-            self.host.log("[%s] could not restore settings: %s" % (w.pid, e))
-
-    async def _hook(self, w, msg, stage):
-        limit = w.lim["startup_timeout"]
-        try:
-            rep = await self._request(w, msg, limit + HOOK_GRACE)
-        except asyncio.TimeoutError:
-            raise BackendError(
-                "timeout", "%s hook timed out after %g s" % (stage, limit), stage=stage
-            )
-        if not rep.get("ok"):
-            e = rep.get("error") if isinstance(rep.get("error"), dict) else {}
-            raise BackendError(
-                str(e.get("code") or "stage"),
-                e.get("message") or "%s failed" % stage,
-                stage=e.get("stage") or stage,
-                trace=e.get("trace"),
-            )
-        return rep.get("result") if isinstance(rep.get("result"), dict) else {}
 
     async def _request(self, w, msg, timeout):
         if w.proc is None:
@@ -828,7 +688,7 @@ class Supervisor:
                 fut.cancel()
 
     def _send(self, w, msg):
-        if w.proc is None:
+        if w.proc is None or w.deaf:
             return False
         try:
             w.proc.stdin.write(fy_proto.encode(msg))
@@ -836,6 +696,9 @@ class Supervisor:
             raise BackendError("too_large", str(e))
         except Exception:
             return False
+        if overloaded(w.proc):
+            w.deaf, w.why = True, "backend stopped reading its messages and was killed"
+            self._task(self.processes.kill(w.proc))
         return True
 
     async def _run(self, w, method, arg):
@@ -855,12 +718,13 @@ class Supervisor:
         if rep.get("ok"):
             return rep.get("result")
         e = rep.get("error") if isinstance(rep.get("error"), dict) else {}
-        raise BackendError(
+        error = BackendError(
             str(e.get("code") or "exception"),
             e.get("message") or "backend error",
             stage=e.get("stage"),
             trace=e.get("trace"),
         )
+        raise self._ran_out(w, error)
 
     def _hung(self, w, proc, rid):
         if w.proc is not proc or w.stopping:
@@ -884,13 +748,13 @@ class Supervisor:
             self._pump(w)
         else:
             w.why = "backend stopped responding and was killed"
-            await self._kill(w, proc)
+            await self.processes.kill(proc)
 
-    async def _read(self, w, proc):
+    async def _read(self, w, proc, logs):
         why = None
-        while True:
+        for count in itertools.count(1):
             try:
-                line = await proc.stdout.readline()
+                line = await read_line(proc, count)
             except (ValueError, asyncio.LimitOverrunError):
                 why = "protocol violation: oversize line"
                 break
@@ -910,7 +774,12 @@ class Supervisor:
             except asyncio.TimeoutError:
                 w.why = w.why or "backend closed its output"
         if proc.returncode is None:
-            await self._kill(w, proc)
+            await self.processes.kill(proc)
+        self.processes.sweep(proc)
+        await self.processes.end_programs(w.pid)
+        if w.errors is not None:
+            await w.errors.finish()
+        await clear_temp(logs)
         self._down(w, proc)
 
     def _dispatch(self, w, m):
@@ -925,6 +794,17 @@ class Supervisor:
         if m.get("ev") == "emit":
             if self._ws.get(w.pid) is w and not self._closed:
                 self.events.put(w.pid, m.get("name"), m.get("payload"), m.get("dropped", 0))
+            return True
+        if m.get("ev") in ("busy", "jobs"):
+            count = m.get("count")
+            count = count if type(count) is int and count > 0 else 0
+            if m["ev"] == "jobs":
+                w.told = count
+                return True
+            w.open = count
+            if not w.open:
+                self._arm(w)
+                self._wake()
             return True
         if "host" in m:
             self._host(w, m)
@@ -952,95 +832,37 @@ class Supervisor:
         self._send(w, msg)
 
     async def _host_run(self, w, proc, op, rid, arg):
-        try:
-            fn = self.host.hostcalls[op]
-        except (KeyError, AttributeError, TypeError):
-            return self._host_reply(
-                w, rid, error=fy_proto.error("unavailable", "%s is not available" % op)
-            )
-        result = None
-        try:
-            result = await asyncio.wait_for(_aw(fn(w.pid, arg)), HOST_TIMEOUT)
-            if len(fy_proto.dumps(result)) > fy_proto.PAYLOAD_MAX:
-                raise BackendError("too_large", "host result too large")
-        except asyncio.CancelledError:
-            raise
-        except asyncio.TimeoutError:
-            error = fy_proto.error("timeout", "host call timed out")
-        except fy_proto.ProtocolError:
-            error = fy_proto.error("bad_result", "host result is not JSON")
-        except Exception as e:
-            error = fy_proto.error(
-                str(getattr(e, "code", "error")),
-                getattr(e, "message", None) or str(e) or type(e).__name__,
-            )
-        else:
-            error = None
+        result, error = await answer(self.host, w.pid, op, arg)
         if w.proc is proc:
-            self._host_reply(w, rid, result if error is None else None, error)
-
-    def _signal(self, w, proc, hard):
-        try:
-            if self._spawn is None and hasattr(os, "killpg"):
-                os.killpg(proc.pid, signal.SIGKILL if hard else signal.SIGTERM)
-            elif proc.returncode is None:
-                (proc.kill if hard else proc.terminate)()
-        except OSError:
-            pass
-
-    def _sweep(self, w, proc):
-        if self._spawn is None and hasattr(os, "killpg"):
-            self._signal(w, proc, True)
-
-    async def _exited(self, proc):
-        fd = None
-        if hasattr(os, "pidfd_open"):
-            try:
-                fd = os.pidfd_open(proc.pid)
-            except OSError:
-                pass
-        if fd is None:
-            await proc.wait()
-            return
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        loop.add_reader(fd, lambda: fut.done() or fut.set_result(None))
-        try:
-            await fut
-        finally:
-            loop.remove_reader(fd)
-            os.close(fd)
+            self._host_reply(w, rid, result, error)
 
     async def _reap(self, w, proc, reader):
-        await self._exited(proc)
-        self._sweep(w, proc)
+        await self.processes.exited(proc)
+        self.processes.sweep(proc)
         await asyncio.wait({reader}, timeout=EXIT_WAIT)
         if not reader.done():
             proc.stdout.feed_eof()
 
-    async def _kill(self, w, proc):
-        self._signal(w, proc, False)
-        try:
-            await asyncio.wait_for(proc.wait(), TERM_WAIT)
-        except asyncio.TimeoutError:
-            if proc.returncode is None:
-                self._signal(w, proc, True)
-            try:
-                await asyncio.wait_for(proc.wait(), KILL_WAIT)
-            except asyncio.TimeoutError:
-                pass
+    async def _ended(self, w, proc):
+        if w.proc is proc:
+            await self._join(w.stopper)
+        if w.proc is proc:
+            await self._until_exit([w], END_WAIT)
+        return w.proc is not proc
 
     async def _terminate(self, w):
         proc = w.proc
         if proc is None:
             return
         w.stopping = True
-        await self._kill(w, proc)
+        await self.processes.kill(proc)
         await self._until_exit([w], EXIT_WAIT)
 
     def _stopper(self, w, reason):
         if w.stopper is None and w.proc is not None:
+            w.cut_short = w.cut_short and w.state != "ready"
             w.stopping, w.state = True, "stopping"
+            w.resting = reason in RESTING
             self._cancel_timer(w)
             w.stopper = self._task(self._stop_run(w, reason if reason in REASONS else "reload"))
         return w.stopper
@@ -1054,7 +876,7 @@ class Supervisor:
                 pass
             await self._until_exit([w], EXIT_WAIT)
             if w.proc is proc:
-                await self._kill(w, proc)
+                await self.processes.kill(proc)
                 await self._until_exit([w], EXIT_WAIT)
         finally:
             w.stopper = None
@@ -1072,25 +894,42 @@ class Supervisor:
     def _down(self, w, proc):
         if w.proc is not proc:
             return
-        self._sweep(w, proc)
-        self._old.discard(w)
-        w.proc, w.os_pid = None, None
+        self.processes.sweep(proc)
+        w.cut_short = w.cut_short and w.state != "ready"
+        if not w.starting:
+            self._old.discard(w)
+        w.proc = w.os_pid = None
+        w.open = w.told = 0
+        w.program = None
         message = w.why or "backend exited unexpectedly (code %s)" % proc.returncode
         crash = not w.stopping
+        last = w.errors.tail.decode("utf-8", "replace") if crash and w.errors is not None else ""
+        if proc.returncode == fy_proto.EXIT_MEMORY:
+            last = "MemoryError"
+        error = BackendError("exit", message)
+        if about_memory(BackendError("exit", last)):
+            error = self._ran_out(w, BackendError("exit", "MemoryError"))
         for fut in list(w.pending.values()):
             if not fut.done():
-                fut.set_exception(BackendError("exit", message))
+                fut.set_exception(error)
         w.pending.clear()
         for task in list(w.host_tasks):
             task.cancel()
         self._cancel_timer(w)
-        if crash:
-            self._crashed(w, message)
-            self._fail_waiters(w, BackendError("exit", message))
+        if crash and isinstance(error, MoreMemory):
+            w.state = "stopped"
+            w.last_error = {"code": error.code, "message": error.message, "stage": None}
+            self.host.log("[%s] %s" % (w.pid, error.message))
+            if not w.starting:
+                self._fail_waiters(w, error)
+        elif crash:
+            self._crashed(w, error.message)
+            self._fail_waiters(w, error)
         elif w.state != "failed":
             w.state = "stopped"
-        w.stopping, w.why = False, None
+        w.stopping, w.resting, w.deaf, w.why = False, False, False, None
         if w.exited is not None and not w.exited.done():
             w.exited.set_result(None)
+        self.memory.share(self._running())
         self._wake()
         self._pump(w)

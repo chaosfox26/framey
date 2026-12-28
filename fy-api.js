@@ -225,22 +225,20 @@
 		Object.defineProperty(framey, "panelOpen", { get: () => isPanel, enumerable: true });
 		const pan = new Set();
 		const vis = new Set();
-		let last = false;
 		const nowVisible = () => isPanel && document.visibilityState === "visible";
-		const poke = () => {
-			const v = nowVisible();
-			if (v === last) return;
-			last = v;
+		/* Whether one of this plugin's own pages is on the screen, not only whether Framey is open. */
+		const nowShown = id => nowVisible() && !!privateApi.shell && privateApi.shell.owner() === id;
+		const poke = () =>
 			[...vis].forEach(r => {
-				if (vis.has(r)) invokeSafely("core.visibility_failed", r.fn, v);
+				const v = r.now();
+				if (v === r.last || !vis.has(r)) return;
+				r.last = v;
+				invokeSafely("core.visibility_failed", r.fn, v);
 			});
-		};
-		const addVis = fn => {
-			const r = { fn };
-			if (!vis.size) {
-				last = nowVisible();
-				document.addEventListener("visibilitychange", poke);
-			}
+		privateApi.shownChanged = poke;
+		const addVis = (fn, now) => {
+			const r = { fn, now, last: now() };
+			if (!vis.size) document.addEventListener("visibilitychange", poke);
 			vis.add(r);
 			return () => {
 				if (!vis.delete(r) || vis.size) return;
@@ -395,7 +393,10 @@
 			}
 		};
 		const pick = (r, a) => {
-			if (OPEN.has(a.id)) invokeSafely("api.notification_failed", () => framey.open(OPEN.get(a.id)));
+			/* Framey's own message is about a new Framey, so it leads to the button that updates it. */
+			const home = r.pid === "_core" && a.id === "open:settings" && privateApi.openHome;
+			if (home) invokeSafely("api.notification_failed", () => home({ tab: "settings", section: "check" }));
+			else if (OPEN.has(a.id)) invokeSafely("api.notification_failed", () => framey.open(OPEN.get(a.id)));
 			if (r.onaction) {
 				invokeSafely("api.notification_failed", () => r.onaction(a.id));
 			}
@@ -667,16 +668,18 @@
 				},
 			};
 			api.notify = o => (p.dead ? { id: 0, dismiss: noop } : notify(p, key, o));
-			api.onVisible = fn => {
+			const tellWhen = now => fn => {
 				if (p.dead || typeof fn !== "function") return noop;
 				let off = noop;
 				const d = put(() => off());
-				off = addVis(fn);
+				off = addVis(fn, now);
 				return () => {
 					d();
 					off();
 				};
 			};
+			api.onVisible = tellWhen(nowVisible);
+			api.onShown = tellWhen(() => nowShown(key));
 			api.t = (name, vars) => I18N.t(key, name, vars);
 			api.i18n = {
 				add: (lang, dict) => (alive() ? addStr(key, lang, dict) : 0),
@@ -799,6 +802,7 @@
 			};
 			Object.defineProperties(api, {
 				visible: { enumerable: true, get: () => !p.dead && nowVisible() },
+				shown: { enumerable: true, get: () => !p.dead && nowShown(key) },
 				lang: { enumerable: true, get: () => I18N.lang() },
 				runtime: {
 					enumerable: true,

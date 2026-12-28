@@ -5,6 +5,10 @@ import types
 from pathlib import Path
 from unittest import mock
 
+import sys
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+
 import fy_net
 from test_fy_net import Base, PUBLIC, local_opener, read_head, serve_script
 
@@ -48,6 +52,48 @@ class NetworkBounds(Base):
         self.assertTrue(all(sock.fileno() == -1 for sock in sockets))
         self.assertEqual(self.server.log, [])
         self.assertEqual(list(self.dirs.data.iterdir()), [])
+
+    def silent(self, *dead):
+        """Opens connections as a network would where these addresses never answer."""
+        self.tried = []
+
+        def opener(scheme, host, ip, port, timeout):
+            self.tried.append(ip)
+            if ip in dead:
+                time.sleep(timeout)
+                raise TimeoutError("timed out")
+            return local_opener(self.port)(scheme, host, ip, port, timeout)
+
+        return opener
+
+    async def test_an_address_that_never_answers_does_not_stop_the_next_one(self):
+        broken = ["2606:2800:220:1::%d" % n for n in range(1, 5)]
+        cases = {"broken IPv6 at home": (broken, [*broken, PUBLIC]), "one dead server": (["93.184.216.35"], ["93.184.216.35", PUBLIC])}
+        for name, (dead, addresses) in cases.items():
+            with self.subTest(name):
+                started = time.monotonic()
+                reply = await self.get("/ok", resolver=lambda *_: addresses, opener_factory=self.silent(*dead), timeout=15)
+                self.assertEqual(reply["status"], 200)
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(self.tried, [dead[0], PUBLIC])
+
+    async def test_the_last_address_gets_all_the_time_that_is_left(self):
+        given = []
+
+        def opener(scheme, host, ip, port, timeout):
+            given.append(timeout)
+            raise TimeoutError("timed out") if ip != PUBLIC else ConnectionRefusedError()
+
+        self.assertEqual(await self.code("/ok", resolver=lambda *_: ["93.184.216.35", PUBLIC], opener_factory=opener, timeout=20), "timeout")
+        self.assertLess(given[0], 5)
+        self.assertGreater(given[1], 15)
+
+    async def test_addresses_that_all_stay_silent_still_end_on_time(self):
+        started = time.monotonic()
+        dead = [PUBLIC, "93.184.216.35", "2606:2800:220:1::1"]
+        self.assertEqual(await self.code("/ok", resolver=lambda *_: dead, opener_factory=self.silent(*dead), timeout=1.5), "timeout")
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(len(self.tried), 3)
 
     async def test_cancelled_resolution_never_opens_a_connection(self):
         entered = threading.Event()

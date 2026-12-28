@@ -14,12 +14,14 @@ import struct
 import tempfile
 import zipfile
 import zlib
+from collections.abc import Mapping
 
 import fy_pkg
 from fy_catalog import CatalogError
 from .catalog import ARCHIVE_MAX, inspect_archive
 
 ROOT = Path(__file__).resolve().parent
+PIECE = 65536
 
 
 class ImportError(ValueError):
@@ -28,22 +30,63 @@ class ImportError(ValueError):
         self.code = code
 
 
+class _Files(Mapping):
+    """The package's files by path, read only when asked for, so they are never all in memory."""
+
+    def __init__(self, data):
+        self._archive = zipfile.ZipFile(io.BytesIO(data))
+        items = []
+        for info in self._archive.infolist():
+            for _ in self._pieces(info):
+                pass  # Reading to the end checks the file; a damaged one raises.
+            items.append((fy_pkg._parts(info.filename), info.is_dir(), info.file_size, info))
+        self._entries = {
+            "/".join(parts): info
+            for parts, directory, _, info in fy_pkg._layout(items, "auto", None)
+            if not directory
+        }
+
+    def _pieces(self, info):
+        with self._archive.open(info) as source:
+            while piece := source.read(PIECE):
+                yield piece
+
+    def __getitem__(self, name):
+        return self._archive.read(self._entries[name])
+
+    def __iter__(self):
+        return iter(self._entries)
+
+    def __len__(self):
+        return len(self._entries)
+
+    def __contains__(self, name):
+        return name in self._entries
+
+    def copy(self, name, output):
+        """Write one file to disk in pieces; returns its SHA-256."""
+        digest = hashlib.sha256()
+        with open(output, "wb") as target:
+            for piece in self._pieces(self._entries[name]):
+                digest.update(piece)
+                target.write(piece)
+        return digest.hexdigest()
+
+
 def _contents(data, digest):
     try:
         assessment = inspect_archive(data, digest)
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            items = [
-                (fy_pkg._parts(info.filename), info.is_dir(), info.file_size, info)
-                for info in archive.infolist()
-            ]
-            files = {
-                "/".join(parts): archive.read(info)
-                for parts, directory, _, info in fy_pkg._layout(items, "auto", None)
-                if not directory
-            }
+        files = _Files(data)
         manifest = fy_pkg._loads(files["plugin.json"])
         package = fy_pkg._loads(files.get("package.json", b"{}"))
-    except (CatalogError, fy_pkg.PkgError, ValueError, KeyError, zipfile.BadZipFile) as error:
+    except (
+        CatalogError,
+        fy_pkg.PkgError,
+        ValueError,
+        KeyError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as error:
         raise ImportError(
             "The selected Decky package could not be verified", "bad_package"
         ) from error
@@ -54,7 +97,11 @@ def _contents(data, digest):
 
 def inspect_package(data, expected_hash):
     """Read complete verified archive entries without importing or evaluating code."""
-    assessment, files, manifest, package = _contents(data, expected_hash)
+    return _report(_contents(data, expected_hash), expected_hash)
+
+
+def _report(contents, expected_hash):
+    assessment, files, manifest, package = contents
     reasons = []
     name, version = manifest.get("name"), package.get("version")
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
@@ -64,7 +111,7 @@ def inspect_package(data, expected_hash):
     api = manifest.get("api_version", 0)
     if type(api) is not int or api not in (0, 1, 2):
         reasons.append("This backend API version is not supported by the initial profile")
-    if assessment["flags"]:
+    if set(assessment["flags"]) - {"debug"}:  # "debug" only reloads a plugin its author edits.
         reasons.append("Privilege flags are not supported by the initial profile")
     if assessment["native_binary_count"]:
         reasons.append("Native binaries need a separately verified compatibility profile")
@@ -100,11 +147,11 @@ def inspect_package(data, expected_hash):
 def build_module_graph_profile(files, frontend_format):
     """Describe the bounded native ESM subset without parsing or changing source bytes."""
     limits = {"files": 64, "file_bytes": 2 * 1024 * 1024, "total_bytes": 8 * 1024 * 1024}
-    candidates = {
-        path: value
-        for path, value in files.items()
+    candidates = [
+        path
+        for path in files
         if path.startswith("dist/") and re.search(r"\.[cm]?js(?:[?#].*)?$", path, re.IGNORECASE)
-    }
+    ]
     required = frontend_format == "esm" and len(candidates) > 1
     profile = {
         "profile": 1,
@@ -123,7 +170,7 @@ def build_module_graph_profile(files, frontend_format):
     path_pattern = re.compile(
         r"dist/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.js\Z"
     )
-    for path, value in sorted(candidates.items()):
+    for path in sorted(candidates):
         if (
             len(path) > 512
             or not path_pattern.fullmatch(path)
@@ -131,6 +178,7 @@ def build_module_graph_profile(files, frontend_format):
         ):
             profile["unsupported_paths"].append(path)
             continue
+        value = files[path]
         profile["files"][path] = hashlib.sha256(value).hexdigest()
         profile["total_bytes"] += len(value)
         if len(value) > limits["file_bytes"] and "module_bytes_limit" not in profile["reasons"]:
@@ -175,11 +223,11 @@ def build_png_asset_map(files, package_name=None):
         and not any(character in package_name for character in "\\/%?#")
         and not any(ord(character) < 32 or ord(character) == 127 for character in package_name)
     )
-    for path, value in sorted(files.items()):
+    for path in sorted(files):
         in_assets = path.startswith(("assets/", "dist/assets/"))
         if not in_assets and not path.lower().endswith(".png"):
             continue
-        parts = path.split("/")
+        value, parts = files[path], path.split("/")
         reason = ""
         if (
             any(part in ("", ".", "..") for part in parts)
@@ -264,9 +312,15 @@ const frameyApi = Framey.register({
         const handle = await frameyApi.compat.mount(container, __DESCRIPTOR__);
         if (epoch !== renderEpoch) handle?.dispose();
         else mounted = handle;
-    }
+    },
+    leave: close
 });
-frameyApi.cleanup(() => { ++renderEpoch; mounted?.dispose(); mounted = undefined; });
+function close() {  // The page is taken away next, so the plugin has to hear of it now.
+    ++renderEpoch;
+    mounted?.dispose();
+    mounted = undefined;
+}
+frameyApi.cleanup(close);
 """.replace("__DESCRIPTOR__", encoded)
 
 
@@ -306,10 +360,10 @@ def import_plugin(data, expected_hash, destination, pid):
         raise ImportError(
             "The destination must be new and its parent must exist", "existing_output"
         )
-    report = inspect_package(data, expected_hash)
+    contents = _contents(data, expected_hash)
+    report, files = _report(contents, expected_hash), contents[1]
     if not report["eligible"]:
         raise ImportError("; ".join(report["reasons"]), "unsupported_profile")
-    _, files, _, _ = _contents(data, expected_hash)
     assets, asset_profile = build_png_asset_map(files, report["name"])
     # Build wrappers before allocating the destination, so unsupported source leaves no output.
     main = _main_source(files, report, assets)
@@ -317,9 +371,7 @@ def import_plugin(data, expected_hash, destination, pid):
     provenance = {
         **report,
         "asset_profile": asset_profile,
-        "original_files": {
-            name: hashlib.sha256(value).hexdigest() for name, value in files.items()
-        },
+        "original_files": {},
         "implementation": "Framey independently authored compatibility profile 1",
         "react_dependency": False,
         "decky_loader_installed": False,
@@ -342,9 +394,11 @@ def import_plugin(data, expected_hash, destination, pid):
             "wrapper_version": 2,
         },
         "backend": {
+            # The most it may ever grow by. fy_backend_memory.py shares out what is really free.
             "memory_mb": 64,
             "startup_timeout": 10,
-            "timeout": 15,
+            "timeout": 60,
+            "concurrency": 8,
             "keepalive": report["has_backend"],
         },
     }
@@ -352,10 +406,10 @@ def import_plugin(data, expected_hash, destination, pid):
         stage = Path(temporary)
         original = stage / "vendor" / "decky"
         original.mkdir(parents=True)
-        for name, value in files.items():
+        for name in files:
             output = original.joinpath(*name.split("/"))
             output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(value)
+            provenance["original_files"][name] = files.copy(name, output)
         (stage / "main.js").write_text(main, encoding="utf-8")
         if backend is not None:
             (stage / "backend.py").write_text(backend, encoding="utf-8")

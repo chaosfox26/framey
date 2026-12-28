@@ -367,6 +367,30 @@ def snapshot_settings(config_dir):
     return dst
 
 
+def _snapshot(config_dir):
+    return Path(config_dir) / "settings.json.premigrate"
+
+
+def has_snapshot(config_dir):
+    return os.path.lexists(_snapshot(config_dir))
+
+
+def settings_equal_snapshot(config_dir):
+    if not has_snapshot(config_dir):
+        return True
+    try:
+        return Path(config_dir, "settings.json").read_bytes() == _snapshot(config_dir).read_bytes()
+    except OSError:
+        return False
+
+
+def set_aside_snapshot(config_dir):
+    with _LOCK:
+        _verify(Path(config_dir))
+        os.replace(_snapshot(config_dir), Path(config_dir, "settings.json.earlier"))
+        _sync_dir(config_dir)
+
+
 def drop_snapshot(config_dir):
     with _LOCK:
         _verify(Path(config_dir))

@@ -4,7 +4,17 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
 const src =
 	"(function(__fyt){" +
-	["inject.js", "fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js"]
+	[
+		"inject.js",
+		"fy-registry.js",
+		"fy-shell.js",
+		"fy-launcher.js",
+		"fy-api.js",
+		"fy-ui.js",
+		"fy-pages.js",
+		"fy-strings-en.js",
+		"fy-modules.js",
+	]
 		.map(f => readFileSync(resolve(root, f), "utf8"))
 		.join("\n") +
 	"\nwindow.managementFY=__FY;})('test-token')";

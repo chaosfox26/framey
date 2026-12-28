@@ -10,11 +10,29 @@ from collections import deque
 import re
 import weakref
 
+import fy_platform
 from fy_steam_data import SteamReadProvider
 from fy_steam_transport import SteamCDPTransport, fixed_expression_allowed
 
 _PID = re.compile(r"[a-z0-9_-]{1,32}\Z")
 _STATES = weakref.WeakKeyDictionary()
+
+
+# Answers that mean Steam is not as expected, rather than a refusal or bad timing.
+STEAM_CHANGES = {
+    "target_unavailable": "missing",
+    "capability_unavailable": "missing",
+    "invalid_provider_result": "changed",
+    "provider_read_failed": "changed",
+}
+
+
+def _record(host, operation, result):
+    check = "focus" if operation == "focus" else "steam_data"
+    if result.get("ok") is True:
+        fy_platform.get(host).worked(check)
+    elif result.get("code") in STEAM_CHANGES:
+        fy_platform.get(host).failed(check, STEAM_CHANGES[result["code"]], result["code"])
 
 
 def _failure(code):
@@ -274,6 +292,7 @@ async def steam_read(host, arg=None):
         return _failure("service_closed")
     if not call.entry.current():
         return _failure("stale_caller")
+    _record(host, operation, result)
     return result
 
 

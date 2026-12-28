@@ -8,6 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fy_panel as panel
+import fy_platform
 
 
 class FakeNative:
@@ -723,7 +724,11 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
     async def test_methods_reuse_host_controller_and_only_prepare_mode_change(self):
         self.assertIs(panel.get(self.host), self.controller)
         status = await panel.METHODS["panel_status"](self.host, None)
-        self.assertEqual(status, self.controller.status())
+        self.assertEqual(status, {**self.controller.status(), "problems": []})
+        fy_platform.get(self.host).failed("main_page", "missing", "not_listed")
+        problems = (await panel.METHODS["panel_status"](self.host, None))["problems"]
+        self.assertEqual([row["check"] for row in problems], ["main_page"])
+        self.assertTrue(problems[0]["message"])
         pending = await panel.METHODS["panel_mode"](self.host, {"mode": "floating"})
         self.assertTrue(pending["pending"])
         self.assertEqual(pending["mode"], "embedded")
@@ -789,6 +794,27 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.host.surface, "main")
         self.assertEqual(self.host.saved, [])
         self.assertEqual(self.host.config["prefs"]["panel_mode"], "floating")
+
+    async def test_a_click_during_recovery_waits_and_the_next_one_works(self):
+        await self.select("floating")
+        self.host.switch_entered = asyncio.Event()
+        self.host.switch_resume = asyncio.Event()
+        self.browsers[0].failure = "hide"
+        self.host.PANEL = False
+        recovering = asyncio.create_task(self.controller.panel_changed(False))
+        try:
+            await asyncio.wait_for(self.host.switch_entered.wait(), 1)
+            early = await asyncio.wait_for(self.controller.toggle_launcher(0.5), 1)
+            self.assertEqual(early.get("code"), "busy")
+            self.assertEqual(len(self.natives), 1)
+        finally:
+            self.host.switch_resume.set()
+        await asyncio.wait_for(recovering, 1)
+        await self.until(lambda: self.natives[0].closed)
+        self.host.switch_resume = None
+        later = await asyncio.wait_for(self.controller.toggle_launcher(0.5), 1)
+        self.assertFalse(later.get("error"), later)
+        self.assertEqual(len(self.natives), 2)
 
     async def test_closed_fallback_does_not_save_after_late_surface_readiness(self):
         await self.select("floating")
@@ -913,6 +939,21 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(native.closed)
             self.assertEqual(len(self.calls("native", "own_visible")), 3)
             self.assertEqual(self.host.surface, "panel")
+
+    async def test_slow_visibility_answers_do_not_use_up_the_remaining_checks(self):
+        async def slow_runner(fn, *args):
+            await asyncio.sleep(0.02)
+            return fn(*args)
+
+        with mock.patch.object(panel, "POLL_INTERVAL", 60), mock.patch.object(panel, "VISIBILITY_INTERVAL", 0.001):
+            self.controller._runner = slow_runner
+            await self.controller.request("floating")
+            native = self.natives[0]
+            native.ignore_show = True
+            native.visibility_sequence = [False, False, True]
+            result = await asyncio.wait_for(self.controller.apply_pending(), 5)
+        self.assertEqual(result["mode"], "floating")
+        self.assertFalse(result.get("error"))
 
     async def test_immediate_visibility_match_adds_no_confirmation_or_idle_polling(self):
         with mock.patch.object(panel, "POLL_INTERVAL", 60), mock.patch.object(panel, "VISIBILITY_INTERVAL", 0.001):

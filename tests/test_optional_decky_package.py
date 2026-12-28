@@ -17,6 +17,7 @@ from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 PACKAGE = ROOT / "decky_runtime"
 
 
@@ -215,6 +216,7 @@ class BackendAdapter(unittest.IsolatedAsyncioTestCase):
                 "class Plugin:\n    async def value(self):\n        return {'error': 'domain value'}\n"
             )
             api = SimpleNamespace(
+                PLUGIN="owned",
                 dirs=SimpleNamespace(
                     config=root / "config", data=root / "data", logs=root / "logs"
                 ),

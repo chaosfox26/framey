@@ -18,6 +18,7 @@ import zlib
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 TOOL = ROOT / 'tools' / 'framey_decky.py'
 
 
@@ -260,11 +261,12 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
         self.assertEqual(actual['externalRequests'], [])
         self.assertEqual(actual['iframesAfterCleanup'], 0)
 
-    def test_background_backend_survives_framey_idle_after_frontend_call(self):
-        # A timer or event source must not be killed by Framey's ordinary lazy-worker idle policy.
-        raw, sha, _ = self.archive({'main.py': b'class Plugin:\n    async def ping(self): return True\n'})
+    def with_imported_backend(self, source, scenario, limits=None):
+        """Import a made-up plugin and run scenario against its real worker process."""
+        raw, sha, _ = self.archive({'main.py': source})
         destination = self.root / 'background'
         self.tool.import_plugin(raw, sha, destination, 'decky-example')
+        manifest = json.loads((destination / 'plugin.json').read_text())
         with mock.patch.object(sys, 'path', [str(ROOT), str(ROOT / 'tests/fixtures/a'), *sys.path]):
             import fy_supervisor
             import harness
@@ -286,24 +288,55 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
             enabled = await fy_decky_runtime.resume(host)
             self.assertTrue(enabled['enabled'], enabled)
             host.backend_runtime = lambda _pid: fy_decky_runtime.worker_descriptor(host)
-            host.backend_admitted = lambda _pid: fy_decky_runtime.allowed(host, json.loads((destination / 'plugin.json').read_text()))
+            host.backend_admitted = lambda _pid: fy_decky_runtime.allowed(host, manifest)
             supervisor = fy_supervisor.Supervisor(host)
             try:
-                with mock.patch.dict(fy_supervisor.LIMITS, {'idle': (0.05, 0.01, 0.1)}):
-                    supervisor.register('decky-example', destination,
-                        json.loads((destination / 'plugin.json').read_text()))
+                with mock.patch.dict(fy_supervisor.LIMITS, limits or {}):
+                    supervisor.register('decky-example', destination, manifest)
                 with mock.patch.dict(os.environ, {'HOME': str(host.HOME)}):
-                    result = await supervisor.call('decky-example', 'ping', {'args': [], 'legacy': False})
-                self.assertEqual(result, {'__framey_decky_rpc_result__': 1, 'value': True})
-                before = supervisor.status()['decky-example']['os_pid']
-                await asyncio.sleep(0.2)
-                after = supervisor.status()['decky-example']
-                self.assertEqual(after['state'], 'ready')
-                self.assertEqual(after['os_pid'], before)
+                    await scenario(supervisor)
             finally:
                 await supervisor.shutdown()
                 await fy_decky_runtime.shutdown(host)
         asyncio.run(check())
+
+    def test_background_backend_survives_framey_idle_after_frontend_call(self):
+        # A timer or event source must not be killed by Framey's ordinary lazy-worker idle policy.
+        async def scenario(supervisor):
+            result = await supervisor.call('decky-example', 'ping', {'args': [], 'legacy': False})
+            self.assertEqual(result, {'__framey_decky_rpc_result__': 1, 'value': True})
+            before = supervisor.status()['decky-example']['os_pid']
+            await asyncio.sleep(0.2)
+            after = supervisor.status()['decky-example']
+            self.assertEqual(after['state'], 'ready')
+            self.assertEqual(after['os_pid'], before)
+
+        self.with_imported_backend(
+            b'class Plugin:\n    async def ping(self): return True\n', scenario,
+            {'idle': (0.05, 0.01, 0.1)})
+
+    def test_a_long_job_does_not_block_progress_calls(self):
+        # Decky answers calls side by side, so plugins poll progress while a download runs.
+        async def scenario(supervisor):
+            def call(method):
+                return supervisor.call('decky-example', method, {'args': [], 'legacy': False})
+
+            job = asyncio.ensure_future(call('work'))
+            while not (await asyncio.wait_for(call('progress'), 5))['value']:
+                await asyncio.sleep(0.01)
+            self.assertFalse(job.done())
+            await call('release')
+            self.assertEqual((await asyncio.wait_for(job, 5))['value'], 'finished')
+
+        self.with_imported_backend(
+            b'import asyncio\n'
+            b'class Plugin:\n'
+            b'    started = False\n'
+            b'    async def work(self):\n'
+            b'        self.gate = asyncio.Event(); self.started = True\n'
+            b'        await self.gate.wait(); return "finished"\n'
+            b'    async def progress(self): return self.started\n'
+            b'    async def release(self): self.gate.set()\n', scenario)
 
     def test_digest_mismatch_does_not_create_destination(self):
         raw, _, _ = self.archive()

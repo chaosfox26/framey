@@ -1,0 +1,203 @@
+"""Who may call what: page tokens, plugin permission checks and caller identity."""
+
+import json
+import os
+import urllib.parse
+
+SCOPED = frozenset(
+    (
+        "fetch",
+        "files_list",
+        "resource",
+        "log",
+        "locale",
+        "target_add",
+        "target_remove",
+        "open_url",
+        "steam_read",
+        "decky_code_issue",
+        "decky_code_touch",
+        "decky_code_revoke",
+    )
+)
+
+
+NOAUTH = {"error": "not authorized"}
+
+
+def decky_managed(meta):
+    return "decky_compat" in meta or meta.get("_framey_decky_managed") is True
+
+
+def runtime_allows(host, meta):
+    if not decky_managed(meta):
+        return True
+    service = host.use("fy_decky_runtime")
+    return bool(service and service.allowed(host, meta))
+
+
+def may_load(host, meta):
+    """The one rule for loading a plugin's page or backend, on every path that does it."""
+    return (
+        not (host.safe() or host.unreadable())
+        and meta["id"] not in host.settings()["disabled"]
+        and runtime_allows(host, meta)
+    )
+
+
+def enabled(host, pid):
+    if not host.ok_id(pid) or pid in host.settings()["disabled"]:
+        return False
+    meta = host.manifest(host.PLUGINS / pid)
+    return bool(meta and runtime_allows(host, meta))
+
+
+def invalidate_callers(host, pid=None):
+    """Retire caller generations synchronously before their handles can change."""
+    if pid is None:
+        host.CALLER_EPOCH += 1
+        host.CALLER_GENERATIONS.clear()
+    else:
+        host.CALLER_GENERATIONS[pid] += 1
+    for name in ("fy_steam", "fy_decky_runtime"):
+        service = host.MODS.get(name)
+        if service and hasattr(service, "invalidate"):
+            service.invalidate(host, pid)
+
+
+def steam_revoke_targets(host):
+    service = host.MODS.get("fy_steam")
+    if service:
+        service.invalidate_targets(host)
+
+
+def caller_identity(host, pid):
+    """Private identity only; never return this lease through RPC or diagnostics."""
+    try:
+        if not host.ok_id(pid) or not host.enabled(pid):
+            return None
+        tokens = tuple(sorted(t for t, owner in host.TOKS.items() if owner == pid))
+        entries = [m for m in host.manifests() if m.get("id") == pid]
+        if not tokens or len(entries) != 1:
+            return None
+        root = host.PLUGINS / pid
+        stats = []
+        for path in (root, root / "plugin.json", root / "main.js"):
+            current = path.stat()
+            stats.append((current.st_dev, current.st_ino, current.st_mtime_ns, current.st_size))
+        return (
+            host.CALLER_EPOCH,
+            host.CALLER_GENERATIONS[pid],
+            tokens,
+            json.dumps(entries[0], sort_keys=True, separators=(",", ":"), allow_nan=False),
+            tuple(stats),
+        )
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def steam_caller(host, pid):
+    return host.caller_identity(pid)
+
+
+def steam_target_allowed(host, tab):
+    """Select existing Steam pages, never Framey or developer injection surfaces."""
+    try:
+        if (
+            not isinstance(tab, dict)
+            or tab.get("type") != "page"
+            or not isinstance(tab.get("id"), str)
+            or not tab["id"]
+            or tab["id"] in host.STEAM_SURFACE_TARGETS
+            or len(host.STEAM_SURFACE_TARGETS) >= 4096
+            or not host.cdp_owner_ok()
+        ):
+            return False
+        url = tab.get("url")
+        if not isinstance(url, str) or len(url) > 8192 or not url.isprintable():
+            return False
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != "https" or parsed.netloc != "steamloopback.host":
+            return False
+        steam = host.use("fy_platform")
+        if (
+            not steam
+            or any(
+                host.overlay_key(url, key)
+                for key in (steam.MAIN_OVERLAY, steam.BAR_OVERLAY, steam.PANEL_OVERLAY)
+            )
+            or any(getattr(sender, "target_id", None) == tab["id"] for sender in host.LIVE.values())
+        ):
+            return False
+        dev = host.settings().get("prefs", {}).get("dev", {})
+        if isinstance(dev, dict) and dev.get("enabled") is True:
+            parts = dev.get("targets")
+            if not isinstance(parts, dict):
+                return False
+            if any(isinstance(part, str) and part and part in url for part in parts.values()):
+                return False
+        return True
+    except (OSError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def same(a, b):
+    d = len(a) ^ len(b)
+    for x, y in zip(a.encode(), b.encode()):
+        d |= x ^ y
+    return d == 0
+
+
+def backend_admitted(host, pid):
+    meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
+    return bool(meta and runtime_allows(host, meta))
+
+
+def drop_tok(host, pid):
+    invalidate_callers(host, pid)
+    for t in [t for t, p in host.TOKS.items() if p == pid]:
+        del host.TOKS[t]
+
+
+def new_tok(host, pid):
+    drop_tok(host, pid)
+    host.TOKS[tok := os.urandom(16).hex()] = pid
+    return tok
+
+
+def page_root_ok(host, a):
+    m = host.use("fy_files")
+    root = a.get("root")
+    if not m or (root is not None and not isinstance(root, str)):
+        return False
+    return (
+        root is None
+        or root == "data"
+        or root in set(m.roots(host.HOME, None, host.pref("file_roots", []))) - {"home", "media"}
+    )
+
+
+def request(host, payload):
+    return (
+        host.parse(payload) if isinstance(payload, str) and len(payload) <= host.PAYLOAD_IN else {}
+    )
+
+
+def authorize(host, req):
+    method, t = req.get("method"), req.get("t")
+    if not isinstance(t, str):
+        return method == "toggle", req.get("arg")
+    if same(t, host.CORE_TOK):
+        return method not in SCOPED, req.get("arg")
+    pid = host.TOKS.get(t)
+    if pid and host.enabled(pid) and (method in SCOPED or method == "decky_runtime_frontend"):
+        a = {**(req.get("arg") if isinstance(req.get("arg"), dict) else {}), "pid": pid, "id": pid}
+        return method != "files_list" or page_root_ok(host, a), a
+    return method == "toggle", req.get("arg")
+
+
+def backend_ok(host, req):
+    t, pid = req.get("t"), req.get("plugin")
+    if not isinstance(t, str) or not isinstance(pid, str):
+        return False
+    return host.enabled(pid) and (same(t, host.CORE_TOK) or host.TOKS.get(t) == pid)

@@ -60,6 +60,38 @@ class WorkerRequestOwnershipTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(entered.wait(), 1)
         await self.settle()
 
+    async def test_startup_may_arrive_the_moment_migrate_has_answered(self):
+        def answer(message):
+            self.messages.append(message)
+            if message.get("re") == 1:  # Framey is quick: its next request is already here
+                self.send(op="startup", id=2)
+
+        self.worker.write = answer
+        self.send(op="migrate", id=1)
+        await self.settle()
+        self.assertTrue(self.reply(1)[0]["ok"])
+        await asyncio.wait_for(asyncio.gather(*self.worker.tasks), 1)
+        self.assertTrue(self.reply(2)[0]["ok"], self.reply(2))
+        self.assertTrue(self.worker.ready)
+
+    async def test_startup_is_still_refused_while_migrate_is_running(self):
+        finish = asyncio.Event()
+
+        async def migrate(ctx):
+            await finish.wait()
+
+        self.worker.mod.migrate = migrate
+        self.send(op="migrate", id=1)
+        await self.settle()
+        self.send(op="startup", id=2)
+        self.assertEqual(self.reply(2)[0]["error"]["code"], "busy")
+        finish.set()
+        await self.settle()
+        self.assertTrue(self.reply(1)[0]["ok"])
+        self.send(op="startup", id=3)
+        await self.settle()
+        self.assertTrue(self.reply(3)[0]["ok"])
+
     async def test_boolean_cancel_target_does_not_alias_request_one(self):
         await self.start_waiting_call()
         self.send(op="cancel", id=2, target=True)

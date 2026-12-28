@@ -354,6 +354,12 @@ process.stdin.on('end', async () => {
   const missing = make(); delete missing.context.g_PopupManager;
   results.unavailable = await run(missing,'probe');
   results.missing = await run(missing,'ensure');
+  const age = async ms => {
+    const page = make(); delete page.context.g_PopupManager;
+    page.context.performance = {now: () => ms};
+    return (await run(page,'ensure')).code;
+  };
+  results.missingByAge = [await age(500), await age(59999), await age(60000)];
   const absent = make(); results.absentShow = await run(absent,'show');
   const delayed = make({delayedClose:true});
   await run(delayed,'ensure'); await run(delayed,'close');
@@ -587,6 +593,10 @@ class PopupExpressionTests(unittest.TestCase):
         self.assertEqual(self.results["origin"]["code"], "context_changed")
         self.assertEqual(self.results["originCalls"], 0)
         self.assertEqual(self.results["missing"]["code"], "factory_unavailable")
+        # A page that has just opened may still be loading its scripts.
+        self.assertEqual(
+            self.results["missingByAge"], ["page_loading", "page_loading", "factory_unavailable"]
+        )
 
     def test_creation_is_retained_and_deduplicated_across_overlapping_requests(self):
         self.assertEqual(self.results["concurrentCreates"], 1)

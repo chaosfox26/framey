@@ -380,6 +380,8 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
         settings=settings,
         log=log,
         events=types.SimpleNamespace(emit=emit),
+        _busy=getattr(rpc, "busy", None),
+        _jobs=getattr(rpc, "jobs", None),
         fetch=fetch,
         resource_url=resource_url,
         resource_revoke=resource_revoke,

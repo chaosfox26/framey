@@ -2,6 +2,7 @@
 const assert = require("assert");
 const { test } = require("node:test");
 const { makeDom } = require("./harness");
+const optionalStore = require("./optional-store-fixture.cjs");
 const { pagedText } = require("./panel-navigation-helpers");
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
@@ -18,6 +19,7 @@ const boot = () => {
         if (!request.id) return;
         let response = {};
         if (request.method === "state_get") response = { order: [], hidden: [], frozen: {}, prefs: {}, safe: false };
+        if (request.method === "decky_runtime_status") response = optionalStore.status;
         if (request.method === "catalog_sources") response = {
           source: { id: "stable", label: "Stable" },
           sources: [{ id: "stable", label: "Stable" }, { id: "testing", label: "Testing" }, { id: "custom", label: "Custom" }],
@@ -35,6 +37,7 @@ const boot = () => {
     },
     loadFiles: ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-catalog.js"],
   });
+  optionalStore.install(main);
   const bar = makeDom({
     before(w) {
       w.FY_ICON_URL = "icon.svg";

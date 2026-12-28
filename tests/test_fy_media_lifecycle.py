@@ -5,6 +5,11 @@ import threading
 import unittest
 from unittest import mock
 
+import sys
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+
 import fy_media
 import test_fy_media as fixtures
 from test_fy_media import Base, VIDEO, http, refused

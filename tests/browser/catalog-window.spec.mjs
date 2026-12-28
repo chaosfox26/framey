@@ -5,6 +5,9 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
 const files = [
 	"inject.js",
+	"fy-registry.js",
+	"fy-shell.js",
+	"fy-launcher.js",
 	"fy-api.js",
 	"fy-ui.js",
 	"fy-pages.js",

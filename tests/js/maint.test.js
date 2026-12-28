@@ -135,7 +135,7 @@ t("each status shows its exact label with its own icon and colour, and the text 
   const c = boot();
   await c.open();
   const css = c.d.getElementById("fy-ui-style").textContent;
-  assert.ok(/\.fy-c\{[^}]*min-height:48px/.test(css));
+  assert.ok(/\.fy-c\{[^}]*min-height:64px/.test(css));
 });
 
 t("none and unknown are never drawn in the warning colour", async () => {

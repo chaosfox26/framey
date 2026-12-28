@@ -1,0 +1,180 @@
+"use strict";
+// The bridge alone, with a synthetic Framey API: calls, events and downloads.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { createFrameyDeckyBridge } = require("../../decky_runtime/compat/decky-bridge.js");
+const PENDING = "__framey_decky_rpc_pending__";
+const done = value => ({ __framey_decky_rpc_result__: 1, value });
+
+function bridge(api = {}, resultVersion = 1, onBackend) {
+	let disposed = false;
+	const wires = [];
+	const value = createFrameyDeckyBridge({
+		api: {
+			events: {
+				on(name, fn) {
+					const wire = { name, fn };
+					wires.push(wire);
+					return () => wires.splice(wires.indexOf(wire), 1);
+				},
+			},
+			...api,
+		},
+		resultVersion,
+		onBackend,
+		realm: () => globalThis,
+		active() {
+			if (disposed) throw new Error("disposed");
+		},
+		isDisposed: () => disposed,
+		safely: fn => fn(),
+		unsupported(name) {
+			throw new Error("unsupported " + name);
+		},
+		errorMessage: error => String(error?.message ?? error),
+	});
+	return {
+		...value,
+		wires,
+		send: (name, payload) => wires.filter(wire => wire.name === name).forEach(wire => wire.fn(payload)),
+		dispose() {
+			disposed = true;
+			value.dispose();
+		},
+	};
+}
+
+test("events with capitals, colons, slashes and long names reach their own listener", () => {
+	const b = bridge(),
+		names = ["timerDone", "state:changed", "download/progress", "has space", "é", "n".repeat(60), "decky.compat.event"],
+		heard = [];
+	for (const name of names) b.addEventListener(name, (...args) => heard.push([name, ...args]));
+	for (const name of names) b.send("decky.compat.event", { v: 1, name, args: [name.length, true] });
+	assert.deepEqual(
+		heard,
+		names.map(name => [name, name.length, true]),
+	);
+});
+
+test("plain event names still use Framey's own events", () => {
+	const b = bridge(),
+		heard = [];
+	const listener = (...args) => heard.push(args);
+	b.addEventListener("timer_event", listener);
+	assert.deepEqual(
+		b.wires.map(wire => wire.name),
+		["timer_event"],
+	);
+	b.send("timer_event", [1, 2]);
+	assert.deepEqual(heard, [[1, 2]]);
+	b.removeEventListener("timer_event", listener);
+	assert.equal(b.wires.length, 0);
+});
+
+test("a long call is collected by its ticket until the backend finishes", async () => {
+	const sent = [];
+	const replies = [{ [PENDING]: 7 }, { [PENDING]: 7 }, done({ files: 3 })];
+	const b = bridge({
+		call: async (method, arg) => {
+			sent.push([method, arg]);
+			return replies.shift();
+		},
+	});
+	assert.deepEqual(await b.call("download", "big"), { files: 3 });
+	assert.deepEqual(sent, [
+		["download", { args: ["big"], legacy: false }],
+		["download", { ticket: 7 }],
+		["download", { ticket: 7 }],
+	]);
+});
+
+test("a long call reports a late failure and stops asking once the plugin is gone", async () => {
+	const failing = [{ [PENDING]: 1 }, { error: "disk full", code: "exception" }];
+	const b = bridge({ call: async () => failing.shift() });
+	await assert.rejects(b.call("download"), { message: "disk full", code: "exception" });
+	let asked = 0,
+		release;
+	const gone = bridge({
+		call: () => {
+			asked++;
+			return new Promise(resolve => (release = resolve));
+		},
+	});
+	const waiting = gone.call("download");
+	await new Promise(setImmediate);
+	gone.dispose();
+	await assert.rejects(waiting, /disposed/);
+	release({ [PENDING]: 1 });
+	await new Promise(setImmediate);
+	assert.equal(asked, 1);
+});
+
+test("malformed tickets are refused instead of being asked for", async () => {
+	for (const ticket of [0, -1, 1.5, "1", null, true]) {
+		const b = bridge({ call: async () => ({ [PENDING]: ticket }) });
+		await assert.rejects(b.call("x"), { code: "bad_response" });
+	}
+	const extra = bridge({ call: async () => ({ [PENDING]: 1, value: 2 }) });
+	await assert.rejects(extra.call("x"), { code: "bad_response" });
+});
+
+test("a download Framey cut short fails with a reason instead of passing as complete", async () => {
+	const b = bridge({ fetch: async () => ({ status: 200, text: '{"items":[1,2', truncated: true }) });
+	await assert.rejects(b.fetchNoCors("https://example.invalid/private?key=synthetic"), error => {
+		assert.equal(error.code, "too_large");
+		assert.match(error.message, /larger than Framey/);
+		assert.doesNotMatch(error.message, /synthetic/);
+		return true;
+	});
+	const legacy = await b.legacyFetchNoCors("https://example.invalid/private?key=synthetic");
+	assert.equal(legacy.success, false);
+	assert.match(legacy.result, /larger than Framey/);
+	const whole = bridge({ fetch: async () => ({ status: 200, text: "ok", truncated: false }) });
+	assert.equal(await (await whole.fetchNoCors("https://example.invalid/")).text(), "ok");
+});
+
+test("a wait for the backend is told, then what came of it, and quick calls tell nothing", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const told = [],
+		answers = [];
+	const b = bridge({ call: () => new Promise((resolve, reject) => answers.push({ resolve, reject })) }, 1, (state, why) =>
+		told.push(why ? [state, why] : state),
+	);
+	const ask = async (wait, finish) => {
+		const reply = b.call("read").catch(error => error.message);
+		await new Promise(setImmediate);
+		t.mock.timers.tick(wait);
+		finish(answers.shift());
+		return reply;
+	};
+	await ask(100, call => call.resolve(done(1)));
+	assert.deepEqual(told, []);
+	await ask(5000, call => call.resolve({ error: "There is no room to start this plugin yet." }));
+	assert.deepEqual(told, ["waiting", ["failed", "There is no room to start this plugin yet."]]);
+	await ask(100, call => call.resolve(done(1)));
+	assert.deepEqual(told.splice(0), ["waiting", ["failed", "There is no room to start this plugin yet."], "ready"]);
+	await ask(5000, call => call.reject(new Error("gone")));
+	await ask(5000, call => call.resolve(done(1)));
+	assert.deepEqual(told, ["waiting", ["failed", "gone"], "waiting", "ready"]);
+});
+
+test("the first wait is for the plugin to start, and a ticket ends it", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const told = [],
+		answers = [];
+	const b = bridge({ call: () => new Promise(resolve => answers.push(resolve)) }, 1, state => told.push(state));
+	const both = Promise.all([b.call("download"), b.call("read")]);
+	await new Promise(setImmediate);
+	t.mock.timers.tick(5000);
+	assert.deepEqual(told, ["starting"]);
+	answers.shift()({ [PENDING]: 1 });
+	await new Promise(setImmediate);
+	assert.deepEqual(told, ["starting", "ready"]);
+	t.mock.timers.tick(60000);
+	answers.shift()(done(1));
+	answers.shift()(done(2));
+	await both;
+	b.dispose();
+	t.mock.timers.tick(60000);
+	assert.deepEqual(told, ["starting", "ready"]);
+});

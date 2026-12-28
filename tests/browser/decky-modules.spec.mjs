@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { compatSource } from "../js/decky-compat-source.cjs";
 const root = resolve(import.meta.dirname, "../..");
 const token = "a".repeat(64),
 	otherToken = "b".repeat(64);
@@ -57,13 +58,7 @@ test.beforeEach(() => {
 	revoked = false;
 });
 const source = () =>
-	["framey-view.js", "decky-modules.js", "decky-host.js"]
-		.map(name =>
-			existsSync(resolve(root, "decky_runtime/compat", name))
-				? readFileSync(resolve(root, "decky_runtime/compat", name), "utf8")
-				: "",
-		)
-		.join("\n") +
+	compatSource() +
 	"\nwindow.makeModules=typeof createFrameyDeckyModules==='function'?createFrameyDeckyModules:undefined;window.makeHost=createFrameyDeckyHost;window.makeView=createFrameyViewRuntime;";
 async function prepare(page, { entry = "dist/index.js", deferIssue = false } = {}) {
 	await page.route("**/*", route => {
@@ -600,13 +595,28 @@ for (const activeOld of [false, true])
 		page,
 	}) => {
 		await prepare(page);
-		const inject = readFileSync(resolve(root, "inject.js"), "utf8"),
-			apiSource = readFileSync(resolve(root, "fy-api.js"), "utf8");
+		const inject = ["inject.js", "fy-registry.js", "fy-shell.js", "fy-launcher.js"]
+				.map(file => readFileSync(resolve(root, file), "utf8"))
+				.join("\n"),
+			// Leases come from the optional runtime's client, which core loads through fy-optional.js.
+			apiSource = ["fy-optional.js", "fy-api.js"].map(name => readFileSync(resolve(root, name), "utf8")).join("\n"),
+			client = readFileSync(resolve(root, "decky_runtime/client.js"), "utf8");
 		await page.evaluate(
-			({ inject, apiSource }) => {
+			({ inject, apiSource, client }) => {
 				window.graph.dispose();
 				window.nativeCalls = [];
-				window.fyCall = (text => window.nativeCalls.push(JSON.parse(text))).bind(null);
+				const frontend = {
+					abi: 1,
+					generation: 1,
+					version: "1.0.0",
+					source: "(function(){\n" + client + "\nreturn createFrameyDeckyProvider();\n})",
+				};
+				window.fyCall = (text => {
+					const call = JSON.parse(text);
+					window.nativeCalls.push(call);
+					if (call.method === "decky_runtime_frontend")
+						queueMicrotask(() => window.Framey._reply(call.gen, call.id, frontend));
+				}).bind(null);
 				window.eval(
 					"(function(__fyt){" +
 						inject +
@@ -625,13 +635,17 @@ for (const activeOld of [false, true])
 				window.realApi = handle.register({ render() {} });
 				window.actualLosses = [];
 				window.issueReplies = () => window.nativeCalls.filter(call => call.method === "decky_code_issue");
+				window.issuesReach = async count => {
+					for (let i = 0; i < 100 && window.issueReplies().length < count; i++)
+						await new Promise(done => setTimeout(done, 5));
+				};
 				window.answerIssue = (index, token) => {
 					const call = window.issueReplies()[index],
 						root = window.lease.root.replace(window.lease.token, token);
 					window.Framey._reply(call.gen, call.id, { root, entry: root + "dist/index.js", token, ttl: 600 });
 				};
 			},
-			{ inject, apiSource },
+			{ inject, apiSource, client },
 		);
 		const result = await page.evaluate(
 			async ({ activeOld, token, otherToken }) => {
@@ -643,6 +657,7 @@ for (const activeOld of [false, true])
 					value => value.token,
 					error => error.code,
 				);
+				await window.issuesReach(1);
 				if (activeOld) {
 					window.answerIssue(0, token);
 					await oldWait;
@@ -652,6 +667,7 @@ for (const activeOld of [false, true])
 					onLost: error => window.actualLosses.push("new:" + error.code),
 				});
 				const newWait = newer.acquire();
+				await window.issuesReach(2);
 				if (window.issueReplies().length !== 2) return { issues: window.issueReplies().length };
 				window.answerIssue(1, otherToken);
 				const lease = await newWait;

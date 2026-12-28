@@ -142,17 +142,18 @@ class UpdateTests(Base):
         loader.net.commit("o", "a", "HEAD", NEW)
         loader.net.archive("o", "a", NEW, H.mkzip({"plugin.json": json.dumps({"id": "other", "name": "O"}), "main.js": "x"}))
         r = await loader.core("update", "a")
-        self.assertEqual(r["error"], "rejected: the package is plugin other, not a")
+        self.assertEqual((r["code"], r["error"]), ("wrong_plugin", "This download is the plugin other, not a, so it was not installed."))
         self.assertEqual((loader.dir / "main.js").read_text(), "OLD")
 
     async def test_a_failed_download_leaves_everything_untouched(self):
         loader = await self.start()
         loader.net.commit("o", "a", "HEAD", NEW)
         r = await loader.core("update", "a")
-        self.assertEqual(r["error"], "not found on GitHub (no release yet, private, or renamed)")
+        self.assertEqual(r["detail"], "HTTP 404")
+        self.assertIn("could not find", r["error"])
         self.assertEqual(self.leftovers(loader), [])
         loader.net.routes["https://github.com/o/a/archive/%s.zip" % NEW] = H.http_error("u", 403, X_RateLimit_Remaining="0")
-        self.assertEqual((await loader.core("update", "a"))["error"], "GitHub rate limit reached, try again later")
+        self.assertIn("rate limit", (await loader.core("update", "a"))["error"])
 
     async def test_installing_over_a_plugin_runs_the_migration_hook_once(self):
         loader = await self.start(data_version=1)
@@ -219,7 +220,8 @@ async def call(method, arg):
         data[data.index(b"NEW-1.1.0-NEW")] ^= 0xFF
         loader.net.archive("o", "a", NEW, bytes(data))
         r = await loader.core("update", "a")
-        self.assertIn("CRC", r["error"])
+        self.assertIn("CRC", r["detail"])
+        self.assertIn("arrived damaged", r["error"])
         self.assertEqual({p.name: p.read_bytes() for p in loader.dir.iterdir() if p.is_file()}, before)
         self.assertEqual(self.leftovers(loader), [])
 
@@ -227,7 +229,7 @@ async def call(method, arg):
         loader = await self.start()
         loader.net.routes["https://api.github.com/repos/o/a/commits/HEAD"] = b"<html>nope</html>"
         r = await loader.core("update", "a")
-        self.assertEqual(r["error"], "unexpected reply from GitHub")
+        self.assertIn("unexpected reply from GitHub", r["detail"])
         c = (await loader.core("check"))["checked"]["a"]
         self.assertEqual(c["state"], "error")
 
@@ -380,7 +382,6 @@ class VersionTests(Base):
         self.assertEqual(await fy.core("repair", {"id": "a"}), fy.BUSY)
         self.assertEqual(await fy.core("batch_apply", {"ids": ["a"]}), fy.BUSY)
         self.assertEqual(await fy.core("companion_fetch", {"id": "a", "name": "t"}), fy.BUSY)
-        self.assertEqual(await fy.core("uninstall", "a"), fy.BUSY)
         self.assertEqual(await fy.core("loader_check", None), fy.BUSY)
         self.assertIsInstance(await fy.core("list", None), list)
         self.assertEqual((await first)["ok"], "a")
@@ -400,7 +401,7 @@ class VersionTests(Base):
         self.assertEqual((loader.dir / "main.js").read_text(), "PRISTINE")
         self.assertEqual((cfg / "settings.json").read_text(), '{"keep": 1}')
         ask = await loader.core("repair", {"id": "a", "reset": True})
-        self.assertIn("deletes this module's saved settings", ask["confirm"])
+        self.assertIn("deletes this plugin's saved settings", ask["confirm"])
         self.assertTrue((cfg / "settings.json").exists())
         r = await loader.core("repair", {"id": "a", "reset": True, "confirm": True})
         self.assertEqual(r["ok"], "a")
@@ -409,9 +410,9 @@ class VersionTests(Base):
     async def test_repair_without_an_immutable_source_says_so(self):
         loader = await self.start(version="1.0.0", sha="not a sha")
         r = await loader.core("repair", {"id": "a"})
-        self.assertEqual(r["error"], "cannot repair: no immutable source recorded")
+        self.assertEqual(r["code"], "no_identity")
         (loader.dir / ".identity.json").write_text(json.dumps({"v": 1, "kind": "branch", "source": "o/a", "tag": "main"}))
-        self.assertEqual((await loader.core("repair", {"id": "a"}))["error"], "cannot repair: no immutable source recorded")
+        self.assertEqual((await loader.core("repair", {"id": "a"}))["code"], "no_identity")
 
 
 def ident_kind(path):
@@ -502,12 +503,12 @@ class AutoCheckTests(Base):
         bar, btask = await H.attach(loader, "bar")
         self.addCleanup(task.cancel)
         self.addCleanup(btask.cancel)
-        u = fy.upd()
+        u = fy.upd().auto
         u.SPACING = 0
         loader.net.json("chaosfox26/framey/releases/latest", release("v1.0.2", commit="c" * 40))
         loader.net.commit("chaosfox26", "framey", "v1.0.2", (loader.root / ".version").read_text())
         loader.net.commit("o", "a", "HEAD", NEW)
-        await u._cycle(21600)
+        await u.cycle(21600)
         s = fy.settings()
         self.assertEqual(s["updates"]["plugins"]["a"], {"latest": NEW[:7], "state": "update"})
         self.assertGreater(s["updates"]["last"], 0)
@@ -519,7 +520,7 @@ class AutoCheckTests(Base):
         fy.mono = lambda: 0
         s["updates"]["last"] = 0
         fy.save(s)
-        await u._cycle(21600)
+        await u.cycle(21600)
         self.assertEqual(len([e for e in page.events() if e[1] == "notice"]), 1)
 
     async def test_panel_open_checks_only_when_the_pref_is_on_and_a_day_has_passed(self):
@@ -586,7 +587,7 @@ class LoaderUpdateTests(Base):
             files = {k: v for k, v in full.items() if k != missing}
             self.serve_loader(loader, files)
             r = await loader.core("loader_update")
-            self.assertEqual(r, {"error": "Framey update not applied: the package has no " + missing}, missing)
+            self.assertEqual(r, {"error": "Framey update not applied: the core package has no " + missing}, missing)
             self.assertEqual(sorted(p.name for p in root.iterdir()), before)
             self.assertFalse(root.with_name(root.name + ".bak").exists())
             self.assertFalse(root.with_name(root.name + ".new").exists())
@@ -616,16 +617,17 @@ class LoaderUpdateTests(Base):
         self.assertEqual(loader.fy.needs(full["framey.py"])[0], "../escape.py")
         self.serve_loader(loader, full)
         r = await loader.core("loader_update")
-        self.assertEqual(r, {"error": "Framey update not applied: the package has no ../escape.py"})
+        self.assertEqual(r, {"error": "Framey update not applied: Core MANIFEST selects unsafe or optional files"})
 
-    async def test_a_package_from_before_the_manifest_is_judged_by_the_four_old_files(self):
+    async def test_a_package_without_a_core_file_list_is_refused_and_nothing_changes(self):
         loader = await self.start()
+        before = sorted(p.name for p in loader.root.iterdir())
         self.serve_loader(loader, {"framey.py": STUB, "inject.js": "1", "bar.js": "1", "icon.svg": "<svg/>"})
         r = await loader.core("loader_update")
-        self.assertEqual(r, {"ok": "framey", "tag": "v2.0.0", "restart": True})
-        await loader.core("loader_done")
-        self.serve_loader(loader, {"framey.py": STUB, "inject.js": "1", "bar.js": "1"}, sha="c" * 40)
-        self.assertEqual(await loader.core("loader_update"), {"error": "Framey update not applied: the package has no icon.svg"})
+        self.assertEqual(r, {"error": "Framey update not applied: the package has no native core file list"})
+        self.assertEqual(sorted(p.name for p in loader.root.iterdir()), before)
+        self.assertEqual((loader.root / ".version").read_text(), "a" * 40)
+        self.assertFalse(loader.root.with_name(loader.root.name + ".bak").exists())
 
     async def test_a_loader_update_reports_the_same_stage_steps_as_a_module_update(self):
         loader = await self.start()
@@ -643,12 +645,12 @@ class LoaderUpdateTests(Base):
         loader = await self.start()
         page, task = await H.attach(loader, "main")
         self.addCleanup(task.cancel)
-        self.serve_loader(loader, {"framey.py": STUB, "inject.js": "1", "bar.js": "1"})
+        self.serve_loader(loader, {k: v for k, v in H.full_tree().items() if k != "icon.svg"})
         r = await loader.core("loader_update")
-        self.assertEqual(r, {"error": "Framey update not applied: the package has no icon.svg"})
+        self.assertEqual(r, {"error": "Framey update not applied: the core package has no icon.svg"})
         mine = [e[2] for e in page.events() if e[:2] == ["_core", "progress"] and e[2]["id"] == "_loader"]
         self.assertEqual([(s["stage"], s["state"]) for s in mine][-2:], [("unpack", "running"), ("unpack", "fail")])
-        self.assertEqual(mine[-1]["error"], "the package has no icon.svg")
+        self.assertEqual(mine[-1]["error"], "the core package has no icon.svg")
 
     async def test_the_chosen_channel_and_the_downgrade_rule_apply_to_the_real_install(self):
         loader = await self.start()

@@ -24,7 +24,9 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         self.base = Path(self.temporary.name)
         self.instances = []
         try:
-            self.Backend = importlib.import_module("decky_runtime.compat.decky_backend").DeckyBackend
+            self.Backend = importlib.import_module(
+                "decky_runtime.compat.decky_backend"
+            ).DeckyBackend
         except (ImportError, AttributeError):
             self.fail("The independently implemented DeckyBackend bridge is missing")
 
@@ -216,6 +218,48 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("decky_plugin", sys.modules)
         self.assertNotIn("decky", sys.modules)
 
+    async def test_logger_and_user_match_what_decky_plugins_expect(self):
+        # Framey's own log object has neither setLevel nor exception, so use the real one here.
+        import fy_sdk
+        from decky_runtime.compat.decky_log import plugin_logger
+
+        root = self.plugin("""
+            import logging
+            import os
+            import decky
+            decky.logger.setLevel(logging.INFO)
+            class Plugin:
+                async def report(self):
+                    decky.logger.debug('too quiet to keep')
+                    decky.logger.info('started %s', 'well')
+                    decky.logger.log(logging.WARNING, 'by level')
+                    decky.logger.critical('very bad')
+                    try:
+                        raise OSError('missing sensor')
+                    except OSError:
+                        decky.logger.exception('could not read')
+                        decky.logger.error('again', exc_info=True)
+                    return [isinstance(decky.logger, logging.Logger), decky.DECKY_USER,
+                        decky.USER, decky.HOME, os.environ['DECKY_USER']]
+        """)
+        dirs = {key: root.parent / key for key in ("config", "data", "runtime", "logs")}
+        sdk = fy_sdk.build("fixture", {}, dirs, {}, types.SimpleNamespace(emit=lambda *_: True))
+        backend = self.backend(root, logger=plugin_logger(sdk.PLUGIN, sdk.log))
+        await backend.start()
+        user = pwd.getpwuid(os.getuid()).pw_name
+        self.assertEqual(
+            await backend.call("report", []), [True, user, user, str(Path.home()), user]
+        )
+        lines = "".join(path.read_text() for path in (root.parent / "logs").iterdir()).splitlines()
+        self.assertEqual(
+            [line.split(" ", 2)[1:] for line in lines][:3],
+            [["INFO", "started well"], ["WARNING", "by level"], ["ERROR", "very bad"]],
+        )
+        for line, start in zip(lines[3:], ("could not read", "again")):
+            self.assertIn(" ERROR " + start, line)
+            self.assertIn("OSError: missing sensor", line)
+        self.assertEqual(len(lines), 5)
+
     async def test_real_framey_sdk_preserves_zero_array_and_multiple_event_arguments(self):
         # Without the outer argument list, a single list payload is accidentally spread by the host.
         import fy_sdk
@@ -335,6 +379,100 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "background failure"):
             await backend.stop()
         self.assertNotIn("decky", sys.modules)
+
+    async def test_main_that_ran_out_of_memory_is_reported_once_and_started_again(self):
+        failures = {
+            "memory": "MemoryError()",
+            "thread": 'RuntimeError("can\'t start new thread")',
+            "system": "OSError(errno.ENOMEM, os.strerror(errno.ENOMEM))",
+        }
+        for name, failure in failures.items():
+            with self.subTest(failure=failure):
+                root = self.plugin(
+                    name=name,
+                    source=f"""
+                    import asyncio, errno, os
+                    class Plugin:
+                        starts = 0
+                        async def _main(self):
+                            Plugin.starts += 1
+                            await asyncio.sleep(0)
+                            if Plugin.starts < 3:
+                                raise {failure}
+                            await asyncio.Event().wait()
+                        async def read(self):
+                            await asyncio.sleep(0.01)
+                            return Plugin.starts
+                """,
+                )
+                backend = self.backend(root)
+                await backend.start()
+                await asyncio.sleep(0.01)
+                with self.assertRaises((MemoryError, RuntimeError, OSError)):
+                    await backend.call("read", [])
+                self.assertEqual(await backend.call("read", []), 2)  # It failed anew meanwhile,
+                with self.assertRaises((MemoryError, RuntimeError, OSError)):
+                    await backend.call("read", [])  # which is a new failure, told once as well.
+                for _ in range(3):
+                    self.assertEqual(await backend.call("read", []), 3)
+                await backend.stop()
+
+    async def test_a_memory_failure_already_reported_is_not_reported_again_by_stop(self):
+        root = self.plugin("""
+            class Plugin:
+                async def _main(self):
+                    import asyncio
+                    await asyncio.sleep(0)
+                    raise MemoryError()
+                async def read(self): return 1
+        """)
+        backend = self.backend(root)
+        await backend.start()
+        await asyncio.sleep(0.01)
+        with self.assertRaises(MemoryError):
+            await backend.call("read", [])
+        await backend.stop()
+
+    async def test_only_the_plugins_own_unfinished_jobs_are_listed(self):
+        root = self.plugin(
+            """
+            import asyncio
+            import helper
+            class Plugin:
+                async def _main(self): self.end = asyncio.Event()
+                async def timer(self): await self.end.wait()
+                async def start_timer(self):
+                    self.first = asyncio.get_running_loop().create_task(self.timer())
+                    self.second = asyncio.create_task(helper.wait(self.end))
+                async def finish(self): self.end.set()
+            """,
+            extra={"py_modules/helper.py": "async def wait(end): await end.wait()"},
+        )
+        backend = self.backend(root)
+        self.assertEqual(backend.own_jobs(), set())
+        await backend.start()
+        await asyncio.sleep(0)
+        framey_job = asyncio.create_task(asyncio.sleep(9))
+        self.assertEqual(backend.own_jobs(), set())  # A _main that has returned is no job.
+        await backend.call("start_timer", [])
+        self.assertEqual(len(backend.own_jobs()), 2)
+        await backend.call("finish", [])
+        await asyncio.sleep(0.01)
+        self.assertEqual(backend.own_jobs(), set())
+        framey_job.cancel()
+        await backend.stop()
+
+    async def test_a_main_that_keeps_running_is_a_job(self):
+        root = self.plugin("""
+            import asyncio
+            class Plugin:
+                async def _main(self): await asyncio.Event().wait()
+        """)
+        backend = self.backend(root)
+        await backend.start()
+        self.assertEqual(len(backend.own_jobs()), 1)
+        await backend.stop()
+        self.assertEqual(backend.own_jobs(), set())
 
     async def test_unload_failure_still_cleans_up_and_cancels_main(self):
         root = self.plugin("""
@@ -463,7 +601,9 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(NotADirectoryError):
             await backend.call("migrate", ["migrate_settings", [missing, str(file / "child")]])
         # Isolate just the OS metadata lookup: inability to inspect is not absence.
-        with patch("decky_runtime.compat.decky_backend.os.lstat", side_effect=PermissionError("unreadable")):
+        with patch(
+            "decky_runtime.compat.decky_backend.os.lstat", side_effect=PermissionError("unreadable")
+        ):
             with self.assertRaises(PermissionError):
                 await backend.call("migrate", ["migrate_settings", [missing]])
         self.assertEqual(file.read_text(), "keep")

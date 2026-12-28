@@ -7,6 +7,7 @@ import importlib
 import json
 import sys
 import tempfile
+import tracemalloc
 import threading
 import unittest
 import weakref
@@ -256,7 +257,10 @@ class CodeTests(unittest.IsolatedAsyncioTestCase):
             self.write_provenance(changed)
             self.assertEqual((await self.issue())["code"], "invalid_provenance")
         self.write_provenance(
-            {**original, "original_files": {str(i): "a" * 64 for i in range(501)}}
+            {
+                **original,
+                "original_files": {str(i): "a" * 64 for i in range(service.ORIGINAL_FILES_MAX + 1)},
+            }
         )
         self.assertEqual((await self.issue())["code"], "code_limit")
 
@@ -271,6 +275,26 @@ class CodeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.issue("large"))["code"], "code_limit")
         self.make("many", {f"dist/chunk{i}.js": b"export{};" for i in range(64)})
         self.assertEqual((await self.issue("many"))["code"], "code_limit")
+
+    async def test_a_plugin_with_two_thousand_files_loads_and_one_more_does_not(self):
+        value = self.provenance()
+        originals = value["original_files"]
+        # Listed the way the importer writes them, with long but ordinary paths.
+        for number in range(2000 - len(originals)):
+            originals[f"assets/{'folder/' * 10}picture-{number:04}.png"] = "b" * 64
+        report = self.host.PLUGINS / "alpha/decky-provenance.json"
+        report.write_text(json.dumps(value, indent=2, ensure_ascii=True) + "\n")
+        self.assertLess(report.stat().st_size, service.PROVENANCE_MAX)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        lease = await self.issue()
+        held, peak = tracemalloc.get_traced_memory()
+        self.assertNotIn("code", lease)
+        self.assertLess(peak, 5_000_000)
+        self.assertLess(held, 1_000_000)
+        originals["assets/one-more.png"] = "b" * 64
+        self.write_provenance(value)
+        self.assertEqual((await self.issue())["code"], "code_limit")
 
     async def test_symlinked_graph_parent_provenance_package_or_entry_is_rejected(self):
         for target in [

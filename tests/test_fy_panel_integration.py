@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import sys
 import types
 import unittest
@@ -290,15 +291,30 @@ class PanelIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.fy.core("toggle", {"anchor_x": 0.75})
         controller.toggle_launcher.assert_awaited_once_with(0.75)
 
+    async def test_a_click_opens_framey_in_steams_page_when_its_own_window_cannot(self):
+        page = await self.attach("main")
+        module = self.fy.use("fy_panel")
+        controller = module.get(self.fy.host)
+        controller.supported = False  # As if SteamVR's library had moved.
+        result = await self.fy.core("toggle", {"anchor_x": 0.5})
+        self.assertTrue(result.get("inside_steam"), result)
+        self.assertTrue(self.fy.PANEL)
+        self.assertTrue(any("Framey.open(\"#home\")" in expression for expression in page.exprs()))
+        await self.settled(lambda: ["_core", "notice"] in [event[:2] for event in page.events()])
+        self.assertTrue("steam check overlay_library" in self.loader.errors.getvalue())
+        closed = await self.fy.core("toggle", {"anchor_x": 0.5})
+        self.assertFalse(self.fy.PANEL, closed)
+        self.assertTrue(any("closePanel" in str(obj["params"].get("functionDeclaration")) for obj in page.sent))
+
     async def test_launcher_width_reads_only_a_bounded_integer_from_the_owned_frontend(self):
         sender = types.SimpleNamespace(core="core", query=mock.AsyncMock(return_value=662))
         self.fy.LIVE["main"] = sender
         self.assertEqual(await self.fy.launcher_width(), 662)
         for value in (True, 381, 663, 500.5, "542", {"width": 542}, None):
             sender.query.return_value = value
-            self.assertEqual(await self.fy.launcher_width(), 382)
+            self.assertEqual(await self.fy.launcher_width(), 462)
         sender.query.side_effect = RuntimeError("fixture query disconnected")
-        self.assertEqual(await self.fy.launcher_width(), 382)
+        self.assertEqual(await self.fy.launcher_width(), 462)
 
     async def test_suspended_handoff_has_no_active_frontend_inside_the_main_window(self):
         sender = types.SimpleNamespace(
@@ -321,6 +337,14 @@ class PanelIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.fy.panel_route_allowed(route))
         with mock.patch.object(self.fy, "settings", return_value={"disabled": ["sample"]}):
             self.assertFalse(self.fy.panel_route_allowed("sample"))
+
+    async def test_every_page_the_window_s_own_files_link_to_can_be_opened(self):
+        text = "".join((self.fy.ROOT / name).read_text() for name in self.fy.PANEL_JS)
+        links = set(re.findall(r"[\"'`](#(?:settings:[a-z]+|discover|modules|plugins|home|decky-store|settings))[\"'`]", text))
+        names = re.search(r"\[([^\]]*)\]\.map\(\s*\(?name\)?\s*=>\s*Object\.freeze\(\{\s*id: \"#settings:\"", text)
+        links |= {"#settings:" + name.lower() for name in re.findall(r'"(\w+)"', names[1])}
+        self.assertLessEqual({"#settings:decky", "#settings:updates", "#discover"}, links)
+        self.assertEqual({link for link in links if not self.fy.panel_route_allowed(link)}, set())
 
     async def test_panel_marker_accepts_only_bounded_blank_owned_overlay_urls(self):
         valid = "about:blank?vrOverlayKey=framey.panel"

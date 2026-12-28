@@ -547,10 +547,19 @@ async def fetch_json(port):
     return items
 
 
-def target_name(url, table):
-    if MAIN_MARK in url:
+def steam_facts(host):
+    try:
+        steam = host.use("fy_platform")
+        key = steam.OVERLAY_KEY + "="
+        return steam.DEBUG_PORT, (key + steam.MAIN_OVERLAY, key + steam.BAR_OVERLAY)
+    except Exception:
+        return CDP_PORT, (MAIN_MARK, BAR_END)
+
+
+def target_name(url, table, marks=(MAIN_MARK, BAR_END)):
+    if marks[0] in url:
         return "main"
-    if url.endswith(BAR_END):
+    if url.endswith(marks[1]):
         return "bar"
     for name, part in table.items():
         if isinstance(part, str) and part and part in url:
@@ -558,7 +567,7 @@ def target_name(url, table):
     return ""
 
 
-def list_targets(items, port, table):
+def list_targets(items, port, table, marks=(MAIN_MARK, BAR_END)):
     out = []
     for t in items[:TARGETS_MAX] if isinstance(items, list) else []:
         tid = t.get("id") if isinstance(t, dict) else None
@@ -568,7 +577,7 @@ def list_targets(items, port, table):
         title = t.get("title") if isinstance(t.get("title"), str) else ""
         out.append(
             {
-                "name": target_name(url, table),
+                "name": target_name(url, table, marks),
                 "title": title[:120],
                 "url": url[:300],
                 "inspector": "http://127.0.0.1:%d/devtools/inspector.html?ws=127.0.0.1:%d/devtools/page/%s"
@@ -578,7 +587,9 @@ def list_targets(items, port, table):
     return out
 
 
-async def devtools_info(host, arg=None, *, port=CDP_PORT):
+async def devtools_info(host, arg=None, *, port=None):
+    usual, marks = steam_facts(host)
+    port = port or usual
     out = {
         "available": False,
         "port": port,
@@ -589,7 +600,7 @@ async def devtools_info(host, arg=None, *, port=CDP_PORT):
     table = dev_prefs(host).get("targets")
     try:
         items = await asyncio.wait_for(fetch_json(port), TIMEOUT)
-        out["targets"] = list_targets(items, port, table if isinstance(table, dict) else {})
+        out["targets"] = list_targets(items, port, table if isinstance(table, dict) else {}, marks)
         out["available"] = True
     except asyncio.TimeoutError:
         out["error"] = "Port %d did not answer within %g s." % (port, TIMEOUT)
@@ -612,7 +623,7 @@ def status(host):
     return {
         "enabled": dev_prefs(host).get("enabled") is True,
         "hot": hot.status() if hot is not None else [],
-        "exposure": exposure_now(),
+        "exposure": exposure_now(port=steam_facts(host)[0]),
         "warning": (
             hot.warning
             or next(

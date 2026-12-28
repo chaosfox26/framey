@@ -1,14 +1,12 @@
+"""The Decky Store page's service: browse the public list, inspect a package, start an import."""
+
 import asyncio
 import hashlib
 import hmac
 import io
 import json
-import os
 import re
 import stat
-import shutil
-import tempfile
-import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -17,168 +15,73 @@ import fy_net
 import fy_pkg
 import fy_store
 from fy_catalog import (
-    ACCESS_CODES,
     ACCESS_RETRY_MAX,
+    CACHE_MAX,
+    RETRY,
+    TTL,
     CatalogError,
-    _access_error,
-    _decode,
-    _json,
-    _response_access,
-    _safe,
-    _transport_access,
-    _user_agent,
-    _await,
-    validate_source_url,
+    CatalogFeed,
+    access_error,
+    answers,
+    current_job,
+    decode_json,
+    encode_json,
+    finish,
+    read_request,
+    select_rows,
+    transport_access,
+    user_agent,
 )
 
-FEED_MAX = 524288
-REPLY_MAX = 600000
-ROW_MAX = 512
-VERSION_MAX = 100
-DETAIL_VERSIONS = 50
+from .feed import (
+    CDN,
+    FEED_MAX,
+    HEX,
+    ROW_MAX,
+    SOURCES,
+    VERSION_MAX,
+    cache_bytes,
+    display_text,
+    parse_decky,
+    parse_rows,
+)
+
 ARCHIVE_MAX = 5_000_000
-CACHE_MAX = 1_572_864
-TTL, RETRY, ASSESS_TIMEOUT = 86400, 900, 50
-HEX = re.compile(r"[0-9a-f]{64}\Z")
+REPLY_MAX = 600000
+DETAIL_VERSIONS = 50
+ASSESS_TIMEOUT = DOWNLOAD_TIMEOUT = 50
 ID = re.compile(r"decky-([1-9][0-9]{0,15})\Z")
-CDN = "https://cdn.tzatzikiweeb.moe/file/steam-deck-homebrew/versions/"
-SOURCES = {
-    "decky_stable": {
-        "id": "decky_stable",
-        "label": "Decky Store",
-        "url": "https://plugins.deckbrew.xyz/plugins",
-        "format": "decky",
-    },
-    "decky_testing": {
-        "id": "decky_testing",
-        "label": "Decky Store Testing",
-        "url": "https://testing.deckbrew.xyz/plugins",
-        "format": "decky",
-    },
-}
 PORT_REASON = "Built for Decky’s interface; it needs a Framey version before it can run here."
-
-
-def _text(value, limit, required=False):
-    if (
-        not isinstance(value, str)
-        or any(not c.isprintable() for c in value)
-        or (required and not value.strip())
-    ):
-        raise CatalogError("bad_catalog", "Decky catalog contains invalid display metadata")
-    return value.strip()[:limit]
-
-
-def _count(value):
-    return value if type(value) is int and 0 <= value <= 10**15 else 0
-
-
-def _tag(value):
-    if not isinstance(value, str):
-        raise CatalogError("bad_catalog", "Decky catalog tags are not valid")
-    value = _text(value, 80).casefold()
-    return re.sub(r"[^a-z0-9]+", "-", value).strip("-")[:32]
-
-
-def _version(raw):
-    if not isinstance(raw, dict):
-        raise CatalogError("bad_catalog", "Decky catalog version is not valid")
-    digest = raw.get("hash")
-    if not isinstance(digest, str) or not HEX.fullmatch(digest):
-        raise CatalogError("bad_catalog", "Decky catalog version has no valid SHA-256 hash")
-    if not isinstance(raw.get("name"), str) or len(raw["name"]) > 80:
-        raise CatalogError("bad_catalog", "Decky version label exceeds its identity limit")
-    name = _text(raw.get("name"), 80, True)
-    artifact = raw.get("artifact")
-    url = CDN + digest + ".zip" if artifact is None else artifact
-    try:
-        url = validate_source_url(url)
-    except CatalogError:
-        url = ""
-    return {
-        "name": name,
-        "hash": digest,
-        "created": _text(raw.get("created", ""), 40),
-        "downloads": _count(raw.get("downloads")),
-        "updates": _count(raw.get("updates")),
-        "artifact": url,
-    }
-
-
-def parse_decky(data):
-    raw = _decode(data, FEED_MAX)
-    if not isinstance(raw, list) or len(raw) > ROW_MAX:
-        raise CatalogError("bad_catalog", "Decky catalog must be a bounded plugin list")
-    rows, seen = [], set()
-    for item in raw:
-        if (
-            not isinstance(item, dict)
-            or type(item.get("id")) is not int
-            or not 1 <= item["id"] <= 9_007_199_254_740_991
-        ):
-            raise CatalogError("bad_catalog", "Decky catalog has an invalid plugin ID")
-        numeric_id = item["id"]
-        if numeric_id in seen:
-            raise CatalogError("bad_catalog", "Decky catalog contains duplicate plugin IDs")
-        seen.add(numeric_id)
-        if "visible" in item and type(item["visible"]) is not bool:
-            raise CatalogError("bad_catalog", "Decky catalog visibility is not valid")
-        if item.get("visible") is False:
-            continue
-        versions = item.get("versions")
-        if not isinstance(versions, list) or len(versions) > VERSION_MAX:
-            raise CatalogError(
-                "bad_catalog", "Decky catalog version list is not valid or is too large"
-            )
-        clean_versions = [_version(x) for x in versions]
-        version_ids = {(x["name"], x["hash"]) for x in clean_versions}
-        if len(version_ids) != len(clean_versions):
-            raise CatalogError("bad_catalog", "Decky catalog contains duplicate versions")
-        raw_tags = item.get("tags", [])
-        if not isinstance(raw_tags, list) or len(raw_tags) > 32:
-            raise CatalogError("bad_catalog", "Decky catalog tags are not valid")
-        tags = list(dict.fromkeys(filter(None, (_tag(x) for x in raw_tags))))[:16]
-        rows.append(
-            {
-                "id": "decky-" + str(numeric_id),
-                "catalog_id": numeric_id,
-                "name": _text(item.get("name"), 100, True),
-                "author": _text(item.get("author", ""), 120),
-                "description": _text(item.get("description", ""), 1000),
-                "tags": tags,
-                "category": tags[0] if tags else "other",
-                "versions": clean_versions,
-                "updated": _text(item.get("updated", ""), 40),
-                "format": "decky",
-            }
-        )
-    return {"plugins": rows}
-
-
-def _cache_bytes(catalog):
-    rows = []
-    for row in catalog["plugins"]:
-        versions = []
-        for value in row["versions"]:
-            version = {"name": value["name"], "hash": value["hash"]}
-            for key in ("created", "downloads", "updates"):
-                if value[key]:
-                    version[key] = value[key]
-            if value["artifact"] != CDN + value["hash"] + ".zip":
-                version["artifact"] = value["artifact"]
-            versions.append(version)
-        item = {"id": row["catalog_id"], "name": row["name"], "versions": versions}
-        for key in ("author", "description", "tags", "updated"):
-            if row[key]:
-                item[key] = row[key]
-        rows.append(item)
-    return json.dumps(rows, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
-        "utf-8"
-    )
+# Limits and names the runtime's users read from this module.
+__all__ = (
+    "ARCHIVE_MAX",
+    "CACHE_MAX",
+    "CDN",
+    "FEED_MAX",
+    "PORT_REASON",
+    "RETRY",
+    "ROW_MAX",
+    "SOURCES",
+    "TTL",
+    "VERSION_MAX",
+    "CatalogError",
+    "CatalogService",
+    "DeckyCatalog",
+    "inspect_archive",
+    "parse_decky",
+)
 
 
 def _identity(source, value):
-    return hashlib.sha256(_json({"source": source, "value": value}).encode()).hexdigest()
+    return hashlib.sha256(encode_json({"source": source, "value": value}).encode()).hexdigest()
+
+
+def _confirmed(arg):
+    """Whether the request names exactly the listing and version a person reviewed."""
+    return arg.get("confirm") is True and all(
+        isinstance(arg.get(key), str) and HEX.fullmatch(arg[key])
+        for key in ("identity", "version_identity")
+    )
 
 
 def _native_header(data):
@@ -226,7 +129,7 @@ def _metadata(archive, info, limit):
         raise CatalogError("bad_package", "Plugin metadata exceeds the inspection limit")
     with archive.open(info) as stream:
         raw = stream.read(limit + 1)
-    value = _decode(raw, limit)
+    value = decode_json(raw, limit)
     if not isinstance(value, dict):
         raise CatalogError("bad_package", "Plugin metadata is not an object")
     return value
@@ -282,7 +185,7 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
                 or not all(isinstance(x, str) and len(x) <= 80 for x in flags)
             ):
                 raise CatalogError("bad_package", "The plugin declares invalid execution flags")
-            flags = [_text(x, 80) for x in flags]
+            flags = [display_text(x, 80) for x in flags]
             binaries, assumptions, architectures, binary_count = [], [], set(), 0
             text_candidates = {"main.py", "dist/index.js"}
             for name, info in files.items():
@@ -313,7 +216,7 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
                 raise CatalogError(
                     "bad_package", "The plugin dependency list exceeds the inspection limit"
                 )
-            dependency_names = [_text(k, 100, True) for k in dependencies][:64]
+            dependency_names = [display_text(k, 100, True) for k in dependencies][:64]
             archs = architectures
             if not binary_count or archs == {"unknown"}:
                 architecture = "unknown"
@@ -405,269 +308,115 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
         )
 
 
-class DeckyCatalog:
-    def __init__(self, host, fetcher=None, archive_fetcher=None):
-        self.host, self.fetcher, self.archive_fetcher = host, fetcher, archive_fetcher
-        self.path = (
-            Path(getattr(host, "CONF", Path(host.HOME) / ".config/framey/settings.json")).parent
-            / "decky-catalog.json"
-        )
-        self.cache = None
-        self.load_lock, self.save_lock = asyncio.Lock(), asyncio.Lock()
-        self.refreshes = {}
-        self.invalid_cache = False
-        self.inspection = None
+def skipped_line(count):
+    if count == 1:
+        return "1 entry in the Decky list could not be read, so it is left out."
+    return "%d entries in the Decky list could not be read, so they are left out." % count
 
-    def now(self):
-        try:
-            value = self.host.now()
-            if type(value) in (int, float) and 0 <= value < 10**12:
-                return value
-        except (AttributeError, TypeError, ValueError):
-            pass
-        return time.time()
+
+class DeckyCatalog(CatalogFeed):
+    server = "The Decky Store"
+    noun = "Decky catalog"
+    file_name = "decky-catalog.json"
+    save_problem = "The Decky catalog cache could not be saved"
+    missing = ("unavailable", "The Decky catalog is unavailable; no saved catalog exists")
+
+    def __init__(self, host, fetcher=None, archive_fetcher=None):
+        super().__init__(host, fetcher, archive_fetcher)
+        self.cache = None
+        self.inspection = None
 
     def source(self, arg):
         key = arg.get("source", "decky_stable")
         if not isinstance(key, str) or key not in SOURCES:
             raise CatalogError("bad_source", "Choose an official Decky catalog")
-        if key == "decky_testing":
-            try:
-                enabled = (
-                    self.host.settings().get("prefs", {}).get("dev", {}).get("enabled") is True
-                )
-            except (AttributeError, TypeError):
-                enabled = False
-            if not enabled:
-                raise CatalogError("dev_off", "Decky testing catalog requires developer mode")
+        if key == "decky_testing" and not self.developer():
+            raise CatalogError("dev_off", "Decky testing catalog requires developer mode")
         return dict(SOURCES[key])
 
+    def _records(self):
+        return self.cache
+
+    def _parse(self, data):
+        return parse_decky(data)
+
+    def _revive(self, value):
+        if isinstance(value.get("raw"), list):
+            catalog = parse_rows(value["raw"])
+            skipped = value.get("skipped")
+            if type(skipped) is int and 0 < skipped <= ROW_MAX:
+                catalog["skipped"] += skipped
+            return catalog
+        if isinstance(value.get("catalog"), dict):
+            return parse_decky(cache_bytes(value["catalog"]))
+        return None
+
+    def _snapshot(self):
+        cache = {}
+        for key, value in self.cache.items():
+            cache[key] = {k: v for k, v in value.items() if k != "catalog"}
+            if value.get("catalog"):
+                cache[key]["raw"] = json.loads(cache_bytes(value["catalog"]))
+                cache[key]["skipped"] = value["catalog"].get("skipped", 0)
+        return {"v": 1, "cache": cache}
+
     async def _load(self):
-        if self.cache is not None:
-            return
         async with self.load_lock:
             if self.cache is not None:
                 return
             raw = await asyncio.to_thread(fy_store.read_json, self.path, None, CACHE_MAX)
+            saved = raw.get("cache") if isinstance(raw, dict) and raw.get("v") == 1 else None
             self.cache = {}
-            if (
-                not isinstance(raw, dict)
-                or raw.get("v") != 1
-                or not isinstance(raw.get("cache"), dict)
-            ):
-                self.invalid_cache = self.path.exists()
+            if not isinstance(saved, dict):
+                self.damaged = self.path.exists()
                 return
-            now = self.now()
             for key in SOURCES:
-                value = raw["cache"].get(key)
-                if not isinstance(value, dict):
-                    continue
-                try:
-                    access = _access_error(value.get("access_code"), label="The Decky Store")
-                    catalog = None
-                    try:
-                        if isinstance(value.get("raw"), list):
-                            encoded = json.dumps(
-                                value["raw"],
-                                ensure_ascii=False,
-                                separators=(",", ":"),
-                                allow_nan=False,
-                            ).encode("utf-8")
-                            catalog = parse_decky(encoded)
-                        elif isinstance(value.get("catalog"), dict):
-                            catalog = parse_decky(_cache_bytes(value["catalog"]))
-                        elif access is None:
-                            continue
-                    except (CatalogError, KeyError, TypeError, ValueError):
-                        if access is None:
-                            raise
-                    if catalog is None and access is None:
-                        continue
-                    downloaded = value.get("downloaded_at", 0)
-                    if type(downloaded) not in (int, float) or not 0 <= downloaded <= now + 60:
-                        continue
-                    retry = value.get("retry_after", 0)
-                    retry = (
-                        retry
-                        if type(retry) in (int, float)
-                        and 0 <= retry <= now + (ACCESS_RETRY_MAX if access else RETRY)
-                        else 0
-                    )
-                    checked = value.get("checked_at", downloaded)
-                    checked = (
-                        checked
-                        if type(checked) in (int, float) and downloaded <= checked <= now + 60
-                        else downloaded
-                    )
-                    record = {
-                        "downloaded_at": downloaded,
-                        "checked_at": checked,
-                        "error": access.message
-                        if access
-                        else "Previous Decky catalog refresh failed"
-                        if value.get("error")
-                        else "",
-                        "retry_after": retry,
-                    }
-                    if catalog is not None:
-                        record["catalog"] = catalog
-                    if access:
-                        record["access_code"] = access.code
-                    archive = value.get("archive_access")
-                    if (
-                        isinstance(archive, dict)
-                        and _access_error(archive.get("code"))
-                        and type(archive.get("retry_after")) in (int, float)
-                        and 0 <= archive["retry_after"] <= now + ACCESS_RETRY_MAX
-                    ):
-                        record["archive_access"] = {
-                            "code": archive["code"],
-                            "retry_after": archive["retry_after"],
-                        }
+                record = self._restore_record(saved.get(key))
+                if record:
                     self.cache[key] = record
-                except (CatalogError, KeyError, TypeError, ValueError):
-                    continue
 
-    async def _save(self):
-        async with self.save_lock:
-            cache = {}
-            for key, value in self.cache.items():
-                cached = {k: v for k, v in value.items() if k != "catalog"}
-                if value.get("catalog"):
-                    cached["raw"] = json.loads(_cache_bytes(value["catalog"]))
-                cache[key] = cached
-            snapshot = {"v": 1, "cache": cache}
-            try:
-                await asyncio.to_thread(fy_store.write_json_atomic, self.path, snapshot, CACHE_MAX)
-                return ""
-            except (OSError, ValueError):
-                return "The Decky catalog cache could not be saved"
-
-    async def _download(self, url):
-        if self.fetcher is not None:
-            return await self.fetcher(url, FEED_MAX)
-        reply = await fy_net.fetch_plugin(
-            "_core",
-            url,
-            headers={"Accept": "application/json", "User-Agent": _user_agent(self.host)},
-            timeout=15,
-            max_bytes=FEED_MAX,
-            allow_http=False,
-        )
-        access = _response_access(reply, self.now(), "The Decky Store")
-        if access:
-            raise access
-        if reply.get("status") != 200 or reply.get("truncated"):
-            raise CatalogError(
-                "download_failed", "The Decky server did not return a complete catalog"
-            )
-        if isinstance(reply.get("text"), str):
-            return reply["text"]
-        import base64
-
-        try:
-            return base64.b64decode(reply.get("b64", ""), validate=True)
-        except (ValueError, TypeError):
-            raise CatalogError("download_failed", "The Decky catalog response was unreadable")
-
-    async def _refresh(self, source):
-        key, now = source["id"], self.now()
-        try:
-            catalog = parse_decky(await self._download(source["url"]))
-            record = {
-                "catalog": catalog,
-                "downloaded_at": now,
-                "checked_at": now,
-                "error": "",
-                "retry_after": 0,
-            }
-            if self.cache.get(key, {}).get("archive_access"):
-                record["archive_access"] = self.cache[key]["archive_access"]
-        except Exception as error:
-            record = dict(self.cache.get(key, {}))
-            access = _transport_access(error, "The Decky Store")
-            record.update(
-                error=access.message
-                if access
-                else error.message
-                if isinstance(error, CatalogError)
-                else "Decky catalog could not be refreshed",
-                checked_at=now,
-                retry_after=now + (access.retry_after if access else RETRY),
-            )
-            record.pop("access_code", None)
-            if access:
-                record["access_code"] = access.code
-        self.cache[key] = record
-        warning = "" if record.get("error") and self.invalid_cache else await self._save()
-        if warning:
-            record["save_warning"] = warning
+    def _restore_record(self, value):
+        record = super()._restore_record(value)
+        waiting = value.get("archive_access") if record else None
+        if (
+            isinstance(waiting, dict)
+            and access_error(waiting.get("code"))
+            and type(waiting.get("retry_after")) in (int, float)
+            and 0 <= waiting["retry_after"] <= self.now() + ACCESS_RETRY_MAX
+        ):
+            record["archive_access"] = {k: waiting[k] for k in ("code", "retry_after")}
         return record
 
     async def _catalog(self, arg):
         source = self.source(arg)
         await self._load()
-        key, now = source["id"], self.now()
-        record = self.cache.get(key)
-        refresh = (
-            arg.get("refresh") is True
-            or not record
-            or now - record.get("downloaded_at", 0) >= TTL
-            or bool(record.get("error"))
-        )
-        fetched = False
-        blocked = (
-            record
-            and record.get("access_code") in ACCESS_CODES
-            and now < record.get("retry_after", 0)
-        )
-        if (
-            refresh
-            and not blocked
-            and (arg.get("refresh") is True or not record or now >= record.get("retry_after", 0))
-        ):
-            task = self.refreshes.get(key)
-            if task is None:
-                task = self.refreshes[key] = asyncio.create_task(self._refresh(source))
-                task.add_done_callback(
-                    lambda done, k=key: (
-                        self.refreshes.pop(k, None) if self.refreshes.get(k) is done else None
-                    )
-                )
-            record = await asyncio.shield(task)
-            fetched = not record.get("error")
-        error = record.get("error", "") if record else ""
+        record, fetched = await self._record(source, source["id"], arg.get("refresh") is True)
         catalog = record.get("catalog") if record else None
-        origin = "downloaded" if fetched else "cache" if catalog is not None else "unavailable"
-        downloaded = record.get("downloaded_at", 0) if record else 0
-        stale = not downloaded or bool(error) or now - downloaded >= TTL
-        warning = (
-            "The Decky catalog is unavailable; no saved catalog exists"
-            if catalog is None
-            else "Saved Decky catalog; refresh failed"
-            if error
-            else "Saved Decky catalog is older than 24 hours"
-            if stale
-            else ""
+        catalog, status = catalog or {"plugins": []}, self._status(source, record, fetched)
+        status["skipped"] = skipped = catalog.get("skipped", 0)
+        if skipped:
+            status["warning"] = " ".join(filter(None, (status["warning"], skipped_line(skipped))))
+        return catalog, status
+
+    def _installed(self, pid):
+        """Whether an imported copy is there, and which version its receipt names."""
+        dest = Path(self.host.PLUGINS) / pid
+        linked = dest.is_symlink()
+        receipt = {} if linked else fy_store.read_json(dest / ".catalog.json", {}, 8192)
+        managed = isinstance(receipt, dict) and (receipt.get("format"), receipt.get("id")) == (
+            "decky",
+            pid,
         )
-        if record and record.get("save_warning"):
-            warning = record["save_warning"]
-        if record and record.get("access_code") in ACCESS_CODES:
-            warning = error
-        return catalog or {"plugins": []}, {
-            "source": source,
-            "origin": origin,
-            "stale": stale,
-            "checked_at": record.get("checked_at", 0) if record else 0,
-            "downloaded_at": downloaded,
-            "error": None,
-            "fetch_error": error or None,
-            "warning": warning,
-            "retry_after": record.get("retry_after", 0) if record else 0,
+        version = receipt.get("version") if managed else ""
+        return {
+            "installed": linked or (dest / "plugin.json").is_file(),
+            "linked": linked,
+            "catalog_managed": managed,
+            "installed_version": version if isinstance(version, str) else "",
         }
 
     def _row(self, record, source, details=False):
-        version = record["versions"][0]["name"] if record["versions"] else ""
+        newest = record["versions"][0] if record["versions"] else {"name": "", "hash": ""}
         identity = _identity(source, record)
         compatibility = {
             "status": "incompatible",
@@ -691,16 +440,15 @@ class DeckyCatalog:
             )
         }
         row.update(
-            version=version,
+            version=newest["name"],
+            hash=newest["hash"],
             version_count=len(record["versions"]),
             kind="decky",
             read_only=True,
             eligible=False,
             reason=PORT_REASON,
             identity=identity,
-            installed=False,
-            linked=False,
-            catalog_managed=False,
+            **self._installed(record["id"]),
             update_available=False,
             platform_declared=False,
             architecture="unknown",
@@ -725,69 +473,26 @@ class DeckyCatalog:
             row["versions_truncated"] = len(record["versions"]) > DETAIL_VERSIONS
         return row
 
-    @_safe
+    @answers
     async def list(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
-        query = _text(arg.get("query", ""), 120).casefold()
-        category, sort = arg.get("category", "all"), arg.get("sort", "name")
-        offset, limit = arg.get("offset", 0), arg.get("limit", 50)
-        if (
-            not isinstance(category, str)
-            or len(category) > 32
-            or sort not in ("name", "updated", "relevance")
-        ):
-            raise CatalogError("bad_arg", "The Decky catalog filter is not valid")
-        if (
-            type(offset) is not int
-            or not 0 <= offset <= ROW_MAX
-            or type(limit) is not int
-            or not 1 <= limit <= 100
-        ):
-            raise CatalogError("bad_arg", "The Decky catalog page is not valid")
+        request = read_request(arg, ROW_MAX)
         catalog, status = await self._catalog(arg)
-        categories = sorted({x["category"] for x in catalog["plugins"]})
-        rows = [
-            x
-            for x in catalog["plugins"]
-            if (category == "all" or x["category"] == category)
-            and all(
-                word
-                in " ".join(
-                    (x["name"], x["description"], x["author"], " ".join(x["tags"]))
-                ).casefold()
-                for word in query.split()
-            )
-        ]
-        if sort == "updated":
-            rows.sort(key=lambda x: (x["updated"], x["name"].casefold()), reverse=True)
-        elif sort == "relevance" and query:
-            rows.sort(
-                key=lambda x: (
-                    0 if query in x["name"].casefold() else 1,
-                    x["name"].casefold(),
-                    x["id"],
-                )
-            )
-        else:
-            rows.sort(key=lambda x: (x["name"].casefold(), x["id"]))
-        result = {
-            **status,
-            "rows": [],
-            "total": len(rows),
-            "offset": offset,
-            "limit": limit,
-            "categories": categories,
-            "truncated": False,
-        }
-        for value in rows[offset : offset + limit]:
+        page, counts = select_rows(
+            catalog["plugins"],
+            request,
+            lambda x: (x["name"], x["description"], x["author"], *x["tags"]),
+        )
+        result = {**status, "rows": [], **counts, "truncated": False}
+        for value in page:
             projected = self._row(value, status["source"])
-            if len(_json(result)) + len(_json(projected)) > REPLY_MAX:
+            if len(encode_json(result)) + len(encode_json(projected)) > REPLY_MAX:
                 result.update(truncated=True, limit=len(result["rows"]))
                 break
             result["rows"].append(projected)
         return result
 
-    @_safe
+    @answers
     async def details(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
         pid = arg.get("id")
@@ -805,7 +510,7 @@ class DeckyCatalog:
         return await fy_net.fetch_bytes(
             "_core",
             url,
-            headers={"User-Agent": _user_agent(self.host)},
+            headers={"User-Agent": user_agent(self.host)},
             timeout=30,
             max_bytes=ARCHIVE_MAX,
         )
@@ -845,13 +550,13 @@ class DeckyCatalog:
     async def _download_version(self, source, chosen):
         record_state = self.cache[source["id"]]
         archive_access = record_state.get("archive_access", {})
-        access = _access_error(archive_access.get("code"), label="The Decky Store")
+        access = access_error(archive_access.get("code"), label="The Decky Store")
         if access and self.now() < archive_access.get("retry_after", 0):
             raise access
         try:
             data = await self._archive(chosen["artifact"])
         except fy_net.NetError as error:
-            access = _transport_access(error, "The Decky Store")
+            access = transport_access(error, "The Decky Store")
             if access is None:
                 raise
             self.cache[source["id"]]["archive_access"] = {
@@ -872,9 +577,7 @@ class DeckyCatalog:
     async def _assess(self, arg):
         source, record, chosen, status = await self._selected_version(arg)
         data = await self._download_version(source, chosen)
-        from fy_updates import _finish_transaction
-
-        assessment = await _finish_transaction(
+        assessment = await finish(
             asyncio.to_thread(
                 inspect_archive,
                 data,
@@ -896,20 +599,14 @@ class DeckyCatalog:
             "downloaded_at": status["downloaded_at"],
             "assessment": assessment,
         }
-        if len(_json(result)) > REPLY_MAX:
+        if len(encode_json(result)) > REPLY_MAX:
             raise CatalogError("too_large", "The inspection result exceeds the display limit")
         return result
 
-    @_safe
+    @answers
     async def assess(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
-        if (
-            arg.get("confirm") is not True
-            or not isinstance(arg.get("identity"), str)
-            or not HEX.fullmatch(arg["identity"])
-            or not isinstance(arg.get("version_identity"), str)
-            or not HEX.fullmatch(arg["version_identity"])
-        ):
+        if not _confirmed(arg):
             raise CatalogError(
                 "confirmation_required",
                 "Choose and review a Decky plugin version before inspecting it",
@@ -948,41 +645,12 @@ class DeckyCatalog:
             )
 
 
-def _discard_owned_import(dest, identity):
-    """Capture before deleting, and retain any ambiguous capture for recovery."""
-    try:
-        current = dest.lstat()
-        if (current.st_dev, current.st_ino) != identity:
-            return False, None
-        quarantine = Path(tempfile.mkdtemp(prefix=".framey-decky-rollback-", dir=dest.parent))
-    except OSError:
-        return False, None
-    captured = quarantine / "package"
-    detached, recovery = False, None
-    try:
-        # A replacement can arrive after lstat. Verify the object actually captured by rename.
-        dest.rename(captured)
-        current = captured.lstat()
-        if (current.st_dev, current.st_ino) == identity:
-            detached = True
-            shutil.rmtree(captured)
-    except OSError:
-        pass
-    finally:
-        try:
-            quarantine.rmdir()
-        except OSError:
-            # Never recursively clean an unexpected or only partially removed capture.
-            recovery = quarantine.name
-    return detached, recovery
-
-
 class CatalogService(DeckyCatalog):
     """Generation-owned provider; core supplies only trusted transaction context."""
 
     def __init__(self, host, *, fetcher=None, archive_fetcher=None, install_lock=None, current):
+        # install_lock is part of the fixed call; imports take their turn through the job instead.
         super().__init__(host, fetcher, archive_fetcher)
-        self.install_lock = install_lock if install_lock is not None else asyncio.Lock()
         self._check = current
 
     async def _download(self, url):
@@ -999,47 +667,15 @@ class CatalogService(DeckyCatalog):
 
     async def _save(self):
         self._check()
-        task = asyncio.create_task(super()._save())
-        cancelled = False
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                cancelled = True
-        value = task.result()
-        if cancelled:
-            raise asyncio.CancelledError
+        value = await finish(super()._save())
         self._check()
         return value
-
-    def _import_guard(self, pid):
-        dest = Path(self.host.PLUGINS) / pid
-        if any(path.is_symlink() for path in (dest.parent, *dest.parent.parents)):
-            raise CatalogError(
-                "linked_output", "The plugin directory cannot contain symbolic links"
-            )
-        if getattr(self.host, "pending", lambda _: None)(pid):
-            raise CatalogError("pending", "Finish the pending module operation before importing")
-        if any(
-            os.path.lexists(path)
-            for path in (dest, dest.with_name(".stage-" + pid), dest.with_name(".old-" + pid))
-        ):
-            raise CatalogError(
-                "existing_output", "Import requires a new module; existing files were kept"
-            )
-        return dest
 
     async def import_decky(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
         if arg.get("source") not in ("decky_stable", "decky_testing"):
             raise CatalogError("bad_source", "Choose an official Decky catalog")
-        if (
-            arg.get("confirm") is not True
-            or not isinstance(arg.get("identity"), str)
-            or not HEX.fullmatch(arg["identity"])
-            or not isinstance(arg.get("version_identity"), str)
-            or not HEX.fullmatch(arg["version_identity"])
-        ):
+        if not _confirmed(arg):
             raise CatalogError(
                 "confirmation_required", "Review the selected version before importing"
             )
@@ -1047,50 +683,21 @@ class CatalogService(DeckyCatalog):
             raise CatalogError("unsupported_profile", "Choose the supported experimental profile")
         if not isinstance(arg.get("id"), str) or not ID.fullmatch(arg["id"]):
             raise CatalogError("bad_arg", "Choose a Decky catalog plugin")
-        self._check()
-        async with self.install_lock:
-            source, record, chosen, _ = await self._selected_version(arg)
-            self._import_guard(record["id"])
-            try:
-                data = await asyncio.wait_for(self._download_version(source, chosen), 50)
-                from fy_updates import _finish_transaction
-
-                return await _finish_transaction(
-                    self._import_decky(arg, source, record, chosen, data)
-                )
-            except asyncio.TimeoutError:
-                raise CatalogError(
-                    "timeout", "The package download took too long; nothing was imported"
-                )
-            except (OSError, fy_net.NetError) as error:
-                if isinstance(error, fy_net.NetError) and error.code == "too_large":
-                    raise CatalogError("too_large", "The package exceeds the 5 MB import limit")
-                raise CatalogError(
-                    "import_failed", "The package could not be imported; existing files were kept"
-                )
-
-    async def _import_decky(self, arg, source, record, chosen, data):
-        from .importer import ImportError as DeckyImportError, import_plugin
+        # The importer inspects packages with inspect_archive above, so it loads after this module.
+        from .install import check_destination, install_import
 
         self._check()
-        pid = record["id"]
-        root = Path(self.host.ROOT)
-        with tempfile.TemporaryDirectory(
-            prefix=".framey-decky-import-", dir=root.parent
-        ) as temporary:
-            package = Path(temporary) / "package"
-            try:
-                report = await asyncio.to_thread(import_plugin, data, chosen["hash"], package, pid)
-            except DeckyImportError as error:
-                raise CatalogError(error.code, str(error))
-            if report["version"] != chosen["name"]:
-                raise CatalogError(
-                    "identity_mismatch",
-                    "The package version does not match the selected catalog version",
-                )
+        job = current_job()
+        source, record, chosen, _ = await job.wait(self._selected_version(arg))
+        check_destination(self.host, record["id"])
+        job.stage("download")
+        try:
+            data = await job.wait(
+                asyncio.wait_for(self._download_version(source, chosen), DOWNLOAD_TIMEOUT)
+            )
             receipt = {
                 "v": 1,
-                "id": pid,
+                "id": record["id"],
                 "format": "decky",
                 "source": source,
                 "artifact": chosen["artifact"],
@@ -1102,50 +709,15 @@ class CatalogService(DeckyCatalog):
                 "experimental": True,
                 "runtime_verified": False,
             }
-            fy_store.write_json_atomic(package / ".catalog.json", receipt, 8192)
-            self._check()
-            dest = self._import_guard(pid)
-
-            def fill(stage):
-                self._check()
-                # new_only reserves the stage before invoking this callback.
-                shutil.copytree(package, stage, dirs_exist_ok=True)
-                self._check()
-
-            installed = await asyncio.to_thread(
-                self.host.stage_swap, pid, fill, keep=True, new_only=True
+            async with job.changing():
+                return await finish(install_import(self.host, data, receipt, self._check, job))
+        except asyncio.TimeoutError:
+            raise CatalogError(
+                "timeout", "The package download took too long; nothing was imported"
             )
-            try:
-                self._check()
-                current = dest.lstat()
-                if (current.st_dev, current.st_ino) != installed:
-                    raise CatalogError("load_failed", "The imported module changed before loading")
-                await _await(self.host.reload(pid))
-                self._check()
-                check = getattr(self.host, "backend_check", None)
-                if check and await _await(check(pid)):
-                    raise CatalogError("load_failed", "The imported plugin backend could not start")
-                current = dest.lstat()
-                if (current.st_dev, current.st_ino) != installed:
-                    raise CatalogError("load_failed", "The imported module changed while loading")
-            except Exception:
-                detached, recovery = await asyncio.to_thread(_discard_owned_import, dest, installed)
-                if detached:
-                    try:
-                        self._check()
-                        await _await(self.host.reload(pid))
-                    except Exception:
-                        pass
-                message = "The imported plugin backend could not start"
-                if recovery:
-                    message += "; files were kept for recovery in plugins/" + recovery + "/package"
-                raise CatalogError("load_failed", message)
-        return {
-            "ok": pid,
-            "version": chosen["name"],
-            "hash": chosen["hash"],
-            "profile": 1,
-            "experimental": True,
-            "runtime_verified": False,
-            "updated": False,
-        }
+        except (OSError, fy_net.NetError) as error:
+            if isinstance(error, fy_net.NetError) and error.code == "too_large":
+                raise CatalogError("too_large", "The package exceeds the 5 MB import limit")
+            raise CatalogError(
+                "import_failed", "The package could not be imported; existing files were kept"
+            )

@@ -1,6 +1,8 @@
 import asyncio
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +18,13 @@ class BrowserShutdownIntegration(unittest.IsolatedAsyncioTestCase):
         spec = importlib.util.spec_from_file_location("framey_browser_shutdown", ROOT / "framey.py")
         fy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(fy)
+        folder = tempfile.TemporaryDirectory(prefix="framey-browser-shutdown-")
+        self.addCleanup(folder.cleanup)
+        fy.PLUGINS = Path(folder.name)
+        (fy.PLUGINS / "owner").mkdir()
+        (fy.PLUGINS / "owner" / "plugin.json").write_text(
+            json.dumps({"id": "owner", "name": "owner", "version": "1"})
+        )
 
         class Process:
             def __init__(self):

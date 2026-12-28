@@ -6,16 +6,10 @@ import { spawnSync } from "node:child_process";
 
 const root = resolve(import.meta.dirname, "../..");
 
-test("the optional runtime mounts an imported fixture and opens its native route", async ({ page }) => {
+// Imports a made-up plugin the way Framey does, and opens it in Framey's window.
+async function withPlugin(page, source, check) {
 	const temporary = mkdtempSync(join(tmpdir(), "framey-decky-wrapper-"));
 	try {
-		const source = `
-const api = window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(2, 'Route Probe');
-api.routerHook.addRoute('/route-probe/:value', () => SP_REACT.createElement('p', null, 'Route value: '+DFL.useParams().value));
-export default () => ({content: SP_REACT.createElement('div', null,
- SP_REACT.createElement(DFL.Button, {onClick:()=>DFL.Navigation.Navigate('/route-probe/42')}, 'Open plugin view'),
- SP_REACT.createElement(DFL.Button, {onClick:()=>{try{DFL.findModuleChild(()=>false)}catch{}}}, 'Check unavailable feature'))});
-`;
 		const builder = spawnSync(
 			"python3",
 			[
@@ -51,6 +45,7 @@ print(frontend_bundle())`,
 			window.FY_RUNTIME = { panel_layout: "window", panel_navigation: "launcher", trusted_input: "require" };
 			window.fyCall = function (raw) {
 				const request = JSON.parse(raw);
+				(window.sent ??= []).push(raw);
 				if (!request.id) return;
 				const response =
 					request.method === "decky_runtime_frontend"
@@ -61,7 +56,16 @@ print(frontend_bundle())`,
 				queueMicrotask(() => Framey._reply(request.gen, request.id, response));
 			}.bind(null);
 		}, builder.stdout);
-		const core = ["inject.js", "fy-optional.js", "fy-api.js", "fy-ui.js", "fy-pages.js"]
+		const core = [
+			"inject.js",
+			"fy-registry.js",
+			"fy-shell.js",
+			"fy-launcher.js",
+			"fy-optional.js",
+			"fy-api.js",
+			"fy-ui.js",
+			"fy-pages.js",
+		]
 			.map(file => readFileSync(join(root, file), "utf8"))
 			.join("\n");
 		await page.addScriptTag({ content: `(function(__fyt){${core}\n})('wrapper-core-token');` });
@@ -72,6 +76,21 @@ print(frontend_bundle())`,
 			content: `(function(Framey){${generated}\n})(window.Framey._k('wrapper-core-token').bind('decky-route-probe','wrapper-plugin-token',{name:'Route Probe'}));`,
 		});
 		await page.evaluate(() => Framey.open("decky-route-probe"));
+		await check();
+	} finally {
+		rmSync(temporary, { recursive: true, force: true });
+	}
+}
+
+test("the optional runtime mounts an imported fixture and opens its native route", async ({ page }) => {
+	const source = `
+const api = window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(2, 'Route Probe');
+api.routerHook.addRoute('/route-probe/:value', () => SP_REACT.createElement('p', null, 'Route value: '+DFL.useParams().value));
+export default () => ({content: SP_REACT.createElement('div', null,
+ SP_REACT.createElement(DFL.Button, {onClick:()=>DFL.Navigation.Navigate('/route-probe/42')}, 'Open plugin view'),
+ SP_REACT.createElement(DFL.Button, {onClick:()=>{try{DFL.findModuleChild(()=>false)}catch{}}}, 'Check unavailable feature'))});
+`;
+	await withPlugin(page, source, async () => {
 		const frame = page.frameLocator('iframe[title="Route Probe compatibility panel"]');
 		await expect(frame.getByRole("button", { name: "Open plugin view" })).toBeVisible({ timeout: 3000 });
 		await frame.getByRole("button", { name: "Open plugin view" }).click();
@@ -86,7 +105,42 @@ print(frontend_bundle())`,
 			"Some plugin features are unavailable. Steam page integration has not been verified",
 		);
 		await expect(page.locator(".fy-panel")).not.toContainText("modules.findModuleChild");
-	} finally {
-		rmSync(temporary, { recursive: true, force: true });
-	}
+	});
+});
+
+test("leaving a plugin's tab saves what was typed, tells the plugin, and stops its work", async ({ page }) => {
+	const source = `
+const api = window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(2, 'Route Probe');
+const tell = (...args) => { api.call('note', ...args).catch(() => {}); };
+function Panel() {
+ const [text, setText] = SP_REACT.useState('');
+ SP_REACT.useEffect(() => {
+  const timer = setInterval(() => tell('tick'), 20);
+  return () => { clearInterval(timer); tell('clean-up'); };
+ }, []);
+ return SP_REACT.createElement(DFL.TextField, {label: 'Name', value: text,
+  onChange: event => setText(event.target.value), onBlur: event => tell('typed', event.target.value)});
+}
+export default () => ({content: SP_REACT.createElement(Panel), onDismount() { tell('dismount'); }});
+`;
+	await withPlugin(page, source, async () => {
+		const field = page.frameLocator('iframe[title="Route Probe compatibility panel"]').getByRole("textbox");
+		const notes = () =>
+			page.evaluate(() =>
+				window.sent.flatMap(
+					raw => /"(typed|clean-up|dismount|tick)"(?:,"([^"]*)")?/.exec(raw)?.slice(1, 3).join(" ").trim() ?? [],
+				),
+			);
+		await field.click();
+		await page.keyboard.type("Example");
+		await expect.poll(notes).toContain("tick");
+		await page.evaluate(() => Framey.open("#modules"));
+		await expect(field).toHaveCount(0);
+		expect((await notes()).filter(note => note !== "tick")).toEqual(["typed Example", "dismount", "clean-up"]);
+		const before = (await notes()).length;
+		await page.waitForTimeout(200);
+		expect((await notes()).length).toBe(before);
+		await page.evaluate(() => Framey.open("decky-route-probe"));
+		await expect(field).toBeVisible();
+	});
 });

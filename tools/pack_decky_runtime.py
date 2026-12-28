@@ -17,6 +17,8 @@ PAYLOAD_FILES = (
     "__init__.py",
     "runtime.py",
     "catalog.py",
+    "feed.py",
+    "install.py",
     "importer.py",
     "code.py",
     "http.py",
@@ -26,8 +28,16 @@ PAYLOAD_FILES = (
     "compat/decky-menus.js",
     "compat/decky-sidebar.js",
     "compat/decky-modules.js",
+    "compat/decky-bridge.js",
+    "compat/decky-toasts.js",
+    "compat/decky-routes.js",
+    "compat/decky-dialogs.js",
+    "compat/decky-controls.js",
+    "compat/decky-frame.js",
     "compat/decky-host.js",
     "compat/decky_backend.py",
+    "compat/decky_calls.py",
+    "compat/decky_log.py",
     "compat/decky_patches.py",
     "client.js",
     "frontend/store.js",
@@ -216,7 +226,7 @@ def build_runtime(source, output, *, tag):
     artifacts = {
         archive_name: archive_raw,
         "manifest.json": manifest_raw,
-        "decky-runtime.json": _json(release),
+        "decky-runtime-release.json": _json(release),
     }
     if any(os.path.lexists(output / name) for name in artifacts):
         raise ValueError("Refusing to overwrite existing local release outputs")

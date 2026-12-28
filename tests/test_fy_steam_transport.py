@@ -82,6 +82,10 @@ class WebSocket:
         finally:
             self.readers -= 1
 
+    async def until_closed(self):
+        while not self.closed:
+            await asyncio.sleep(0.005)
+
     def close(self):
         self.closed = True
         self.queue.put_nowait(None)
@@ -436,6 +440,101 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.transport.is_current(lease))
         self.assertTrue(self.socket.closed)
         self.assertTrue(self.socket.w.waited)
+
+    async def test_idle_connections_close_and_the_next_read_reconnects(self):
+        second = WebSocket()
+        self.host.sockets.append(second)
+        self.transport.idle_after = 0.02
+        lease = await self.lease()
+        await asyncio.wait_for(self.socket.until_closed(), 1)
+        await until(lambda: self.socket.w.waited)
+        self.assertFalse(self.transport.is_current(lease))
+        fresh = await self.lease()
+        self.assertTrue(self.transport.is_current(fresh))
+        self.assertEqual(len(self.host.opened), 2)
+
+    async def test_the_first_read_after_a_quiet_spell_is_in_time_with_many_slow_pages(self):
+        # Eight pages and 0.08 seconds an answer: one page at a time took 3.3 of the 2 seconds allowed.
+        class Slow(WebSocket):
+            async def send(self, message):
+                await asyncio.sleep(0.08)
+                await super().send(message)
+
+        host = Host([])
+        page = host.inventory[0]
+        host.inventory = [
+            dict(page, id="page%d" % n, webSocketDebuggerUrl=page["webSocketDebuggerUrl"] + str(n))
+            for n in range(8)
+        ]
+        opening = []
+
+        async def open_page(endpoint):
+            opening.append(endpoint)
+            await asyncio.sleep(0.08)
+            socket = Slow()
+            has_apps = endpoint.endswith("0")
+
+            def answer(message):
+                value = {"apps": has_apps, "focus": False}
+                if message["params"]["expression"] == provider.VISIBLE_APPS:
+                    value = {"apps": [], "truncated": False}
+                socket.reply(message["id"], {"result": {"type": "object", "value": value}})
+
+            socket.on_evaluate = answer
+            return socket
+
+        host.open = open_page
+        transport = transport_module.SteamCDPTransport(
+            host, allow_target=owned, allow_expression=transport_module.fixed_expression_allowed
+        )
+        self.addAsyncCleanup(transport.dispose)
+        result = await provider.SteamReadProvider(transport).read("visibleApps")
+        self.assertNotEqual(result.get("code"), "provider_timeout")
+        self.assertEqual(len(opening), 8)
+
+    async def test_one_page_that_fails_to_open_leaves_no_half_open_connection(self):
+        bad = WebSocket(contexts=[])
+        self.host.sockets.append(bad)
+        self.host.inventory.append(
+            dict(self.host.inventory[0], id="second", webSocketDebuggerUrl="ws://127.0.0.1:8080/devtools/page/2")
+        )
+        with self.assertRaises(transport_module.TransportFailure):
+            await self.transport.list_targets()
+        self.assertTrue(bad.closed)
+        self.assertEqual(set(self.transport._channels), {"private-target"})
+        self.host.inventory.pop()
+        self.assertEqual(len(await self.transport.list_targets()), 1)
+        self.assertEqual(len(self.host.opened), 2)
+
+    async def test_cancelling_while_pages_open_closes_them_all(self):
+        sockets = [WebSocket(), WebSocket()]
+        for socket in sockets:
+            socket.send = lambda message: asyncio.Event().wait()
+        self.host.sockets = list(sockets)
+        self.host.inventory.append(
+            dict(self.host.inventory[0], id="second", webSocketDebuggerUrl="ws://127.0.0.1:8080/devtools/page/2")
+        )
+        task = asyncio.create_task(self.transport.list_targets())
+        await until(lambda: len(self.host.opened) == 2)
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertTrue(all(socket.closed for socket in sockets))
+        self.assertEqual(self.transport._channels, {})
+
+    async def test_use_postpones_the_idle_close(self):
+        self.transport.idle_after = 0.2
+        lease = await self.lease()
+        for _ in range(4):
+            await asyncio.sleep(0.08)
+            await self.transport.evaluate(lease, provider.PROBE)
+        self.assertFalse(self.socket.closed)
+
+    async def test_dispose_stops_the_idle_timer(self):
+        await self.lease()
+        await self.transport.dispose()
+        self.assertIsNone(self.transport._idle)
 
     async def test_out_of_order_replies_match_unique_ids(self):
         lease = await self.lease()

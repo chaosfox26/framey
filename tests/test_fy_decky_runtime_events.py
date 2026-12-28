@@ -9,9 +9,10 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE / "fixtures" / "j"), str(HERE.parent)]
+sys.path[:0] = [str(HERE / "fixtures" / "j"), str(HERE.parent), str(HERE)]
 
 import jharness as H
+from optional_backend_fixture import install_runtime, package_files
 
 
 BACKEND = """import framey_api
@@ -92,6 +93,9 @@ class DeckyRuntimeEvents(unittest.IsolatedAsyncioTestCase):
                 raise
             return data
 
+        install_runtime(self.loader.home, package_files())
+        state = await self.fy.use("fy_decky_runtime").resume(self.fy.host)
+        self.assertTrue(state["enabled"], state)
         module = self.fy.use("fy_catalog")
         service = module.Catalog(self.fy.host, fetcher=fetcher, archive_fetcher=archive_fetcher)
         module._instances[self.fy.host] = service

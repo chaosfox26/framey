@@ -1,0 +1,161 @@
+"""One damaged or missing window file is left out and named. The others still load."""
+
+import json
+import pathlib
+import sys
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "fixtures" / "j"))
+sys.path.insert(0, str(HERE.parent))
+
+import jharness as H
+
+MISTAKE = "/*made-up mistake*/ (("
+FIRST = (H.REPO / "inject.js").read_text()
+
+
+class ParsingPage(H.Page):
+    """Answers as a browser does when a script does not parse, or when the first file is absent."""
+
+    def __init__(self, first):
+        super().__init__()
+        self.first = first
+
+    async def send(self, obj):
+        script = obj["params"].get("expression", "")
+        error = None
+        if MISTAKE in script:
+            error = "SyntaxError: made-up"
+        elif script.startswith("(function(__fyt){") and self.first not in script:
+            error = "ReferenceError: __FY is not defined"
+        if error is None:
+            await super().send(obj)
+            return
+        self.sent.append(obj)
+        details = {"text": "Uncaught", "exception": {"description": error}}
+        reply = {"id": obj["id"], "result": {"result": {}, "exceptionDetails": details}}
+        self.q.put_nowait(json.dumps(reply))
+
+    def panels(self):
+        return [e for e in self.exprs() if e.startswith("(function(__fyt){")]
+
+    def checks(self):
+        return [e for e in self.exprs() if e.startswith("(function(){") and e.endswith("\n})")]
+
+    def cards(self):
+        return [e for e in self.exprs() if "Framey needs a repair" in e and "left out" in e]
+
+
+class PanelPartTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.loader = H.Loader()
+        self.addAsyncCleanup(self.loader.close)
+        self.fy = self.loader.fy
+
+    def spoil(self, name, kind="damaged"):
+        path = self.loader.root / name
+        if kind == "missing":
+            path.unlink()
+        elif kind == "not text":
+            path.write_bytes(b"\xff\xfe\x00")
+        else:
+            path.write_text(path.read_text() + "\n" + MISTAKE)
+
+    async def restart(self):
+        await self.loader.close()
+        self.loader = H.Loader()
+        self.fy = self.loader.fy
+
+    async def attach(self):
+        page, task = await H.attach(self.loader, "main", ParsingPage(FIRST))
+        self.addCleanup(task.cancel)
+        return page
+
+    def loaded(self):
+        return getattr(self.fy.LIVE.get("main"), "core", None)
+
+    async def test_each_broken_file_is_left_out_named_and_the_rest_still_load(self):
+        for name in self.fy.PANEL_JS[1:]:
+            for kind in ("damaged", "missing", "not text"):
+                with self.subTest(file=name, kind=kind):
+                    await self.restart()
+                    others = [f for f in self.fy.PANEL_JS if f != name]
+                    self.spoil(name, kind)
+                    page = await self.attach()
+                    self.assertTrue(await H.settle(self.loaded))
+                    self.assertTrue(await H.settle(page.cards))
+                    self.assertIn(name, page.cards()[-1])
+                    self.assertIn(name, self.loader.errors.getvalue())
+                    # Only a file that has to be found costs a second try.
+                    self.assertEqual(len(page.panels()), 2 if kind == "damaged" else 1)
+                    for other in others:
+                        self.assertIn((self.loader.root / other).read_text(), page.panels()[-1])
+
+    async def test_two_damaged_files_are_both_named(self):
+        self.spoil("fy-catalog.js")
+        self.spoil("fy-picker.js")
+        page = await self.attach()
+        self.assertTrue(await H.settle(page.cards))
+        self.assertIn("fy-catalog.js, fy-picker.js", page.cards()[-1])
+
+    async def test_a_repaired_file_is_used_again_without_a_restart(self):
+        whole = (self.loader.root / "fy-catalog.js").read_text()
+        self.spoil("fy-catalog.js")
+        await self.attach()
+        self.assertTrue(await H.settle(self.loaded))
+        self.assertNotIn(whole, self.fy.main_code()[0][0])
+        (self.loader.root / "fy-catalog.js").write_text(whole)
+        self.assertIn(whole, self.fy.main_code()[0][0])
+
+    async def test_a_broken_first_file_is_named_with_a_way_back(self):
+        first = self.fy.PANEL_JS[0]
+        for kind in ("damaged", "missing", "not text"):
+            with self.subTest(kind=kind):
+                await self.restart()
+                self.spoil(first, kind)
+                with mock.patch.object(self.fy, "loader_ok", return_value=True):
+                    page = await self.attach()
+                    self.assertTrue(
+                        await H.settle(
+                            lambda: [e for e in page.exprs() if "Framey needs a repair" in e]
+                        )
+                    )
+                card = [e for e in page.exprs() if "Framey needs a repair" in e][-1]
+                self.assertIn(first, card)
+                self.assertIn(self.fy.CARD_TOKEN, card)
+                self.assertIn('"previous": true', card)
+                self.assertIsNone(self.loaded())
+
+    async def test_a_window_that_stays_broken_is_searched_only_once(self):
+        session = self.fy.use("fy_session")
+        real = session.asyncio
+
+        class Quick:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            async def sleep(self, seconds):
+                await real.sleep(0.05 if seconds == 5 else seconds)
+
+        session.asyncio = Quick()
+        self.addCleanup(setattr, session, "asyncio", real)
+        self.spoil(self.fy.PANEL_JS[0])
+        page = await self.attach()
+        cards = lambda: [e for e in page.exprs() if "Framey needs a repair" in e]
+        self.assertTrue(await H.settle(cards))
+        searched = page.checks()
+        self.assertLessEqual(len(searched), 1, "nothing works without the first file")
+        self.assertTrue(await H.settle(lambda: len(cards()) > 1))
+        self.assertEqual(page.checks(), searched)
+
+    async def test_a_healthy_window_is_sent_once_with_no_extra_questions(self):
+        page = await self.attach()
+        self.assertTrue(await H.settle(self.loaded))
+        self.assertEqual(len(page.panels()), 1)
+        self.assertEqual(page.checks(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,8 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { compatSource } from "../js/decky-compat-source.cjs";
 
-const root = resolve(import.meta.dirname, "../..");
 async function prepare(page, hostOptions = {}) {
 	await page.route("**/*", route =>
 		route.request().url() === "https://framey.test/"
@@ -13,10 +11,7 @@ async function prepare(page, hostOptions = {}) {
 			: route.abort(),
 	);
 	await page.goto("https://framey.test/");
-	const scripts = ["decky_runtime/compat/framey-view.js", "decky_runtime/compat/decky-host.js"]
-		.filter(file => existsSync(resolve(root, file)))
-		.map(file => readFileSync(resolve(root, file), "utf8"))
-		.join("\n");
+	const scripts = compatSource();
 	await page.addScriptTag({
 		content:
 			scripts +

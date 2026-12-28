@@ -3,6 +3,11 @@ import threading
 import types
 from unittest import mock
 
+import sys
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+
 import fy_files
 from test_fy_files import Tree
 

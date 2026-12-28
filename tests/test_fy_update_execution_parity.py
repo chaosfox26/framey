@@ -6,8 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_fy_updates import InstallBase, SHA_A, plugin_zip
-import fy_updates
+from updates_fixture import InstallBase, SHA_A, plugin_zip
+import fy_update_apply
+import fy_update_base
 
 
 class CancellationTransactionTests(InstallBase):
@@ -101,11 +102,11 @@ class ResetFailureTests(InstallBase):
         remove = shutil.rmtree
 
         def deny_settings_delete(path, *args, **kwargs):
-            if Path(path) == config:
+            if Path(path).parent == config.parent:
                 return None
             return remove(path, *args, **kwargs)
 
-        with mock.patch.object(fy_updates.shutil, "rmtree", side_effect=deny_settings_delete):
+        with mock.patch.object(fy_update_apply.shutil, "rmtree", side_effect=deny_settings_delete):
             result = await self.up.repair("demo", reset=True, confirm=True)
         self.assertEqual(result.get("code"), "reset_failed")
         self.assertEqual(result.get("stage"), "reload")
@@ -120,7 +121,7 @@ class TransactionHelperTests(unittest.IsolatedAsyncioTestCase):
             raise asyncio.CancelledError
 
         with self.assertRaises(asyncio.CancelledError):
-            await asyncio.wait_for(fy_updates._finish_transaction(cancelled_transaction()), 1)
+            await asyncio.wait_for(fy_update_base.finish_transaction(cancelled_transaction()), 1)
 
 
 class PrereleaseRepairTests(InstallBase):

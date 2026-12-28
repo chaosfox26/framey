@@ -412,6 +412,8 @@ interface FrameyApi {
   readonly id: string;
   readonly runtime: FrameyRuntime;
   readonly visible: boolean;
+  /** True while one of this plugin's own pages is on the screen. */
+  readonly shown: boolean;
   readonly lang: string;
   readonly events: FrameyEvents;
   readonly i18n: FrameyApiI18n;
@@ -451,6 +453,8 @@ interface FrameyApi {
   raf(fn: (time: number) => void): number;
   notify(options: FrameyNotifyOptions): FrameyNotification;
   onVisible(fn: (visible: boolean) => void): FrameyUnsubscribe;
+  /** Tells the plugin when its own page goes on or off the screen. Stop timers and refreshing while it is off. */
+  onShown(fn: (shown: boolean) => void): FrameyUnsubscribe;
   t(key: string, vars?: FrameyTranslationVars): string;
   /** Requests the native HTTPS handler; does not confirm page visibility. */
   openURL(url: string): Promise<{ requested: true }>;

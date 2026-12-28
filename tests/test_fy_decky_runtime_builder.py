@@ -20,6 +20,8 @@ PAYLOAD = (
     "__init__.py",
     "runtime.py",
     "catalog.py",
+    "feed.py",
+    "install.py",
     "importer.py",
     "code.py",
     "http.py",
@@ -29,8 +31,16 @@ PAYLOAD = (
     "compat/decky-menus.js",
     "compat/decky-sidebar.js",
     "compat/decky-modules.js",
+    "compat/decky-bridge.js",
+    "compat/decky-toasts.js",
+    "compat/decky-routes.js",
+    "compat/decky-dialogs.js",
+    "compat/decky-controls.js",
+    "compat/decky-frame.js",
     "compat/decky-host.js",
     "compat/decky_backend.py",
+    "compat/decky_calls.py",
+    "compat/decky_log.py",
     "compat/decky_patches.py",
     "client.js",
     "frontend/store.js",
@@ -81,7 +91,7 @@ class RuntimeBuilderTests(unittest.TestCase):
             os.utime(self.source / name, (1700000000, 1700000000))
             os.chmod(self.source / name, 0o700)
         builder.build_runtime(self.source, out2, tag="decky-runtime-v0.1.0")
-        expected = {"decky-runtime-0.1.0.zip", "decky-runtime.json", "manifest.json"}
+        expected = {"decky-runtime-0.1.0.zip", "decky-runtime-release.json", "manifest.json"}
         self.assertEqual({p.name for p in out1.iterdir()}, expected)
         for name in expected:
             self.assertEqual((out1 / name).read_bytes(), (out2 / name).read_bytes())
@@ -114,7 +124,7 @@ class RuntimeBuilderTests(unittest.TestCase):
                 self.assertEqual(
                     hashlib.sha256(archive.read("decky_runtime/" + name)).hexdigest(), digest
                 )
-        release = json.loads((out1 / "decky-runtime.json").read_bytes())
+        release = json.loads((out1 / "decky-runtime-release.json").read_bytes())
         self.assertEqual(
             release,
             {
@@ -128,7 +138,9 @@ class RuntimeBuilderTests(unittest.TestCase):
                 "manifest_sha256": hashlib.sha256(manifest_raw).hexdigest(),
             },
         )
-        self.assertNotIn(str(self.root).encode(), (out1 / "decky-runtime.json").read_bytes())
+        self.assertNotIn(
+            str(self.root).encode(), (out1 / "decky-runtime-release.json").read_bytes()
+        )
         self.assertNotIn(str(self.root).encode(), manifest_raw)
 
     def assert_refused_without_output(self):
@@ -211,12 +223,12 @@ class RuntimeBuilderTests(unittest.TestCase):
     def test_existing_release_output_is_not_overwritten(self):
         output = self.root / "existing"
         output.mkdir()
-        previous = output / "decky-runtime.json"
+        previous = output / "decky-runtime-release.json"
         previous.write_bytes(b"retained previous output")
         with self.assertRaises(ValueError):
             self.builder().build_runtime(self.source, output, tag="decky-runtime-v0.1.0")
         self.assertEqual(previous.read_bytes(), b"retained previous output")
-        self.assertEqual([p.name for p in output.iterdir()], ["decky-runtime.json"])
+        self.assertEqual([p.name for p in output.iterdir()], ["decky-runtime-release.json"])
 
     def test_output_inside_source_cannot_become_future_payload(self):
         with self.assertRaises(ValueError):
@@ -353,12 +365,18 @@ class RuntimeBuilderTests(unittest.TestCase):
         # Producer/consumer proof using inert bytes, never package imports.
         output = self.root / "manager-contract"
         self.builder().build_runtime(self.source, output, tag="decky-runtime-v0.1.0")
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        import fy_decky_package
+
         spec = importlib.util.spec_from_file_location(
             "owned_runtime_package_verifier", ROOT / "fy_decky_runtime.py"
         )
         manager = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(manager)
-        release, record = manager._release((output / "decky-runtime.json").read_bytes())
+        release, record = fy_decky_package.release(
+            (output / "decky-runtime-release.json").read_bytes()
+        )
         self.assertEqual(release["version"], "0.1.0")
         installed = self.root / "verified-only"
         installed.mkdir()
@@ -370,7 +388,7 @@ class RuntimeBuilderTests(unittest.TestCase):
         for platform in ["linux-aarch64", "linux-x86_64"]:
             verified_archive = manager.verify_archive(
                 (output / "decky-runtime-0.1.0.zip").read_bytes(),
-                (output / "decky-runtime.json").read_bytes(),
+                (output / "decky-runtime-release.json").read_bytes(),
                 platform=platform,
                 core_api=1,
             )

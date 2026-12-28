@@ -27,7 +27,9 @@ PR_SET_PDEATHSIG = 1
 PR_SET_NO_NEW_PRIVS = 38
 EMIT_RATE = 50
 DROP_MAX = (1 << 31) - 1
+OOM_FIRST = 500  # Linux ends a plugin, or a program it started, before it ends Framey
 CALLS_MAX = 32
+TRACE_MAX = 8192
 READ_MAX = fy_proto.LINE_MAX + 2
 PLUGIN_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
 HOOKS = ("call", "startup", "unload", "migrate", "uninstall")
@@ -64,13 +66,24 @@ def failure(code, message, stage=None, trace=None):
     return Fail(fy_proto.error(code, message, **extra))
 
 
+def report(trace):
+    if len(trace) > TRACE_MAX:
+        half = TRACE_MAX // 2
+        trace = trace[:half] + "\n... shortened ...\n" + trace[-half:]
+    try:
+        print(trace.rstrip("\n"), file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def describe(exc, stage=None):
-    trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-600:]
+    trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    report(trace)
     return fy_proto.error(
         "exception",
         str(exc) or type(exc).__name__,
         **({"stage": stage} if stage else {}),
-        trace=trace,
+        trace=trace[-600:],
     )
 
 
@@ -121,10 +134,22 @@ def limit_data(megabytes):
         return False, "VmData unreadable"
     limit = used + (int(megabytes) << 20)
     try:
-        resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))
+        share = resource.getrlimit(resource.RLIMIT_DATA)[0]  # Framey may have set less already
+        share = limit if share == resource.RLIM_INFINITY else min(share, limit)
+        resource.setrlimit(resource.RLIMIT_DATA, (share, limit))
     except (OSError, ValueError, AttributeError) as e:
         return False, str(e)
     return True, None
+
+
+def end_first():
+    try:
+        with open("/proc/self/oom_score_adj", "r+") as f:
+            score = int(f.read()) + OOM_FIRST
+            f.seek(0)
+            f.write(str(min(1000, score)))
+    except (OSError, ValueError):
+        pass
 
 
 def limit_boot():
@@ -190,6 +215,12 @@ class Rpc:
 
     async def host(self, op, arg=None):
         return await self.worker.host(op, arg)
+
+    def busy(self, count):
+        self.worker.write({"ev": "busy", "count": count})
+
+    def jobs(self, count):
+        self.worker.write({"ev": "jobs", "count": count})
 
 
 class Worker:
@@ -380,6 +411,8 @@ class Worker:
             err = f.err
         except Exception as e:
             err = describe(e)
+        if self.lifecycle is asyncio.current_task():
+            self.lifecycle = None  # before the reply: Framey may send the next step at once
         if asyncio.current_task() not in self.cancelled:
             self.reply(rid, result, err)
 
@@ -636,6 +669,7 @@ def main():
         except OSError:
             pass
     limit_boot()
+    end_first()
     safe, reason = privileges()
     if not safe:
         worker = Worker(None, wfd)
@@ -657,10 +691,16 @@ def main():
     reader = threading.Thread(target=worker.read, args=(rfd,), daemon=True)
     reader.start()
     try:
-        threading.stack_size(0)
+        threading.stack_size(1 << 20)  # the usual 8 MB each would use up a plugin's memory
     except (ValueError, RuntimeError):
         pass
-    loop.run_forever()
+    try:
+        loop.run_forever()
+    except MemoryError as e:
+        try:
+            describe(e)
+        finally:
+            leave(fy_proto.EXIT_MEMORY)
 
 
 if __name__ == "__main__":

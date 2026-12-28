@@ -12,7 +12,9 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
-from optional_backend_fixture import install_runtime
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+
+from optional_backend_fixture import install_runtime, unlock
 import fy_sdk
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -203,6 +205,7 @@ class PackagedPatchBootstrap(unittest.IsolatedAsyncioTestCase):
 
     def test_missing_or_tampered_selected_runtime_helper_refuses_before_original_import(self):
         dest, _ = self.package(b'raise AssertionError("VENDOR BODY MUST NOT RUN")\n')
+        unlock(self.descriptor["root"])
         helper = Path(self.descriptor["root"]) / "compat/decky_patches.py"
         for state in ["missing", "tampered"]:
             with self.subTest(state=state):

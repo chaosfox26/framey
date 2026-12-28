@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import fy_decky_manager
 import fy_decky_runtime as runtime
 
 ENTRY = """from .helper import SOURCE\nABI=1\nasync def startup(host): host.calls.append("entry-start")\nasync def shutdown(host): host.calls.append("entry-stop")\ndef frontend_bundle(): return SOURCE\n"""
@@ -330,7 +331,7 @@ class RoutesAndPersistence(unittest.IsolatedAsyncioTestCase):
 
         await runtime.set_enabled(self.host, True)
         with patch.object(
-            runtime._Manager, "save", side_effect=OSError("OWNED state write failed")
+            fy_decky_manager.Manager, "save", side_effect=OSError("OWNED state write failed")
         ):
             s = await runtime.set_enabled(self.host, False)
         self.assertFalse(s["enabled"])
@@ -401,7 +402,7 @@ class Cancellation(unittest.IsolatedAsyncioTestCase):
         finish.set()
         with self.assertRaises(asyncio.CancelledError):
             await enable
-        self.assertTrue(settled.is_set())
+        self.assertTrue(await asyncio.to_thread(settled.wait, 1))
         self.assertFalse(runtime.status(self.host)["enabled"])
         self.assertFalse(runtime.status(self.host)["requested_enabled"])
         self.assertNotIn("entry-start", self.host.calls)
@@ -467,7 +468,7 @@ class Descriptor(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
 
         with patch.object(
-            runtime._Manager, "save", side_effect=OSError("OWNED enable state failure")
+            fy_decky_manager.Manager, "save", side_effect=OSError("OWNED enable state failure")
         ):
             s = await runtime.set_enabled(self.host, True)
         self.assertFalse(s["enabled"])

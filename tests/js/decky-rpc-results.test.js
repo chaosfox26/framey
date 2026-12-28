@@ -17,6 +17,18 @@ const exportResult = spawnSync(
 if (exportResult.error || exportResult.status !== 0)
 	throw exportResult.error || new Error(exportResult.stderr || "Owned RPC fixture generation failed");
 const receipts = JSON.parse(exportResult.stdout);
+const bundleResult = spawnSync(
+	process.env.FRAMEY_PYTHON || "python3",
+	[
+		"-B",
+		"-c",
+		"import sys;sys.path.insert(0,sys.argv[1]);from decky_runtime.runtime import frontend_bundle;sys.stdout.write(frontend_bundle())",
+		ROOT,
+	],
+	{ encoding: "utf8", timeout: 10000, maxBuffer: 8 * 1024 * 1024 },
+);
+if (bundleResult.error || bundleResult.status !== 0)
+	throw bundleResult.error || new Error(bundleResult.stderr || "Runtime frontend bundle failed");
 const plain = value => JSON.parse(JSON.stringify(value));
 const tagged = value => ({ __framey_decky_rpc_result__: 1, value });
 const bad = error => error.code === "bad_response";
@@ -25,7 +37,7 @@ const settle = async () => {
 };
 
 async function generatedPair(t, source) {
-	const env = makeDom({ loadFiles: ["fy-api.js"] });
+	const env = makeDom({ loadFiles: ["fy-optional.js", "fy-api.js"] });
 	// JSDOM omits these browser methods. Install explicit denial functions in
 	// the owned iframe so the host can bind them; this IIFE fixture must never
 	// acquire a blob URL. The generated wrapper/host source stays unchanged.
@@ -56,6 +68,10 @@ async function generatedPair(t, source) {
 	const box = env.document.createElement("div");
 	env.document.body.append(box);
 	plugin.render(box, api);
+	await settle();
+	const delivery = env.sent("decky_runtime_frontend")[0];
+	assert.ok(delivery, "the generated frontend asks core for the runtime");
+	env.answer(delivery, { abi: 1, generation: 1, version: "0.1.0", source: bundleResult.stdout });
 	await settle();
 	const iframe = box.querySelector("iframe");
 	assert.ok(iframe, box.textContent);

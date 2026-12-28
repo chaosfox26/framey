@@ -1,30 +1,41 @@
 import asyncio
 import copy
 import inspect
+import json
 import math
 
 import fy_overlay
 import fy_overlay_browser
+import fy_overlay_helper
+import fy_panel_trouble
+import fy_platform
 
 
 MODES = ("embedded", "dashboard", "floating", "compact", "window")
 POLL_INTERVAL = 0.5
 ALIGN_INTERVAL = 1.0
 FIND_TIMEOUT = 1.0
-NATIVE_TIMEOUT = 1.0
+LAUNCHER_WIDTH = 462  # What inject.js reports; another size rebuilds the window.
+NATIVE_TIMEOUT = 4.0  # The helper gives up sooner; this only guards against a fault in it.
 SWITCH_TIMEOUT = 15.0
 CLOSE_TIMEOUT = 1.0
 VISIBILITY_ATTEMPTS = 5
 VISIBILITY_INTERVAL = 0.05
-ERROR = "Framey's separate panel is unavailable. Use the Steam panel or retry."
+ERROR = fy_panel_trouble.ERROR
 TARGET_ERROR = "Framey cannot place a page beside this app yet. Return to the launcher and retry with Steam open."
+STARTING = "Framey is still starting. Press again in a moment."
+CLOSING = fy_platform.WINDOW_PROBLEMS["popup_closing"]
 INPUT_NOTICE = (
     "Controller pointers may interrupt game controls while the floating panel is visible."
 )
 
 
 class _Failure(Exception):
-    pass
+    """`code` is an adapter's reason, looked up in fy_platform.WINDOW_PROBLEMS."""
+
+    def __init__(self, code=None):
+        super().__init__()
+        self.code = code
 
 
 class _Superseded(Exception):
@@ -35,14 +46,30 @@ class _TargetUnavailable(_Failure):
     pass
 
 
+def _code(error):
+    return getattr(error, "code", None)
+
+
 async def _await(value):
     return await value if inspect.isawaitable(value) else value
+
+
+# Everything that has worked by the time the separate panel is in place.
+WINDOW_CHECKS = (
+    "debugger",
+    "shared_page",
+    "popup",
+    "overlay_library",
+    "overlay_interface",
+    "steamvr",
+    "steam_window",
+)
 
 
 class Controller:
     def __init__(self, host, native_factory=None, browser_factory=None, native_runner=None):
         self.host = host
-        self._native_factory = native_factory or fy_overlay.NativeOverlay
+        self._native_factory = native_factory or fy_overlay_helper.Helper
         self._browser_factory = browser_factory or fy_overlay_browser.OverlayBrowser
         self._runner = native_runner or asyncio.to_thread
         self.supported = (
@@ -63,16 +90,18 @@ class Controller:
         self._revision = 0
         self._pending = None
         self._requested = None
-        self._busy = self._applying = self._closed = False
+        self._busy = self._applying = self._recovering = self._closed = False
         self._wake = asyncio.Event()
         self._shown = self._interactive = self._ui_visible = None
         self._last_align = 0.0
         self._last_poll = 0.0
         self._anchor_x = 0.5
-        self._launcher_width = 382
+        self._launcher_width = LAUNCHER_WIDTH
         self._launcher_flow = False
         self._launcher_task = None
+        self._opening = self._explaining = False
         self._prepared_width = None
+        self._trouble = fy_panel_trouble.Trouble(host)
 
     def status(self):
         pending = not self._closed and (
@@ -102,9 +131,14 @@ class Controller:
         }
         if self.error:
             result["error"] = self.error
+        if self._trouble.inside:
+            result["inside_steam"] = True
         if self.mode == "floating":
             result["input_notice"] = INPUT_NOTICE
         return result
+
+    def _now(self):
+        return asyncio.get_running_loop().time()
 
     def refresh_offer(self):
 
@@ -126,7 +160,7 @@ class Controller:
             if self._closed and not drain:
                 raise _Failure()
             if self._native_task is not None and not self._native_task.done():
-                raise _Failure()
+                raise _Failure("steamvr_silent")
             native = self._native
             if native is None:
                 raise _Failure()
@@ -139,16 +173,16 @@ class Controller:
             else:
                 done, _ = await asyncio.wait((task,), timeout=NATIVE_TIMEOUT)
                 if not done:
-                    raise _Failure()
+                    raise _Failure("steamvr_silent")
                 result = task.result()
             if isinstance(result, dict) and (
                 result.get("ok") is False or result.get("available") is False
             ):
-                raise _Failure()
+                raise _Failure(getattr(native, "problem", None))
             if name in ("dashboard_visible", "own_visible", "steam_visible") and (
                 type(result) is not bool or getattr(native, "last_error", None)
             ):
-                raise _Failure()
+                raise _Failure(getattr(native, "problem", None))
             return result
 
     def _retire(self):
@@ -182,7 +216,7 @@ class Controller:
             raise _Failure()
         result = await getattr(self._browser, name)(*args)
         if not isinstance(result, dict) or result.get("ok") is not True:
-            raise _Failure()
+            raise _Failure(result.get("code") if isinstance(result, dict) else None)
         return result
 
     async def _close_browser(self):
@@ -196,7 +230,9 @@ class Controller:
             await asyncio.wait((self._browser_closing,), timeout=CLOSE_TIMEOUT)
 
     async def _prepare_native(self, mode):
-        if self._closed or not self.supported:
+        if not self.supported:
+            raise _Failure("library_unavailable")
+        if self._closed or self._native is not None:
             raise _Failure()
         self._native = self._native_factory(enabled=True)
         await self._native_call("probe")
@@ -212,15 +248,19 @@ class Controller:
             self._prepared_width = None
         if self._closed:
             raise _Failure()
-        async with asyncio.timeout(FIND_TIMEOUT):
-            while not await self._native_call("find_own"):
-                await asyncio.sleep(0.1)
+        try:
+            async with asyncio.timeout(FIND_TIMEOUT):
+                while not await self._native_call("find_own"):
+                    await asyncio.sleep(0.1)
+        except TimeoutError:
+            raise _Failure("window_not_listed") from None
         if target is not None:
             await self._native_call("position_right", target)
         else:
             await self._position(mode)
         self._last_align = asyncio.get_running_loop().time()
         self.available = True
+        fy_platform.get(self.host).worked(*WINDOW_CHECKS)
 
     async def _position(self, mode):
         if mode == "compact":
@@ -239,7 +279,7 @@ class Controller:
             or target.get("ok") is not True
             or target.get("target") != "steam"
         ):
-            raise _TargetUnavailable()
+            raise _TargetUnavailable(target.get("code") if isinstance(target, dict) else None)
         # Steam can hide this overlay while its popup windows change. App focus
         # identifies the target; positioning validates its geometry, and the
         # dashboard visibility check controls when Framey's window is shown.
@@ -255,40 +295,147 @@ class Controller:
             return dict(self.status(), error="Launcher position is invalid.", code="bad_anchor")
         if self._closed:
             return dict(self.status(), error="Framey's panel is shutting down.", code="closed")
-        if self._transition_busy():
-            return dict(self.status(), error="A panel change is already pending.", code="busy")
+        if self._changing():
+            if not self._open and self._launcher_task is None and not self._explaining:
+                starting = self._trouble.starting
+                await self._say_why(STARTING if starting else CLOSING.words)
+            return self._busy_reply()
         self._launcher_task = asyncio.current_task()
         try:
             result = await self._toggle_launcher(anchor_x)
         finally:
+            await self._show_opening(False)
             self._launcher_task = None
+        if result.get("error") and not self._open:
+            await self._say_why(result["error"])
         return dict(result, pending=self.status()["pending"])
 
+    async def _say_why(self, reason):
+        """Nothing is open, so the button is the only place where the person can read it."""
+        words = json.dumps(fy_panel_trouble.at_button(reason))
+        try:
+            await self._call("send", "bar", "window.FYBar&&FYBar.say&&FYBar.say(%s)" % words)
+        except Exception:
+            pass
+
+    def _closed_reply(self):
+        """The person closed Framey. An older reason is no answer to that."""
+        return {key: value for key, value in self.status().items() if key != "error"}
+
+    async def _show_opening(self, on):
+        """Opening can take 12 seconds when something is wrong. The button says that it goes on."""
+        if self._opening == on:
+            return
+        self._opening = on
+        try:
+            words = "window.FYBar&&FYBar.busy&&FYBar.busy(%s)" % ("true" if on else "false")
+            await self._call("send", "bar", words)
+        except Exception:
+            pass
+
+    async def _open_inside(self, reason):
+        """The simplest way Framey can still work: its panel in Steam's main page."""
+        self._launcher_flow = False
+        try:
+            if getattr(self.host, "UI_SURFACE", "main") != "main":
+                state = {"open": True, "tab": None, "layout": "window"}
+                await asyncio.wait_for(
+                    self._call("switch_panel_surface", "main", state), SWITCH_TIMEOUT
+                )
+            await self._call("panel", True)
+            await self._call("ui_panel_route", "#home")
+        except Exception:
+            record = fy_platform.get(self.host)
+            record.failed("main_page", "missing", "no_reply")
+            self.error = fy_platform.CHECKS["main_page"].without + " " + ERROR
+            await self._call("panel", False)
+            return self.status()
+        fy_platform.get(self.host).worked("main_page")
+        self.error = reason
+        notice = self._trouble.went_inside(reason)
+        if notice is not None:
+            try:
+                await self._call("notify_page", "_core", "notice", notice)
+            except Exception:
+                pass
+        return self.status()
+
+    async def _toggle_inside(self):
+        if self._open:
+            try:
+                await self._call("ui_panel_route", None)
+            except _Failure:
+                pass  # The page is reloading, so there is nothing left to close in it.
+            await self._call("panel", False)
+            return self._closed_reply()
+        return await self._open_inside(self._trouble.reason)
+
+    async def _has_vanished(self):
+        """The window can be gone for a moment before the regular look or its page says so."""
+        if self._page_gone():
+            return True
+        try:
+            await self._native_call("own_visible")
+        except _Failure as failure:
+            return failure.code == "window_lost"
+        except Exception:
+            pass
+        return False
+
     async def _toggle_launcher(self, anchor_x):
+        if self.mode == "compact" and self._open and await self._has_vanished():
+            # Nothing is on screen, so this press is meant to open Framey, not to close it.
+            await self._lost(_Failure("window_lost"), True)
+            if self._trouble.give_up():
+                return await self._open_inside(self.error)
+        self._trouble.look_again()
+        try_window = self._trouble.try_window(self._now())
+        if not self._trouble.inside:
+            await self._let_go()
+        letting_go = self._letting_go()
+        if self._trouble.inside and self.mode == "embedded":
+            if self._open or letting_go or not try_window:
+                return await self._toggle_inside()
+        elif letting_go:
+            # SteamVR may never answer, so a second click must not wait for it.
+            silent = self._cleanup is not None and not self._cleanup.done()
+            reason = self._trouble.failed("steamvr_silent" if silent else "timeout", self._now())
+            if self._trouble.give_up():
+                return await self._open_inside(reason)
+            return dict(self._busy_reply(), error=CLOSING.words)
         self._launcher_flow = True
         self._anchor_x = anchor_x
         if self.mode == "compact" and self._open:
             await self._call("ui_panel_route", None)
             await self._call("panel", False)
-            return self.status()
+            return self._closed_reply()
+        await self._show_opening(True)
         width_reader = getattr(self.host, "launcher_width", None)
         try:
-            width = await _await(width_reader()) if callable(width_reader) else 382
+            width = await _await(width_reader()) if callable(width_reader) else LAUNCHER_WIDTH
         except Exception:
-            width = 382
+            width = LAUNCHER_WIDTH
         if self._closed:
             return dict(self.status(), error="Framey's panel is shutting down.", code="closed")
-        self._launcher_width = width if type(width) is int and 382 <= width <= 662 else 382
+        valid = type(width) is int and 382 <= width <= 662
+        self._launcher_width = width if valid else LAUNCHER_WIDTH
         await self._call("panel", True)
+        if getattr(self.host, "PANEL", True) is not True:
+            await self._call("panel", True)  # The old window was gone, and closing it said "off".
         prepared = await self.request("compact")
         if prepared.get("error"):
-            if not self._closed and prepared.get("code") != "busy":
-                await self._call("panel", False)
+            if self._closed or prepared.get("code") == "busy":
+                return prepared
+            if self._trouble.give_up():
+                return await self._open_inside(self.error)
+            await self._call("panel", False)
             return prepared
         if self._pending is not None:
             self._pending["state"].update(tab="#launcher", open=True)
             applied = await self.apply_pending()
             if applied.get("error"):
+                if not self._closed and self._trouble.give_up():
+                    return await self._open_inside(self.error)
                 return applied
         await self._call("ui_panel_route", "#launcher")
         return self.status()
@@ -297,6 +444,9 @@ class Controller:
         allowed = getattr(self.host, "panel_route_allowed", None)
         if not callable(allowed) or not await _await(allowed(route)):
             return dict(self.status(), error="This launcher page is unavailable.", code="bad_route")
+        if self._trouble.inside and self.mode == "embedded":
+            await self._call("ui_panel_route", route)
+            return dict(self.status(), ok=True)
         self._launcher_flow = True
         prepared = await self.request("window")
         if prepared.get("error"):
@@ -307,18 +457,41 @@ class Controller:
             await self._call("ui_panel_route", route)
         return dict(self.status(), ok=True)
 
-    def _transition_busy(self):
+    def _busy_reply(self):
+        return dict(self.status(), error="A panel change is already pending.", code="busy")
+
+    def _changing(self):
+        """A move is under way in Framey itself."""
         return bool(
             self._busy
             or self._applying
+            or self._recovering
             or self._pending
             or self._launcher_task is not None
             and self._launcher_task is not asyncio.current_task()
-            or self._cleanup is not None
+        )
+
+    def _letting_go(self):
+        """The last separate panel is still being released by SteamVR or Steam."""
+        return bool(
+            self._cleanup is not None
             and not self._cleanup.done()
             or self._browser_closing is not None
             and not self._browser_closing.done()
         )
+
+    async def _let_go(self):
+        """Give the last panel a moment to finish closing. SteamVR may never answer."""
+        closing = [
+            task
+            for task in (self._cleanup, self._browser_closing)
+            if task is not None and not task.done()
+        ]
+        if closing:
+            await asyncio.wait(closing, timeout=CLOSE_TIMEOUT)
+
+    def _transition_busy(self):
+        return self._changing() or self._letting_go()
 
     async def request(self, arg=None):
         mode = arg.get("mode") if isinstance(arg, dict) else arg
@@ -330,8 +503,12 @@ class Controller:
             )
         if self._closed:
             return dict(self.status(), error="Framey's panel is shutting down.", code="closed")
+        if not self._changing():
+            await self._let_go()
+        if self._closed:
+            return dict(self.status(), error="Framey's panel is shutting down.", code="closed")
         if self._transition_busy():
-            return dict(self.status(), error="A panel change is already pending.", code="busy")
+            return self._busy_reply()
         resize_launcher = mode == "compact" and self._prepared_width != self._launcher_width
         if mode == self.mode and not resize_launcher:
             return self.status()
@@ -359,7 +536,12 @@ class Controller:
             raise
         except Exception as error:
             target_failed = isinstance(error, _TargetUnavailable)
-            self.error, self.available = TARGET_ERROR if target_failed else ERROR, False
+            if target_failed:
+                self._trouble.record(error.code)
+                self.error = TARGET_ERROR
+            else:
+                self.error = self._trouble.failed(_code(error), self._now())
+            self.available = False
             if self.mode == "embedded":
                 self._retire()
                 await self._close_browser()
@@ -384,8 +566,12 @@ class Controller:
     async def _sync_native(self):
         async with self._sync_lock:
             while not self._closed and self.mode != "embedded":
-                if await self._sync_pass():
-                    return
+                try:
+                    if await self._sync_pass():
+                        return
+                except _Failure:
+                    if self.mode != "embedded":
+                        raise  # Otherwise somebody else saw the loss first and has dealt with it.
 
     async def _sync_pass(self):
         revision, mode, opened = self._revision, self.mode, self._open
@@ -433,21 +619,23 @@ class Controller:
                 self._shown = wanted
             visible = await native("own_visible")
             if visible != wanted:
-                async with asyncio.timeout(VISIBILITY_ATTEMPTS * VISIBILITY_INTERVAL):
-                    for _ in range(VISIBILITY_ATTEMPTS):
-                        await asyncio.sleep(VISIBILITY_INTERVAL)
-                        check()
-                        visible = await native("own_visible")
-                        if visible == wanted:
-                            break
+                # Each native call has its own time limit, so the count alone bounds this.
+                for _ in range(VISIBILITY_ATTEMPTS):
+                    await asyncio.sleep(VISIBILITY_INTERVAL)
+                    check()
+                    visible = await native("own_visible")
+                    if visible == wanted:
+                        break
                 if visible != wanted:
-                    raise _Failure()
+                    raise _Failure("window_not_shown" if wanted else "window_not_hidden")
             interactive = mode == "floating" and visible and not dashboard and opened
             if self._interactive != interactive:
                 await native("interactive", interactive)
                 self._interactive = interactive
             await self._publish_visibility(visible)
             check()
+            if not opened and callable(getattr(self._native, "rest", None)):
+                await native("rest")  # SteamVR can quit without waiting for Framey.
             return True
         except _Superseded:
             self._shown = self._interactive = None
@@ -461,8 +649,22 @@ class Controller:
         except Exception:
             pass
 
-    async def _fallback(self, state):
-        self.error, self.available = ERROR, False
+    async def _fallback(self, state, error=None):
+        # The native overlay has one owner. A click must wait until this one lets go.
+        self._recovering = True
+        try:
+            await self._recover(state, error)
+        finally:
+            self._recovering = False
+
+    async def _recover(self, state, error):
+        if isinstance(error, _TargetUnavailable):
+            # A game in front, or no record of it: the window itself is fine.
+            self._trouble.record(error.code)
+            self.error = TARGET_ERROR
+        else:
+            self.error = self._trouble.failed(_code(error), self._now())
+        self.available = False
         self.mode = "embedded"
         if self._launcher_flow:
             self._open = False
@@ -482,13 +684,48 @@ class Controller:
             self.visible = False
         self._retire()
         await self._close_browser()
+        if self._launcher_flow and not self._closed:
+            try:
+                await self._call("panel", False)  # Nothing is open, so the button goes dark.
+            except Exception:
+                pass
+
+    async def _lost(self, error, was_open):
+        """A window that was in place has failed. Nobody is waiting for a click's answer here.
+
+        It may speak or open Framey inside Steam, so never say `was_open` after the person closed it."""
+        self._explaining = was_open
+        try:
+            await self._fallback({"open": was_open}, error)
+            if was_open and self._launcher_task is None and not self._closed:
+                if self._launcher_flow and self._trouble.give_up():
+                    self._recovering = True
+                    try:
+                        await self._open_inside(self.error)
+                    finally:
+                        self._recovering = False
+                if not self._open and not self._closed:
+                    await self._say_why(self.error)
+        finally:
+            self._explaining = False
+        await self._notify()
+
+    async def _switch(self, name, state):
+        code = "page_not_loaded" if name == "panel" else "main_page_silent"
+        try:
+            await asyncio.wait_for(self._call("switch_panel_surface", name, state), SWITCH_TIMEOUT)
+        except Exception:
+            raise _Failure(code) from None
 
     async def _save_mode(self, mode):
         if self._closed:
             raise _Failure()
-        cfg = copy.deepcopy(self.host.settings())
-        cfg.setdefault("prefs", {})["panel_mode"] = mode
-        await _await(self.host.save(cfg))
+        try:
+            cfg = copy.deepcopy(self.host.settings())
+            cfg.setdefault("prefs", {})["panel_mode"] = mode
+            await _await(self.host.save(cfg))
+        except Exception:
+            raise _Failure("settings_not_saved") from None
 
     async def apply_pending(self):
         if self._pending is None or self._applying or self._closed:
@@ -506,26 +743,22 @@ class Controller:
             if (self.mode == "compact") != (mode == "compact") or resize_launcher:
                 state["layout"] = "compact" if mode == "compact" else "window"
                 if self.mode != "embedded" and mode != "embedded":
-                    await self._call(
-                        "switch_panel_surface", "none" if self._launcher_flow else "main", state
-                    )
+                    await self._switch("none" if self._launcher_flow else "main", state)
                     if self._closed:
                         raise _Failure()
                     self.mode = "embedded"
-                    await asyncio.wait_for(asyncio.shield(self._retire()), NATIVE_TIMEOUT)
+                    try:
+                        await asyncio.wait_for(asyncio.shield(self._retire()), NATIVE_TIMEOUT)
+                    except TimeoutError:
+                        raise _Failure("steamvr_silent") from None
                     await self._close_browser()
                     if self._closed:
                         raise _Failure()
                     if self._browser_closing is not None and not self._browser_closing.done():
-                        raise _Failure()
+                        raise _Failure("popup_closing")
                     await self._prepare_native(mode)
             if (self.mode == "embedded") != (mode == "embedded"):
-                await asyncio.wait_for(
-                    self._call(
-                        "switch_panel_surface", "main" if mode == "embedded" else "panel", state
-                    ),
-                    SWITCH_TIMEOUT,
-                )
+                await self._switch("main" if mode == "embedded" else "panel", state)
             if self._closed:
                 raise _Failure()
             if self.mode == "embedded" and mode != "embedded":
@@ -543,11 +776,13 @@ class Controller:
                 raise _Failure()
             await self._save_mode(mode)
             self.error = None
+            if mode != "embedded":
+                self._trouble.opened(self._now())
         except asyncio.CancelledError:
             await self._fallback(state)
             raise
-        except Exception:
-            await self._fallback(state)
+        except Exception as error:
+            await self._fallback(state, error)
         finally:
             self._pending = None
             self._applying = False
@@ -586,16 +821,21 @@ class Controller:
                     await self._sync_native()
                 except asyncio.CancelledError:
                     raise
-                except Exception:
-                    await self._fallback({"open": self._open})
-                    await self._notify()
+                except Exception as error:
+                    await self._lost(error, self._open)
                     return
             try:
                 await asyncio.wait_for(self._wake.wait(), POLL_INTERVAL)
             except asyncio.TimeoutError:
                 pass
 
+    def _page_gone(self):
+        """Whether "closed" means that the window's page vanished, not that the person closed it."""
+        separate = self._launcher_flow and self.mode != "embedded"
+        return separate and "panel" not in getattr(self.host, "LIVE", ("panel",))
+
     async def panel_changed(self, opened):
+        vanished = self._open and opened is not True and self._page_gone()
         self._open = opened is True
         self._revision += 1
         if self._pending is not None:
@@ -606,10 +846,11 @@ class Controller:
             if self.mode == "embedded":
                 await self._publish_visibility(self._open)
             elif not self._busy and not self._applying:
+                if vanished:
+                    raise _Failure("window_lost")
                 await self._sync_native()
-        except Exception:
-            await self._fallback({"open": self._open})
-            await self._notify()
+        except Exception as error:
+            await self._lost(error, vanished or self._open)
         self._ensure_monitor()
         return self.status()
 
@@ -622,13 +863,15 @@ class Controller:
         except Exception:
             mode = "embedded"
         if mode in MODES and mode != "embedded" and not self._closed:
-            requested = await self.request(mode)
-            if requested.get("error"):
-                self.error = (
-                    TARGET_ERROR if requested.get("code") == "target_unavailable" else ERROR
-                )
-                return self.status()
-            return await self.apply_pending()
+            self._trouble.starting = True
+            try:
+                requested = await self.request(mode)
+                if requested.get("error"):
+                    self.error = self.error or ERROR
+                    return self.status()
+                return await self.apply_pending()
+            finally:
+                self._trouble.starting = False
         return self.status()
 
     async def close(self):
@@ -657,7 +900,7 @@ def get(host):
 
 
 async def panel_status(host, arg=None):
-    return get(host).refresh_offer()
+    return {**get(host).refresh_offer(), "problems": fy_platform.get(host).problems()}
 
 
 async def panel_mode(host, arg=None):

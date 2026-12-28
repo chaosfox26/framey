@@ -21,7 +21,7 @@ import fy_targets
 
 LINUX = sys.platform.startswith("linux")
 SECRET = "s3cr3t-value-xyz-0042"
-TOP = {"settings_state", "loader", "sessions", "modules", "workers", "events", "caps", "failures", "updates", "targets", "media", "logs"}
+TOP = {"settings_state", "loader", "sessions", "steam", "modules", "workers", "events", "caps", "failures", "updates", "targets", "media", "logs"}
 
 
 class Clock:
@@ -80,6 +80,13 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(snap["loader"]["uptime_s"], 600)
         self.assertEqual(snap["sessions"], {"main": True, "bar": False})
         json.dumps(snap)
+
+    def test_what_steam_changed_is_included_and_never_needed(self):
+        report = {"versions": {"steamos": "9.9.9"}, "checks": {"popup": {"state": "missing", "code": "gone"}}}
+        parts = {"fy_platform": types.SimpleNamespace(get=lambda host: types.SimpleNamespace(report=lambda: report))}
+        self.assertEqual(fy_diag.snapshot(make_host(use=parts.get))["steam"], report)
+        self.assertEqual(fy_diag.snapshot(make_host(use=lambda name: None))["steam"], {})
+        self.assertEqual(fy_diag.snapshot(make_host())["steam"], {})
 
     def test_settings_state_is_shown_and_bounded(self):
         import types
@@ -484,7 +491,7 @@ class HygieneTests(unittest.TestCase):
                 names.update(a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        self.assertLessEqual(names, {"json", "os", "re", "sys", "threading", "urllib"})
+        self.assertLessEqual(names, {"fy_redact", "json", "os", "re", "sys", "threading"})
         self.assertNotIn("environ", self.source())
         self.assertNotIn("getenv", self.source())
 

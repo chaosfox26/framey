@@ -210,6 +210,9 @@
 			leave: () => finish(e),
 			render(box) {
 				if (pages.get(e.key) !== e || e.p.dead) return;
+				/* Drawn again without being left, as when the panel closes and opens: let the page stop its old work. */
+				if (e.shown && e.onclose) isolateCallback(e.onclose, undefined, "page.cleanup_failed");
+				if (pages.get(e.key) !== e || e.p.dead) return;
 				e.shown = true;
 				render(e, box);
 			},

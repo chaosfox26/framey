@@ -86,6 +86,29 @@ class DraftTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PrivacyTests(unittest.TestCase):
+    def test_a_report_says_when_something_was_left_out(self):
+        said = "Some text was left out"
+        made = report.draft(host(), {"plugin": {"name": "Network Monitor"}, "error": "password is sample"})
+        self.assertNotIn("sample", made["body"])
+        self.assertIn(said, made["notice"])
+        self.assertNotIn(said, report.draft(host(), {"error": "it stopped"})["notice"])
+        self.assertIn("Plugin: Network Monitor", made["body"])
+        linked = report.link(host(), made)
+        self.assertEqual(linked["title"], "Framey: Network Monitor problem")
+        self.assertIn("Plugin: Network Monitor", linked["body"])
+
+    def test_the_text_a_person_reads_is_exactly_the_text_that_is_sent(self):
+        for error in ("ValueError: account: Sample", "login user = sampledoe", "folder Sample: /opt/sample/x y",
+                      "persona [x] <b> \"quoted\" failed: /opt/sample/x y", "Inspection timed out"):
+            with self.subTest(error=error):
+                shown = report.draft(host(), {"plugin": {"name": "User: Sample tools", "version": "1.0", "source": "decky"},
+                                              "error": error, "code": "page.render_failed",
+                                              "diagnostics": [{"code": "core.callback_failed", "count": 3}]})
+                sent = report.link(host(), shown)
+                self.assertEqual(sent["title"], shown["title"])
+                self.assertEqual(sent["body"], shown["body"] + "\n\n## Optional diagnostics\n" + shown["diagnostics"])
+                self.assertIn("page.render_failed", sent["body"])
+
     def test_every_editable_field_is_resanitized(self):
         private = "fixture-person@example.test 192.0.2.44 2001:db8::7 /home/fixture-person/private-project.txt C:\\Users\\fixture-person\\private.txt"
         result = report.link(host(), {"title": private, "body": private, "diagnostics": private})
@@ -99,7 +122,7 @@ class PrivacyTests(unittest.TestCase):
                     "serial_number=FIXTURE_PRIVATE", "token=FIXTURE_PRIVATE", "username=FIXTURE_PRIVATE",
                     "https://user:FIXTURE_PRIVATE@example.test/path?token=FIXTURE_PRIVATE",
                     "%2574oken=FIXTURE_PRIVATE", urllib.parse.quote(urllib.parse.quote("https://example.test?token=FIXTURE_PRIVATE", safe=""), safe=""),
-                    "github_pat_FIXTURE_PRIVATE_0123456789012345"]
+                    "github_pat_" + "FIXTURE_PRIVATE_0123456789012345"]
         for fixture in fixtures:
             with self.subTest(fixture=fixture):
                 self.assertNotIn("FIXTURE_PRIVATE", report.clean(fixture, 1000, multiline=True))
@@ -156,6 +179,17 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(params["body"], [result["body"]])
         self.assertLessEqual(len(result["url"].encode("ascii")), report.URL_MAX)
 
+    def test_a_compatibility_failure_is_counted_and_carries_nothing_else(self):
+        secret = "sample-private-value"
+        record = {"code": "api.compat_failed", "count": 2, "message": secret, "plugin": secret, "stack": [secret]}
+        lookalikes = [
+            {"code": "api.compat_failed " + secret, "count": 1},
+            {"code": "api.compat_failed", "count": secret},
+        ]
+        excerpt = report.diagnostic_excerpt([record] + lookalikes)
+        self.assertEqual(excerpt.splitlines()[1:], ["api.compat_failed: 2"])
+        self.assertNotIn(secret, excerpt)
+
     def test_input_size_and_diagnostics_are_bounded(self):
         result = report.link(host(), {"title": "x" * 100000, "body": "b" * 100000, "diagnostics": "d " * 100000})
         self.assertLessEqual(len(result["title"]), report.TITLE_MAX)
@@ -185,6 +219,14 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(spawn.call_args.args[1].startswith(report.REPOSITORY + "/issues/new?"))
         self.assertEqual(len(spawn.call_args.args), 2)
         self.assertNotIn("shell", spawn.call_args.kwargs)
+
+    async def test_the_link_opener_comes_from_the_part_that_knows_steamos(self):
+        process = types.SimpleNamespace(wait=mock.AsyncMock(return_value=0))
+        moved = types.SimpleNamespace(LINK_OPENER="/usr/bin/made-up-open")
+        for part, opener in ((moved, "/usr/bin/made-up-open"), (None, "/usr/bin/xdg-open")):
+            with self.subTest(opener=opener), mock.patch.object(report.asyncio, "create_subprocess_exec", mock.AsyncMock(return_value=process)) as spawn:
+                await report.report_open(host(use=lambda name: part), {"title": "Example", "body": "Steps"})
+                self.assertEqual(spawn.call_args.args[0], opener)
 
     async def test_missing_browser_failure_is_generic_and_copyable(self):
         with mock.patch.object(report.asyncio, "create_subprocess_exec", mock.AsyncMock(side_effect=OSError("/private/fixture/path"))):

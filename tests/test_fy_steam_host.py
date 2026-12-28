@@ -117,9 +117,7 @@ class SteamHostTests(unittest.IsolatedAsyncioTestCase):
             {"method": "steam_read", "t": token, "arg": {"operation": "focus", "pid": "other"}}
         )
         self.assertTrue(allowed)
-        with mock.patch.object(
-            self.fy, "use", side_effect=lambda n: service if n == "fy_steam" else None
-        ):
+        with mock.patch.dict(self.fy.MODS, {"fy_steam": service}):
             self.assertEqual(
                 await self.fy.core("steam_read", args), {"owner": "owner", "operation": "focus"}
             )

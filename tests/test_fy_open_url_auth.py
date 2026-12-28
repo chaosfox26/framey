@@ -1,5 +1,7 @@
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +22,16 @@ def load_framey():
 class OpenUrlAuthTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.fy = load_framey()
+        folder = tempfile.TemporaryDirectory(prefix="framey-open-url-auth-")
+        self.addCleanup(folder.cleanup)
+        self.fy.PLUGINS = Path(folder.name)
+        self.install("owner")
         self.token = self.fy.new_tok("owner")
+
+    def install(self, pid):
+        root = self.fy.PLUGINS / pid
+        root.mkdir()
+        (root / "plugin.json").write_text(json.dumps({"id": pid, "name": pid, "version": "1.0.0"}))
 
     def test_plugin_token_binds_both_owner_fields_and_preserves_input(self):
         forged = {
@@ -71,12 +82,8 @@ class OpenUrlAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             callable(enabled), "Host must expose the native browser authorization callback"
         )
-        with (
-            mock.patch.object(
-                self.fy, "manifests", return_value=[{"id": "owner"}, {"id": "disabled"}]
-            ),
-            mock.patch.object(self.fy, "settings", return_value={"disabled": ["disabled"]}),
-        ):
+        self.install("disabled")
+        with mock.patch.object(self.fy, "settings", return_value={"disabled": ["disabled"]}):
             self.assertIs(enabled("owner"), True)
             for pid in ("disabled", "missing", "", None, 42, True):
                 with self.subTest(pid=pid):
@@ -99,9 +106,8 @@ class OpenUrlAuthTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         self.assertTrue(allowed)
-        with mock.patch.object(
-            self.fy, "use", side_effect=lambda name: native if name == "fy_browser" else None
-        ):
+        present = {"fy_browser": native, "fy_calls": self.fy.use("fy_calls")}
+        with mock.patch.object(self.fy, "use", side_effect=present.get):
             result = await self.fy.core("open_url", args)
         self.assertEqual(result, {"requested": True})
         self.assertEqual(

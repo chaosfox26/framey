@@ -307,7 +307,8 @@ test("panel callback isolation records a fixed code without suppressing later ca
     assert.ok(!JSON.stringify(h.calls).includes(marker));
     assert.ok(!JSON.stringify(h.K.diagnostics()).includes(marker));
     assert.strictEqual(h.sent("log").length, 0);
-    assert.strictEqual(h.document.querySelectorAll('[role="alert"],[role="status"]').length, 0);
+    h.clock.tick(9000); /* The files this test leaves out are named once; that message goes by itself. */
+    assert.deepStrictEqual([...h.document.querySelectorAll('[role="alert"],[role="status"]')].filter(e => e.textContent), []);
     badOff();
     goodOff();
     h.FY.open("#modules");
