@@ -104,6 +104,8 @@ async def went_back(host):
         old = host.use("fy_old_service")
         if mark(host).exists():
             return False
+        if old:
+            old.at_once()
         host.spawn(prove(host))  # Also with the new App's service file: the old App may come back.
         if not (old and old.released()):
             return False

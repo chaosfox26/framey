@@ -63,7 +63,7 @@ Steam's browser pages                       Your user account, one background se
 | `fy_app_lock.py` | The lock that the Framey App holds while it changes files here, so the two never do it at once. Framey works without this part, but then deletes no older copy. | - |
 | `fy_from_first.py` | The released Framey 1.0.1, for people who want back what they had before the new Framey. | - |
 | `fy_first_minute.py` | Puts Framey 1.0.1 back if a new Framey that came with the released App never lasts a minute. | `fy_old_service` |
-| `fy_old_service.py` | Asks systemd for more memory where the released Framey App still wrote the service file. | - |
+| `fy_old_service.py` | Where the released Framey App still wrote the service file: asks systemd for more memory, and that Framey goes on when Linux ends one program of a plugin. Until the next reboot, never on the disk. | - |
 
 ## The window's place
 

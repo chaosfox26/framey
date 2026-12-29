@@ -89,7 +89,7 @@ REQUIRED = {
         "tell",
     ),
     "fy_app_lock": ("held",),
-    "fy_old_service": ("more_memory", "released"),
+    "fy_old_service": ("more_memory", "released", "at_once"),
     "fy_first_minute": ("went_back", "ended", "remove_went_back"),
     "fy_from_first": ("whole", "lay_beside", "VERSION"),
     "fy_way_out": (

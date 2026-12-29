@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SAME = "56fc3661dff42eaca77d639b1fd47165a808d4c9585808adcf6108d8215708f4"
+SAME = "cf627046fc5334d4bd9d85b892f899116cc5e3084076f426a50c72aa93d1cdaa"
 GUIDE = (Path(__file__).resolve().parents[1] / "docs" / "using.md").read_text("utf-8")
 SERVICE = re.search(r"```ini\n(\[Unit\]\nDescription=Framey\n.*?)```", GUIDE, re.DOTALL)[1]
 

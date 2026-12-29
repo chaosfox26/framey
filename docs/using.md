@@ -216,7 +216,7 @@ Description=Framey
 
 [Service]
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStartPre=-/bin/sh -c "if [ ! -e %h/framey/.git ] && ! python3 -c 'import ast,sys;sys.exit(not ast.parse(open(sys.argv[1]).read()).body)' %h/framey/framey.py 2>/dev/null; then s=%h/framey.next; for c in %h/framey.bak %h/framey.bak.prev; do if ! python3 -c 'import ast,sys;sys.exit(not ast.parse(open(sys.argv[1]).read()).body)' $$s/framey.py 2>/dev/null; then s=$$c; fi; done; if python3 -c 'import ast,sys;sys.exit(not ast.parse(open(sys.argv[1]).read()).body)' $$s/framey.py 2>/dev/null; then rmdir %h/framey.broken/plugins %h/framey.broken/store 2>/dev/null; for k in .git plugins store; do if [ -e %h/framey.broken/$$k ] || [ -L %h/framey.broken/$$k ]; then mv %h/framey.broken $$(mktemp -d %h/framey.kept-XXXXXXXX)/ || exit 1; fi; done; rm -rf %h/framey.broken; for k in plugins store; do if [ -e %h/framey/$$k ] || [ -L %h/framey/$$k ]; then [ -e $$s/$$k ] || [ -L $$s/$$k ] || mv %h/framey/$$k $$s/$$k; fi; done; if [ -e %h/framey ]; then mv %h/framey %h/framey.broken || exit 1; fi; mv $$s %h/framey; fi; fi"
+ExecStartPre=-/bin/sh -c "if [ ! -e %h/framey/.git ] && ! python3 -c 'import ast,sys;sys.exit(not ast.parse(open(sys.argv[1]).read()).body)' %h/framey/framey.py 2>/dev/null; then s=%h/framey.next; for c in %h/framey.bak %h/framey.bak.prev; do if ! python3 -c 'import ast,sys;sys.exit(not ast.parse(open(sys.argv[1]).read()).body)' $$s/framey.py 2>/dev/null; then s=$$c; fi; done; if python3 -c 'import ast,sys;sys.exit(not ast.parse(open(sys.argv[1]).read()).body)' $$s/framey.py 2>/dev/null; then if [ -e %h/framey.broken ] || [ -L %h/framey.broken ]; then { k=$$(mktemp -d %h/framey.kept-XXXXXXXX) && mv %h/framey.broken $$k/; } || mv -T %h/framey.broken $$(mktemp -u %h/framey.kept-XXXXXXXX) || exit 1; fi; for k in plugins store; do if [ -e %h/framey/$$k ] || [ -L %h/framey/$$k ]; then [ -e $$s/$$k ] || [ -L $$s/$$k ] || mv %h/framey/$$k $$s/$$k; fi; done; if [ -e %h/framey ]; then mv %h/framey %h/framey.broken || exit 1; fi; mv $$s %h/framey; fi; fi"
 ExecStart=/usr/bin/python3 %h/framey/framey.py
 Restart=always
 RestartSec=5
@@ -256,6 +256,8 @@ rm -rf ~/.config/framey ~/.local/share/framey ~/.local/state/framey
 ```
 
 The last line deletes every plugin's settings and files. Skip it to keep them.
+
+Folders called `~/framey.kept-` and eight more characters are older copies that were set aside. Plugins can be in them, so look inside before you delete them.
 
 ## Privacy and safety
 
