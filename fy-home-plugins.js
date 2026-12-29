@@ -326,6 +326,11 @@
 					);
 				});
 		};
+		/* For a plugin that asks for devices at home: which it may use, and taking them back. */
+		const devicesOf = (x, back) =>
+			ui.pages.devices &&
+			Object.keys(obj(x.home)).length > 0 &&
+			act("Devices at home", () => ui.pages.devices.manage(x, back));
 		const manage = (x, index, message, tone) => {
 			remember({ tab: "plugins", plugin: x.id });
 			const item = describe(x),
@@ -431,7 +436,11 @@
 						concealed && node("fyh-text", "It is hidden from the launcher, as you chose."),
 						x.fail && node("fyh-text fyh-soft", "Try again, or send a report."),
 					),
-					foot(main, second, x.fail && act("Report", () => reportProblem(text(x.fail.msg, 600), "plugin_failed", x))),
+					foot(
+						main,
+						second || devicesOf(x, () => manage(x, index)),
+						x.fail && act("Report", () => reportProblem(text(x.fail.msg, 600), "plugin_failed", x)),
+					),
 				],
 				back,
 			);
@@ -550,6 +559,7 @@
 								toggle(name + ", messages in Steam", !quiet, hush),
 							),
 					),
+					devicesOf(x) && foot(devicesOf(x, () => options(x, index))),
 				],
 				back,
 			);

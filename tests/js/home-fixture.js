@@ -12,6 +12,7 @@ const PAGES = [
 	"fy-home-file.js",
 	"fy-news.js",
 	"fy-home-settings.js",
+	"fy-home-devices.js",
 	"fy-guest.js",
 	"fy-home-own.js",
 	"fy-home-dev.js",
@@ -20,14 +21,23 @@ const PAGES = [
 const settle = async () => {
 	for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
 };
-const plugin = (id, name, more = {}) => ({ id, name, version: "1.0.0", enabled: true, compat: { state: "ok" }, ...more });
+const plugin = (id, name, more = {}) => ({
+	id,
+	name,
+	version: "1.0.0",
+	enabled: true,
+	compat: { state: "ok" },
+	...more,
+});
 const prefs = { autocheck: false, notify_loader: false, notify_plugins: false };
 
 /* A window with made-up answers. A method whose answer is null stays waiting, so a test can look meanwhile. */
-const open = async (t, answers = {}, { without = [], more = [], memory, session, trusted } = {}) => {
+const open = async (t, answers = {}, { without = [], more = [], memory, session, trusted, person } = {}) => {
+	let hand = {};
 	const env = makeDom({
 		loadFiles: ["fy-api.js"],
 		before(window) {
+			if (person) watchPresses((hand = { window }));
 			window.FY_RUNTIME = {
 				version: "1.1.0",
 				panel_navigation: "launcher",
@@ -38,6 +48,7 @@ const open = async (t, answers = {}, { without = [], more = [], memory, session,
 			Object.entries(session || {}).forEach(([key, value]) => window.sessionStorage.setItem(key, value));
 		},
 	});
+	if (person) Object.defineProperty(env, "real", { get: () => hand.real, set: on => (hand.real = on) });
 	t.after(() => env.window.close());
 	/* Turning a plugin on or off shows in the list, as it does in the real service. */
 	const turn = on => id => {

@@ -19,7 +19,8 @@ async function setup(t, fetchProvider) {
 	const main = {};
 	const metrics = { clientHeight: 600, clientWidth: 800, scrollHeight: 600, scrollWidth: 800 };
 	const document = {
-		documentElement: { ...metrics },
+		documentElement: { ...metrics, addEventListener() {} },
+		addEventListener() {},
 		body: {},
 		scrollingElement: { ...metrics },
 		open() {},

@@ -46,6 +46,7 @@ Installs and updates also write `.source` (where it came from), `.version` (the 
 | `timeout` | Top-level alias of `backend.timeout`. If both are set, `backend` wins. |
 | `data_version` | Integer from 0. Increase it when the stored data changes shape; the loader then runs `migrate` (see [Backend hooks](#backend-hooks)). |
 | `i18n` | `{"default": "en"}`: the language your own strings are in, used as fallback. |
+| `home` | Devices in the person's home network that your plugin wants to use, see [Devices at home](#devices-at-home). |
 | `companions` | Optional helper tools that can be downloaded from your repository, see [Companions](#companions). |
 | `privileged` | `{"installed": "<absolute path>", "helper": "<absolute path under /etc/>"}` for a protected component, see [Updates](#updates-and-versions). Ordinary plugins do not use it. |
 
@@ -263,6 +264,34 @@ If no root is available the chooser says so. `exts` limits files to the listed e
 - `method` is GET, POST, PUT, DELETE or HEAD. The request body is at most 256 KiB. `max_bytes` defaults to and is capped at 512 KiB; `truncated` says when it was cut. `timeout` is 1 to 60 seconds (default 15).
 - `text` is returned for text, JSON, XML and JavaScript responses, otherwise `b64`. `path` is always `null`: the page cannot write files. The `dest` option is backend only.
 - At most 2 downloads per plugin and 4 in total run at once. Errors reject with `code` set to values such as `scheme`, `blocked_address`, `timeout`, `network`, `too_large` or `busy`.
+
+### Devices at home
+
+A lamp, a TV or a media server in the person's own network. Your page can reach one after the person chose it in Framey's window.
+
+[Home Lamp](../examples/home-lamp) is a whole plugin with one lamp and one button, to copy from.
+
+Say in `plugin.json` what you need, up to 3 devices, and write `"api": 1` as in every new plugin:
+
+```json
+"home": {"lamp": {"label": "your lamp", "why": "Turns it on and off", "port": 80, "scheme": "http", "service": "_http._tcp"}}
+```
+
+`label` is required and completes "Choose …" (up to 40 characters). `why` is shown in the question (up to 60 characters). `scheme` is `http` (default) or `https`; `port` defaults to 80 or 443. `service` narrows the search to devices that announce themselves this way; without it the search shows every device that does. The person can also type an address.
+
+```js
+const lamp = await api.home.choose("lamp");   // from a click on your own button; null means "Not now"
+if (lamp) await api.fetch("home://lamp/api/on", {method: "POST"});
+```
+
+- **`api.home.choose(key)`** opens Framey's question and gives `{name}`, or `null` when the person says no or leaves. It rejects with `code` `needs_press` (nobody pressed something on your page in the last 5 seconds; one press is good for one question), `not_shown` (your page is not on the screen), `busy` (a question is open already), `no_window`, `home_not_asked` (the key is not in your `plugin.json`) or `home_missing`. Call it from a `click`: at `pointerdown` or `pointerup` the press does not count yet.
+- **Framey draws your page anew when the person comes back from the question,** so `render` runs again before the answer arrives. Keep the answer in a variable of your plugin, or ask for the state in `render`, and do not write into elements from before.
+- **`api.home.state(key)`** says what Framey knows, and asks the device nothing. `not_allowed`: the person has not chosen one. `away`: the headset is in another network. The others are how your last request ended: `ready` (it worked, or there was none yet), `missing` (it did not answer), `changed` (another device answered there), `certificate` (it showed another certificate) or `unknown` (Framey could not be sure, so the answer was no). **Only a new request finds out whether a device is back.** So keep the button that sends it in every state but `not_allowed`.
+- **`home://<key>/<path>`** works in `api.fetch` with the same limits as other requests. It leads to that one device and port only, also after a redirect. A refusal has a `code` that begins with `home_`; then offer a button that calls `choose` beside your own.
+- Your page never learns the address. What the device sends back is passed on unchanged and may contain it.
+- The person sees and takes back a device under **Plugins**, your plugin, **Devices at home**. Removing the plugin takes its devices back too, and so does an update whose `plugin.json` no longer names them.
+
+**This is a promise about your page, not a wall around your plugin.** The plugin's own Python program, `backend.py`, can reach devices at home without asking, as it can read the person's files. Please ask anyway: call `choose`, and tell the person what your program does. A page's script cannot press **Allow**, but like all pages it shares one page with Framey's window and could change what stands there, see [Security model](#security-model).
 
 ### Links
 
@@ -639,7 +668,7 @@ Framey is failure containment, not a security sandbox. Treat any installed plugi
 - Backends get no privileges (`no_new_privs`) and a limited environment, but are not isolated from the user's files. They run with the same user ID and have no seccomp, landlock or bwrap restriction. A child process that calls `setsid` escapes the process-group kill.
 - Page code of all plugins shares one JavaScript realm with the loader's page code. Framey keeps tokens in closures and freezes plugin objects, which stops accidents, not a hostile plugin. The `trusted_input` gate is not a security boundary.
 - The loader runs `sudo` only for a `privileged.helper` under `/etc/` of a package that was verified against the root-owned `allowed_signers` file. Ordinary plugins never get `sudo`.
-- Page fetches and downloads refuse non-public addresses and non-HTTPS links. File access from pages is limited to the plugin's data folder and `file_roots`.
+- Page fetches and downloads refuse non-public addresses and non-HTTPS links, except to a [device at home](#devices-at-home) that the person allowed. Python backends are not held to this: they reach the home network without asking. File access from pages is limited to the plugin's data folder and `file_roots`.
 - Plugin injection into `main` and `bar` (see [Injection targets](#injection-targets)) can change Steam's own page.
 - If a plugin gets in the way, turn on **Settings > Advanced > Start without plugins**, press Framey's icon five times within ten seconds for a card that offers the same, or create the empty file `~/.config/framey/safe`: Framey then starts without plugins (safe mode) so you can disable or remove them.
 

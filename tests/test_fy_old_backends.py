@@ -175,7 +175,7 @@ class PartsTests(unittest.TestCase):
 class OldBackendTests(SupCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        for name in ("fy_old_worker.py", "fy_old_plugins.py", "fy_store.py"):
+        for name in ("fy_old_worker.py", "fy_old_plugins.py", "fy_store.py", "fy_give_back.py"):
             shutil.copy(REPO / name, self.root / name)
         self.host.FAILS = {}
         self.host.mark = lambda pid, what, msg, stage=None: self.host.FAILS.update(
@@ -337,6 +337,18 @@ class OldBackendTests(SupCase):
         icons, parts = await self.long_answer("a", "icons", 8)
         self.assertEqual({k: len(v) for k, v in icons["icons"].items()}, {str(n): 3 << 20 for n in range(8)})
         self.assertEqual(await self.sup.call("a", "length", "y" * (5 << 20)), 5 << 20)
+
+    async def test_only_the_program_they_share_gives_memory_back(self):
+        """What a backend gave back would be promised to the others, and then it could take it again unseen."""
+        note = self.root / "asked"
+        (self.root / "fy_give_back.py").write_text(
+            "import os\n\n\ndef give_back():\n    with open(%r, 'a') as f:\n        f.write('%%d ' %% os.getpid())\n" % str(note)
+        )
+        self.old("a", ECHO)
+        own, _ = await self.sup.call("a", "who", None)
+        asked = note.read_text().split()
+        self.assertEqual(len(asked), 1)
+        self.assertNotIn(str(own), asked)
 
     async def test_as_many_calls_may_wait_for_its_start_as_may_run(self):
         self.old("a", ECHO)

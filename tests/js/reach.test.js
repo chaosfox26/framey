@@ -15,12 +15,12 @@ const PAGES = {
 	"#home": {
 		way: [],
 		calls:
-			"list state_get status check enable disable uninstall update retry rollback reload_one batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
+			"list state_get status check enable disable uninstall update retry rollback reload_one mod_quiet batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
 	},
 	"#modules": {
 		way: ["Settings", "Advanced", "Plugin tools"],
 		calls:
-			"list store state_get status maint_get maint_prefs mod_order mod_sort mod_hide mod_freeze enable disable uninstall reload_one check update finish retry rollback repair notes ver_list ver_install companion_fetch batch_plan batch_apply maint_refresh install add",
+			"list store state_get status maint_get maint_prefs mod_order mod_sort mod_hide mod_quiet mod_freeze enable disable uninstall reload_one check update finish retry rollback repair notes ver_list ver_install companion_fetch batch_plan batch_apply maint_refresh install add",
 	},
 	"#discover": {
 		way: ["Store", "Search", "More filters"],
@@ -58,6 +58,10 @@ const WALKS = {
 	},
 	"see the line with a mistake": { way: [MAKERS, "Broken lamp", "Try it"], calls: "own_start own_line" },
 	"move a plugin to the others": { way: [MAKERS, "My lamp", "Try it", "It's ready", "Move it"], calls: "own_ready" },
+	"take a device at home back from a plugin": {
+		way: ["Plugins", "Desk Lamp", "Devices at home", "Remove Desk light"],
+		calls: "home_list home_forget",
+	},
 	"remove a plugin": { way: [MAKERS, "My lamp", "Change it", "Remove", "Remove"], calls: "own_remove" },
 };
 /* Calls no control of these pages makes. Each is made by the part named here, which has tests of its own. */
@@ -70,6 +74,7 @@ const ELSEWHERE = {
 	"an install that is running": "catalog_job catalog_cancel",
 	"the tile of a plugin": "picture",
 	"the question whether to tell about updates, in home-news.test.js": "update_ask update_news",
+	"a plugin that asks for a device at home, in home-devices.test.js": "home_ask home_search home_look home_answer",
 	"a chosen file or a link, in home-file.test.js": "file_look file_install",
 	"Decky plugins": "decky_code_issue decky_code_touch decky_code_revoke decky_runtime_frontend",
 };
@@ -130,10 +135,12 @@ const running = (env, id) => {
 const ANSWERS = {
 	list: [
 		plugin("clock", "Night Clock", { companions: [{ name: "Helper", state: "missing" }] }),
-		plugin("lamp", "Desk Lamp", { enabled: false }),
+		plugin("lamp", "Desk Lamp", { enabled: false, home: { lamp: { label: "your lamp" } } }),
 		plugin("tide", "Tide Table", { held: true }),
 		plugin("moon", "Moon Phase", { pending: "waiting" }),
 	],
+	home_list: { devices: [{ key: "lamp", name: "Desk light", address: "192.168.1.40", label: "your lamp" }] },
+	home_forget: { ok: true },
 	store: [{ id: "extra", name: "Extra Plugin", version: "1.0.0" }],
 	state_get: { order: ["clock", "lamp", "tide", "moon"], sort: "custom", hidden: [], frozen: {}, prefs, safe: false },
 	status: { settings_state: "ok" },

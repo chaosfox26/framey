@@ -51,6 +51,7 @@ PAYLOAD = (
     "compat/decky-reorder.js",
     "compat/decky-looks.js",
     "compat/decky-icon.js",
+    "compat/decky-buttons.js",
     "compat/decky-controls.js",
     "compat/decky-frame.js",
     "compat/decky-host.js",

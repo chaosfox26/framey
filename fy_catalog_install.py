@@ -16,7 +16,8 @@ import fy_catalog_compat
 import fy_pkg
 import fy_store
 from fy_catalog_feed import finish, settle
-from fy_catalog_format import REPO, CatalogError, decode_json, encode_json, read_receipt
+from fy_catalog_format import decode_json, encode_json
+from fy_receipts import REPO, CatalogError, read_receipt
 from fy_update_keep import KeptCopy
 from fy_update_words import UpdateError
 

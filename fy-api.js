@@ -787,6 +787,18 @@
 					if (!alive()) throw disposed();
 					return r;
 				});
+			api.home = Object.freeze({
+				choose: name => {
+					if (!alive()) return NativePromise.reject(disposed());
+					const { homeDevices } = privateApi;
+					return homeDevices
+						? homeDevices.choose(key, name)
+						: NativePromise.reject(
+								Object.assign(new Error("Framey's part for devices at home is missing"), { code: "home_missing" }),
+							);
+				},
+				state: name => rpc("home_state", { key: name, pid: key }).then(r => r.state),
+			});
 			api.resource = (root, path, ttl) =>
 				rpc("resource", { root, path, ttl, pid: key })
 					.then(r => {

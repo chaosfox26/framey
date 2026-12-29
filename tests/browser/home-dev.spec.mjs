@@ -1,6 +1,6 @@
 /* "Make your own": the line under Framey's first screens, and the cards behind it. */
 import { test, expect } from "@playwright/test";
-import { backend, build, close, fits, open, press, shot } from "./home-room.mjs";
+import { backend, build, calls, close, fits, open, press, shot } from "./home-room.mjs";
 
 test.afterEach(close);
 
@@ -390,6 +390,20 @@ test("every page of cards fits, and no line is cut off", async ({ page }) => {
 	await shot(page, "dev-only-to-read");
 	await press(page, "Show the code");
 	await expect(page.locator(".fyh-code")).toContainText('api.target("main")');
+});
+
+test("the card for a device at home is only to read, looks for nothing, and shows its whole code", async ({ page }) => {
+	await open(page);
+	await into(page, /^A lamp at home/);
+	await expect(live(page)).toContainText("only to read");
+	await expect(page.getByRole("button", { name: "Try it" })).toHaveCount(0);
+	await whole(page);
+	await shot(page, "dev-home");
+	await press(page, "Show the code");
+	await expect(page.locator(".fyh-code")).toContainText('api.home.choose("lamp")');
+	await whole(page);
+	await shot(page, "dev-home-code");
+	expect(calls.filter(call => /^home_|^fetch$|^try_start$/.test(call))).toEqual([]);
 });
 
 test("the big page opens over everything and leads back", async ({ page }) => {

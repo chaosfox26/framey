@@ -276,6 +276,7 @@ const createFrameyViewRuntime = function (document, options) {
 			event = "input";
 		return event;
 	};
+	const heard = new WeakMap();
 	function prop(inst, name, value, oldValue) {
 		const node = inst.dom;
 		if (["children", "key", "ref", "suppressHydrationWarning", "suppressContentEditableWarning"].includes(name)) return;
@@ -295,6 +296,7 @@ const createFrameyViewRuntime = function (document, options) {
 				};
 				inst.listeners[name] = { capture, event, fn };
 				node.addEventListener(event, fn, capture);
+				heard.set(node, inst.listeners);
 			}
 			return;
 		}
@@ -756,6 +758,8 @@ const createFrameyViewRuntime = function (document, options) {
 		React,
 		ReactDOM,
 		JSX,
+		/* The events a drawn element listens to, by the names the plugin used. */
+		listensTo: node => Object.keys(heard.get(node) ?? {}),
 		dispose() {
 			if (disposed) return;
 			disposed = true;

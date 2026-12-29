@@ -31,6 +31,7 @@
   {"id": "facts", "title": "Where am I?", "make": "My facts", "says": "What a plugin knows about itself.", "icon": "ask", "shows": ["id", "runtime.version", "runtime.framey", "runtime.platform", "runtime.lang"]},
   {"id": "games", "title": "Ask Steam", "make": "My games", "says": "How many games Steam shows.", "icon": "store", "shows": ["steam.read"]},
   {"id": "log", "title": "A diary", "make": "My diary", "says": "Lines that help you find mistakes.", "icon": "code", "shows": ["log", "call", "fy.log.info"]},
+  {"id": "home", "title": "A lamp at home", "says": "The person chooses it from a list.", "icon": "plugin", "shows": ["home.choose", "home.state"], "not_run": "This one is only to read: it would look for devices in your home network. In a plugin of your own it works."},
   {"id": "download", "title": "From the internet", "says": "Reads a text from a web address.", "icon": "down", "shows": ["fetch"], "not_run": "This one is only to read: it would reach out to the internet. In a plugin of your own it works."},
   {"id": "link", "title": "Open a web page", "says": "In the headset's own browser.", "icon": "next", "shows": ["openURL"], "not_run": "This one is only to read: it would open the browser and leave Framey."},
   {"id": "steam", "title": "Change Steam's look", "says": "Colours of Steam's own pages.", "icon": "wrench", "shows": ["target"], "not_run": "This one is only to read: it changes Steam itself, for you and for every other plugin."}

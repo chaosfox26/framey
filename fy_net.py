@@ -279,7 +279,7 @@ def _gai(host, port):
     return [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
 
 
-def _lookup(host, port, resolver, deadline):
+def _lookup(host, port, resolver, deadline, allowed=None):
     deadline = (
         min(deadline, time.monotonic() + DNS_MAX)
         if deadline is not None
@@ -293,7 +293,7 @@ def _lookup(host, port, resolver, deadline):
         for i, ip in enumerate((resolver or _gai)(host, port)):
             if i >= ADDRESSES_MAX:
                 raise NetError("network", "Too many server addresses")
-            if not isinstance(ip, str) or "%" in ip or not is_public(ip):
+            if not isinstance(ip, str) or "%" in ip or not (allowed or is_public)(ip):
                 raise NetError("blocked_address", "That address is not allowed")
             ip = str(ipaddress.ip_address(ip))
             if ip not in ips:
@@ -549,6 +549,26 @@ def _shape(r, data, n, cut, path):
     }
 
 
+class _Internet:
+    """Which address a request may go to. Every other way (fy_home_fetch) has these three as well."""
+
+    def __init__(self, allow_http, resolver, opener):
+        self.allow_http, self.resolver, self.opener = allow_http, resolver, opener
+
+    def begin(self, url):
+        """The address to begin with. Runs beside Framey's own work, like the others."""
+        return url
+
+    def target(self, url):
+        """Asked for the first address, and for each one that a server points to."""
+        return _target(url, self.allow_http)
+
+    def connect(self, scheme, host, port, deadline, socks):
+        """A connection that may be used. Nothing was sent on it yet."""
+        ips = _resolve(host, port, self.resolver, deadline)
+        return _connect(scheme, host, port, ips, deadline, self.opener, socks)
+
+
 def _run(
     url,
     method,
@@ -562,24 +582,25 @@ def _run(
     opener,
     socks,
     binary=False,
+    way=None,
     stay=False,
     pour=None,
 ):
     import http.client
 
+    way = way or _Internet(allow_http, resolver, opener)
+    url = way.begin(url)
     first = None
     hops = 0
     while True:
         _check(socks)
         _left(deadline)
-        scheme, host, port, path = _target(url, allow_http)
+        scheme, host, port, path = way.target(url)
         key = (scheme, host, port)
         first = first or key
         if key != first:
             headers = {k: v for k, v in headers.items() if k.lower() in CROSS_HOST_KEEP}
-        sock = _connect(
-            scheme, host, port, _resolve(host, port, resolver, deadline), deadline, opener, socks
-        )
+        sock = way.connect(scheme, host, port, deadline, socks)
         conn = http.client.HTTPConnection(host, port)
         conn.sock = sock
         r = None
@@ -600,7 +621,7 @@ def _run(
                     if not loc or len(loc) > URL_MAX or not loc.isascii() or BAD_URL.search(loc):
                         raise NetError("bad_url", "That link is not valid")
                     nxt = urljoin(url, loc)
-                    nt = _target(nxt, allow_http)
+                    nt = way.target(nxt)
                 except (NetError, ValueError):
                     raise NetError("redirect_blocked", "The redirect was not allowed")
                 if stay and nt[:3] != first:
@@ -720,13 +741,15 @@ async def fetch_plugin(
     allow_http=False,
     resolver=None,
     opener_factory=None,
+    way=None,
 ):
     if not isinstance(pid, str) or not PID.fullmatch(pid):
         raise NetError("bad_request", "Unknown module")
     method = method.upper() if isinstance(method, str) else ""
     if method not in METHODS_OK:
         raise NetError("bad_request", "That request method is not allowed")
-    _target(url, allow_http)
+    if way is None:
+        _target(url, allow_http)
     headers = _headers(headers)
     body = _body(body)
     limit = (
@@ -749,6 +772,7 @@ async def fetch_plugin(
         allow_http,
         resolver,
         opener_factory,
+        way=way,
     )
 
 
@@ -809,6 +833,7 @@ async def _perform(
     resolver,
     opener_factory,
     binary=False,
+    way=None,
     stay=False,
 ):
     try:
@@ -837,6 +862,7 @@ async def _perform(
             opener_factory,
             socks,
             binary=binary,
+            way=way,
             stay=stay,
         )
 
@@ -878,9 +904,15 @@ async def hostcall(host, pid, arg):
     import fy_files
 
     a = arg if isinstance(arg, dict) else {}
+    url, way = a.get("url"), None
+    if isinstance(url, str) and url[:7].lower() == "home://":
+        home = host.use("fy_home_fetch")
+        if home is None:
+            raise NetError("home_missing", "The part of Framey for devices at home is missing")
+        way = home.way(host, pid, url)
     return await fetch_plugin(
         pid,
-        a.get("url"),
+        url,
         method=a.get("method", "GET"),
         headers=a.get("headers"),
         body=a.get("body"),
@@ -889,6 +921,7 @@ async def hostcall(host, pid, arg):
         dest=a.get("dest"),
         dirs=fy_files.plugin_dirs(host, pid),
         allow_http=_dev(host),
+        way=way,
     )
 
 

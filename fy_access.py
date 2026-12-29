@@ -15,6 +15,7 @@ SCOPED = frozenset(
         "target_remove",
         "open_url",
         "steam_read",
+        "home_state",
         "steam_open",
         "steam_notify",
         "decky_code_issue",

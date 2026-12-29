@@ -55,6 +55,7 @@ export default [
 				createFrameyDeckyIcon: "readonly",
 				createFrameyDeckyLooks: "readonly",
 				createFrameyDeckyNames: "readonly",
+				createFrameyDeckyButtons: "readonly",
 				createFrameyDeckyReorder: "readonly",
 				createFrameyDeckyRoutes: "readonly",
 				createFrameyDeckyStreams: "readonly",

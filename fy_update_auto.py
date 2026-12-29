@@ -76,6 +76,9 @@ class AutoCheck:
             host.log("automatic check failed:", e)
         finally:
             self.running = False
+            spare = host.use("fy_give_back")
+            if spare:
+                spare.give_back()  # What the downloads took.
 
     async def check_all(self, now):
         host = self.host

@@ -684,12 +684,12 @@ class MethodTests(unittest.IsolatedAsyncioTestCase):
         fy = loader.fy
         loader.plugin("old", {"framey": {"min": "9.0.0"}})
         loader.plugin("none")
-        loader.plugin("fine", {"api": 1, "framey": {"min": "1.0.2", "max": "1.0"}})
+        loader.plugin("fine", {"api": 1, "framey": {"min": fy.VERSION, "max": fy.VERSION.rpartition(".")[0]}})
         rows = {m["id"]: m["compat"] for m in await loader.core("list")}
         self.assertEqual((rows["old"]["state"], rows["old"]["badge"]), ("incompatible", "newer"))
         self.assertEqual((rows["none"]["state"], rows["none"]["badge"]), ("unknown", "unknown"))
         self.assertEqual((rows["fine"]["state"], rows["fine"]["badge"]), ("ok", "ok"))
-        self.assertEqual(fy.gate({"framey": {"min": "9.0.0"}}), "Needs Framey 9.0.0 or newer; you have 1.0.2")
+        self.assertEqual(fy.gate({"framey": {"min": "9.0.0"}}), "Needs Framey 9.0.0 or newer; you have " + fy.VERSION)
         self.assertEqual(fy.gate({"api": 2}), "Needs API generation 2; this Framey provides 1")
         self.assertEqual(fy.gate({"name": "x"}), "")
 

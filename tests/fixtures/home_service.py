@@ -4,16 +4,21 @@ import asyncio
 import io
 import json
 import pathlib
+import shutil
 import sys
 import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "j"))
 sys.path.insert(0, str(ROOT))
 
+import fy_devices
+import fy_home_search
 import fy_net
 import jharness as H
+from made_up_home import LAMP, ROUTER, TV, Device, HomeNet, lamp
 
 COMMIT = "b" * 40
 FITS = {"platform": ["linux-aarch64", "linux-x86_64"], "framey": {"min": "1.0.2"}, "api": 1}
@@ -47,6 +52,46 @@ def store():
         ),
     ]
     return json.dumps(index).encode()
+
+
+def home(loader, says):
+    """A plugin that asks for a lamp, in a made-up home network. `says` changes its plugin.json."""
+    about = {"label": "your lamp", "why": "Turns it on and off", **says.pop("lamp", {})}
+    loader.plugin(
+        "switch",
+        {"name": "Lamp Switch", **FITS, "home": {"lamp": about}, **says},
+        backend="async def call(method, arg):\n    return 1\n",
+    )
+    net = HomeNet()
+    announced = [("Living room lamp", LAMP), ("Kitchen TV", TV), ("Router", ROUTER)]
+    announced += [("Shelf light %d" % i, "192.168.1.%d" % (50 + i)) for i in range(4)]
+    for i, (_, ip) in enumerate(announced[3:]):
+        net.devices[ip] = Device("02:00:00:00:01:%02x" % i)
+    host = loader.fy.host
+    host.home_devices = fy_devices.Devices(
+        host.CONF.parent / "home-devices.json", net, net.lookup, net.secure, host.log
+    )
+
+    async def search(*_):
+        await asyncio.sleep(1)  # Long enough to see the page that waits.
+        return [{"name": name, "host": ip, "address": ip} for name, ip in announced]
+
+    fy_home_search.search = search
+    return net
+
+
+def example(loader):
+    """examples/home-lamp as it is, in the made-up home, with a lamp that really answers."""
+    shutil.copytree(ROOT / "examples/home-lamp", loader.plugins / "home-lamp")
+    net, light = home(loader, {}), lamp()
+
+    def dial(*to):
+        sock = light.dial(*to)
+        net.heard.add(to[0])
+        return sock
+
+    net.dial = dial
+    return light
 
 
 async def main():
@@ -95,6 +140,15 @@ async def main():
                 catalog.path.unlink(missing_ok=True)
             elif request["method"] == "fixture_holds":
                 reply = fy.use("fy_catalog").HOLDS
+            elif request["method"] == "fixture_home":
+                home(loader, request["arg"])
+                reply = {}
+            elif request["method"] == "fixture_example":
+                light, reply = example(loader), {}
+            elif request["method"] == "fixture_light":  # is it on? With an argument: is the lamp in reach
+                if request.get("arg") is not None:
+                    light.on_the_net = request["arg"]
+                reply = {"on": light.on}
             elif request["method"] == "fixture_news":  # what the daily look would have found, {id: version}
                 found = {k: {"state": "update", "latest": v} for k, v in request["arg"].items()}
                 state = fy.settings()

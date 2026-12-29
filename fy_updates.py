@@ -34,20 +34,20 @@ def shared(host):
 
 
 class Updates:
+    LATER = {
+        "installer": ("fy_update_apply", "Installer", "releases record"),
+        "batch": ("fy_update_batch", "Batch", "releases installer record"),
+        "companions": ("fy_update_companion", "Companions", ""),
+        "auto": ("fy_update_auto", "AutoCheck", "releases loader record"),
+    }
+
     def __init__(self, host):
         self.host = host
         self.ctx = Context(host)
         self.record = Record(self.ctx)
         self.releases = Releases(self.ctx)
         self.loader = LoaderVersions(self.ctx, self.record)
-        self.installer = self._part("fy_update_apply", "Installer", self.releases, self.record)
-        self.batch = self._part(
-            "fy_update_batch", "Batch", self.releases, self.installer, self.record
-        )
-        self.companions = self._part("fy_update_companion", "Companions")
-        self.auto = self._part(
-            "fy_update_auto", "AutoCheck", self.releases, self.loader, self.record
-        )
+        self._cycled = None
         table = {
             "ver_list": lambda a: self.versions(a.get("id"), a.get("page", 1)),
             "ver_install": lambda a: self.install_version(
@@ -65,6 +65,16 @@ class Updates:
             "companion_fetch": lambda a: self.companion_fetch(a.get("id"), a.get("name")),
         }
         self.METHODS = {k: self._entry(f) for k, f in table.items()}
+
+    def __getattr__(self, name):
+        if name not in self.LATER:
+            raise AttributeError(name)
+        module, kind, needs = self.LATER[name]
+        part = self._part(module, kind, *(getattr(self, need) for need in needs.split()))
+        if name == "auto":
+            part.cycled = self._cycled
+        setattr(self, name, part)
+        return part
 
     def _part(self, module, name, *needs):
         try:
@@ -90,11 +100,13 @@ class Updates:
 
     @property
     def cycled(self):
-        return self.auto.cycled
+        return self._cycled
 
     @cycled.setter
     def cycled(self, run):
-        self.auto.cycled = run
+        self._cycled = run
+        if "auto" in self.__dict__:
+            self.auto.cycled = run
 
     def _job(self, pid, names):
         return self.ctx.job(pid, names)
@@ -151,7 +163,7 @@ class Updates:
             self.auto.arm()
 
     def disarm(self):
-        if not isinstance(self.auto, Missing):
+        if "auto" in self.__dict__ and not isinstance(self.auto, Missing):
             self.auto.disarm()
 
     async def on_panel_open(self):

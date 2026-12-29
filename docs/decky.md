@@ -69,7 +69,8 @@ For plugin makers. Framey does not include Decky, React or Decky's controls. It 
 | Area | Works | Does not |
 |---|---|---|
 | Drawing | Function and class components, common hooks, context, refs, error boundaries | `lazy`, `Suspense` |
-| Controls | Panel sections, buttons, fields, toggles, sliders, dropdowns, text fields, dialogs, the colour chooser, menus with groups and lines, carousels, pages with a side menu, tabs, progress bars, reorderable lists, a title bar of its own | Buttons that only a controller has |
+| Controls | Panel sections, buttons, fields, toggles, sliders, dropdowns, text fields, dialogs, the colour chooser, menus with groups and lines, carousels, pages with a side menu, tabs, progress bars, reorderable lists, a title bar of its own | `fnUpdateArrows` and `fnDoesItemTakeFocus` of a carousel |
+| Controller buttons | `onSecondaryButton`, `onOptionsButton`, `onMenuButton` and `onCancel`, by name behind a small ••• button at the control that is pointed at. It does not cover anything else that can be pressed, except a part that hears presses only through its own `addEventListener`; where small controls leave no room for it, a right click or the menu key opens the same list; also what `actionDescriptionMap` names. Escape is B, the arrow keys are the direction pad | A press on the controller itself. `onButtonDown` without a description |
 | Calls | `call` and `callable`, for as long as they take; the older `serverAPI` calls | More than 64 unfinished at once |
 | Events | Any name, capitals included, with several values | More than 50 a second, or over 16 KiB each |
 | Pages | Your own routes, in a Framey dialog | Steam's routes and page patches |

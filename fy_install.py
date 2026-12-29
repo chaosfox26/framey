@@ -320,6 +320,7 @@ def stage_swap(host, pid, fill, dest=None, keep=False, new_only=False):
                 host.rmtree(stage)
             if reserved is not None and owned(dest, reserved):
                 dest.rmdir()
+        arrived(host, pid)
         return stage_identity
     spare(host, dest)
     for path in (stage, old, dest.with_name(".drop-" + dest.name)):
@@ -344,6 +345,7 @@ def stage_swap(host, pid, fill, dest=None, keep=False, new_only=False):
             if had:
                 old.rename(dest)
             raise
+        arrived(host, pid, dest if had else None)
         if not keep:
             discard(host, old)
     finally:
@@ -613,6 +615,31 @@ def _untidied(pid, said, cleans_up, why):
     )
 
 
+def fit_devices(host, pid, meta=None):
+    """Takes back the devices at home that this plugin.json does not ask for. Without one: all, so that the
+    next plugin of this name must ask again, also when the settings of this one are kept."""
+    if os.path.lexists(host.CONF.parent / "home-devices.json"):
+        kept, asks = host.use("fy_devices"), host.use("fy_home_ask")
+        if kept is None or asks is None:
+            raise RuntimeError("that part of Framey is missing")
+        kept, asked = kept.of(host), asks.declared(meta)
+        if not asked:
+            return kept.forget(pid)
+        for device in kept.listed(pid):
+            if device["key"] not in asked:
+                kept.forget(pid, device["key"])
+
+
+def arrived(host, pid, folder=None):
+    """A plugin is in its place. `folder`: it replaced one of the same name, and may keep what both ask for."""
+    try:
+        fit_devices(host, pid, folder and host.manifest(folder))
+    except Exception as e:
+        # The plugin still goes in. A device it does not ask for is refused at each request as well.
+        why = type(e).__name__
+        host.log("plugin", pid, "its devices at home were not looked through:", why)
+
+
 async def uninstall(host, arg):
     a = arg if isinstance(arg, dict) else {"id": arg}
     pid, wipe, left, warnings = a.get("id"), a.get("purge") is True, [], []
@@ -641,7 +668,7 @@ async def uninstall(host, arg):
         warnings.append(untidied)
         host.log(untidied)
     pictures = host.use("fy_pictures")
-    for step in ("answer", "data", "settings", "icon"):
+    for step in ("answer", "data", "settings", "icon", "devices at home"):
         try:
             if step == "answer":
                 forget_yes(host, pid)
@@ -650,6 +677,8 @@ async def uninstall(host, arg):
             elif step == "icon":
                 if pictures:
                     pictures.forget(host, pid)
+            elif step == "devices at home":
+                fit_devices(host, pid)
             elif wipe:
                 left = host.purge(pid)["failed"]
         except Exception as e:

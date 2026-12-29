@@ -1,0 +1,22 @@
+{
+  "id": "home-lamp",
+  "name": "Home Lamp",
+  "version": "1.0.0",
+  "short": "Lamp",
+  "api": 1,
+  "framey": {
+    "min": "1.0.2"
+  },
+  "platform": [
+    "linux-aarch64",
+    "linux-x86_64"
+  ],
+  "home": {
+    "lamp": {
+      "label": "your lamp",
+      "why": "Turns it on and off",
+      "scheme": "http",
+      "port": 80
+    }
+  }
+}

@@ -18,6 +18,7 @@ fy-dev.js
 fy-fit.js
 fy-guest.js
 fy-home-dev.js
+fy-home-devices.js
 fy-home-file.js
 fy-home-kit.js
 fy-home-own.js
@@ -98,6 +99,7 @@ fy_decky_rules.py
 fy_decky_runtime.py
 fy_decky_update.py
 fy_dev.py
+fy_devices.py
 fy_diag.py
 fy_doubt.py
 fy_fetch.py
@@ -107,7 +109,12 @@ fy_first_minute.py
 fy_from_first.py
 fy_frontend.py
 fy_github.py
+fy_give_back.py
 fy_guest.py
+fy_home_ask.py
+fy_home_fetch.py
+fy_home_net.py
+fy_home_search.py
 fy_image.py
 fy_inside.py
 fy_install.py
@@ -135,6 +142,7 @@ fy_platform.py
 fy_plugins.py
 fy_protected.py
 fy_proto.py
+fy_receipts.py
 fy_redact.py
 fy_redact_words.py
 fy_report.py
@@ -189,6 +197,7 @@ starters/file.js
 starters/folder.js
 starters/folder.py
 starters/games.js
+starters/home.js
 starters/index.json
 starters/later.js
 starters/link.js

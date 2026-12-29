@@ -118,10 +118,12 @@
 			if (page) ui.pages[id] = page(ui);
 		});
 		if (core.homePages && core.homePages.dev) ui.pages.dev = core.homePages.dev(ui);
+		if (core.homePages && core.homePages.devices) ui.pages.devices = core.homePages.devices(ui);
 		const past = recall(),
 			wanted = core.homePlugin || past.plugin;
 		core.homePlugin = "";
 		const land = () => {
+			if (ui.pages.devices && ui.pages.devices.wanted()) return ui.pages.devices.open();
 			if (news.left && ui.pages.plugins) return ui.pages.plugins.leftBehind(obj(news.left));
 			if ((wanted || past.added) && ui.pages.plugins) {
 				ui.loading("plugins");

@@ -336,6 +336,10 @@ async def panel(host, on):
         await ui_panel_visibility(host, on)
     if not on and getattr(host, "GUEST", None):
         host.spawn(host.use("fy_guest").stop(host))
+    if not on:  # Nobody waits for the devices at home any more, see fy_home_ask.
+        host.home_look = None
+        if getattr(host, "home_searching", None):
+            host.home_searching.cancel()
     unfinished = host.use("fy_unfinished_install") if on else None
     if unfinished:
         host.spawn(unfinished.tell(host))

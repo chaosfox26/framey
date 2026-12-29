@@ -68,6 +68,10 @@ for _mod, _names in (
     ),
     ("fy_update_news", "update_ask update_news"),
     ("fy_file_install", "file_places file_look link_look file_install"),
+    (
+        "fy_home_ask",
+        "home_ask home_search home_look home_answer home_list home_forget home_state",
+    ),
 ):
     OWNER.update(dict.fromkeys(_names.split(), _mod))
 LOCKED = frozenset(

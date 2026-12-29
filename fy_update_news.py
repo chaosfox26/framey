@@ -3,7 +3,7 @@
 Front door: update_ask and update_news for Framey's window, and from_store(host, manifests) for the daily check.
 """
 
-from fy_catalog_format import read_decky_receipt, read_receipt
+from fy_receipts import read_decky_receipt, read_receipt
 from fy_update_base import prefs_of
 from fy_update_record import normalise
 
@@ -18,8 +18,11 @@ def _from_decky(host, manifests):
 
 async def from_store(host, manifests):
     """What the Stores have for the plugins that came from them, as records for the daily check."""
-    catalog, found, fetched = host.use("fy_catalog"), {}, set()
-    for pid, source in (_from_decky(host, manifests) if catalog else {}).items():
+    decky, found, fetched = _from_decky(host, manifests), {}, set()
+    mine = [m["id"] for m in manifests if read_receipt(host.PLUGINS / m["id"])]
+    # Without a plugin from a Store its part is not even loaded.
+    catalog = host.use("fy_catalog") if decky or mine else None
+    for pid, source in (decky if catalog else {}).items():
         arg = {"id": pid, "source": source, "refresh": source not in fetched}
         fetched.add(source)
         # Without Decky support there is no entry, and nothing is said about its plugins.
@@ -28,7 +31,6 @@ async def from_store(host, manifests):
             newer = row["update_available"] and row["versions"][0]["inspectable"]
             state = "update" if newer else "current"
             found[pid] = {"latest": row["hash"][:7], "state": state}
-    mine = [m["id"] for m in manifests if read_receipt(host.PLUGINS / m["id"])]
     for place, pid in enumerate(mine if catalog else ()):
         # The first one fetches the list, so what is said about the others is as new.
         reply = await catalog.METHODS["catalog_details"](host, {"id": pid, "refresh": place == 0})

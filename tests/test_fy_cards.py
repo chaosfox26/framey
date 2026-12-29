@@ -60,7 +60,7 @@ WITHOUT = {
     "fy.resource_revoke": SAME,
     "fy.companion": INSIDE,
 }
-OUTSIDE = ("fetch", "openURL", "target", "fy.fetch")
+OUTSIDE = ("fetch", "openURL", "target", "fy.fetch", "home.choose")
 
 
 def table(name, before=""):
@@ -100,7 +100,7 @@ class CardsTests(GuestCase):
 
     async def test_a_card_that_is_only_to_read_never_starts(self):
         read = [c for c in await self.cards() if "not_run" in c]
-        self.assertEqual({c["id"] for c in read}, {"download", "link", "steam"})
+        self.assertEqual({c["id"] for c in read}, {"download", "home", "link", "steam"})
         for card in read:
             self.assertEqual((await self.loader.core("try_start", card["id"]))["code"], "no_card")
 

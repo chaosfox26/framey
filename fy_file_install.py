@@ -21,7 +21,7 @@ import fy_catalog
 import fy_files
 import fy_pkg
 from fy_catalog_feed import finish
-from fy_catalog_format import REPO, CatalogError
+from fy_receipts import REPO, CatalogError
 from fy_catalog_install import (
     ASIDE,
     CHECKOUT,

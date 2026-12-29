@@ -144,8 +144,10 @@ class PartFailureTests(InstallBase):
     """One broken part never takes the others with it."""
 
     def without(self, module):
-        with mock.patch.dict(sys.modules, {module: None}):
-            self.up = fu.Updates(self.host)
+        broken = mock.patch.dict(sys.modules, {module: None})
+        broken.start()  # For the whole test, because a part loads at its first use.
+        self.addCleanup(broken.stop)
+        self.up = fu.Updates(self.host)
         self.host.api[releases_path()] = [rel_json("v1.3.0")]
 
     async def test_without_the_batch_part_a_single_update_still_works(self):

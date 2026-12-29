@@ -42,6 +42,7 @@ PANEL_JS = (
     "fy-home-file.js",
     "fy-news.js",
     "fy-home-settings.js",
+    "fy-home-devices.js",
     "fy-guest.js",
     "fy-home-own.js",
     "fy-home-dev.js",

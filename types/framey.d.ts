@@ -656,7 +656,10 @@ interface FrameyApi {
   t(key: string, vars?: FrameyTranslationVars): string;
   /** Requests the native HTTPS handler; does not confirm page visibility. */
   openURL(url: string): Promise<{ requested: true }>;
+  /** Takes `https` addresses, and `home://<key>/<path>` for a device at home that the person let this plugin use. */
   fetch(url: string, options?: FrameyFetchOptions): Promise<FrameyFetchResult>;
+  /** Devices in the person's home network, named under `home` in plugin.json. */
+  readonly home: FrameyHome;
   resource(root: "data" | "runtime", path: string, ttl?: number): Promise<string>;
   revoke(url: string): Promise<boolean>;
   log(level: FrameyLogLevel, msg: string): void;
@@ -667,6 +670,18 @@ interface FrameyApi {
 
   pickFile?(options?: FrameyPickOptions): Promise<FrameyPickFileResult | null>;
   pickFolder?(options?: FrameyPickOptions): Promise<FrameyPickFolderResult | null>;
+}
+
+type FrameyHomeState =
+  "ready" | "not_allowed" | "away" | "changed" | "certificate" | "missing" | "unknown";
+
+interface FrameyHome {
+  /** Framey asks the person which device this plugin may use. Call it from a press of a button on your own page.
+      `null` means "Not now". The address stays with Framey. */
+  choose(key: string): Promise<{ name: string } | null>;
+  /** What Framey knows, mostly from your last request. It asks the device nothing, so only a new request finds out
+      whether a device that was `missing` is back. */
+  state(key: string): Promise<FrameyHomeState>;
 }
 
 interface FrameyPlugin {

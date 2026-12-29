@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "lint": "eslint --no-error-on-unmatched-pattern *.js 'modules/*/*.js' compat/*.js 'decky_runtime/**/*.js' examples/*/*.js *.mjs tests/browser/*.mjs",
-    "format:check": "prettier --check --no-error-on-unmatched-pattern *.js 'modules/*/*.js' compat/*.js 'decky_runtime/**/*.js' examples/*/source.js examples/hello-plugin/main.js examples/starter/main.js types/*.ts *.mjs tests/browser/*.mjs",
+    "format:check": "prettier --check --no-error-on-unmatched-pattern *.js 'modules/*/*.js' compat/*.js 'decky_runtime/**/*.js' examples/*/source.js examples/hello-plugin/main.js examples/home-lamp/main.js examples/starter/main.js types/*.ts *.mjs tests/browser/*.mjs",
     "types:check": "tsc --strict --noEmit --lib ES2020,DOM types/framey.d.ts",
     "python:types": "pyright",
     "javascript:types": "tsc -p tsconfig.checks.json",

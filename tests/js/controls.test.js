@@ -89,6 +89,14 @@ const toLink = ["Store", "File or link", "From a link"],
 const LINK_PAGE = { Back: shows(/The link to a plugin's ZIP/), Close: closes };
 const ANOTHER = { "Another link": env => assert.equal(env.document.querySelector(".fy-panel input").value, "") };
 
+/* A plugin that asks for a device at home, and may use this one. */
+const AT_HOME = {
+	...one({ home: { lamp: { label: "your lamp" } } }),
+	home_list: { devices: [{ key: "lamp", name: "Desk light", address: "192.168.1.40", label: "your lamp" }] },
+	home_forget: { ok: true },
+};
+const DEVICES = sends("home_list", { id: "clock" }, /Night Clock may use:.*Desk light/);
+
 /* name, answers, the presses that lead there, and every control with what it must do. */
 const SCREENS = [
 	[
@@ -154,6 +162,17 @@ const SCREENS = [
 			"Night Clock": shows(/Start/),
 			"Night Clock (switch)": sends("disable", "clock"),
 			"Fix it": sends("settings_repair", undefined, /./),
+		},
+	],
+	[
+		"a setting in loader.json is wrong",
+		{ ...one(), status: { settings_state: "ok", setup: [{ key: "log_level", text: "A made-up reason" }] } },
+		["Plugins"],
+		{
+			...TABS,
+			"Night Clock": shows(/Start/),
+			"Night Clock (switch)": sends("disable", "clock"),
+			"What is wrong": shows(/Unusual settings/, /A made-up reason/),
 		},
 	],
 	[
@@ -279,6 +298,21 @@ const SCREENS = [
 		},
 	],
 	[
+		"more about a plugin that has shown messages in Steam",
+		{ ...one({ messages: true }), mod_quiet: { order: [], hidden: [], prefs, quiet: ["clock"] } },
+		options,
+		{
+			Back: shows(/Start/),
+			Close: closes,
+			Update: sends("update", "clock", /Updated/),
+			Restart: sends("reload_one", "clock", /Restarted/),
+			"More tools": opens("#modules"),
+			"Messages in Steam": sends("mod_quiet", { id: "clock", quiet: true }, /Off for this plugin/),
+			"Night Clock (switch)": sends("mod_quiet", { id: "clock", quiet: true }, /Off for this plugin/),
+			Remove: shows(/Remove this plugin\?/),
+		},
+	],
+	[
 		"more about a plugin that keeps an older version",
 		one({ held: true }),
 		options,
@@ -300,6 +334,37 @@ const SCREENS = [
 			Cancel: shows(/Restart/),
 			"Go back": sends("rollback", "clock", /The older version is back/),
 		},
+	],
+	[
+		"a plugin that uses a device at home",
+		AT_HOME,
+		manage,
+		{
+			...BACK,
+			"More for Night Clock": shows(/Restart/),
+			Start: sends("reload_one", "clock", /Started/),
+			"Devices at home": DEVICES,
+		},
+	],
+	[
+		"more about a plugin that uses a device at home",
+		AT_HOME,
+		options,
+		{
+			Back: shows(/Start/),
+			Close: closes,
+			Update: sends("update", "clock", /Updated/),
+			Restart: sends("reload_one", "clock", /Restarted/),
+			"More tools": opens("#modules"),
+			"Devices at home": DEVICES,
+			Remove: shows(/Remove this plugin\?/),
+		},
+	],
+	[
+		"the devices at home that a plugin may use",
+		AT_HOME,
+		[...options, "Devices at home"],
+		{ ...TO_OPTIONS, "Remove Desk light": sends("home_forget", { id: "clock", key: "lamp" }, /Removed/) },
 	],
 	[
 		"something was left behind by an uninstall",
@@ -577,6 +642,7 @@ const SCREENS = [
 			"Framey updates (switch)": sends("prefs_set", { notify_loader: false }),
 			"Plugin updates": sends("prefs_set", { notify_plugins: false }),
 			"Plugin updates (switch)": sends("prefs_set", { notify_plugins: false }),
+			"Next page": shows(/Test versions/, /tried less and can go wrong/),
 			"Versions and notes": opens("#settings:updates"),
 			"Check for updates": sends("loader_check", undefined, /You have the latest version/),
 		},
@@ -593,8 +659,21 @@ const SCREENS = [
 			"Framey updates (switch)": refuses("prefs_set", /Needs the daily check/),
 			"Plugin updates": refuses("prefs_set", /Turn on the daily check first/),
 			"Plugin updates (switch)": refuses("prefs_set", /Needs the daily check/),
+			"Next page": shows(/Test versions/, /tried less and can go wrong/),
 			"Versions and notes": opens("#settings:updates"),
 			"Check for updates": sends("loader_check"),
+		},
+	],
+	[
+		"update choices, the second page",
+		{ loader_check: { loader: { state: "current" } } },
+		["Settings", "Updates", "Next page"],
+		{
+			Back: shows(/Check every day/, /Versions and notes/),
+			Close: closes,
+			"Test versions": byHand("prefs_set"),
+			"Test versions (switch)": byHand("prefs_set"),
+			"Check for updates": sends("loader_check", undefined, /You have the latest version/),
 		},
 	],
 	[

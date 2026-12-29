@@ -1,6 +1,6 @@
 """Remembers what the last update checks found, and tells the badge and the notices."""
 
-from fy_catalog_format import read_decky_receipt, read_receipt
+from fy_receipts import read_decky_receipt, read_receipt
 from fy_update_base import (
     clean_text,
     disabled_in,

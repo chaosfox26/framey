@@ -15,7 +15,8 @@ from pathlib import Path
 import fy_net
 import fy_pkg
 import fy_store
-from fy_catalog_format import CATALOG_MAX, REPO, SLUG, STOPS, CatalogError, clean_text
+from fy_catalog_format import CATALOG_MAX, SLUG, STOPS, CatalogError, clean_text
+from fy_receipts import REPO
 
 CACHE_MAX = 1_572_864
 TTL, RETRY = 86400, 900

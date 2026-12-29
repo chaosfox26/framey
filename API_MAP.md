@@ -82,7 +82,9 @@ def call(method, arg):
 | `onShown(fn)` | Tells you when your own page goes on or off the screen. Stop refreshing while it is off. |
 | `t(key, vars?)` | Gives the words for a key in the person's language. |
 | `openURL(url)` | Opens an `https` link in the headset's browser. |
-| `fetch(url, options?)` | Downloads from a public `https` address. |
+| `fetch(url, options?)` | Downloads from a public `https` address, or from a device at home that the person allowed (`home://`). |
+| `home.choose(key)` | Asks the person which device at home your plugin may use. Gives its name, or `null` for "Not now". |
+| `home.state(key)` | Says how the last request to that device ended, or that it is not allowed or far away. |
 | `resource(root, path, ttl?)` | Gives a link to one of your files, for a picture, sound or video. |
 | `revoke(url)` | Ends such a link early. |
 | `log(level, msg)` | Writes a line to your plugin's log. |
@@ -245,6 +247,13 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `try_cards` | The cards in "Make your own", with their code. | `fy_guest` | Framey |
 | `try_start` | Runs one card beside your plugins. | `fy_guest` | Framey |
 | `try_stop` | Ends what is being tried. A card's data goes with it. | `fy_guest` | Framey |
+| `home_answer` | The person allowed what the newest question shows. Counts once | `fy_home_ask` | Framey |
+| `home_ask` | Who asks for a device at home, what for, and what it has now | `fy_home_ask` | Framey |
+| `home_forget` | Takes a device back from a plugin, at once | `fy_home_ask` | Framey |
+| `home_list` | The devices at home that a plugin may use | `fy_home_ask` | Framey |
+| `home_look` | Looks once at a chosen or typed device and prepares the question. Sends it nothing | `fy_home_ask` | Framey |
+| `home_search` | Looks for 3 seconds which devices announce themselves in the home network. With `stop` it ends the search that runs | `fy_home_ask` | Framey |
+| `home_state` | How the last request to the plugin's device ended, or that it is not allowed or far away. Asks the device nothing | `fy_home_ask` | plugins |
 | `inside_look` | Whether Valve's own menus and `FrameyReact` are on in Steam's page now. Only in developer mode. | `fy_inside` | Framey |
 | `inside_set` | Turns either of them on or off, until Steam's page loads again. Only in developer mode. | `fy_inside` | Framey |
 | `check` | Looks for updates of all plugins. | `fy_jobs` | Framey |

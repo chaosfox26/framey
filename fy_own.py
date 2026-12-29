@@ -226,6 +226,9 @@ async def own_ready(host, arg):
     except OSError as e:
         host.log("a finished plugin could not be moved:", e)
         return {"error": NOT_SAVED, "code": "not_saved"}
+    installs = host.use("fy_install")
+    if installs:
+        installs.arrived(host, pid)
     if arg.get("keep") is True:
         _hand_over(host, pid)
     host.purge(PREFIX + pid)

@@ -13,13 +13,11 @@ import ipaddress
 import json
 import math
 import re
-import stat
 import urllib.parse
-from pathlib import Path
 
 import fy_net
 import fy_pkg
-import fy_store
+from fy_receipts import COMMIT, CatalogError, clean_text, package_path, repository_url
 
 CATALOG_MAX = 524288
 PLUGIN_MAX = 200
@@ -27,10 +25,6 @@ LIST_NAME = "Plugin catalog"
 # The codes for a whole list that this Framey cannot use: it may be meant to stop installs.
 NEWER, UNSUPPORTED = STOPS = ("newer_list", "unsupported_catalog")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,31}\Z")
-REPO = re.compile(
-    r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\Z"
-)
-COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 ENTRY_KEYS = frozenset(
     (
@@ -58,24 +52,6 @@ ENTRY_KEYS = frozenset(
 # Lists, not sets, so that any JSON value can be looked for in them.
 KNOWN = sorted(ENTRY_KEYS)
 EMPTY = [None, [], {}]
-
-
-class CatalogError(ValueError):
-    def __init__(self, code, message):
-        self.code, self.message = code, str(message)[:300]
-        self.retry_after = 0
-        super().__init__(self.message)
-
-
-def clean_text(value, limit, field, empty=True):
-    if (
-        not isinstance(value, str)
-        or len(value) > limit
-        or any(not c.isprintable() for c in value)
-        or (not empty and not value.strip())
-    ):
-        raise CatalogError("bad_catalog", "%s is not valid" % field)
-    return value.strip()
 
 
 def _object(pairs):
@@ -149,29 +125,6 @@ def validate_source_url(url):
         )
 
 
-def repository_url(value):
-    value = clean_text(value, 240, "source.repository", False)
-    match = REPO.fullmatch(value)
-    if not match or match[1] in (".", "..") or match[2] in (".", "..") or match[2].endswith(".git"):
-        raise CatalogError(
-            "bad_catalog", "Package source must be a canonical GitHub repository URL"
-        )
-    return value
-
-
-def _path(value):
-    value = clean_text(value, 200, "source.path")
-    if not value:
-        return ""
-    pieces = value.split("/")
-    if len(pieces) > 6 or any(
-        not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}", x) or x in (".", "..")
-        for x in pieces
-    ):
-        raise CatalogError("bad_catalog", "Package subdirectory is not a safe relative path")
-    return value
-
-
 def _no_empty_limits(raw):
     """fy_pkg reads an empty limit as no limit. Here it is a mistake that would remove one."""
     limits = [raw[key] for key in ("platform", "api", "framey", "artifact") if key in raw]
@@ -204,7 +157,7 @@ def _entry(raw):
         sha = source.get("commit")
         if not isinstance(sha, str) or not COMMIT.fullmatch(sha):
             raise CatalogError("bad_catalog", "Package source requires an immutable full commit")
-        src.update(commit=sha, path=_path(source.get("path", "")))
+        src.update(commit=sha, path=package_path(source.get("path", "")))
     elif source.get("commit") or source.get("path"):
         raise CatalogError(
             "bad_catalog", "Setup listings cannot declare installable package sources"
@@ -340,57 +293,3 @@ def visible(entry, source):
 
 def fingerprint(source, entry):
     return hashlib.sha256(encode_json({"source": source, "entry": entry}).encode()).hexdigest()
-
-
-def _receipt(path):
-    """What stands beside an installed plugin about where it came from, or None."""
-    marker = Path(path) / ".catalog.json"
-    try:
-        status = marker.lstat()
-        if not stat.S_ISREG(status.st_mode) or status.st_size > 8192:
-            return None
-    except OSError:
-        return None
-    raw = fy_store.read_json(marker, None, 8192)
-    if not isinstance(raw, dict) or raw.get("v") != 1 or not isinstance(raw.get("source"), dict):
-        return None
-    return raw
-
-
-def read_decky_receipt(path):
-    """Which of Decky's lists an imported plugin came from, and its package's checksum, or None."""
-    raw = _receipt(path) or {}
-    source, digest = raw.get("source", {}).get("id"), raw.get("hash")
-    if (
-        (raw.get("format"), raw.get("id")) != ("decky", Path(path).name)
-        or source not in ("decky_stable", "decky_testing")
-        or not isinstance(digest, str)
-    ):
-        return None
-    return {"source": source, "hash": digest}
-
-
-def read_receipt(path):
-    """Which entry of Framey's own Store a plugin came from, or None."""
-    raw = _receipt(path)
-    if raw is None:
-        return None
-    try:
-        src = raw["source"]
-        if (
-            not isinstance(raw.get("id"), str)
-            or not fy_pkg.ID.fullmatch(raw["id"])
-            or not isinstance(src.get("commit"), str)
-            or not COMMIT.fullmatch(src["commit"])
-        ):
-            return None
-        return {
-            "id": raw["id"],
-            "source": {
-                "repository": repository_url(src["repository"]),
-                "commit": src["commit"],
-                "path": _path(src.get("path", "")),
-            },
-        }
-    except (CatalogError, KeyError, TypeError):
-        return None

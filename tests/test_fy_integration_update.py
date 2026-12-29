@@ -127,7 +127,7 @@ class UpdateTests(Base):
         loader = await self.start()
         before = (loader.dir / "main.js").read_text()
         self.serve(loader, "2.0.0", NEW, framey={"min": "9.0.0"})
-        self.assertEqual((await loader.core("update", "a"))["error"], "Needs Framey 9.0.0 or newer; you have 1.0.2")
+        self.assertEqual((await loader.core("update", "a"))["error"], "Needs Framey 9.0.0 or newer; you have " + loader.fy.VERSION)
         self.serve(loader, "2.0.0", NEW, platform=["linux-sparc"])
         self.assertIn("this headset is", (await loader.core("update", "a"))["error"])
         self.serve(loader, "2.0.0", NEW, api=2)
@@ -287,7 +287,7 @@ async def call(method, arg):
         loader = await self.start()
         fy = loader.fy
         bad = H.mkzip({"plugin.json": json.dumps({"id": "z", "name": "Z", "framey": {"min": "3.0.0"}}), "main.js": "1"})
-        self.assertEqual(await fy.install_zip(bad), {"error": "Needs Framey 3.0.0 or newer; you have 1.0.2"})
+        self.assertEqual(await fy.install_zip(bad), {"error": "Needs Framey 3.0.0 or newer; you have " + fy.VERSION})
         self.assertFalse((loader.plugins / "z").exists())
         good = H.mkzip({"plugin.json": json.dumps({"id": "z", "name": "Z", "api": 1}), "main.js": "1"})
         self.assertEqual(await fy.install_zip(good), {"ok": "z"})

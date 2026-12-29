@@ -101,6 +101,9 @@ class OldWorker(fy_worker.Worker):
     """1.0 let calls run as long as they liked, took answers of any size, and never ended a backend's own tasks."""
 
     line_max = fy_old_plugins.LINE_MAX
+    # Framey would promise what this one gave back to the others. It fills again without showing in its size, which is
+    # what Linux limits, so all of them together would pass the end of the service.
+    gives_back = False
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -263,6 +266,8 @@ def main():
             pass
     gc.collect()
     gc.freeze()  # Looking for garbage in what is shared would copy it.
+    if spare := fy_worker.optional("fy_give_back"):
+        spare.give_back()  # Or every backend would inherit it.
     while True:
         data, pipes, _, _ = socket.recv_fds(line, 65536, 3)
         if not data:

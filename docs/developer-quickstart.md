@@ -116,7 +116,7 @@ Four habits save the most trouble:
 - Check every argument in Python, even ones your own page sends.
 - Create timers and listeners through `api` (`api.timeout`, `api.on`). Framey then clears them for you.
 
-When you want more, [Starter](../examples/starter) adds events, notifications, translations, extra pages and the file picker. The [reference](plugins.md) explains every call.
+When you want more, [Starter](../examples/starter) adds events, notifications, translations, extra pages and the file picker, and [Home Lamp](../examples/home-lamp) uses a device in the person's home network. The [reference](plugins.md) explains every call.
 
 ## Share it
 

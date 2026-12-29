@@ -79,6 +79,14 @@ async def name_damaged_parts(host):
         bad.append(card.CARD)
     if bad:
         await name_damaged(host, bad)
+    give_back(host)
+
+
+def give_back(host):
+    """Something large has ended, such as reading all of Framey's files."""
+    part = host.use("fy_give_back")
+    if part:
+        part.give_back()
 
 
 def flush_install(host):

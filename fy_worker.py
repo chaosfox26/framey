@@ -229,6 +229,7 @@ class Rpc:
 
 class Worker:
     line_max = fy_proto.LINE_MAX
+    gives_back = True
 
     def __init__(self, loop, out, sdk_module=None, store_module=None):
         self.loop, self.out, self.sdk_module, self.store_module = (
@@ -537,6 +538,8 @@ class Worker:
         self.init(m)
         await self.hook("startup", self.context(), self.startup_timeout, "startup")
         self.ready = True
+        if self.gives_back and (spare := optional("fy_give_back")):
+            spare.give_back()  # What reading and compiling the plugin took.
         hooks = [n for n in HOOKS if callable(getattr(self.mod, n, None))]
         return {
             "hooks": hooks,

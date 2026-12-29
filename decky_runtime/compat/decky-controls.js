@@ -13,6 +13,7 @@ const createFrameyDeckyControls = function ({
 	dialogs,
 	routes,
 	parts,
+	buttons,
 }) {
 	const h = R.createElement;
 	const children = p => p.children;
@@ -79,12 +80,17 @@ const createFrameyDeckyControls = function ({
 	/* Tells the plugin's author which handlers will never be called. */
 	const reportHandlers = (name, p, pressable) => {
 		for (const key of Object.keys(p))
-			if (typeof p[key] === "function" && (gamepadOnly.test(key) || (!pressable && pressNames.test(key))))
+			if (
+				typeof p[key] === "function" &&
+				((gamepadOnly.test(key) && !buttons?.hears(key, p)) || (!pressable && pressNames.test(key)))
+			)
 				reportOnce("DFL." + name + "." + key);
 	};
+	/* The ref of a control whose controller buttons work (decky-buttons.js). */
+	const useControl = (p, ref) => (buttons ? buttons.useControl(p, ref) : ref);
 	const box = (name, tag, className) => p => {
 		reportHandlers(name, p);
-		return h(tag, { className, style: p.style }, children(p));
+		return h(tag, { className, style: p.style, ref: useControl(p) }, children(p));
 	};
 	const pageProperty =
 		/^(id|title|role|tabIndex|hidden|dir|lang|draggable|data-.*|aria-.*|on(Focus|Blur|Mouse|Pointer|Key|Touch|Drag|Drop|Wheel|Scroll|ContextMenu|DoubleClick)\w*)$/;
@@ -114,24 +120,24 @@ const createFrameyDeckyControls = function ({
 		};
 	};
 	const Focusable = R.forwardRef((p, ref) =>
-		h("div", { ...pressable(p, shared("Focusable", p, "fy-decky-focusable")), ref }, p.children),
+		h("div", { ...pressable(p, shared("Focusable", p, "fy-decky-focusable")), ref: useControl(p, ref) }, p.children),
 	);
 	const Field = R.forwardRef((p, ref) =>
 		h(
 			// A label passes its clicks to the control inside it, so a pressable field is not one.
 			pressOf(p) ? "div" : "label",
-			{ ...pressable(p, shared("Field", p, "fy-decky-field")), ref },
+			{ ...pressable(p, shared("Field", p, "fy-decky-field")), ref: useControl(p, ref) },
 			p.icon,
 			h("span", null, p.label),
 			p.children,
 			p.description ? h("small", null, p.description) : null,
 		),
 	);
-	const label = (name, p, control) => {
+	const label = (name, p, control, ref) => {
 		reportHandlers(name, p);
 		return h(
 			"label",
-			{ className: "fy-decky-field", style: p.style },
+			{ className: "fy-decky-field", style: p.style, ref: ref ?? useControl(p) },
 			h("span", null, p.label),
 			control,
 			p.description ? h("small", null, p.description) : null,
@@ -147,12 +153,13 @@ const createFrameyDeckyControls = function ({
 				type: "button",
 				disabled: p.disabled,
 				onClick: pressOf(p),
-				ref,
+				ref: useControl(p, ref),
 			},
 			p.children ?? p.label,
 		),
 	);
 	const dropdown = p => {
+		const ref = useControl(p); // Up here, because a hook has to run at every drawing, with a label or without.
 		const values = p.rgOptions || p.options || [];
 		const selected = p.selectedOption?.data ?? p.selectedOption;
 		// Options are told apart by position: their data may be objects that all print alike.
@@ -163,6 +170,7 @@ const createFrameyDeckyControls = function ({
 			"select",
 			{
 				disabled: p.disabled,
+				ref: p.label ? undefined : ref,
 				value: position < 0 ? "" : String(position),
 				onChange: event => p.onChange?.(values[Number(event.target.value)]),
 			},
@@ -174,7 +182,7 @@ const createFrameyDeckyControls = function ({
 				),
 			),
 		);
-		if (p.label) return label("Dropdown", p, select);
+		if (p.label) return label("Dropdown", p, select, ref);
 		reportHandlers("Dropdown", p);
 		return select;
 	};
@@ -188,7 +196,7 @@ const createFrameyDeckyControls = function ({
 			reportHandlers("PanelSection", p);
 			return h(
 				"section",
-				{ className: "fy-decky-section", style: p.style },
+				{ className: "fy-decky-section", style: p.style, ref: useControl(p) },
 				p.title ? h("h2", null, p.title) : null,
 				p.children,
 			);
@@ -200,7 +208,7 @@ const createFrameyDeckyControls = function ({
 				type: "checkbox",
 				checked: !!p.value,
 				disabled: p.disabled,
-				ref: p.navRef,
+				ref: useControl(p, p.navRef),
 				"aria-label": p["aria-label"],
 				className: p.className,
 				style: p.style,

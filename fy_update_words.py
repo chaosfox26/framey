@@ -1,11 +1,10 @@
 """Says in plain English what went wrong with an update, and keeps the technical detail apart."""
 
 import errno
-import http.client
 import json
 import re
+import sys
 import urllib.error
-import zipfile
 import zlib
 
 CONFIRM = "Going back to %s keeps your settings and data, but this older version may not be able to read data saved by the newer one. Your current version is kept until you choose Keep this version."
@@ -112,18 +111,23 @@ def is_rate_limit(e):
     )
 
 
+def _is(e, module, name):
+    """Is `e` such an error? Asked without loading the module: where it is not loaded, nothing can raise its errors."""
+    return isinstance(e, getattr(sys.modules.get(module), name, ()))
+
+
 def _said(e):
     if is_rate_limit(e):
         return RATE_LIMIT
     if isinstance(e, urllib.error.HTTPError):
         return NOT_FOUND if e.code == 404 else SERVER if e.code >= 500 else REFUSED
-    if isinstance(e, (ConnectionError, http.client.IncompleteRead)):
+    if isinstance(e, ConnectionError) or _is(e, "http.client", "IncompleteRead"):
         return DROPPED
     if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
         return SLOW
     if isinstance(e, urllib.error.URLError):
         return OFFLINE
-    if isinstance(e, (zipfile.BadZipFile, zlib.error, EOFError)):
+    if isinstance(e, (zlib.error, EOFError)) or _is(e, "zipfile", "BadZipFile"):
         return DAMAGED
     if isinstance(e, OSError):
         if e.errno in (errno.ENOSPC, errno.EDQUOT):

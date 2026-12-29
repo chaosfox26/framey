@@ -389,6 +389,14 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			dialogs: boxes,
 			routes: nativeRoutesEnabled ? routes : null,
 			parts,
+			buttons: createFrameyDeckyButtons({
+				React: view.React,
+				realm,
+				menus: menuAdapter,
+				openMenu: openContextMenu,
+				listensTo: view.listensTo,
+				onError: recordError,
+			}),
 		});
 	}
 	function cleanupHost(nextPanel) {
