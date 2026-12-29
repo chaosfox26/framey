@@ -43,7 +43,7 @@ test("Framey.notify from a plugin carries its name and leaves with it", t => {
 		handle = env.bind("a");
 	handle.register({ render() {} });
 	handle.notify({ title: "Rain soon" });
-	assert.match(env.document.body.textContent, /\[a\] Rain soon/);
+	assert.match(env.document.body.textContent, /From your plugin: a.*Rain soon/s);
 	env.FY.dispose("a", TOK);
 	assert.doesNotMatch(env.document.body.textContent, /Rain soon/);
 });

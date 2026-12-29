@@ -88,9 +88,9 @@ test("disabled Decky Store explains the setting without catalog calls or provide
 		c.calls.some(r => r.method === "catalog_list" || r.method === "catalog_sources"),
 		false,
 	);
-	assert.match(c.box.textContent, /Decky compatibility is off/);
+	assert.match(c.box.textContent, /Decky support is off/);
 	const settings = [...c.box.querySelectorAll('[role="button"]')].find(
-		n => n.getAttribute("aria-label") === "Decky compatibility settings",
+		n => n.getAttribute("aria-label") === "Decky settings",
 	);
 	assert.ok(settings);
 	c.env.window.close();
@@ -161,6 +161,57 @@ test("an enabled runtime provider failure is unavailable rather than falsely swi
 	await settle();
 	assert.match(c.box.textContent, /Decky Store is unavailable/);
 	assert.match(c.box.textContent, /Runtime source could not be verified/);
-	assert.equal(c.box.textContent.includes("Decky compatibility is off"), false);
+	assert.equal(c.box.textContent.includes("Decky support is off"), false);
+	c.env.window.close();
+});
+test("the open Decky Store starts again when its runtime is replaced, and says so when it is gone", async () => {
+	const enabled = {
+		installed: true,
+		enabled: true,
+		requested_enabled: true,
+		version: "1",
+		previous_version: null,
+		generation: 4,
+		phase: "enabled",
+		error: null,
+	};
+	const c = boot({ decky_runtime_status: enabled });
+	const listeners = new Set();
+	const opened = [];
+	let disposed = 0;
+	c.K.optionalRuntime = {
+		invalidate() {},
+		subscribe(fn) {
+			listeners.add(fn);
+			return () => listeners.delete(fn);
+		},
+		store(context) {
+			opened.push(context);
+			context.box.textContent = "Decky list " + opened.length;
+			return Promise.resolve({
+				dispose() {
+					disposed++;
+				},
+			});
+		},
+	};
+	const retire = async () => {
+		for (const fn of [...listeners]) fn(false);
+		await settle();
+	};
+	c.env.window.Framey.pages.decky_store.render(c.box);
+	await settle();
+	assert.match(c.box.textContent, /Decky list 1/);
+	await retire();
+	assert.equal(disposed, 1, "the retired page is closed once");
+	assert.match(c.box.textContent, /Decky list 2/, "a dead list must not stay on screen");
+	c.replies.decky_runtime_status = { ...enabled, installed: false, enabled: false, requested_enabled: false };
+	await retire();
+	assert.match(c.box.textContent, /Decky support is off/);
+	assert.equal(opened.length, 2);
+	c.env.window.Framey.pages.decky_store.leave();
+	c.replies.decky_runtime_status = enabled;
+	await retire();
+	assert.equal(opened.length, 2, "a page that was left must not open itself again");
 	c.env.window.close();
 });

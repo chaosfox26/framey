@@ -1,9 +1,11 @@
 import sys
+import email.message
 import hashlib
 import io
 import json
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -13,8 +15,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fy_catalog
 from decky_runtime import catalog as fy_decky_catalog
+from decky_runtime import package
+import fy_fetch
 import fy_net
 from test_fy_catalog_flow import FakeHost
+
+
+def refused(status, wait):
+    """What the download raises when the server answers with this status."""
+    headers = email.message.Message()
+    headers["retry-after"] = str(wait)
+    return urllib.error.HTTPError("https://private.example", status, "private response", headers, None)
+
+
+def answered(*answers):
+    """A stand-in for fy_fetch.fetch: each answer is an error to raise, or the bytes that arrive."""
+    left = list(answers) if len(answers) > 1 else None
+
+    def fetch(host, url, headers, hosts, limit, progress, to):
+        answer = left.pop(0) if left is not None else answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        progress(len(answer), len(answer))
+        to.write(answer)
+        return to
+
+    return fetch
 
 
 class RequestIdentity(unittest.IsolatedAsyncioTestCase):
@@ -34,13 +60,16 @@ class RequestIdentity(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(fetch.await_count, 3)
                     for call in fetch.await_args_list:
                         self.assertEqual(call.kwargs["headers"], {"Accept": "application/json", "User-Agent": expected})
-                with mock.patch.object(fy_net, "fetch_bytes", new=mock.AsyncMock(return_value=b"archive")) as archive:
-                    for _ in range(2):
-                        self.assertEqual(await decky._archive(fy_decky_catalog.CDN + "a" * 64 + ".zip"), b"archive")
-                    self.assertEqual(archive.await_count, 2)
-                    for call in archive.await_args_list:
-                        self.assertEqual(call.kwargs["headers"], {"User-Agent": expected})
-                        self.assertEqual(call.kwargs["max_bytes"], fy_decky_catalog.ARCHIVE_MAX)
+                with mock.patch.object(fy_fetch, "fetch", side_effect=answered(b"archive")) as archive:
+                    for number in range(2):
+                        file = Path(temporary, "archive-%s-%d" % (version, number))
+                        await decky._archive(fy_decky_catalog.CDN + "a" * 64 + ".zip", file, None)
+                        self.assertEqual(file.read_bytes(), b"archive")
+                    self.assertEqual(archive.call_count, 2)
+                    for call in archive.call_args_list:
+                        _, _, headers, _, limit, *_ = call.args
+                        self.assertEqual(headers, {"User-Agent": expected})
+                        self.assertEqual(limit, package.ARCHIVE_MAX)
 
     async def test_invalid_version_or_project_cannot_inject_headers_or_identifiers(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -79,14 +108,13 @@ class StoreAccessBackoff(unittest.IsolatedAsyncioTestCase):
             service = fy_decky_catalog.DeckyCatalog(host, fetcher=metadata)
             entry = (await service.details({"id": "decky-1"}))["entry"]
             request = {"id": entry["id"], "identity": entry["identity"], "version_identity": entry["versions"][0]["identity"], "confirm": True}
-            fetch = mock.AsyncMock(side_effect=fy_net.NetError("network", "private response", status=503, retry_after=3600))
-            with mock.patch.object(fy_net, "fetch_bytes", fetch):
+            with mock.patch.object(fy_fetch, "fetch", side_effect=answered(refused(503, 3600))) as fetch:
                 self.assertEqual((await service.assess(request))["code"], "server_retry")
                 await service.list({"refresh": True})
                 self.assertEqual((await service.assess(request))["code"], "server_retry")
                 restarted = fy_decky_catalog.DeckyCatalog(host, fetcher=metadata)
                 self.assertEqual((await restarted.assess(request))["code"], "server_retry")
-                self.assertEqual(fetch.await_count, 1)
+                self.assertEqual(fetch.call_count, 1)
         self.assertIsNone(fy_catalog._response_access({"status": 503, "headers": {}}, 0))
 
     async def test_malformed_optional_catalog_cannot_erase_valid_denial_deadline(self):
@@ -173,20 +201,18 @@ class StoreAccessBackoff(unittest.IsolatedAsyncioTestCase):
             service = fy_decky_catalog.DeckyCatalog(host, fetcher=metadata)
             entry = (await service.details({"id": "decky-1"}))["entry"]
             request = {"id": entry["id"], "identity": entry["identity"], "version_identity": entry["versions"][0]["identity"], "confirm": True}
-            error = fy_net.NetError("rate_limited", "private response", status=429, retry_after=3600)
-            fetch = mock.AsyncMock(side_effect=[error, payload])
-            with mock.patch.object(fy_net, "fetch_bytes", fetch):
+            with mock.patch.object(fy_fetch, "fetch", side_effect=answered(refused(429, 3600), payload)) as fetch:
                 denied = await service.assess(request)
                 self.assertEqual(denied["code"], "rate_limited")
                 self.assertNotIn("private", denied["error"])
                 self.assertEqual((await service.assess(request))["code"], "rate_limited")
                 restarted = fy_decky_catalog.DeckyCatalog(host, fetcher=metadata)
                 self.assertEqual((await restarted.assess(request))["code"], "rate_limited")
-                self.assertEqual(fetch.await_count, 1)
+                self.assertEqual(fetch.call_count, 1)
                 host.clock += 3601
                 successful = await restarted.assess(request)
                 self.assertTrue(successful["assessment"]["not_executed"])
-                self.assertEqual(fetch.await_count, 2)
+                self.assertEqual(fetch.call_count, 2)
 
 
 if __name__ == "__main__":

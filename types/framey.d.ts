@@ -70,6 +70,21 @@ interface FrameySteam {
     operation: "focus",
     args?: Readonly<Record<string, never>>,
   ): Promise<FrameySteamReadReply<FrameySteamFocusSnapshot, "steam-focus-cache">>;
+  /** Opens a named place, only within five seconds after a press on this plugin. Rejects with a code. */
+  open(place: "library" | "downloads" | "settings"): Promise<FrameySteamOpened>;
+  open(place: "game" | "store", options: { readonly appId: number }): Promise<FrameySteamOpened>;
+  /** One of Steam's own messages, also while Framey is closed. Steam's settings decide whether it is seen. */
+  notify(message: FrameySteamMessage): Promise<{ requested: true }>;
+}
+
+interface FrameySteamMessage {
+  title?: string;
+  body?: string;
+}
+
+interface FrameySteamOpened {
+  /** True when Steam's page went there, false when nothing changed, null when Steam did not say. */
+  readonly opened: boolean | null;
 }
 
 interface FrameyCompatModuleLease {
@@ -128,6 +143,10 @@ interface FrameyDeckyArchiveAssessment {
   native_binaries: FrameyDeckyNativeBinary[];
   native_binary_count: number;
   native_binaries_truncated: boolean;
+  /** Scripts in the package that may run after an import. */
+  own_scripts: number;
+  /** Whether its helper changes Steam's own pages by itself. Such a package is not imported. */
+  steam_door: boolean;
   target_platform: string;
   runtime_verified: false;
   basis: "static_package_inspection";
@@ -140,6 +159,8 @@ interface FrameyDeckyArchiveAssessment {
   warnings: string[];
   verified_sha256: true;
   bytes: number;
+  /** All its files together, once unpacked. */
+  unpacked_bytes: number;
   files: number;
   not_executed: true;
 }
@@ -314,6 +335,167 @@ interface FrameyUiMultiList extends FrameyUiList {
   readonly selected: FrameyUiListId[];
 }
 
+/** An item of a newer control. A plain word is its own id and label. */
+type FrameyUiItem = FrameyUiListId | FrameyUiListItem;
+
+interface FrameyUiDropdownOptions {
+  label?: string;
+  items: FrameyUiItem[];
+  value?: FrameyUiListId | null;
+  placeholder?: string;
+  disabled?: boolean;
+  onchange?: (value: FrameyUiListId) => void;
+}
+
+interface FrameyUiDropdown extends FrameyUiControl {
+  label: string;
+  value: FrameyUiListId | null;
+  items: FrameyUiItem[];
+  placeholder: string;
+}
+
+interface FrameyUiTextCommon {
+  label?: string;
+  placeholder?: string;
+  /** The most letters, or for a number the highest one. */
+  max?: number;
+  disabled?: boolean;
+}
+
+interface FrameyUiTextOptions extends FrameyUiTextCommon {
+  kind?: "text" | "password";
+  value?: string | null;
+  /** More than one makes a field for longer text. */
+  lines?: number;
+  /** Returns what is wrong, in words for the person, or nothing. */
+  check?: (value: string) => string | null | undefined | void;
+  /** While the person types. */
+  oninput?: (value: string) => void;
+  /** Once, when they press Enter or leave the field, and only if it is right. */
+  onchange?: (value: string) => void;
+}
+
+interface FrameyUiNumberOptions extends FrameyUiTextCommon {
+  kind: "number";
+  value?: number | null;
+  min?: number;
+  check?: (value: number | null) => string | null | undefined | void;
+  oninput?: (value: number | null) => void;
+  onchange?: (value: number | null) => void;
+}
+
+interface FrameyUiText<Value = string> extends FrameyUiControl {
+  label: string;
+  value: Value;
+  placeholder: string;
+}
+
+interface FrameyUiProgressOptions {
+  label?: string;
+  /** Nothing, or no number, means: working, no idea how long. */
+  value?: number | null;
+  /** The value when it is done. 100 unless you say otherwise. */
+  max?: number;
+  note?: string;
+}
+
+interface FrameyUiProgress extends HTMLDivElement {
+  label: string;
+  value: number | null;
+  max: number;
+  note: string;
+}
+
+interface FrameyUiSpinner extends HTMLDivElement {
+  label: string;
+}
+
+interface FrameyUiTab {
+  id?: FrameyUiListId;
+  label: string;
+  disabled?: boolean;
+  /** Draws what is inside, each time the tab is opened. */
+  render: (box: HTMLDivElement) => void | Promise<void>;
+}
+
+interface FrameyUiTabsOptions {
+  label?: string;
+  items: FrameyUiTab[];
+  value?: FrameyUiListId;
+  onchange?: (value: FrameyUiListId) => void;
+}
+
+interface FrameyUiTabs extends HTMLDivElement {
+  label: string;
+  value: FrameyUiListId;
+  items: FrameyUiTab[];
+}
+
+interface FrameyUiQuestion {
+  title: string;
+  text?: string;
+  yes?: string;
+  no?: string;
+  /** For what cannot be undone: a red answer, and the focus on the other one. */
+  danger?: boolean;
+}
+
+interface FrameyUiMenuItem {
+  id: FrameyUiListId;
+  label?: string;
+  sub?: string;
+  disabled?: boolean;
+  /** Red words, for what cannot be undone. */
+  danger?: boolean;
+}
+
+interface FrameyUiMenuOptions {
+  title?: string;
+  items: Array<string | number | FrameyUiMenuItem>;
+}
+
+interface FrameyUiCheckOptions {
+  label: string;
+  value?: boolean;
+  disabled?: boolean;
+  onchange?: (value: boolean) => void;
+}
+
+interface FrameyUiValue extends HTMLDivElement {
+  label: string;
+  value: string | number | null;
+}
+
+interface FrameyUiOrderOptions {
+  label?: string;
+  items: FrameyUiItem[];
+  /** The ids in their order. Ids that are gone are left out, new ones go to the end. */
+  value?: FrameyUiListId[] | null;
+  disabled?: boolean;
+  onchange?: (value: FrameyUiListId[]) => void;
+}
+
+interface FrameyUiOrder extends FrameyUiControl {
+  label: string;
+  value: FrameyUiListId[];
+  items: FrameyUiItem[];
+}
+
+interface FrameyUiColorOptions {
+  label?: string;
+  /** Written as "#5585ff". */
+  value?: string | null;
+  /** Your own colours instead of Framey's, and no mixing: "#5585ff" or {id: "#5585ff", label}. */
+  items?: (string | { id: string; label?: string })[];
+  disabled?: boolean;
+  onchange?: (value: string) => void;
+}
+
+interface FrameyUiColor extends FrameyUiControl {
+  label: string;
+  value: string | null;
+}
+
 interface FrameyUi {
   button(options: FrameyUiButtonOptions): FrameyUiControl;
   toggle(options: FrameyUiToggleOptions): FrameyUiToggle;
@@ -322,6 +504,22 @@ interface FrameyUi {
   list(options?: FrameyUiSingleListOptions): FrameyUiSingleList;
   list(options: FrameyUiListOptions): FrameyUiList;
   group(...children: (Node | string)[]): HTMLDivElement;
+  dropdown(options: FrameyUiDropdownOptions): FrameyUiDropdown;
+  tabs(options: FrameyUiTabsOptions): FrameyUiTabs;
+  /** Takes what tabs takes. */
+  sections(options: FrameyUiTabsOptions): FrameyUiTabs;
+  text(options: FrameyUiNumberOptions): FrameyUiText<number | null>;
+  text(options?: FrameyUiTextOptions): FrameyUiText;
+  /** True only for a press on yes. Fails when your page is not on the screen, or when you ask the same yet again right after two noes. */
+  ask(question: FrameyUiQuestion): Promise<boolean>;
+  /** The id that was pressed, or null. Fails when your page is not on the screen, or when it opens yet again right after two noes. */
+  menu(options: FrameyUiMenuOptions): Promise<FrameyUiListId | null>;
+  check(options: FrameyUiCheckOptions): FrameyUiToggle;
+  order(options: FrameyUiOrderOptions): FrameyUiOrder;
+  color(options?: FrameyUiColorOptions): FrameyUiColor;
+  value(options?: { label?: string; value?: string | number | null }): FrameyUiValue;
+  progress(options?: FrameyUiProgressOptions): FrameyUiProgress;
+  spinner(options?: { label?: string }): FrameyUiSpinner;
   focus(element: HTMLElement | null | undefined): void;
 }
 

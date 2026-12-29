@@ -1,0 +1,84 @@
+"""Decide whether a Decky plugin may come in: by its flags, and by Framey's own two lists.
+
+decide() is the front door; only the Store's page also gets HELD and notes(). Nothing here gives a plugin
+administrator rights: a listed package was read by a person, who found that it does its work
+without them.
+"""
+
+import json
+import re
+from pathlib import Path
+
+LIST = Path(__file__).with_name("reviewed.json")
+LIST_MAX = 65536
+# Plugins kept out for now because of what they do, by name, so that a new version is kept out
+# too. The Store's page gets this same list (frontend_bundle). Take one out when somebody has
+# shown on a Frame that it does no harm.
+HELD = {
+    "muradeck": "It changes the picture of the whole screen, to correct a fault of one Steam Deck "
+    "screen. Nobody has tried that on this headset",
+    "quick user switcher": "It closes Steam by force and changes its sign-in files. Nobody has "
+    "tried that on this headset",
+}
+# "debug" reloads a plugin its author edits. Decky looks only for exactly "root", so "_root"
+# has always meant an ordinary user, and nothing reads the other two.
+HARMLESS = frozenset(("debug", "_debug", "_root", "global-dfl"))
+_SHA = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _answer(code, note=""):
+    return {"allowed": code in ("ok", "reviewed"), "code": code, "note": note}
+
+
+def _quoted(value):
+    """Words from a package, short and on one line, so they cannot disguise the sentence."""
+    text = "".join(character if character.isprintable() else "?" for character in str(value))
+    return '"' + (text if len(text) <= 60 else text[:57] + "...") + '"'
+
+
+def _packages():
+    """Framey's list by fingerprint. A list that cannot be read lets nobody in."""
+    try:
+        with LIST.open("rb") as stream:
+            raw = stream.read(LIST_MAX + 1)
+        value = json.loads(raw) if len(raw) <= LIST_MAX else None
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(value, dict) or value.get("schema") != 1:
+        return {}
+    packages = value.get("packages")
+    return packages if isinstance(packages, dict) else {}
+
+
+def notes():
+    """What the person has to know about each listed package, by its fingerprint."""
+    answers = {sha256: _reviewed(sha256) for sha256 in _packages()}
+    return {sha256: answer["note"] for sha256, answer in answers.items() if answer["allowed"]}
+
+
+def _reviewed(sha256):
+    """The answer for a package that asks for administrator rights."""
+    packages = _packages()
+    if not isinstance(sha256, str) or not _SHA.match(sha256) or sha256 not in packages:
+        return _answer("root", "It asks for administrator rights, which Framey does not give")
+    entry = packages[sha256]
+    note = entry.get("note") if isinstance(entry, dict) else None
+    if not isinstance(note, str) or not note:
+        return _answer("bad_review", "Framey's list has something it cannot use for this package")
+    return _answer("reviewed", note)
+
+
+def decide(flags, sha256="", name=""):
+    """May a package with these flags, this fingerprint and this name be used?
+
+    Returns "allowed", a fixed "code" and a "note" for the person (when refused: the reason).
+    """
+    held = HELD.get(" ".join(name.split()).casefold()) if isinstance(name, str) else None
+    if held:
+        return _answer("held", "Not yet: " + held)
+    if not isinstance(flags, list) or not all(isinstance(flag, str) for flag in flags):
+        return _answer("bad_flags", "Its list of special requests is damaged")
+    for flag in flags:
+        if flag != "root" and flag not in HARMLESS:
+            return _answer("unknown_flag", "It asks for something Framey lacks: " + _quoted(flag))
+    return _reviewed(sha256) if "root" in flags else _answer("ok")

@@ -15,6 +15,8 @@ SCOPED = frozenset(
         "target_remove",
         "open_url",
         "steam_read",
+        "steam_open",
+        "steam_notify",
         "decky_code_issue",
         "decky_code_touch",
         "decky_code_revoke",
@@ -23,6 +25,7 @@ SCOPED = frozenset(
 
 
 NOAUTH = {"error": "not authorized"}
+PAYLOAD_IN = 256 << 10  # One message from the page, in characters.
 
 
 def decky_managed(meta):
@@ -30,6 +33,8 @@ def decky_managed(meta):
 
 
 def runtime_allows(host, meta):
+    if meta.get("_framey_name_taken"):
+        return False
     if not decky_managed(meta):
         return True
     service = host.use("fy_decky_runtime")
@@ -48,7 +53,7 @@ def may_load(host, meta):
 def enabled(host, pid):
     if not host.ok_id(pid) or pid in host.settings()["disabled"]:
         return False
-    meta = host.manifest(host.PLUGINS / pid)
+    meta = host.manifest(host.plugin_dir(pid))
     return bool(meta and runtime_allows(host, meta))
 
 
@@ -77,10 +82,10 @@ def caller_identity(host, pid):
         if not host.ok_id(pid) or not host.enabled(pid):
             return None
         tokens = tuple(sorted(t for t, owner in host.TOKS.items() if owner == pid))
-        entries = [m for m in host.manifests() if m.get("id") == pid]
-        if not tokens or len(entries) != 1:
+        root = host.plugin_dir(pid)
+        meta = host.manifest(root)
+        if not tokens or not meta:
             return None
-        root = host.PLUGINS / pid
         stats = []
         for path in (root, root / "plugin.json", root / "main.js"):
             current = path.stat()
@@ -89,7 +94,7 @@ def caller_identity(host, pid):
             host.CALLER_EPOCH,
             host.CALLER_GENERATIONS[pid],
             tokens,
-            json.dumps(entries[0], sort_keys=True, separators=(",", ":"), allow_nan=False),
+            json.dumps(meta, sort_keys=True, separators=(",", ":"), allow_nan=False),
             tuple(stats),
         )
     except (OSError, TypeError, ValueError):
@@ -149,8 +154,10 @@ def same(a, b):
 
 
 def backend_admitted(host, pid):
-    meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
-    return bool(meta and runtime_allows(host, meta))
+    meta = host.manifest(host.plugin_dir(pid)) if host.ok_id(pid) else None
+    if not meta or not runtime_allows(host, meta):
+        return False
+    return host.use("fy_backends").program_whole(host, meta)
 
 
 def drop_tok(host, pid):
@@ -177,9 +184,19 @@ def page_root_ok(host, a):
     )
 
 
+def payload_max(host, payload):
+    """How long one message from the page may be. Plugins made for 1.0 may send what 1.0 took."""
+    if len(payload) <= PAYLOAD_IN:
+        return PAYLOAD_IN
+    old = host.use("fy_old_plugins")
+    return max(PAYLOAD_IN, old.message_max(host, payload) if old else 0)
+
+
 def request(host, payload):
     return (
-        host.parse(payload) if isinstance(payload, str) and len(payload) <= host.PAYLOAD_IN else {}
+        host.parse(payload)
+        if isinstance(payload, str) and len(payload) <= payload_max(host, payload)
+        else {}
     )
 
 
@@ -198,6 +215,10 @@ def authorize(host, req):
 
 def backend_ok(host, req):
     t, pid = req.get("t"), req.get("plugin")
-    if not isinstance(t, str) or not isinstance(pid, str):
+    if not isinstance(pid, str):
+        return False
+    if t is None and host.ok_id(pid) and host.enabled(pid):
+        return host.for_1_0(host.manifest(host.PLUGINS / pid))  # 1.0 had no keys.
+    if not isinstance(t, str):
         return False
     return host.enabled(pid) and (same(t, host.CORE_TOK) or host.TOKS.get(t) == pid)

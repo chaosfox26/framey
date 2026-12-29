@@ -403,7 +403,7 @@ t("copy reports an unavailable or rejected clipboard instead of silent success",
 
 t("module-list failure is visible and a status refresh can recover it", async () => {
   const h = await open(STATUS(), { error: "module list unavailable" });
-  assert.ok(h.box.textContent.includes("Could not load modules: module list unavailable"));
+  assert.ok(h.box.textContent.includes("Could not load plugins: module list unavailable"));
   h.button("Refresh status").click();
   h.answer("dev_status", STATUS());
   h.answer("list", LIST);

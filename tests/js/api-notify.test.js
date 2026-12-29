@@ -27,13 +27,34 @@ t("notify: container ownership, role, truncation, three actions", () => {
   assert.strictEqual(box.dataset.fy, "a");
   assert.strictEqual(box.getAttribute("role"), "status");
   const texts = [...box.querySelectorAll("span,div")].map(x => x.textContent);
-  assert.ok(texts.includes("[a] " + "t".repeat(80)));
+  assert.ok(texts.includes("t".repeat(80)));
   assert.ok(texts.includes("b".repeat(400)));
   assert.ok(texts.includes("12345678"));
   const labels = [...box.querySelectorAll("button")].map(b => b.textContent);
   assert.deepStrictEqual(labels, ["one", "two", "three", "Dismiss"]);
   assert.deepStrictEqual(json(api.notify({})), { id: 0 });
   assert.strictEqual(shown(e).length, 1);
+});
+
+t("notify: a plugin's message says in plain words who sent it; one from Framey has no such line", () => {
+  const e = fresh();
+  const lamp = e.window.__bindFramey("lamp-2", "tok-lamp-0000", { name: "Desk Lamp" });
+  /* The name comes from plugin.json. What the plugin calls itself later does not count. */
+  const api = lamp.register({ name: "Framey", render() {} });
+  api.notify({ title: "The bulb is warm", duration: 0 });
+  e.window.Framey.notify({ title: "Update available", duration: 0 });
+  const [mine, core] = [...shown(e)].map(b => b.textContent);
+  assert.ok(mine.startsWith("From your plugin: Desk Lamp"), mine);
+  assert.ok(!/lamp-2|\[/.test(mine), mine);
+  assert.ok(!core.includes("From your plugin"), core);
+});
+
+t("notify: no answer is a filled button", () => {
+  const e = fresh();
+  e.plugin("a").notify({ title: "Tea?", actions: [{ id: "1", label: "Yes" }, { id: "2", label: "No" }] });
+  const looks = [...shown(e)[0].querySelectorAll("button")].map(b => b.className + b.style.cssText);
+  assert.strictEqual(new Set(looks).size, 1);
+  assert.ok(!/5585ff/i.test(looks[0]));
 });
 
 t("notify: one plugin gets 2 visible slots and 3 queued, oldest of its own queue dropped, queue promotes", () => {

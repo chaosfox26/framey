@@ -81,20 +81,23 @@ class FakeSteam:
 
 
 class CardTests(FreshCase):
-    async def open_with(self, broken):
+    async def open_with(self, broken, settings=None):
         loader, finish = self.start_fresh(broken)
         self.addAsyncCleanup(finish)
         steam = FakeSteam()
         await steam.open()
         self.addCleanup(steam.server.close)
         loader.fy.CDP = steam.address
+        if settings:
+            loader.fy.CONF.parent.mkdir(parents=True, exist_ok=True)
+            (loader.fy.CONF.parent / "loader.json").write_text(settings)
         task = await self.running(loader.fy)
         self.addAsyncCleanup(self.end, task)
         await asyncio.wait_for(steam.arrived.wait(), 5)
         return loader, steam, task
 
     async def test_the_card_names_the_damage_and_its_repair_button_replaces_framey(self):
-        for broken in ("fy_cdp.py", "fy_session.py"):
+        for broken in ("fy_cdp.py", "fy_session.py", "fy_config.py"):
             with self.subTest(broken=broken):
                 loader, steam, task = await self.open_with(broken)
                 self.assertIn(broken[:-3], steam.shown[0]["problem"])
@@ -104,6 +107,15 @@ class CardTests(FreshCase):
                     await asyncio.wait_for(asyncio.shield(task), 10)
                 self.assertEqual((loader.root / ".version").read_text(), NEXT)
 
+    async def test_the_card_offers_1_0_1_and_its_button_brings_it_back(self):
+        loader, steam, task = await self.open_with("fy_session.py")
+        self.assertEqual(steam.shown[0]["first"], "1.0.1")
+        with mock.patch.object(loader.fy, "sync_disk", mock.AsyncMock()):
+            steam.press("loader_first", steam.shown[0]["token"])
+            await asyncio.wait_for(asyncio.shield(task), 10)
+        self.assertFalse((loader.root / "core-files.txt").exists())
+        self.assertTrue((loader.plugins / "sample").exists())
+
     async def test_a_page_without_the_cards_token_cannot_press_its_buttons(self):
         loader, steam, task = await self.open_with("fy_session.py")
         steam.press("loader_update", "0" * 32)
@@ -112,6 +124,20 @@ class CardTests(FreshCase):
         self.assertFalse(task.done())
         self.assertEqual(loader.net.calls, [])
         self.assertTrue((loader.plugins / "sample").exists())
+
+    async def test_the_card_reads_which_presses_count_without_the_part_that_reads_settings(self):
+        for text, want in (
+            ('{"trusted_input": "require"}', "require"),
+            ('{"trusted_input": "off"}', "off"),
+            ('{"trusted_input": "maybe"}', "auto"),
+            ('["off"]', "auto"),
+            ('{"trusted_input": "off",}', "auto"),
+            (None, "auto"),
+        ):
+            with self.subTest(text):
+                loader, steam, task = await self.open_with("fy_config.py", text)
+                self.assertEqual(steam.shown[0]["trusted"], want)
+                self.assertNotIn(steam.shown[0]["token"], steam.shown[0]["mark"])
 
     async def test_a_failed_repair_is_explained_on_the_card(self):
         loader, steam, task = await self.open_with("fy_session.py")
@@ -168,6 +194,17 @@ class PanelScriptTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.loader.fy.CORE_TOK, self.cards(page)[0])
         page.bind(id=1, gen="rescue", plugin="_core", method="loader_update", t=key)
         self.assertTrue(await H.settle(lambda: "not found on GitHub" in self.cards(page)[-1]))
+
+    async def test_the_cards_key_ends_when_the_card_goes(self):
+        page = await self.attach(RefusingPage())
+        self.assertTrue(await H.settle(lambda: self.cards(page)))
+        key = self.loader.fy.CARD_TOKEN
+        await self.loader.fy.show_card(None)
+        self.loader.net.calls.clear()
+        for method in ("loader_update", "loader_roll"):
+            page.bind(id=1, gen="rescue", plugin="_core", method=method, t=key)
+        await asyncio.sleep(0.3)
+        self.assertEqual(self.loader.net.calls, [])
 
     async def test_a_healthy_panel_shows_no_card(self):
         page = await self.attach(H.Page())

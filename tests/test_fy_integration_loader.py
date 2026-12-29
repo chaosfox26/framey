@@ -87,7 +87,8 @@ class ImportTests(unittest.TestCase):
             have = {f.name for f in REPO.iterdir() if f.is_file() and (f.name.startswith("fy_") and f.suffix == ".py" or f.name.startswith("fy-") and f.suffix == ".js")}
             self.assertEqual(have - set(fy.MANIFEST), set())
             self.assertEqual(set(fy.MANIFEST) - have - set(fy.LEGACY), {
-                "catalog/index.json", "catalog/frame-notes.json", "core-files.txt",
+                "catalog/index.json", "catalog/frame-notes.json", "core-files.txt", *("first/%s.txt" % name for name in fy.LEGACY),
+                *("starters/" + f.name for f in (REPO / "starters").iterdir()),
             })
             self.assertIn("fy_decky_runtime.py", fy.MANIFEST)
             self.assertIn("fy-optional.js", fy.MANIFEST)
@@ -171,7 +172,10 @@ class DegradeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "fy_supervisor unavailable"):
             await fy.backend("a", "x", 1)
         self.assertEqual(await loader.core("reload"), {"ok": True})
-        self.assertEqual(await loader.core("uninstall", {"id": "a", "purge": True}), {"ok": True})
+        said = await loader.core("uninstall", {"id": "a", "purge": True})
+        self.assertIs(said.pop("ok"), True)
+        self.assertIn("did not tidy up after itself, because a part of Framey is missing", said.pop("warning"))
+        self.assertEqual(said, {})
         self.assertFalse((loader.plugins / "a").exists())
         self.assertEqual(fy.info({"id": "a"})["stuck"], False)
 
@@ -371,6 +375,7 @@ class UninstallTests(unittest.IsolatedAsyncioTestCase):
         loader, log = await self.start()
         fy = loader.fy
         await loader.core("mod_hide", {"id": "a", "hidden": True})
+        await loader.core("mod_hide", {"id": "b", "hidden": True})
         await loader.core("mod_freeze", {"id": "a", "frozen": True})
         await loader.core("disable", "a")
         await loader.core("enable", "a")
@@ -379,13 +384,14 @@ class UninstallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s["modules"]["state"]["a"]["ver"], "1.0.0")
         await loader.core("uninstall", {"id": "a", "purge": False})
         s = fy.settings()
-        self.assertNotIn("a", s["modules"]["hidden"])
+        self.assertIn("a", s["modules"]["hidden"])
         self.assertNotIn("a", s["modules"]["frozen"])
         self.assertIn("a", s["modules"]["state"])
         self.assertEqual(s["disabled"], ["b"])
         await loader.core("uninstall", {"id": "b", "purge": True})
         s = fy.settings()
         self.assertEqual(s["disabled"], [])
+        self.assertEqual(s["modules"]["hidden"], ["a"])
         self.assertNotIn("b", s["modules"]["state"])
 
     async def test_a_disabled_module_is_removed_without_a_hook_and_purge_still_applies(self):
@@ -393,7 +399,10 @@ class UninstallTests(unittest.IsolatedAsyncioTestCase):
         fy = loader.fy
         await loader.core("disable", "a")
         dirs = fy.dirs("a")
-        self.assertEqual(await loader.core("uninstall", {"id": "a", "purge": True}), {"ok": True})
+        said = await loader.core("uninstall", {"id": "a", "purge": True})
+        self.assertIs(said.pop("ok"), True)
+        self.assertIn("did not tidy up after itself, because it was off", said.pop("warning"))
+        self.assertEqual(said, {})
         self.assertNotIn("uninstall:purge=True:code=True", lines(log))
         self.assertFalse(dirs.data.exists())
         self.assertEqual(fy.settings()["disabled"], [])
@@ -404,7 +413,10 @@ class UninstallTests(unittest.IsolatedAsyncioTestCase):
         loader.plugin("bad", {"api": 1}, backend="def uninstall(ctx):\n    raise RuntimeError('no')\nasync def call(m, a):\n    return 1\n")
         loader.fy.load_backends()
         self.assertEqual(await loader.fy.backend("bad", "x", 1), 1)
-        self.assertEqual(await loader.core("uninstall", {"id": "bad", "purge": False}), {"ok": True})
+        self.assertEqual(
+            await loader.core("uninstall", {"id": "bad", "purge": False}),
+            {"ok": True, "warning": "bad was removed, but could not tidy up after itself: no"},
+        )
         self.assertFalse((loader.plugins / "bad").exists())
 
     async def test_linked_plugin_is_unlinked_not_deleted(self):

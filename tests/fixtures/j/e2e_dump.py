@@ -62,3 +62,4 @@ out = {
     "decky": {"status": decky.status(fy.host), "frontend": decky.frontend(fy.host)},
 }
 sys.stdout.write(json.dumps(out))
+asyncio.run(L.close())

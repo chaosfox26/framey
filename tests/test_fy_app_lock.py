@@ -24,6 +24,7 @@ import jharness as H
 
 FOLDERS = ("plugins", "store")
 SHA = "c" * 40
+DONE = {"ok": "framey", "restart": True}
 
 
 @contextlib.contextmanager
@@ -254,6 +255,58 @@ class DeletingACopyTests(Case):
                         shutil.rmtree(self.bak)  # The copy that the repair replaced.
                 self.assertFalse(self.bak.exists())
                 self.assertTrue(self.root.with_name("framey.before-framey").joinpath("older.txt").is_file())
+
+
+class WithoutTheLockPartTests(Case):
+    """framey.py asks fy_app_lock for the lock, and must repair, go back and update without it."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "fy_app_lock.py").unlink()
+        (self.root / "notes.txt").write_text("in the damaged copy")
+        self.fy.MODS.pop("fy_app_lock", None)
+        gone = mock.patch.dict(sys.modules, fy_app_lock=None)
+        gone.start()
+        self.addCleanup(gone.stop)
+
+    async def test_it_repairs_goes_back_and_updates_but_deletes_nothing_it_moved(self):
+        for how in ("start", "button", "update"):
+            with self.subTest(how):
+                self.setUp()
+                if how == "start":
+                    self.assertTrue(self.fy.recover())
+                elif how == "button":
+                    self.assertEqual(await self.fy.loader_roll(None), DONE)
+                else:
+                    shutil.rmtree(self.bak)
+                    self.serve_the_newest()
+                    reply = await self.fy.loader_update({"repair": True})
+                    self.assertEqual(reply, {**DONE, "tag": "v9.0.0"})
+                self.assertTrue(self.is_home())
+                self.assertTrue((self.root / "fy_app_lock.py").is_file())
+                kept = [p for p in self.root.parent.glob("framey.*") if (p / "notes.txt").is_file()]
+                self.assertEqual(len(kept), 1)
+
+    async def test_plugins_of_a_cut_off_install_wait_for_the_repair_and_the_person_is_told(self):
+        shutil.rmtree(self.bak)
+        parked = self.root.with_name("framey.next")
+        parked.mkdir()
+        shutil.copy(self.root / "framey.py", parked)
+        (parked / ".version").write_text("b" * 40)
+        for name in FOLDERS:
+            (self.root / name).rename(parked / name)
+        self.assertFalse(self.fy.recover())
+        self.assertIn("your plugins are still in framey.next", self.fy.UNREPAIRED)
+        self.assertTrue((parked / "plugins" / "mine").is_dir())
+        del sys.modules["fy_app_lock"], self.fy.MODS["fy_app_lock"]  # Repaired.
+        self.assertFalse(self.fy.recover())
+        self.assertTrue(self.is_home())
+
+    async def test_a_healthy_framey_starts_without_it(self):
+        shutil.rmtree(self.bak)
+        self.assertFalse(self.fy.recover())
+        self.assertEqual(self.fy.damaged(), [])
+        self.assertIsNone(self.fy.UNREPAIRED)
 
 
 class WithoutTheGitHubPartTests(Case):

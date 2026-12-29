@@ -5,8 +5,10 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { BESIDE, UNCHANGED, add, call, failure, list, node, obj, plain, text } = core.homeKit;
+	const { BESIDE, PER_PAGE, UNCHANGED, add, call, failure, list, node, obj, plain, text } = core.homeKit;
 	const UNREAD = "Could not read your settings";
+	/* So many letters fit beside a long button and an arrow. */
+	const SHORT = 28;
 	/* Turning Decky plugins on can take a minute, and the person may leave and come back meanwhile. So this is kept here
 	   and not on one screen: which way it is turning, and how to show the news on the Settings page that is open now. */
 	let turning = null,
@@ -21,6 +23,7 @@
 			foot,
 			hold,
 			loading,
+			pager,
 			problem,
 			remember,
 			report: reportProblem,
@@ -37,21 +40,23 @@
 			working,
 		} = ui;
 		let data = {};
-		const openSettings = section => {
+		const openSettings = (section, turned) => {
 			const at = loading("settings");
 			return Promise.all([
 				call("state_get"),
 				call("decky_runtime_status", {}),
 				call("loader"),
 				call("panel_status"),
-			]).then(([state, runtime, loader, panel]) => {
+				call("update_news"),
+			]).then(([state, runtime, loader, panel, found]) => {
 				if (!alive(at)) return;
-				data = { state, runtime, loader, panel };
-				const page = { updates, check: lookNow, decky, advanced, help }[section] || settings;
+				data = { state, runtime, loader, panel, found };
+				if (section === "advanced") return advanced(turned === 1 ? 1 : 0);
+				const page = { updates, check: lookNow, decky, help }[section] || settings;
 				page();
 			});
 		};
-		const at = section => remember({ tab: "settings", ...(section && { section }) });
+		const at = (section, page) => remember({ tab: "settings", ...(section && { section }), ...(page && { page }) });
 		const version = () => text(obj(window.FY_RUNTIME).version, 40);
 		const prefs = () => obj(obj(data.state).prefs);
 		/* What Framey could not find in Steam, in the service's own words. Empty when all is well. */
@@ -72,19 +77,22 @@
 		const news = () =>
 			!readable()
 				? { sub: UNREAD, tone: "bad" }
-				: prefs().autocheck !== true
-					? { sub: "Only when you check" }
-					: {
-							sub:
-								prefs().notify_loader || prefs().notify_plugins
-									? "Tells you when one is ready"
-									: "Checks daily, won't tell you",
-						};
+				: obj(data.found).n > 0
+					? { sub: data.found.n + (data.found.n === 1 ? " update ready" : " updates ready") }
+					: prefs().autocheck !== true
+						? { sub: "Only when you check" }
+						: {
+								sub:
+									prefs().notify_loader || prefs().notify_plugins
+										? "Tells you when one is ready"
+										: "Checks daily, won't tell you",
+							};
 		const savePrefs = (change, redraw) =>
 			wait(
 				call("prefs_set", change),
 				reply => {
 					if (reply.prefs) data.state = { ...obj(data.state), prefs: reply.prefs };
+					if (prefs().autocheck !== true) data.found = {};
 					if (Object.keys(change).every(key => prefs()[key] === change[key])) redraw();
 					else redraw(UNCHANGED, "bad");
 				},
@@ -96,15 +104,20 @@
 				"Your settings were not saved",
 			);
 		/* The one button for Framey's own updates. It checks, then turns into the update. */
-		const updateBar = (result, message, tone, redraw) => {
+		const updateBar = (result, message, tone, redraw, arrow = false) => {
 			const loader = obj(obj(result).loader),
 				ready = loader.state === "update";
 			const news = ready
 				? "Framey " + text(loader.latest, 40) + (loader.downgrade ? " is older than yours" : " is ready")
 				: loader.state === "current"
 					? "You have the latest version"
-					: version() && "Framey " + version();
-			const note = said(message || news || " ", tone);
+					: obj(data.loader).trying > 0
+						? "You are trying build " + data.loader.trying
+						: version() && "Framey " + version();
+			const words = message || news || " ",
+				note = said(words, tone);
+			/* A longer message and the arrow to the next page both fit beside a shorter button. */
+			const brief = arrow && words.length > SHORT;
 			const check = () => {
 				note.textContent = "Checking…";
 				wait(
@@ -128,8 +141,8 @@
 			};
 			const bar = foot(
 				ready
-					? act("Update Framey", () => upgrade(loader, () => redraw(result), redraw), "fyh-go")
-					: act("Check for updates", check),
+					? act(brief ? "Update" : "Update Framey", () => upgrade(loader, () => redraw(result), redraw), "fyh-go")
+					: act(brief ? "Check again" : "Check for updates", check),
 				note,
 			);
 			return Object.assign(bar, { check });
@@ -161,7 +174,7 @@
 						() => decky(),
 						decks.known && toggle("Decky plugins", decks.on, on => changeDecky(on, bar.querySelector(".fyh-said"))),
 					),
-					row({ name: "Advanced", sub: "Tools, memory and checks", icon: "sliders" }, 2, () => advanced()),
+					row({ name: "Advanced", sub: "Add from a link, tools, checks", icon: "sliders" }, 2, () => advanced()),
 					row(
 						{
 							name: "Help",
@@ -177,9 +190,36 @@
 			watchDecky(turn, wrong => settings(result, wrong, "bad"));
 		};
 		const home = () => tab("settings");
-		const updates = (result, message, tone) => {
+		/* Whoever turns this on also gets the versions of Framey that are still being tried. Plugins are not touched by it. */
+		const testVersions = redraw => {
+			const on = prefs().test_versions === true;
+			const change = next =>
+				savePrefs({ test_versions: next }, (error, kind) =>
+					redraw(error || ((prefs().test_versions === true) === next && "Now check for updates"), kind),
+				);
+			/* The older way, for makers. This switch does not change it, so it does not say "off" either. */
+			const byFile = prefs().channel === "prerelease" && obj(prefs().dev).enabled === true;
+			const off = byFile ? "Already on in loader.json" : "Off. Finished versions only";
+			const line = row(
+				{ name: "Test versions", sub: on ? "On, for Framey itself" : off, icon: "sliders", byHand: true },
+				0,
+				() => change(!on),
+				toggle("Test versions", on, change, false, "fyh-hand"),
+			);
+			return [
+				rows(line),
+				add(
+					node("fyh-about"),
+					node(
+						"fyh-long",
+						"A test version has new things early, but it is tried less and can go wrong. Turn this off and check for updates to go back to the finished version.",
+					),
+				),
+			];
+		};
+		const updates = (result, message, tone, page = 0) => {
 			at("updates");
-			const redraw = (error, kind) => updates(result, error, kind);
+			const redraw = (error, kind) => updates(result, error, kind, page);
 			if (!readable()) {
 				show(
 					[
@@ -201,20 +241,45 @@
 					toggle(name, on, change, waits),
 				);
 			};
-			const bar = updateBar(result, message, tone, updates);
+			const bar = updateBar(result, message, tone, (found, said, kind) => updates(found, said, kind, page), !page);
+			if (page) {
+				/* One step further in, so Back leads to Updates and the message has the whole room beside the button. */
+				const first = () => updates(result);
+				show([top(first, "Updates"), ...testVersions((error, kind) => updates(null, error, kind, page)), bar], first);
+				return bar;
+			}
+			bar.append(pager(0, 2, to => updates(result, "", "", to), true));
 			const byHand = prefs().autocheck !== true,
-				ready = "Tell me when one is ready";
+				ready = "Tell me when one is ready",
+				waiting = Array.isArray(obj(data.found).plugins) ? data.found.plugins.length : 0;
 			show(
 				[
 					top(home, "Updates"),
 					rows(
 						setting("Check every day", "Looks for new versions", "clock", 0, "autocheck"),
-						setting("Framey updates", ready, "framey", 1, "notify_loader", byHand),
-						setting("Plugin updates", ready, "plugin", 2, "notify_plugins", byHand),
+						setting(
+							"Framey updates",
+							obj(data.found).loader ? "One is ready" : ready,
+							"framey",
+							1,
+							"notify_loader",
+							byHand,
+						),
+						setting(
+							"Plugin updates",
+							waiting ? waiting + " ready, under Plugins" : ready,
+							"plugin",
+							2,
+							"notify_plugins",
+							byHand,
+						),
 						row(
 							{
 								name: "Versions and notes",
-								sub: kept() ? "What's new, or go back a version" : "What's new, and older versions",
+								sub:
+									kept() || obj(data.loader).first
+										? "What's new, or go back a version"
+										: "What's new, and older versions",
 								icon: "undo",
 								plain: true,
 							},
@@ -364,21 +429,117 @@
 			);
 			watchDecky(turn, error => decky(error, "bad"));
 		};
-		const advanced = () => {
-			at("advanced");
+		const advanced = (page = 0, message = "") => {
+			at("advanced", page);
 			const link = (name, sub, icon, route, i) => row({ name, sub, icon, plain: true }, i, () => framey.open(route));
+			const change = (name, sub, on, i, icon) =>
+				row(
+					{ name, sub, icon, off: !on },
+					i,
+					() => aboutSwitch(name),
+					toggle(name, on, next => turn(name, next), !readable(), "fyh-hand"),
+				);
+			const own = core.homeFile && core.homeFile(ui);
+			const all = [
+				change(
+					"Start without plugins",
+					plainNow() ? "On. No plugin runs" : "When one gets in the way",
+					plainNow(),
+					0,
+					"undo",
+				),
+				change("Developer mode", devNow() ? "On" : "For makers: test tools, web links", devNow(), 1, "code"),
+				/* Makers tell people to paste their link in Settings, so the way there starts here too. */
+				own &&
+					row({ name: "Add a plugin", sub: "From a file or a link", icon: "link", plain: true }, 2, () =>
+						own.start(() => advanced()),
+					),
+				link("Plugin tools", "Versions, order and repair", "sliders", "#modules", 3),
+				link("Memory", "How many plugins run at once", "memory", "#settings:worker", 0),
+				link("Upkeep checks", "Is a plugin still looked after?", "clock", "#settings:maintenance", 1),
+				link("More settings", "News, language and tools", "sliders", "#settings:preferences", 2),
+			].filter(Boolean);
 			show(
 				[
 					top(home, "Advanced"),
-					rows(
-						link("Plugin tools", "Versions, order and repair", "sliders", "#modules", 0),
-						link("Memory", "How many plugins run at once", "memory", "#settings:worker", 1),
-						link("Upkeep checks", "Is a plugin still looked after?", "clock", "#settings:maintenance", 2),
-						link("More settings", "Safe mode and tools", "code", "#settings:preferences", 3),
+					rows(...all.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)),
+					foot(
+						said(message || " ", "bad"),
+						pager(page, Math.ceil(all.length / PER_PAGE), to => advanced(to), !!message),
 					),
 				],
 				home,
 			);
+		};
+		const plainNow = () => obj(data.state).safe === true;
+		const devNow = () => obj(prefs().dev).enabled === true;
+		/* What each switch does, and what it opens, before anybody turns it. */
+		const SWITCHES = {
+			"Start without plugins": {
+				method: "start_plain",
+				now: plainNow,
+				lines: [
+					["good", "Framey starts, and no plugin runs"],
+					["good", "Then remove the one in the way"],
+					["good", "Nothing is deleted"],
+				],
+				doing: "Framey is starting again…",
+			},
+			"Developer mode": {
+				method: "dev_mode",
+				now: devNow,
+				lines: [
+					["good", "A page to look inside Framey and Steam"],
+					["ask", "Plugins may use simple web links (http)"],
+					["ask", "Its file opens more of Steam to plugins"],
+					["bad", "You can try builds nobody has checked yet"],
+					["ask", "You can show Valve's unfinished menus"],
+				],
+				doing: "Changing…",
+			},
+		};
+		const aboutSwitch = (name, wrong = "") => {
+			const { lines, now } = SWITCHES[name],
+				on = now(),
+				back = () => advanced();
+			show(
+				[
+					top(back, name),
+					add(
+						node("fyh-about"),
+						card({ status: on ? "good" : "soft", label: on ? "It is on" : "It is off", lines }),
+						name === "Developer mode" &&
+							node(
+								"fyh-text fyh-soft",
+								"Others can read or change what comes over a simple link. You do not need this to make a plugin.",
+							),
+					),
+					foot(
+						act(on ? "Turn off" : "Turn on", () => turn(name, !on), "fyh-hand"),
+						wrong && said(wrong, "bad"),
+					),
+				],
+				back,
+			);
+		};
+		const turn = (name, on) => {
+			const { method, doing } = SWITCHES[name];
+			const { at: here } = working("Advanced", { name, icon: "sliders" }, 0, doing, () => advanced());
+			return call(method, on).then(reply => {
+				if (reply.error) {
+					const wrong = failure(reply);
+					return alive(here)
+						? problem(
+								name,
+								wrong,
+								() => advanced(),
+								() => turn(name, on),
+							)
+						: tell(name, wrong);
+				}
+				/* Framey loads this window again now. If it does not, the page shows what is really so. */
+				if (alive(here) && !reply.restart) openSettings("advanced");
+			});
 		};
 		const help = () => {
 			at("help");

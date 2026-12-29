@@ -116,17 +116,48 @@ class _SettingsStore:
         self.commit()
 
 
-def _settings_module(config, state_roots):
+def _is_decky_settings(directory, home):
+    """Whether this is exactly Decky's own settings folder, reached without a link or ".."."""
+    path = Path(directory)
+    wanted = home / "homebrew" / "settings"
+    return path == wanted and path.resolve() == home.resolve() / "homebrew" / "settings"
+
+
+def _settings_module(config, state_roots, home):
     module = types.ModuleType("settings", "Framey's independently implemented settings helper")
 
     class SettingsManager(_SettingsStore):
         """Framey implementation of the selected public SettingsManager methods."""
 
         def __init__(self, name, settings_directory=None):
+            # Some helpers name Decky's folder themselves. Framey keeps those settings in its own.
+            if settings_directory is not None and _is_decky_settings(settings_directory, home):
+                settings_directory = None
             super().__init__(config, state_roots, name, settings_directory)
 
     module.SettingsManager = SettingsManager
     return module
+
+
+UNLOAD_WAIT = 3  # Seconds that _unload may take before a removal, as at every other stop.
+
+
+class _LentParts:
+    """Finds the Python parts in Framey's folder `parts`, when everybody else has been asked."""
+
+    folder = Path(__file__).with_name("parts")
+
+    @classmethod
+    def names(cls):
+        return {path.stem for path in cls.folder.iterdir() if not path.name.startswith("_")}
+
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        if path is None and name in cls.names():
+            whole = cls.folder / name / "__init__.py"
+            file = whole if whole.is_file() else cls.folder / (name + ".py")
+            return importlib.util.spec_from_file_location(name, file)
+        return None
 
 
 def _worker_user_id():
@@ -173,10 +204,10 @@ def _helpers_module():
     return module
 
 
-def _standalone_patch_registry():
-    """Load the trusted sibling when this bridge is used directly by Framey."""
-    path = Path(__file__).with_name("decky_patches.py")
-    module_name = "_framey_owned_decky_patches"
+def _standalone(name):
+    """Load a trusted sibling when this bridge is used directly by Framey."""
+    path = Path(__file__).with_name(name + ".py")
+    module_name = "_framey_owned_" + name
     module = types.ModuleType(module_name)
     module.__file__ = str(path)
     previous = sys.modules.get(module_name)
@@ -194,21 +225,38 @@ def _standalone_patch_registry():
 class DeckyBackend:
     """Adapt a package's original Plugin class without loading Decky Loader."""
 
-    def __init__(self, root, config, data, logs, logger=None, emit=None, patch_registry=None):
+    def __init__(
+        self,
+        root,
+        config,
+        data,
+        logs,
+        logger=None,
+        emit=None,
+        patch_registry=None,
+        flag_rules=None,
+    ):
         # Constructors never import or execute the package.
         self.root = Path(root).resolve()
         self.config = Path(config).resolve()
         self.data = Path(data).resolve()
         self.logs = Path(logs).resolve()
+        # On a Deck all plugins share this one. Here each has its own, kept with its data.
+        self.decky_home = self.data / "decky-home"
+        self._ended = set()  # The hooks that this stop has begun.
         self.logger = logger
         self.emit = emit
-        # Framey binds the fixed owned module before any vendor import context.
+        # Framey binds the fixed owned modules before any vendor import context.
         self._patch_registry = (
-            patch_registry if patch_registry is not None else _standalone_patch_registry()
+            _standalone("decky_patches") if patch_registry is None else patch_registry
         )
-        if not isinstance(self._patch_registry, types.ModuleType):
-            raise TypeError("A Framey-owned patch registry module is required")
-        self._patch_home = Path.home()
+        self._flag_rules = _standalone("decky_flags") if flag_rules is None else flag_rules
+        if not all(
+            isinstance(owned, types.ModuleType)
+            for owned in (self._patch_registry, self._flag_rules)
+        ):
+            raise TypeError("Framey-owned patch registry and flag rules modules are required")
+        self._home = Path.home()
         self._plugin = None
         self._main_task = None
         self._main_again = False  # It ran out of memory: the next call starts it once more.
@@ -219,6 +267,19 @@ class DeckyBackend:
         self._saved_bytecode = None
         self._state = "new"
         self._api_version = 0
+
+    def _fingerprint(self):
+        """The package this plugin came from, as the import wrote it down, else "".
+
+        The files are not read again here: that one changed byte makes another package is
+        checked at the import only. No right to run a file is given out on this answer.
+        """
+        try:
+            # The package lies in vendor/decky, and the record beside Framey's wrapper.
+            record = json.loads((self.root.parents[1] / "decky-provenance.json").read_bytes())
+            return record["sha256"]
+        except (IndexError, KeyError, OSError, TypeError, ValueError):
+            return ""
 
     def _metadata(self):
         if not self.root.is_dir():
@@ -240,8 +301,13 @@ class DeckyBackend:
         if not isinstance(manifest, dict) or not isinstance(package, dict):
             raise ValueError("Decky package metadata must be objects")
         flags = manifest.get("flags", [])
-        if not isinstance(flags, list) or any(flag != "debug" for flag in flags):
-            raise ValueError("This Framey profile supports only plugins with no privilege flags")
+        # The record can be large, and only this one flag depends on it.
+        listed = isinstance(flags, list) and "root" in flags
+        decision = self._flag_rules.decide(
+            flags, self._fingerprint() if listed else "", manifest.get("name")
+        )
+        if not decision["allowed"]:
+            raise ValueError(decision["note"])
         api_version = manifest.get("api_version", 0)
         if type(api_version) is not int or api_version < 0:
             raise ValueError("Decky api_version must be a non-negative integer")
@@ -262,13 +328,17 @@ class DeckyBackend:
         }
 
     @staticmethod
-    def _migrate(*sources):
+    def _migrate_paths(*paths):
+        for path in paths:
+            if not isinstance(path, str):
+                raise TypeError("Legacy migration paths must be path strings")
+            if not path or "\0" in path:
+                raise ValueError("Legacy migration paths must be non-empty valid paths")
+
+    @classmethod
+    def _migrate(cls, *sources):
         # Deliberately never touch arbitrary external settings or pretend to move them.
-        for source in sources:
-            if not isinstance(source, str):
-                raise TypeError("Legacy migration sources must be path strings")
-            if not source or "\0" in source:
-                raise ValueError("Legacy migration sources must be non-empty valid paths")
+        cls._migrate_paths(*sources)
         existing = False
         for source in sources:
             try:
@@ -281,6 +351,12 @@ class DeckyBackend:
                 "Migration of existing legacy Decky state is unsupported by Framey"
             )
         return {source: "" for source in sources}
+
+    @classmethod
+    def _migrate_any(cls, target, *sources):
+        # Nothing is ever moved, so the target is only checked, under the same rule.
+        cls._migrate_paths(target)
+        return cls._migrate(*sources)
 
     async def _emit(self, event, *args):
         if self.emit is None:
@@ -316,16 +392,19 @@ class DeckyBackend:
         self._local_names.update(
             ("decky", "decky_plugin", "settings", "helpers", "_framey_original_decky_backend")
         )
+        self._local_names.update(_LentParts.names())
         for name in list(sys.modules):
             if name.split(".", 1)[0] in self._local_names:
                 self._saved_modules[name] = sys.modules.pop(name)
         sys.path[:0] = [str(path) for path in search if path.is_dir()]
         if not bundled_settings:
             sys.modules["settings"] = _settings_module(
-                self.config, (self.config, self.data, self.logs)
+                self.config, (self.config, self.data, self.logs), self._home
             )
         if not bundled_helpers:
             sys.modules["helpers"] = _helpers_module()
+        # Last of all, so a part the plugin brings, wherever it keeps it, is always taken first.
+        sys.meta_path.append(_LentParts)
         module = types.ModuleType(
             "decky_plugin", "Framey compatibility API; Decky Loader is not installed"
         )
@@ -336,7 +415,7 @@ class DeckyBackend:
             "DECKY_PLUGIN_LOG_DIR": str(self.logs),
             "DECKY_PLUGIN_NAME": metadata["name"],
             "DECKY_PLUGIN_VERSION": metadata["version"],
-            "DECKY_HOME": str(self.config.parent / "legacy-decky"),
+            "DECKY_HOME": str(self.decky_home),
             "DECKY_USER_HOME": str(Path.home()),
             "DECKY_USER": _user_name(),
             "DECKY_VERSION": "Framey compatibility (Decky Loader is not installed)",
@@ -350,6 +429,7 @@ class DeckyBackend:
         module.migrate_settings = self._migrate
         module.migrate_runtime = self._migrate
         module.migrate_logs = self._migrate
+        module.migrate_any = self._migrate_any
         sys.modules["decky"] = sys.modules["decky_plugin"] = module
         importlib.invalidate_caches()
 
@@ -369,6 +449,8 @@ class DeckyBackend:
                 sys.modules.pop(name, None)
         sys.modules.update(self._saved_modules)
         sys.path[:] = self._saved_path
+        if _LentParts in sys.meta_path:
+            sys.meta_path.remove(_LentParts)
         sys.dont_write_bytecode = self._saved_bytecode
         os.environ.clear()
         os.environ.update(self._saved_env)
@@ -433,7 +515,8 @@ class DeckyBackend:
         self._api_version = metadata["api_version"]
         _active_backend = self
         try:
-            for directory in (self.config, self.data, self.logs):
+            own = (self.decky_home / name for name in ("settings", "data", "logs"))
+            for directory in (self.config, self.data, self.logs, *own):
                 directory.mkdir(parents=True, exist_ok=True)
             self._install_context(metadata)
             spec = importlib.util.spec_from_file_location(
@@ -443,7 +526,7 @@ class DeckyBackend:
             sys.modules[spec.name] = module
             source = (self.root / "main.py").read_bytes()
             spec.loader.exec_module(module)
-            applied = self._patch_registry.apply_known_patches(module, source, self._patch_home)
+            applied = self._patch_registry.apply_known_patches(module, source, self._home)
             metadata["framey_patches"] = {
                 "registry_version": self._patch_registry.REGISTRY_VERSION,
                 "applied": applied,
@@ -495,16 +578,33 @@ class DeckyBackend:
             return {"__framey_decky_rpc_result__": 1, "value": result}
         return result
 
-    async def stop(self):
-        """Unload, cancel and await main, and restore the worker's original context."""
+    async def stop(self, removed=False):
+        """Unload, cancel and await main, and restore the worker's original context.
+
+        `removed`: the person removes the plugin, so it may also undo what it did to the system.
+        """
         if self._state == "stopped":
             return
         error = None
-        try:
-            if self._plugin is not None and hasattr(self._plugin, "_unload"):
-                await self._invoke("_unload")
-        except BaseException as failure:
-            error = failure
+        for hook in ("_unload", "_uninstall") if removed else ("_unload",):
+            if hook in self._ended or not hasattr(self._plugin, hook):
+                continue  # A stop that was cut off is followed by another. Nothing runs twice.
+            self._ended.add(hook)
+            # Before a removal, a slow _unload must leave time for _uninstall.
+            limit = UNLOAD_WAIT if removed and hook == "_unload" else None
+            clock = asyncio.timeout(limit)
+            try:
+                async with clock:
+                    await self._invoke(hook)
+            except asyncio.CancelledError as failure:
+                if asyncio.current_task().cancelling():
+                    error = error or failure
+                    break  # Framey's time is up, so nothing new begins.
+                # The plugin ended a task of its own and waited for it.
+                error = error or RuntimeError(f"its {hook} was cut off by the plugin itself")
+            except BaseException as failure:
+                slow = f"its {hook} did not end within {limit} seconds"
+                error = error or (TimeoutError(slow) if clock.expired() else failure)
         try:
             task = self._main_task
             if task is not None:

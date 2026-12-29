@@ -38,6 +38,8 @@ class _ArchiveAssessment(TypedDict):
     native_binaries: List[_NativeBinary]
     native_binary_count: int
     native_binaries_truncated: bool
+    own_scripts: int
+    steam_door: bool
     target_platform: str
     runtime_verified: Literal[False]
     basis: Literal["static_package_inspection"]
@@ -50,6 +52,7 @@ class _ArchiveAssessment(TypedDict):
     warnings: List[str]
     verified_sha256: Literal[True]
     bytes: int
+    unpacked_bytes: int
     files: int
     not_executed: Literal[True]
 

@@ -142,6 +142,7 @@ class FactTests(unittest.TestCase):
     def test_my_own_modules_keep_no_copies(self):
         mine = ("fy_browser", "fy_overlay", "fy_overlay_browser", "fy_panel", "fy_panel_trouble")
         mine += ("fy_steam", "fy_steam_data", "fy_steam_transport", "fy_targets")
+        mine += ("fy_steam_page", "fy_steam_places", "fy_steam_messages")
         for name in mine:
             source = (ROOT / (name + ".py")).read_text()
             for fact in (
@@ -149,11 +150,24 @@ class FactTests(unittest.TestCase):
                 platform.MAIN_OVERLAY,
                 platform.BAR_OVERLAY,
             ):
-                if fact not in ("Close", platform.PAGE_NAMES["FOCUS_GETTERS"]):
+                if fact not in ("Close", "URL", platform.PAGE_NAMES["FOCUS_GETTERS"]):
                     with self.subTest(file=name, fact=fact):
                         self.assertIsNone(
                             re.search(r"(?<![\w$])%s(?![\w$])" % re.escape(fact), source)
                         )
+
+    def test_the_decky_table_calls_steams_windows_the_same(self):
+        """The Decky package carries its own table, because it is updated by itself."""
+        table = ROOT / "decky_runtime/steam/layout-table.json"
+        if not table.is_file():
+            self.skipTest("this copy has no such table yet")
+        parts = json.loads(table.read_text(encoding="utf-8"))["parts"]
+        names = platform.PAGE_NAMES
+        window = parts["main-window"]
+        self.assertEqual(window["path"], names["WINDOWS_ROOT"] + "." + names["WINDOWS"])
+        self.assertEqual(window["first_of"], [names["VR_WINDOW"], names["FLAT_WINDOW"]])
+        self.assertIn(names["WINDOW_PAGES"], window["has"])
+        self.assertEqual(parts["games"]["path"], names["APP_STORE"])
 
     def test_every_code_the_window_adapters_use_has_words(self):
         codes = set()
@@ -336,7 +350,8 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         class Host:
             log = mock.Mock()
             enabled = staticmethod(lambda pid: True)
-            manifests = staticmethod(lambda: [{"id": "sample"}])
+            plugin_dir = staticmethod(Path)
+            manifest = staticmethod(lambda folder: {"id": folder.name})
 
         host = Host()
         with mock.patch.object(platform, "LINK_OPENER", "/nonexistent/opener"):

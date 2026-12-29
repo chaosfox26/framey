@@ -35,11 +35,30 @@ const PAGES = {
 		way: ["Settings", "Decky plugins", "Decky support package"],
 		calls: "decky_runtime_status decky_runtime_enable decky_runtime_remove",
 	},
-	"#settings:worker": { way: ["Settings", "Advanced", "Memory"], calls: "prefs_set" },
-	"#settings:maintenance": { way: ["Settings", "Advanced", "Upkeep checks"], calls: "maint_prefs" },
-	"#settings:preferences": { way: ["Settings", "Advanced", "More settings"], calls: "prefs_set autocheck_status" },
+	"#settings:worker": { way: ["Settings", "Advanced", "Next page", "Memory"], calls: "prefs_set" },
+	"#settings:maintenance": { way: ["Settings", "Advanced", "Next page", "Upkeep checks"], calls: "maint_prefs" },
+	"#settings:preferences": { way: ["Settings", "Advanced", "Next page", "More settings"], calls: "prefs_set autocheck_status" },
 	"#settings:support": { way: ["Settings", "Help", "Status"], calls: "status panel_status report_draft reload" },
 	clock: { way: ["Plugins", "Night Clock"], calls: "" },
+};
+/* The newer pages, which the older window did not have: each press on the way, and the calls it must have led to. */
+const MAKERS = "Add-on dev? Check here";
+const WALKS = {
+	"add a plugin from a file or a link": { way: ["Settings", "Advanced", "Add a plugin", "From a file"], calls: "file_places" },
+	"start without plugins": { way: ["Settings", "Advanced", "Start without plugins", "Turn on"], calls: "start_plain" },
+	"turn developer mode off": { way: ["Settings", "Advanced", "Developer mode", "Turn off"], calls: "dev_mode" },
+	"try an example and leave it": {
+		way: [MAKERS, "A lamp", "Try it", "Back"],
+		calls: "try_cards own_list try_start try_stop",
+	},
+	"make a plugin": { way: [MAKERS, "A lamp", "Try it", "Make a plugin", "Make it"], calls: "own_make own_start" },
+	"work on a plugin": {
+		way: [MAKERS, "My lamp", "Try it", "Change it", "Reload when I save", "Show the log", "Back", "Start fresh"],
+		calls: "own_start own_watch own_log own_fresh",
+	},
+	"see the line with a mistake": { way: [MAKERS, "Broken lamp", "Try it"], calls: "own_start own_line" },
+	"move a plugin to the others": { way: [MAKERS, "My lamp", "Try it", "It's ready", "Move it"], calls: "own_ready" },
+	"remove a plugin": { way: [MAKERS, "My lamp", "Change it", "Remove", "Remove"], calls: "own_remove" },
 };
 /* Calls no control of these pages makes. Each is made by the part named here, which has tests of its own. */
 const ELSEWHERE = {
@@ -49,6 +68,9 @@ const ELSEWHERE = {
 	"a report": "report_link report_open",
 	"Developer tools, in developer mode": "dev_set dev_status devtools_info diag",
 	"an install that is running": "catalog_job catalog_cancel",
+	"the tile of a plugin": "picture",
+	"the question whether to tell about updates, in home-news.test.js": "update_ask update_news",
+	"a chosen file or a link, in home-file.test.js": "file_look file_install",
 	"Decky plugins": "decky_code_issue decky_code_touch decky_code_revoke decky_runtime_frontend",
 };
 const { PANEL_JS } = readLoaderConstants(["PANEL_JS"]);
@@ -99,6 +121,12 @@ const prefs = {
 	channel: "stable",
 	dev: { enabled: true },
 };
+const lamp = (id, name) => ({ id, name, path: "~/framey/plugins/TEST/" + id });
+/* What the service does when it starts something in the test room: its page arrives, and then the answer. */
+const running = (env, id) => {
+	env.window.__S.K.bind(id, id + "-token", { name: "My lamp" }).register({ render: box => box.append("The lamp is on") });
+	return { id, name: "My lamp" };
+};
 const ANSWERS = {
 	list: [
 		plugin("clock", "Night Clock", { companions: [{ name: "Helper", state: "missing" }] }),
@@ -133,6 +161,15 @@ const ANSWERS = {
 	catalog_sources: { source: { id: "stable" } },
 	catalog_install: { error: "Made-up fault" },
 	report_draft: { title: "Made-up", body: "Made-up", token: "made-up" },
+	try_cards: { cards: [{ id: "lamp", title: "A lamp", make: "My lamp", says: "Turns on.", icon: "plugin", code: {} }] },
+	try_start: (_, env) => running(env, "framey-example"),
+	own_list: { plugins: [lamp("my-lamp", "My lamp"), lamp("broken-lamp", "Broken lamp")] },
+	own_make: { ok: true, ...lamp("my-lamp", "My lamp") },
+	own_start: (id, env) =>
+		id === "my-lamp" ? running(env, "test-my-lamp") : { error: "Made-up mistake", file: "main.js", line: 7 },
+	own_fresh: (_, env) => running(env, "test-my-lamp"),
+	own_log: { text: "Made-up line" },
+	own_line: { text: "made up" },
 };
 const open = () => {
 	const env = makeDom({
@@ -155,7 +192,7 @@ const open = () => {
 		if (!call.id) return;
 		const answer = ANSWERS[call.method];
 		/* A copy each time, as the service sends: a page may write on what it was given. */
-		const copy = JSON.parse(JSON.stringify(typeof answer === "function" ? answer(call.arg) : (answer ?? {})));
+		const copy = JSON.parse(JSON.stringify(typeof answer === "function" ? answer(call.arg, env) : (answer ?? {})));
 		setImmediate(() => env.answer(call, copy));
 	});
 	/* The made-up browser works out every style again at each change of focus. These tests do not look at styles. */
@@ -261,17 +298,21 @@ const explore = async (env, route, wanted) => {
 	return { left: [...left], turns };
 };
 
+const walk = async (env, way) => {
+	for (const label of way) {
+		const e = controls(env).find(x => name(x).split(",")[0] === label);
+		assert.ok(e, label + " is on the screen: " + controls(env).map(name).join(" / "));
+		e.click();
+		await settle();
+	}
+};
+
 for (const [route, { way, calls }] of Object.entries(PAGES))
 	test("from the first screen a person can reach " + route + " and all it can do", async t => {
 		const env = open();
 		t.after(() => env.window.close());
 		await start(env, "#home");
-		for (const label of way) {
-			const e = controls(env).find(x => name(x).split(",")[0] === label);
-			assert.ok(e, label + " is on the screen: " + controls(env).map(name).join(" / "));
-			e.click();
-			await settle();
-		}
+		await walk(env, way);
 		assert.equal(env.window.__S.K.tab(), route);
 		assert.doesNotMatch(env.content.textContent, /is not available|did not load/);
 		if (route === "#home") {
@@ -283,9 +324,20 @@ for (const [route, { way, calls }] of Object.entries(PAGES))
 		assert.deepEqual(left, [], "no control of " + route + " makes these calls any more");
 	});
 
+for (const [what, { way, calls }] of Object.entries(WALKS))
+	test("from the first screen a person can " + what, async t => {
+		const env = open();
+		t.after(() => env.window.close());
+		await start(env, "#home");
+		const before = env.calls.length;
+		await walk(env, way);
+		const made = new Set(env.calls.slice(before).map(call => call.method));
+		assert.deepEqual(words(calls).filter(call => !made.has(call)), [], "these calls were not made");
+	});
+
 test("every call the window can make is in the lists above", () => {
 	const known = new Set(
-		[...Object.values(PAGES).map(page => page.calls), ...Object.values(ELSEWHERE), "loader_check settings_repair"].flatMap(words),
+		[...[...Object.values(PAGES), ...Object.values(WALKS)].map(page => page.calls), ...Object.values(ELSEWHERE), "loader_check settings_repair"].flatMap(words),
 	);
 	for (const file of [...PANEL_JS, "fy-dev.js"]) {
 		const source = fs.readFileSync(path.join(ROOT, file), "utf8");

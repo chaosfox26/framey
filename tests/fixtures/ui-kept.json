@@ -1,0 +1,69 @@
+{
+	"html": {
+		"button": "<div data-fy=\"kept\" style=\"margin-top: 5px;\" class=\"fy-c fy-b\" role=\"button\" aria-label=\"Go\" aria-busy=\"false\" aria-disabled=\"false\" tabindex=\"0\">Go</div>",
+		"button, main": "<div data-fy=\"kept\" style=\"\" class=\"fy-c fy-b fy-p\" role=\"button\" aria-label=\"Go\" aria-busy=\"false\" aria-disabled=\"true\" tabindex=\"-1\">Go</div>",
+		"toggle, off": "<div data-fy=\"kept\" style=\"\" class=\"fy-c fy-sw\" role=\"switch\" aria-label=\"Dark\" aria-checked=\"false\" aria-disabled=\"false\" tabindex=\"0\"><div data-fy=\"kept\" style=\"\" class=\"fy-l\">Dark</div><div data-fy=\"kept\" style=\"\" class=\"fy-tr\"><div data-fy=\"kept\" style=\"\" class=\"fy-kn\"></div></div></div>",
+		"toggle, on": "<div data-fy=\"kept\" style=\"\" class=\"fy-c fy-sw\" role=\"switch\" aria-label=\"Dark\" aria-checked=\"true\" aria-disabled=\"true\" tabindex=\"-1\"><div data-fy=\"kept\" style=\"\" class=\"fy-l\">Dark</div><div data-fy=\"kept\" style=\"\" class=\"fy-tr\"><div data-fy=\"kept\" style=\"\" class=\"fy-kn\"></div></div></div>",
+		"slider": "<div data-fy=\"kept\" style=\"\" class=\"fy-c fy-sl\" role=\"slider\" aria-label=\"Size\" aria-valuemin=\"0\" aria-valuemax=\"10\" aria-valuenow=\"2.5\" aria-valuetext=\"2.5 cm\" aria-disabled=\"false\" tabindex=\"0\"><div data-fy=\"kept\" style=\"\" class=\"fy-l\">Size</div><div data-fy=\"kept\" style=\"\" class=\"fy-sg\"><div data-fy=\"kept\" style=\"\" class=\"fy-st\" aria-hidden=\"true\">−</div><div data-fy=\"kept\" style=\"\" class=\"fy-rw\"><div data-fy=\"kept\" style=\"\" class=\"fy-ra\"><div data-fy=\"kept\" style=\"width: 25%;\" class=\"fy-fi\"></div></div><div data-fy=\"kept\" style=\"left: 25%;\" class=\"fy-th\"></div></div><div data-fy=\"kept\" style=\"\" class=\"fy-st\" aria-hidden=\"true\">+</div></div><div data-fy=\"kept\" style=\"\" class=\"fy-v\">2.5 cm</div></div>",
+		"list, one": "<div data-fy=\"kept\" style=\"\" class=\"fy-ls\" role=\"listbox\"><div data-fy=\"kept\" style=\"\" class=\"fy-c fy-o\" role=\"option\" aria-label=\"First\" aria-disabled=\"false\" aria-selected=\"true\" tabindex=\"0\"><div data-fy=\"kept\" style=\"\" class=\"\">First</div><div data-fy=\"kept\" style=\"\" class=\"fy-sub\">More words</div></div><div data-fy=\"kept\" style=\"\" class=\"fy-c fy-o\" role=\"option\" aria-label=\"Second\" aria-disabled=\"true\" aria-selected=\"false\" tabindex=\"-1\"><div data-fy=\"kept\" style=\"\" class=\"\">Second</div></div></div>",
+		"list, many": "<div data-fy=\"kept\" style=\"\" class=\"fy-ls\" role=\"listbox\" aria-multiselectable=\"true\"><div data-fy=\"kept\" style=\"\" class=\"fy-c fy-o\" role=\"option\" aria-label=\"First\" aria-disabled=\"false\" aria-selected=\"true\" tabindex=\"0\"><div data-fy=\"kept\" style=\"\" class=\"\">First</div><div data-fy=\"kept\" style=\"\" class=\"fy-sub\">More words</div></div><div data-fy=\"kept\" style=\"\" class=\"fy-c fy-o\" role=\"option\" aria-label=\"Second\" aria-disabled=\"true\" aria-selected=\"false\" tabindex=\"-1\"><div data-fy=\"kept\" style=\"\" class=\"\">Second</div></div></div>",
+		"list, empty": "<div data-fy=\"kept\" style=\"\" class=\"fy-ls\" role=\"listbox\"><div data-fy=\"kept\" style=\"\" class=\"fy-em\">Nothing</div></div>",
+		"group": "<div data-fy=\"kept\" style=\"\" class=\"fy-g\" role=\"group\"><div data-fy=\"kept\" style=\"\" class=\"fy-c fy-b\" role=\"button\" aria-label=\"One\" aria-busy=\"false\" aria-disabled=\"false\" tabindex=\"0\">One</div><div data-fy=\"kept\" style=\"\" class=\"fy-c fy-sw\" role=\"switch\" aria-label=\"Two\" aria-checked=\"false\" aria-disabled=\"false\" tabindex=\"-1\"><div data-fy=\"kept\" style=\"\" class=\"fy-l\">Two</div><div data-fy=\"kept\" style=\"\" class=\"fy-tr\"><div data-fy=\"kept\" style=\"\" class=\"fy-kn\"></div></div></div>words</div>",
+		"Framey.el": "<div data-fy=\"\" style=\"color: red;\">Words</div>",
+		"Framey.button": "<div data-fy=\"\" style=\"display: flex; align-items: center; border-radius: 18px; background: rgb(29, 29, 43); justify-content: center; font-weight: 700; margin: 2px;\" tabindex=\"0\" role=\"button\">Press</div>"
+	},
+	"members": {
+		"button": [
+			"disabled"
+		],
+		"toggle": [
+			"value",
+			"disabled"
+		],
+		"slider": [
+			"value",
+			"disabled"
+		],
+		"list": [
+			"setItems",
+			"selected"
+		]
+	},
+	"rules": [
+		".fy-c{--fy-fill:#1d1d2b;position:relative;box-sizing:border-box;display:flex;align-items:center;gap:14px;min-width:64px;min-height:64px;padding:0 20px;overflow-wrap:anywhere;border:3px solid transparent;border-radius:22px;background:var(--fy-fill);color:#fff;font:600 22px/1.25 \"Motiva Sans\",\"Noto Sans\",system-ui,sans-serif;cursor:pointer;user-select:none;outline:0!important}",
+		".fy-c:not([aria-disabled=true]):is(:hover,:focus-visible)::after{content:\"\";position:absolute;inset:-3px;padding:3px;border-radius:inherit;background:var(--fy-ring,linear-gradient(135deg,#5585ff,#d940b8));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}",
+		".fy-c[aria-disabled=true]{opacity:.45;cursor:default}",
+		".fy-c[aria-busy=true]{border-color:#7565dd;opacity:.75}",
+		".fy-b{justify-content:center;text-align:center}",
+		".fy-b:active{transform:scale(.985)}",
+		".fy-p{--fy-fill:#4168d8;--fy-ring:#fff}",
+		".fy-l{flex:1;min-width:0;overflow-wrap:anywhere}",
+		".fy-tr{display:flex;flex:none;box-sizing:border-box;width:72px;height:40px;padding:5px;border-radius:20px;background:#33334a}",
+		".fy-kn{width:30px;height:30px;border-radius:15px;background:#8f8fa6}",
+		".fy-sw[aria-checked=true] .fy-tr{justify-content:flex-end;background:#41569c}",
+		".fy-sw[aria-checked=true] .fy-kn{background:#fff}",
+		".fy-sl{padding:0 6px 0 20px;flex-wrap:wrap;column-gap:14px;row-gap:0}",
+		".fy-sl .fy-l{flex:1 1 130px}",
+		".fy-sg{display:flex;align-items:center;flex:3 1 300px;min-width:0}",
+		".fy-st{flex:none;width:58px;height:58px;display:grid;place-items:center;border-radius:19px;font-size:34px;line-height:1;color:#c8c8d8}",
+		".fy-st:hover{background:#33334a;color:#fff}",
+		".fy-st:active{background:#41569c}",
+		".fy-st[data-end]{opacity:.3}",
+		".fy-rw{position:relative;flex:1;height:58px;margin:0 24px;display:flex;align-items:center;touch-action:none}",
+		".fy-ra{width:100%;height:12px;border-radius:6px;background:#33334a;overflow:hidden}",
+		".fy-fi{height:100%;background:linear-gradient(90deg,#5585ff,#9b6fe0)}",
+		".fy-th{position:absolute;top:9px;width:40px;height:40px;margin-left:-20px;border-radius:20px;background:#fff}",
+		".fy-v{min-width:56px;padding-right:8px;text-align:right;color:#a9a9bd}",
+		".fy-ls{display:flex;flex-direction:column;gap:6px;overflow:auto}",
+		".fy-o{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:6px 20px}",
+		".fy-o[aria-selected=true]{--fy-fill:#2b3a6e}",
+		".fy-sub{font-size:19px;font-weight:400;color:#a9a9bd}",
+		".fy-o>div{min-width:0;max-width:100%;overflow-wrap:anywhere}",
+		".fy-em{padding:14px;font-size:20px;color:#a9a9bd}",
+		".fy-g{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}"
+	],
+	"range": [
+		".fy-r{-webkit-appearance:none;height:12px;border-radius:6px;background:#33334a;flex:1;margin:0 10px}",
+		".fy-r::-webkit-slider-thumb{-webkit-appearance:none;width:40px;height:40px;border-radius:20px;background:#fff}"
+	]
+}

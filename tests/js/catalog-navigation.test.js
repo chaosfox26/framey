@@ -168,6 +168,7 @@ const boot = (layout = "compact", extra = {}) => {
 		multiline.w.close();
 	}
 	console.log("ok   compact catalog uses bounded screens, complete text pages, and replacement result navigation");
+	console.log("1 passed, 0 failed");
 })().catch(e => {
 	console.error(e);
 	process.exitCode = 1;

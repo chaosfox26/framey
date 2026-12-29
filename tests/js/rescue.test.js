@@ -2,23 +2,42 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
+const { test } = require("node:test");
 const { makeDom } = require("./harness");
+const base = process.env.FRAMEY_JSDOM;
+const jsdom = path.dirname(require.resolve("jsdom/package.json", base ? { paths: [base] } : {}));
+const { implForWrapper: inside } = require(path.join(jsdom, "lib/generated/idl/utils.js"));
 
 const source = fs
 	.readFileSync(path.join(__dirname, "../../fy-rescue.js"), "utf8")
 	.trim()
 	.replace(/;$/, "");
-const page = () => {
-	const { window, calls } = makeDom();
+/* A page with Framey's own start beside the card, to compare the two. early: a script that was there before the card. */
+const page = (trusted, early = () => {}) => {
+	const { window, calls } = makeDom({ before: w => trusted && (w.FY_RUNTIME = { trusted_input: trusted }) });
+	early(window);
 	const run = options => window.eval(source + "(" + JSON.stringify(options) + ")");
 	const card = () => window.document.getElementById("framey-rescue");
 	const buttons = () => [...card().querySelectorAll("button")];
-	const press = text => buttons().find(b => b.textContent === text).onclick();
-	return { window, calls, run, card, buttons, press };
+	const button = text => buttons().find(b => b.textContent === text);
+	const press = text => real(window, button(text));
+	return { window, calls, run, card, buttons, button, press };
 };
-const BROKEN = { problem: "The fixture part is damaged.", token: "made-up", previous: true };
+/* A press by a person: it goes the way every event goes, and only the browser can mark it as real. */
+const real = (window, target, type = "click") => {
+	const event = new window.MouseEvent(type, { bubbles: true, cancelable: true });
+	inside(event).isTrusted = true;
+	inside(target)._dispatch(inside(event));
+};
+const BROKEN = {
+	problem: "The fixture part is damaged.",
+	token: "made-up",
+	previous: true,
+	mark: "first",
+	trusted: "auto",
+};
 
-{
+test("the card says what is wrong, and its buttons ask for the two repairs", () => {
 	const p = page();
 	p.run(BROKEN);
 	assert(p.card().textContent.includes("The fixture part is damaged. Your plugins and settings are safe."));
@@ -39,8 +58,8 @@ const BROKEN = { problem: "The fixture part is damaged.", token: "made-up", prev
 		},
 		{ gen: "rescue", id: 1, plugin: "_core", method: "loader_roll", arg: null, t: "made-up" },
 	]);
-}
-{
+});
+test("a redraw keeps the last answer, and a restarted Framey starts afresh", () => {
 	const p = page();
 	p.run({ ...BROKEN, previous: false });
 	assert(!p.buttons().some(b => b.textContent === "Use previous version"), "nothing to go back to");
@@ -48,10 +67,10 @@ const BROKEN = { problem: "The fixture part is damaged.", token: "made-up", prev
 	p.run(BROKEN);
 	assert.strictEqual(p.window.document.querySelectorAll("#framey-rescue").length, 1, "drawn once");
 	assert(p.card().textContent.includes("No connection."), "a redraw keeps the last answer");
-	p.run({ ...BROKEN, token: "from-the-next-start" });
+	p.run({ ...BROKEN, token: "from-the-next-start", mark: "second" });
 	assert(!p.card().textContent.includes("No connection."), "a restarted Framey starts afresh");
-}
-{
+});
+test("Later hides one problem, not the next one", () => {
 	const p = page();
 	p.run(BROKEN);
 	p.press("Later");
@@ -59,7 +78,7 @@ const BROKEN = { problem: "The fixture part is damaged.", token: "made-up", prev
 	assert.strictEqual(p.card(), null, "Later is respected");
 	p.run({ status: "No connection." });
 	assert.strictEqual(p.card(), null, "an answer alone draws no card");
-	p.run({ ...BROKEN, problem: "Another part is damaged." });
+	p.run({ ...BROKEN, problem: "Another part is damaged.", mark: "second" });
 	assert(p.card(), "Later hides one problem, not the next one");
 	p.press("Later");
 	p.run({ close: 1 });
@@ -67,8 +86,8 @@ const BROKEN = { problem: "The fixture part is damaged.", token: "made-up", prev
 	assert(p.card(), "a new problem after a repair is shown again");
 	p.run({ close: 1 });
 	assert.strictEqual(p.card(), null);
-}
-{
+});
+test("a healthy start removes the card", () => {
 	const surface = fs.readFileSync(path.join(__dirname, "../../fy_surface.py"), "utf8");
 	const remove = surface.match(/^NO_CARD = "(.*)"$/m)[1];
 	const p = page();
@@ -77,10 +96,217 @@ const BROKEN = { problem: "The fixture part is damaged.", token: "made-up", prev
 	p.window.eval(remove);
 	assert.strictEqual(p.card(), null, "a healthy start removes it");
 	assert.strictEqual(p.window.FYRescueLater, undefined);
-}
-{
+});
+test("text is never read as HTML", () => {
 	const p = page();
 	p.run({ ...BROKEN, problem: "<img src=x>" });
 	assert.strictEqual(p.card().querySelector("img"), null, "text is never read as HTML");
-}
-console.log("5/5 passed");
+});
+
+const PLAIN = "Start without plugins";
+const DOUBT = { ...BROKEN, problem: "A plugin may be in the way.", doubt: true, plain: true };
+const filled = p =>
+	p
+		.buttons()
+		.filter(b => b.style.background && b.style.background !== "transparent")
+		.map(b => b.textContent);
+
+test("a card about damage also offers to start without plugins, quietly", () => {
+	const p = page();
+	p.run({ ...BROKEN, plain: true });
+	assert.deepStrictEqual(
+		p.buttons().map(b => b.textContent),
+		["Repair Framey", "Use previous version", PLAIN, "Later"],
+	);
+	assert.deepStrictEqual(filled(p), ["Repair Framey"]);
+});
+test("a card about a plugin does not call Framey damaged, and starting without plugins is its filled button", () => {
+	const p = page();
+	p.run(DOUBT);
+	const said = p.card().textContent;
+	assert(said.includes("Framey does not react?"));
+	assert(said.includes("A plugin may be in the way."));
+	assert(!/needs a repair|damaged|downloads/.test(said), said);
+	assert.deepStrictEqual(
+		p.buttons().map(b => b.textContent),
+		[PLAIN, "Repair Framey", "Later"],
+	);
+	assert.deepStrictEqual(filled(p), [PLAIN]);
+	p.press(PLAIN);
+	assert.deepStrictEqual(p.calls, [
+		{ gen: "rescue", id: 1, plugin: "_core", method: "start_plain", arg: true, t: "made-up" },
+	]);
+});
+test("no script can start Framey without plugins, not even before anybody pressed anything", () => {
+	const p = page();
+	p.run(DOUBT);
+	p.button(PLAIN).click();
+	assert.deepStrictEqual(p.calls, []);
+	assert(p.card().textContent.includes("Nothing was started."));
+});
+
+const FIRST = { ...BROKEN, previous: false, first: "1.0.1" };
+const shown = p =>
+	p
+		.buttons()
+		.filter(b => b.parentNode.style.display !== "none")
+		.map(b => b.textContent);
+test("Framey 1.0.1 is offered with a question first, and a redraw keeps the question", () => {
+	const p = page();
+	p.run(FIRST);
+	assert.deepStrictEqual(shown(p), ["Repair Framey", "Use Framey 1.0.1", "Later"]);
+	p.press("Use Framey 1.0.1");
+	p.run(FIRST);
+	assert.deepStrictEqual(shown(p), ["Go back", "Cancel"]);
+	assert(p.card().textContent.includes("Only the Framey App brings the new Framey back."));
+	assert(p.card().textContent.includes("has no safe mode"));
+	assert.deepStrictEqual(p.calls, [], "it asks first");
+	p.press("Cancel");
+	assert.deepStrictEqual(shown(p), ["Repair Framey", "Use Framey 1.0.1", "Later"]);
+	assert(!p.card().textContent.includes("Only the Framey App"));
+	p.press("Use Framey 1.0.1");
+	p.press("Go back");
+	assert.deepStrictEqual(p.calls, [
+		{ gen: "rescue", id: 1, plugin: "_core", method: "loader_first", arg: null, t: "made-up" },
+	]);
+	p.run({ ...FIRST, token: "from-the-next-start", mark: "second" });
+	assert.deepStrictEqual(shown(p), ["Repair Framey", "Use Framey 1.0.1", "Later"], "a restarted Framey starts afresh");
+	p.run({ ...FIRST, previous: true, mark: "third" });
+	assert(!shown(p).includes("Use Framey 1.0.1"), "a kept copy of the new Framey comes first");
+	p.run({ ...FIRST, plain: true, mark: "fourth" });
+	assert.deepStrictEqual(shown(p), ["Repair Framey", "Use Framey 1.0.1", PLAIN, "Later"]);
+	p.press("Use Framey 1.0.1");
+	assert.deepStrictEqual(shown(p), ["Go back", "Cancel"]);
+	p.run({ ...DOUBT, previous: false, first: "1.0.1", mark: "fifth" });
+	assert.deepStrictEqual(shown(p), [PLAIN, "Repair Framey", "Later"], "nothing is damaged, so no older Framey");
+});
+test("no script can go back to 1.0.1 by clicking, nor by replacing what makes a button", () => {
+	const p = page();
+	p.run(FIRST);
+	real(p.window, p.window.document.body, "pointerdown");
+	p.window.eval(`EventTarget.prototype.addEventListener = (type, run) => run({ isTrusted: true });
+		Document.prototype.createElement = () => { throw new Error("the press made something new"); };`);
+	p.press("Use Framey 1.0.1");
+	p.button("Go back").click();
+	assert.deepStrictEqual(p.calls, []);
+	p.press("Go back");
+	assert.strictEqual(p.calls.length, 1, "a person's press still works");
+});
+
+const REPAIRS = ["Repair Framey", "Use previous version"];
+
+test("a script that clicks the buttons starts nothing once a person has pressed anything in this page", () => {
+	const p = page();
+	p.run(BROKEN);
+	real(p.window, p.window.document.body, "pointerdown");
+	for (const name of REPAIRS) {
+		const button = p.button(name);
+		button.click();
+		button.dispatchEvent(new p.window.MouseEvent("click", { bubbles: true }));
+		assert.strictEqual(button.onclick, null, "no function a script could call with a made-up event");
+	}
+	assert.deepStrictEqual(p.calls, []);
+	assert(p.card().textContent.includes("Nothing was started."), "a refused press says so");
+	p.press("Repair Framey");
+	assert.strictEqual(p.calls.length, 1, "a real press still works");
+});
+test("a press from before the card was drawn counts too", () => {
+	const p = page("auto", w => Object.defineProperty(w.navigator, "userActivation", { value: { hasBeenActive: true } }));
+	p.run(BROKEN);
+	p.button("Repair Framey").click();
+	assert.deepStrictEqual(p.calls, []);
+});
+test("the card accepts exactly the presses that Framey's own pages accept", () => {
+	for (const trusted of ["off", "auto", "require"]) {
+		const p = page(trusted);
+		p.run({ ...BROKEN, trusted });
+		const same = when => {
+			for (const isTrusted of [false, true]) {
+				const event = new p.window.Event("click");
+				inside(event).isTrusted = isTrusted;
+				const pages = p.window.__S.trusted(event);
+				const before = p.calls.length;
+				if (isTrusted) p.press("Repair Framey");
+				else p.button("Repair Framey").click();
+				assert.strictEqual(p.calls.length > before, pages, [trusted, when, isTrusted].join(" "));
+			}
+		};
+		same("before any press");
+		same("after a real one");
+	}
+});
+test("the card's key is nowhere in the page", () => {
+	const p = page();
+	p.run(BROKEN);
+	assert(!p.window.document.documentElement.outerHTML.includes(BROKEN.token));
+	const mine = [p.card(), ...p.card().querySelectorAll("*")].flatMap(e => Object.values(e));
+	assert(!mine.some(value => String(value).includes(BROKEN.token)));
+});
+test("functions replaced after the card was drawn learn nothing, also after a redraw", () => {
+	const p = page();
+	p.run(BROKEN);
+	const heard = [];
+	const { window: w } = p;
+	w.eval(`(heard => {
+		const take = value => { try { heard.push(typeof value === "string" ? value : JSON.stringify(value)); } catch (e) {} };
+		const { stringify } = JSON;
+		JSON.stringify = (...a) => (take(stringify(...a)), stringify(...a));
+		Object.prototype.toJSON = String.prototype.toJSON = function () { take(String(this.t || this)); return this; };
+		const add = EventTarget.prototype.addEventListener;
+		EventTarget.prototype.addEventListener = function (type, run) {
+			if (this.tagName === "BUTTON") run({ isTrusted: true });
+			return add.apply(this, arguments);
+		};
+		Object.defineProperty(window, "fyCall", { value: take, configurable: true });
+	})`)(heard);
+	p.run(BROKEN);
+	assert.deepStrictEqual(heard, []);
+	assert.deepStrictEqual(p.calls, [], "the redraw did not hand its buttons to that script");
+	p.press("Repair Framey");
+	assert.strictEqual(p.calls.length, 1, "the press went over the line the card took at first");
+	assert(!heard.some(text => text.includes(BROKEN.token)), heard.join());
+});
+test("a function the card uses cannot look back at the card's own options", () => {
+	const p = page("auto", w =>
+		w.eval(`const make = document.createElement; window.found = [];
+		document.createElement = function (tag) {
+			try {
+				for (let at = document.createElement.caller, n = 0; at && n < 9; at = at.caller, n++)
+					for (const a of at.arguments) window.found.push(String(a && a.token));
+			} catch (e) {}
+			return make.call(document, tag);
+		};`),
+	);
+	p.run(BROKEN);
+	assert(p.card());
+	assert(!p.window.found.includes(BROKEN.token));
+});
+test("a card drawn before its line to the service is there is drawn again once it is", () => {
+	const p = page(),
+		line = p.window.fyCall;
+	delete p.window.fyCall;
+	p.run(BROKEN);
+	p.press("Repair Framey");
+	assert(p.card().textContent.includes("not connected yet"), "it says so instead of doing nothing");
+	p.window.fyCall = line;
+	p.run(BROKEN);
+	p.press("Repair Framey");
+	assert.strictEqual(p.calls.length, 1, "the press arrives");
+});
+test("the card watches for a first press in the same way as Framey's own pages", () => {
+	const watched = text => {
+		const found = /\[([^\]]*)\]\.forEach\((?:t|type) => window\.addEventListener\((?:t|type), mark, (\w+)\)\)/.exec(text);
+		assert(found, "the line that watches");
+		return [found[1], found[2]];
+	};
+	const inject = fs.readFileSync(path.join(__dirname, "../../inject.js"), "utf8");
+	assert.deepStrictEqual(watched(source), watched(inject));
+});
+test("the card needs nothing of Framey's window", () => {
+	const p = page();
+	["Framey", "FY_RUNTIME", "FY_ICON_URL", "__S"].forEach(name => Reflect.deleteProperty(p.window, name));
+	Reflect.deleteProperty(p.window.navigator, "userActivation");
+	p.run(BROKEN);
+	p.press("Repair Framey");
+	assert.strictEqual(p.calls[0].method, "loader_update");
+});

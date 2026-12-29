@@ -12,9 +12,10 @@ from pathlib import Path
 
 import fy_store
 
-EVENT_NAME = re.compile(r"[a-z0-9_.-]{1,40}")
+EVENT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 COMPANION_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 EVENT_MAX = 16384
+EVENT_WORDS_MAX = 20
 TOKENS_MAX = 32
 API_GENERATION = 1
 
@@ -27,14 +28,14 @@ class FrameyApiError(Exception):
         self.message = message
 
 
-_CORE_RUNTIME_MANAGER = None
+_DECKY_RULES = None
 
 
-def _runtime_manager():
-    global _CORE_RUNTIME_MANAGER
-    if _CORE_RUNTIME_MANAGER is None:
-        name = "_framey_core_decky_runtime_worker"
-        path = Path(__file__).with_name("fy_decky_runtime.py")
+def _decky_rules():
+    global _DECKY_RULES
+    if _DECKY_RULES is None:
+        name = "_framey_core_decky_rules"
+        path = Path(__file__).with_name("fy_decky_rules.py")
         spec = importlib.util.spec_from_file_location(name, path)
         if spec is None or spec.loader is None:
             raise FrameyApiError("runtime_unavailable", "Core runtime validator is unavailable")
@@ -45,13 +46,13 @@ def _runtime_manager():
         except BaseException:
             sys.modules.pop(name, None)
             raise
-        _CORE_RUNTIME_MANAGER = module
-    return _CORE_RUNTIME_MANAGER
+        _DECKY_RULES = module
+    return _DECKY_RULES
 
 
 def validate_decky_runtime_descriptor(descriptor):
     try:
-        return _runtime_manager().validate_worker_descriptor(descriptor)
+        return _decky_rules().validate_worker_descriptor(descriptor)
     except Exception as error:
         raise FrameyApiError(getattr(error, "code", "runtime_unavailable"), str(error)) from error
 
@@ -90,6 +91,10 @@ class _CompatBackend:
 
     async def call(self, method, arg):
         return await self._run("call", method, arg)
+
+    async def uninstall(self):
+        remove = getattr(self._adapter, "uninstall", None)
+        return await self._run("uninstall") if callable(remove) else None
 
     async def stop(self):
         if self._closed:
@@ -206,7 +211,19 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
     event_window = [0.0, 0]
     window_lock = threading.Lock()
 
-    def event_dropped():
+    said = set()
+
+    def event_dropped(name, reason):
+        name = json.dumps(name[:60]) if isinstance(name, str) else type(name).__name__
+        try:
+            with window_lock:
+                new = (name, reason) not in said and len(said) < EVENT_WORDS_MAX
+                if new:
+                    said.add((name, reason))
+            if new:
+                log.warning("Event %s was not sent: %s", name, reason)
+        except Exception:
+            pass
         try:
             hook = getattr(rpc, "event_dropped", None)
             if callable(hook):
@@ -217,13 +234,16 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
 
     def emit(name, payload=None):
         if not isinstance(name, str) or not EVENT_NAME.fullmatch(name):
-            return event_dropped()
+            return event_dropped(
+                name,
+                "a name has 1 to 40 characters, only A-Z, a-z, 0-9, dot, dash and underscore",
+            )
         try:
             size = len(json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8"))
-        except (TypeError, ValueError, RecursionError):
-            return event_dropped()
+        except (TypeError, ValueError, RecursionError) as e:
+            return event_dropped(name, "its data does not fit into JSON (%s)" % str(e)[:80])
         if size > EVENT_MAX:
-            return event_dropped()
+            return event_dropped(name, "its data is over the limit of %d bytes" % EVENT_MAX)
         now = time.monotonic()
         with window_lock:
             if not 0 <= now - event_window[0] < 1.0:
@@ -232,7 +252,7 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
             if accepted:
                 event_window[1] += 1
         if not accepted:
-            return event_dropped()
+            return event_dropped(name, "more than %d a second. Send fewer" % max_events)
         return bool(rpc.emit(name, payload))
 
     async def host(op, arg):
@@ -310,6 +330,9 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
             raise FrameyApiError("bad_result", "unexpected files reply")
         return r
 
+    async def steam_notify(title, body=""):
+        return await host("steam_message", {"title": title, "body": body})
+
     def keys(mapping):
         out = {}
 
@@ -386,6 +409,7 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
         resource_url=resource_url,
         resource_revoke=resource_revoke,
         list_dir=list_dir,
+        steam_notify=steam_notify,
         migrate=types.SimpleNamespace(
             move=fy_store.migrate_move,
             keys=keys,

@@ -7,7 +7,7 @@ const vm = require("vm");
 
 const ROOT = path.join(__dirname, "../..");
 const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
-const list = read("framey.py").match(/^PANEL_JS = \(([\s\S]*?)^\)/m)[1];
+const list = read("fy_frontend.py").match(/^PANEL_JS = \(([\s\S]*?)^\)/m)[1];
 const files = [...list.matchAll(/"([^"]+\.js)"/g)].map(match => match[1]);
 const parses = source => {
 	try {

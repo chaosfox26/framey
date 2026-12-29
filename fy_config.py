@@ -148,12 +148,14 @@ def set_module_state(host, pid, rec):
 
 
 def forget(host, pid, keep):
+    """Drop what is known about a removed plugin.
+
+    With KEEP, what the person set up stays for when they install it again: its place in the
+    list, whether it is hidden, and its record of which version its saved data belongs to.
+    """
     st = host.use("fy_state")
     s = host.settings()
     if st:
-        rec = st.module_state(s, pid)
-        st.forget_module(s, pid)
-        if keep and rec:
-            st.set_module_state(s, pid, rec)
+        st.forget_module(s, pid, keep)
     s["disabled"] = [x for x in s["disabled"] if x != pid]
     host.save(s)

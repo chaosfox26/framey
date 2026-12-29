@@ -2,6 +2,7 @@
  * Contract inspected: SteamDeckHomebrew/decky-frontend-lib/src/components/SidebarNavigation.ts.
  * Page lifetime is a Framey choice: lazily mount on first selection, retain visited
  * content while hidden, unmount on page removal/visibility removal/root disposal.
+ * A page's `route` is its address in Steam; here the page is opened by its title alone.
  * There is no Steam router, route reporting, class discovery, or external link handling.
  */
 const createFrameyDeckySidebar = function (options) {
@@ -32,7 +33,7 @@ const createFrameyDeckySidebar = function (options) {
 			.map((page, index) => {
 				if (page === "separator") return { separator: true, id: "separator:" + index };
 				if (!page || typeof page !== "object" || Array.isArray(page)) return unsupported("pages.item");
-				allowed(page, ["title", "content", "icon", "visible", "hideTitle", "identifier", "padding"], "pages.");
+				allowed(page, ["title", "content", "icon", "visible", "hideTitle", "identifier", "padding", "route"], "pages.");
 				if (page.title == null || typeof page.title === "boolean") unsupported("pages.title");
 				if (page.visible !== undefined && typeof page.visible !== "boolean") unsupported("pages.visible");
 				if (page.hideTitle !== undefined && typeof page.hideTitle !== "boolean") unsupported("pages.hideTitle");

@@ -33,6 +33,7 @@ class DeckyNetworkPlatform(Base):
         super().setUp()
         root = Path(self.tmp.name)
         self.host = types.SimpleNamespace(HOME=root, PLUGINS=root / "plugins", CONF=root / "settings.json", PLATFORM="linux-aarch64",
+                                          use=lambda name: fy_net if name == "fy_net" else None, PINS={}, GITHUB=(),
                                           now=lambda: 1_790_000_000.0,
                                           settings=lambda: {"prefs": {"dev": {"enabled": False}}})
         self.catalog = decky.DeckyCatalog(self.host)

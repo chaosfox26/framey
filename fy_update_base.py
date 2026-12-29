@@ -16,6 +16,7 @@ from fy_update_words import (
     LINKED_CHECKOUT,
     NO_SOURCE,
     PANEL_CHANGING,
+    RESTARTING,
     REMOVED,
     UNKNOWN_PLUGIN,
     UpdateError,
@@ -56,6 +57,20 @@ def parse_version(s):
         return fy_pkg.parse_version(s)
     except Exception:
         return None
+
+
+def compared(offered, here, branch=False):
+    """How what is offered compares with the copy here: current, update or downgrade.
+
+    Both are (version, commit). The same version is current too: a copy put in by hand does not
+    know its commit. A BRANCH can bring other code under the same number, though. There a commit
+    that is known, and is another one, is an update.
+    """
+    (version, commit), (own, mine) = offered, here
+    new, cur = parse_version(version), parse_version(own)
+    if commit == mine or (new and new == cur and not (branch and mine)):
+        return "current"
+    return "downgrade" if new and cur and new < cur else "update"
 
 
 def is_pre(s):
@@ -232,11 +247,13 @@ async def changing(host):
 
     Look at the plugin again inside, with Context.still: it may have changed meanwhile.
     """
+    import fy_calls
+
     host.LOCK = getattr(host, "LOCK", None) or asyncio.Lock()
     async with host.LOCK:
-        panel = getattr(host, "panel_controller", None)
-        if panel is not None and panel.status().get("pending"):
-            raise UpdateError("busy", PANEL_CHANGING)
+        why = await fy_calls.window_still(host)
+        if why:
+            raise UpdateError("busy", RESTARTING if why == "restarting" else PANEL_CHANGING)
         yield
 
 
@@ -253,6 +270,13 @@ class Context:
     def channel(self, c=None):
         c = c if c in CHANNELS else self.pref("channel", "stable")
         return "prerelease" if c == "prerelease" and self.dev() else "stable"
+
+    def tests_framey(self):
+        """The choice in Settings > Updates. It is about Framey only; plugins follow channel()."""
+        return self.pref("test_versions") is True
+
+    def loader_channel(self, c=None):
+        return "prerelease" if c is None and self.tests_framey() else self.channel(c)
 
     def dev(self):
         d = self.pref("dev")
@@ -272,6 +296,21 @@ class Context:
     def loader_sha(self):
         v = read_text(self.host.ROOT / ".version", 64)
         return v if SHA.fullmatch(v) else ""
+
+    def loader_state(self, cand):
+        """How a published Framey compares with this one.
+
+        The desktop app installs the newest main, which may be some commits after the release of
+        the same version, so those commits are no update. A build that somebody tries has a version
+        number too, but it is not that version: there every other commit counts.
+        """
+        tried = (self.host.ROOT / self.host.TRIED).exists()
+        here = self.host.VERSION, self.loader_sha() or (tried and "unknown")
+        return compared((cand["tag"], cand["commit"]), here, branch=tried)
+
+    def plugin_state(self, m, version, commit):
+        """The same for a plugin, whose project offers the newest code of a branch."""
+        return compared((version, commit), (m.get("version", ""), self.sha(m["id"])), branch=True)
 
     def plugin(self, pid):
         host = self.host

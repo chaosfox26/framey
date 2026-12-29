@@ -27,8 +27,11 @@ class Host:
     def enabled(self, pid):
         return pid in self.plugins and pid not in self.disabled
 
-    def manifests(self):
-        return list(self.plugins.values())
+    def plugin_dir(self, pid):
+        return Path(pid)
+
+    def manifest(self, folder):
+        return self.plugins.get(folder.name)
 
 
 class Process:

@@ -225,7 +225,7 @@ for (const width of [850, 320])
 		});
 	});
 
-test("unimplemented routes and unknown shapes reject instead of simulating Steam behavior", async ({ page }) => {
+test("a page may name its route, and unknown shapes reject instead of simulating Steam behavior", async ({ page }) => {
 	await prepare(page);
 	const results = await page.evaluate(() => {
 		const R = window.view.React;
@@ -264,8 +264,10 @@ test("unimplemented routes and unknown shapes reject instead of simulating Steam
 			}
 		});
 	});
-	for (const value of results) expect(value).toMatch(/unsupported/);
-	expect(await page.evaluate(() => window.missing.length)).toBe(5);
+	const [routed, ...unknown] = results;
+	expect(routed, "many plugins write the address of a page beside it").toBe("accepted");
+	for (const value of unknown) expect(value).toMatch(/unsupported/);
+	expect(await page.evaluate(() => window.missing.length)).toBe(4);
 });
 
 test("unvisited tabs reference empty hidden panels without eagerly mounting their content", async ({ page }) => {

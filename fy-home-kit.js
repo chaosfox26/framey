@@ -10,6 +10,11 @@
 		BESIDE = 45;
 	const { icon } = core.tools;
 
+	/* Taken before any plugin starts, because a script can replace what all texts share. */
+	const { apply } = Reflect,
+		{ includes } = String.prototype,
+		has = (words, word) => apply(includes, words, [word]);
+
 	const obj = value => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
 	const list = value => (Array.isArray(value) ? value.filter(x => x && typeof x === "object") : []);
 	const text = (value, max = 300) => (typeof value === "string" ? value.trim().slice(0, max) : "");
@@ -63,6 +68,14 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-name,.fyh-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fyh-name{font-size:24px;line-height:31px;font-weight:600}
 .fyh-sub,.fyh-soft{color:#a9a9bd}
+/* With a maker there are three lines. A long name or maker takes the line of the description, so that it is whole. */
+.fyh-made{max-height:76px;overflow:hidden}
+.fyh-made .fyh-name{font-size:23px;line-height:26px;padding-bottom:6px;margin-bottom:-6px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.fyh-made :is(.fyh-maker,.fyh-sub){font-size:19px;line-height:24px}
+.fyh-made .fyh-sub{white-space:normal;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
+.fyh-maker{color:#c9c9d8;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.fyh-head .fyh-made{max-height:none}
+.fyh-head .fyh-made .fyh-name{font-size:26px;line-height:28px}
 .fyh-good{color:#7adf9a}.fyh-bad{color:#ff9a9a}.fyh-ask{color:#ffc56b}
 .fyh-off .fyh-name{color:#a9a9bd}
 .fyh-tag{flex:none;padding-right:3px}
@@ -74,12 +87,14 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-sw[data-busy] .fyh-track{justify-content:center}
 .fyh-foot{margin-top:auto;flex:none;height:68px;display:flex;align-items:center;gap:12px;padding:0 2px 0 14px}
 .fyh-act{flex:none;padding:0 23px;font-size:22px;font-weight:600;background:#1d1d2b;white-space:nowrap}
+.fyh-foot>.fyh-icon~.fyh-act{padding:0 13px}
 [data-by] .fyh-act:hover,[data-by] .fyh-act:focus{background-color:#1d1d2b}
 [data-by] .fyh-b.fyh-go{background:#4168d8}
 [data-by] .fyh-b.fyh-stop{background:#b93449}
 .fyh-go:hover,.fyh-stop:hover,[data-by="keys"] :is(.fyh-go,.fyh-stop):focus{border-color:#fff}
 .fyh-said{flex:1;min-width:0;max-height:52px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .fyh-pages{margin-left:auto;flex:none;display:flex;align-items:center;color:#a9a9bd;white-space:nowrap}
+.fyh-said+.fyh-pages>.fyh-b[hidden]:first-child{display:none}
 .fyh-about{flex:1;min-height:0;padding:10px 14px 0;overflow:hidden}
 .fyh-head{display:flex;align-items:center;gap:20px}
 .fyh-head .fyh-tile{width:76px;height:76px;border-radius:23px;font-size:36px}
@@ -123,8 +138,25 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		if (grey) e.style.color = "#a9a9bd";
 		if (item.icon) e.append(icon(item.icon, 2.2));
 		else e.textContent = (text(item.name) || "?").slice(0, 1).toUpperCase();
+		if (!item.icon && item.id && core.pictures)
+			core.pictures.dress(e, {
+				id: item.id,
+				version: item.version,
+				icon: item.picture,
+				store: item.store,
+				off: !!grey,
+			});
 		return e;
 	};
+
+	/* The lines beside a tile: the name, the maker when it is said, and one more. */
+	const words = (item, sub, tone) =>
+		add(
+			node("fyh-words" + (item.maker ? " fyh-made" : "")),
+			node("fyh-name", item.name),
+			item.maker && node("fyh-maker", "By " + item.maker),
+			sub && node("fyh-sub " + (tone ? "fyh-" + tone : ""), sub),
+		);
 
 	/* Results that came when their screen was gone. One that nobody can see now is kept until Framey is on screen, also in
 	   the next window. One that is on screen is shown again if the service loads the window again within that time. */
@@ -176,7 +208,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 	};
 	if (framey.onPanel) framey.onPanel(open => open && tellLate());
 
-	const make = box => {
+	/* line(), if there is one, gives what belongs under every screen. */
+	const make = (box, line = () => null) => {
 		let turn = 0,
 			open = true,
 			busy = false,
@@ -204,13 +237,14 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			goBack = back;
 			pressed = null;
 			setBusy(false);
-			keepFocus(() => box.replaceChildren(...nodes.filter(Boolean)));
+			keepFocus(() => box.replaceChildren(...[...nodes, line()].filter(Boolean)));
 			return turn;
 		};
 		/* Runs change, which draws a part again. The focus goes to the same control, or to the first if that is gone. */
 		const keepFocus = change => {
 			const had = box.contains(document.activeElement) && document.activeElement;
 			change();
+			core.kit?.fillLines(box, ".fyh-maker");
 			if (!had || box.contains(had)) return;
 			const same = name => e => e.getAttribute(name) === had.getAttribute(name);
 			const again = controls().filter(same("aria-label")).find(same("role"));
@@ -218,7 +252,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			else focusFirst();
 		};
 		const controls = () =>
-			[...box.querySelectorAll(".fyh-b,.fyh-field")].filter(
+			[...box.querySelectorAll('.fyh-b,.fyh-field,.fyh-live :is([tabindex="0"],button,input,select)')].filter(
 				x => !x.hidden && x.getAttribute("aria-disabled") !== "true",
 			);
 		const focusFirst = () => {
@@ -227,10 +261,19 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			if (target) target.focus({ preventScroll: true });
 		};
 		const button = (cls, label, run, ...kids) => {
-			const e = framey.button("", "", () => {
+			/* Read now: a script can change the class of a finished button. */
+			const since = performance.now(),
+				forPerson = has(cls, "fyh-hand"),
+				once = has(cls, "fyh-stop");
+			const e = framey.button("", "", event => {
+				/* Some choices only a person may make: "fyh-hand" takes no press that a script made up, not even before the
+				   first real one was seen. Only somebody who turned the check off in loader.json has it otherwise. */
+				if (forPerson && !__byPerson(event, framey.toast)) return;
 				/* Ways out (Close, Back and the tabs) work even while the service is busy. */
 				if ((busy && !e.classList.contains("fyh-way")) || e.hidden || e.getAttribute("aria-disabled") === "true")
 					return;
+				/* The second half of a double press must not answer the question that the first half opened. */
+				if (once && core.kit?.tooSoon(event, since)) return;
 				pressed = e;
 				run();
 			});
@@ -241,11 +284,11 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		};
 		const iconButton = (kind, label, run, cls = "") => button("fyh-icon " + cls, label, run, icon(kind));
 		const act = (label, run, kind = "") => button("fyh-act " + kind, label, run, node("", label));
-		const toggle = (label, on, run, disabled) => {
+		const toggle = (label, on, run, disabled, kind = "") => {
 			const track = node("fyh-track");
 			track.append(document.createElement("i"));
 			/* It shows what is really on. While the service works the knob waits in the middle. */
-			const e = button("fyh-sw", label, () => run(!on), track);
+			const e = button("fyh-sw " + kind, label, () => run(!on), track);
 			e.setAttribute("role", "switch");
 			e.setAttribute("aria-checked", String(!!on));
 			if (disabled) e.setAttribute("aria-disabled", "true");
@@ -268,19 +311,14 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			return e;
 		};
 		const row = (item, index, run, extra) => {
-			const words = add(
-				node("fyh-words"),
-				node("fyh-name", item.name),
-				item.sub && node("fyh-sub " + (item.tone ? "fyh-" + item.tone : ""), item.sub),
-			);
 			return add(
 				node("fyh-row" + (item.off ? " fyh-off" : "")),
 				button(
-					"fyh-open",
-					item.name + (item.sub ? ", " + item.sub : "") + (item.tag ? ", " + item.tag : ""),
+					"fyh-open" + (item.byHand ? " fyh-hand" : ""),
+					[item.name, item.maker && "By " + item.maker, item.sub, item.tag].filter(Boolean).join(", "),
 					run,
 					tile(item, index, item.off || item.plain),
-					words,
+					words(item, item.sub, item.tone),
 					item.tag && node("fyh-tag fyh-" + (item.tagTone || "soft"), item.tag),
 				),
 				extra,
@@ -290,11 +328,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		const about = (item, index, sub, tone, ...kids) =>
 			add(
 				node("fyh-about"),
-				add(
-					node("fyh-head"),
-					tile(item, index, item.off),
-					add(node("fyh-words"), node("fyh-name", item.name), sub && node("fyh-sub fyh-" + (tone || "soft"), sub)),
-				),
+				add(node("fyh-head"), tile(item, index, item.off), words(item, sub, tone || "soft")),
 				...kids,
 			);
 		const card = result => {

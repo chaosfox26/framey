@@ -27,7 +27,8 @@ class OptionalRuntimeCoreTests(unittest.TestCase):
                         "fy_code_http.py",
                     }:
                         shutil.copyfile(source, core / source.name)
-            for name in ("core-files.txt", "LICENSE", "catalog/index.json", "catalog/frame-notes.json"):
+            parts = [f + "/" + p.name for f in ("first", "starters") for p in (ROOT / f).iterdir()]
+            for name in ("core-files.txt", "LICENSE", "catalog/index.json", "catalog/frame-notes.json", *parts):
                 target = core / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, target)

@@ -270,11 +270,14 @@ test("window confirmation visibly identifies the chosen version rather than the 
 	const c = boot({ layout: "window" });
 	await c.open();
 	await c.details();
-	await c.set("Version", VERSIONS[1].identity);
+	await c.click("Read details");
+	await c.click("Version");
+	await c.click(VERSIONS[1].name);
 	await c.click("Review experimental import");
-	assert.match(c.box.textContent, /Selected version 1\.5\.0/);
+	assert.match(c.box.textContent, /version 1\.5\.0/);
 	assert.ok(!c.box.textContent.includes("v2.0.0"));
 	await c.click("Read details");
+	await c.click("Read: Review");
 	assert.ok(c.text().includes(VERSIONS[1].hash));
 });
 
@@ -285,7 +288,9 @@ for (const reply of [{ error: "Hash changed", code: "hash_mismatch" }, { ok: "an
 		await c.details();
 		await c.click("Review experimental import");
 		await c.click("Import experimental profile");
-		assert.match(c.text(), /Import failed/);
+		/* An answer that cannot be trusted is unknown, and nobody may call that a failure. */
+		assert.match(c.text(), reply.error ? /Import failed/ : /Not confirmed/);
+		assert.equal(c.text().includes("Import failed"), !!reply.error);
 		assert.ok(!c.text().includes("Import complete"));
 		assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "false");
 	});
@@ -407,6 +412,31 @@ for (const change of ["source", "listing", "entry", "version"])
 		assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "false");
 	});
 
+test("Import complete goes away once the plugin was there and is gone again", async () => {
+	const c = boot();
+	const answer = installed => arg => ({
+		source: source(arg.source),
+		entry: { ...entry(), installed },
+		origin: "downloaded",
+		stale: false,
+	});
+	await c.open();
+	await c.details();
+	await c.click("Review experimental import");
+	await c.click("Import experimental profile");
+	assert.match(c.text(), /Import complete/);
+	for (const [installed, blocked] of [
+		[true, "true"],
+		[false, "false"],
+	]) {
+		c.replies.catalog_details = answer(installed);
+		await c.click("Back");
+		await c.details();
+		assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), blocked);
+	}
+	assert.ok(!c.text().includes("Import complete"));
+});
+
 // Completed receipts may be evicted to bound module memory; live imports must survive receipt churn and rerenders.
 test("persisted import receipts stay bounded without evicting pending jobs or accumulating render listeners", async () => {
 	const c = boot({ layout: "window", importReply: arg => (arg.identity === "a".repeat(64) ? DEFER : { ok: arg.id }) });
@@ -456,17 +486,11 @@ test("persisted import receipts stay bounded without evicting pending jobs or ac
 	current = entry();
 	await c.open();
 	await c.details();
-	assert.equal(
-		c.find("Review experimental import").getAttribute("aria-disabled"),
-		"true",
-		"pending import must not be evicted",
-	);
-	assert.equal(c.env.window.Framey.diag().subs, baseline);
+	assert.match(c.text(), /Importing…/, "pending import must not be evicted");
+	assert.ok(!c.has("Review experimental import"), "and cannot be started a second time");
+	assert.equal(c.env.window.Framey.diag().subs, baseline + 1, "one listener follows the running import");
 	await c.answer(pending, { error: "Pending job finished", code: "load_failed" });
-	await c.click("Read details");
-	await c.set("Details to read", "Experimental import");
 	assert.ok(c.text().includes("Pending job finished"));
-	await c.click("Done reading");
 	c.env.window.Framey.pages.decky_store.leave();
 	assert.equal(c.box.onkeydown, null);
 	assert.equal(c.env.window.Framey.diag().subs, baseline);

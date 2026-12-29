@@ -2,6 +2,8 @@
 	const bar = window.FYBar;
 	if (!bar || bar.badge) return;
 	let count = 0;
+	/* Something to know that waits in Framey's window. */
+	let words = "";
 	let disposed = false;
 	const previousStyle = document.getElementById("fy-badge-style");
 	if (previousStyle) previousStyle.remove();
@@ -16,7 +18,7 @@
 		const button = bar.button;
 		if (!button) return;
 		let dot = button.querySelector(":scope>.fy-bdg");
-		if (count > 0 && !dot) {
+		if ((count > 0 || words) && !dot) {
 			const badge = document.createElement("b");
 			badge.dataset.fy = "";
 			badge.className = "fy-bdg";
@@ -24,10 +26,10 @@
 			button.append(badge);
 			dot = badge;
 		}
-		if (count <= 0 && dot) dot.remove();
+		if (count <= 0 && !words && dot) dot.remove();
 		button.setAttribute(
 			"aria-label",
-			count > 0 ? "Framey, " + count + (count === 1 ? " update" : " updates") : "Framey",
+			words ? "Framey. " + words : count > 0 ? "Framey, " + count + (count === 1 ? " update" : " updates") : "Framey",
 		);
 	};
 	const originalSet = bar.set;
@@ -42,6 +44,14 @@
 		disposed = true;
 		style.remove();
 		if (typeof originalDispose === "function") originalDispose.call(bar);
+	};
+	/* Said in words for a moment, and by the dot until Framey has told it. Empty words end it. */
+	/** @param {unknown} value */
+	bar.news = value => {
+		if (disposed) return;
+		words = String(value);
+		renderBadge();
+		if (words && bar.say) bar.say(words);
 	};
 	bar.badge = value => {
 		if (disposed) return;

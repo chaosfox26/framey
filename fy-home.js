@@ -62,7 +62,7 @@
 	const render = box => {
 		leave();
 		box.classList.add("fyh");
-		const ui = kit.make(box);
+		const ui = kit.make(box, () => (ui.pages.dev ? ui.pages.dev.line() : null));
 		live = ui;
 		const { act, button, closer, foot, report: reportProblem, show } = ui;
 		const tabsBar = current => {
@@ -117,6 +117,7 @@
 			const page = core.homePages && core.homePages[id];
 			if (page) ui.pages[id] = page(ui);
 		});
+		if (core.homePages && core.homePages.dev) ui.pages.dev = core.homePages.dev(ui);
 		const past = recall(),
 			wanted = core.homePlugin || past.plugin;
 		core.homePlugin = "";
@@ -126,7 +127,10 @@
 				ui.loading("plugins");
 				return wanted ? ui.pages.plugins.find(wanted, news.message, news.tone) : ui.pages.plugins.added(past.added);
 			}
-			if (past.tab === "store" || past.tab === "settings") return tab(past.tab, past.section || past.page);
+			if (past.arrived && ui.pages.plugins) return ui.pages.plugins.arrived(past.arrived, news.message);
+			if (past.tab === "dev" && ui.pages.dev) return ui.pages.dev.open(past);
+			if (past.tab === "store") return tab("store", past.page);
+			if (past.tab === "settings") return tab("settings", past.section, past.page);
 			return tab("plugins", past.page, news.message, news.tone);
 		};
 		const landed = land();

@@ -150,7 +150,10 @@ class Targets:
     async def add(self, pid, target, kind, key, code, teardown=None):
         async with self._sending:
             slot, teardown, total = self.check(pid, target, kind, key, code, teardown)
+            new = slot not in self.items
             self.items[slot] = (code, teardown, total)
+            if new and kind == "js" and not self._starts(target, [pid]):
+                return
             await self._push(target, add_expr(kind, pid, key, code, teardown, target))
 
     async def add_css(self, pid, target, key, text):
@@ -203,12 +206,23 @@ class Targets:
         async with self._sending:
             await self._remove(list(self.items))
 
+    async def let_go(self):
+        """Take everything out of pages that are no longer a target: developer mode went off."""
+        async with self._sending:
+            await self._remove([k for k in self.items if k[1] not in self.names()])
+
     async def reconcile(self, target):
         async with self._sending:
             prune = self.reconcile_expr(target)
             if prune:
-                expressions = [prune] + [expression for expression, _ in self.replay(target)]
-                await self._push(target, *expressions)
+                again = [k[0] for k in self.items if k[1] == target and k[2] == "js"]
+                items = self.replay(target) if self._starts(target, again) else []
+                await self._push(target, prune, *(expression for expression, _ in items))
+
+    def _starts(self, target, pids):
+        """Say that code of these plugins goes into Steam's page. False if plugins are off by now."""
+        start = getattr(self.host, "plugins_start", None)
+        return not (pids and start and self.host.attached(target)) or start(pids)
 
     def reconcile_expr(self, target):
         names = self.names()

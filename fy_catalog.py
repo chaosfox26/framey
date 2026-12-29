@@ -26,11 +26,13 @@ from fy_catalog_feed import (
     user_agent,
 )
 from fy_catalog_install import install_package, installed_state, naming_full_storage, work_folder
-from fy_catalog_job import JobDesk, current_job
+from fy_catalog_job import CheckDesk, JobDesk, current_job
 from fy_catalog_format import (
     CATALOG_MAX,
     HEX,
+    NEWER,
     PLUGIN_MAX,
+    UNSUPPORTED,
     CatalogError,
     clean_text,
     decode_json,
@@ -73,6 +75,16 @@ __all__ = (
     "work_folder",
 )
 CACHE_SOURCES = 2
+KEEPS = 30 * 86400
+HOLDS = {
+    "bundled": "This list came with Framey and may be out of date. Refresh it before installing.",
+    "old": "This saved list is more than 30 days old. Refresh it before installing.",
+    NEWER: "The newest list needs a newer Framey. Update Framey under Settings, then come back.",
+    UNSUPPORTED: "The newest list has nothing that this Framey can add. "
+    "Until that changes, nothing can be installed from this one.",
+}
+# Where Framey's own list lives. The release changes this one line from experimental to main;
+# tests/test_fy_release_addresses.py refuses a release that forgets it.
 DEFAULT_URL = "https://raw.githubusercontent.com/chaosfox26/framey/experimental/catalog/index.json"
 SOURCES = {"stable": "Stable", "testing": "Testing", "custom": "Custom"}
 SETTINGS_LOST = (
@@ -126,7 +138,7 @@ class Catalog(CatalogFeed):
         super().__init__(host, fetcher, archive_fetcher)
         self.state = None
         self.settings_lost = ""
-        self.jobs = JobDesk(host)
+        self.jobs, self.checks = JobDesk(host), CheckDesk(host)
         self.notes = None
         self.install_lock = self.jobs.lock
 
@@ -134,7 +146,12 @@ class Catalog(CatalogFeed):
         return self.state["cache"]
 
     def _parse(self, data):
-        return parse_catalog(data)
+        left_out = []
+        catalog = parse_catalog(data, lambda *said: left_out.append("%s (%s)" % said))
+        if left_out:
+            shown = "; ".join(left_out[:5]) + ("; and more" if len(left_out) > 5 else "")
+            self._log("left out of the list (%d):" % len(left_out), shown)
+        return catalog
 
     def _revive(self, value):
         if "catalog" not in value:
@@ -142,7 +159,12 @@ class Catalog(CatalogFeed):
         encoded = json.dumps(
             value["catalog"], ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode("utf-8")
-        return normalize_catalog(decode_json(encoded, CACHE_MAX))
+        damaged = []
+        catalog = normalize_catalog(
+            decode_json(encoded, CACHE_MAX), lambda *said: damaged.append(said)
+        )
+        # Every entry was whole when it was saved, so a copy that lost one is not trusted.
+        return None if damaged else catalog
 
     def _snapshot(self):
         return json.loads(encode_json(self.state))
@@ -309,7 +331,26 @@ class Catalog(CatalogFeed):
         if catalog is None:
             catalog = await asyncio.to_thread(self._bundled)
         status = self._status(source, record, fetched)
-        return catalog, {**status, "saved_source": self.state["source"], "notice": notice}
+        status.update(
+            saved_source=self.state["source"],
+            notice=notice,
+            hold=self._hold(record or {}),
+            no_connection=bool(record) and record.get("no_connection") is True,
+        )
+        return catalog, status
+
+    def _hold(self, record):
+        """Why nothing may be installed from the list on show, or None.
+
+        A list that says no is obeyed. One that could not be read says nothing, so the last good
+        copy still counts, for a while: something in it may have been withdrawn since.
+        """
+        reason = record.get("stopped")
+        if not reason and record.get("catalog") is None:
+            reason = "bundled"
+        elif not reason and self.now() - record["downloaded_at"] >= KEEPS:
+            reason = "old"
+        return {"reason": reason, "message": HOLDS[reason]} if reason else None
 
     def _bundled(self):
         """The list shipped with Framey, for when nothing was ever downloaded."""
@@ -347,6 +388,9 @@ class Catalog(CatalogFeed):
         if "error" not in reply or reply["error"] is None:
             rows = reply["rows"] if operation == "list" else [reply["entry"]]
             await self._with_tests(rows, arg["source"])
+            check = operation == "details" and self.checks.about(arg["source"], arg.get("id"))
+            if check:
+                reply["entry"]["check"] = check
         return reply
 
     def _row(self, entry, source):
@@ -356,6 +400,10 @@ class Catalog(CatalogFeed):
             **entry,
             **installed_state(self.host, entry, decision),
             "identity": fingerprint(source, entry),
+            "picture": entry["kind"] == "plugin",
+            "maker": entry["source"]["repository"]
+            .removeprefix("https://github.com/")
+            .split("/")[0],
             "compat": decision,
             "platform_declared": declared,
             "compatibility": fy_catalog_compat.describe(decision, self.host.PLATFORM, declared),
@@ -397,6 +445,7 @@ class Catalog(CatalogFeed):
                 "source",
                 "origin",
                 "stale",
+                "hold",
                 "checked_at",
                 "downloaded_at",
                 "error",
@@ -404,6 +453,27 @@ class Catalog(CatalogFeed):
                 "warning",
             )
         } | {"entry": rows[0]}
+
+    async def picture_source(self, arg):
+        """Where a listed plugin's picture comes from: its entry, or a Decky picture's address.
+
+        It reads the lists that are already here and never downloads one.
+        """
+        if arg.get("source") in ("decky_stable", "decky_testing"):
+            url = await self._decky_dispatch("picture", arg)
+            return {"url": url} if url else None
+        await self._load()
+        source = self._selection(arg)
+        key = hashlib.sha256(encode_json(source).encode()).hexdigest()
+        saved = self._records().get(key, {}).get("catalog")
+        for entry in (saved or await asyncio.to_thread(self._bundled))["plugins"]:
+            if (
+                entry["id"] == arg.get("id")
+                and entry["kind"] == "plugin"
+                and visible(entry, source)
+            ):
+                return entry
+        return None
 
     @answers
     async def install(self, arg):
@@ -440,25 +510,31 @@ class Catalog(CatalogFeed):
             )
         if not row["eligible"]:
             raise CatalogError("not_eligible", row["reason"])
-        if details["stale"] or details["origin"] == "bundled":
-            raise CatalogError("stale_catalog", "Refresh the catalog before installing this module")
+        if details["hold"]:
+            raise CatalogError("stale_catalog", details["hold"]["message"])
         return row
 
     @answers
     async def job(self, arg=None):
-        """How far the running install is, or how the last one ended."""
-        return {"job": self.jobs.last}
+        """How far the running install or check is, or how the last one ended."""
+        return {"job": self._desk(arg).last}
 
     @answers
     async def cancel(self, arg=None):
-        return self.jobs.cancel(arg.get("job") if isinstance(arg, dict) else None)
+        return self._desk(arg).cancel(arg.get("job") if isinstance(arg, dict) else None)
+
+    def _desk(self, arg):
+        check = isinstance(arg, dict) and arg.get("action") == "check"
+        return self.checks if check else self.jobs
 
     @answers
     async def assess(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
         if arg.get("source") not in ("decky_stable", "decky_testing"):
             raise CatalogError("bad_source", "Choose a plugin in Decky Store to inspect")
-        return await self._decky_dispatch("assess", arg)
+        if arg.get("again") is True:
+            return await self.checks.again(arg)
+        return await self.checks.run(arg, lambda: self._decky_dispatch("assess", arg))
 
     @answers
     async def import_decky(self, arg=None):
@@ -475,6 +551,11 @@ def _service(host):
     return service
 
 
+def jobs(host):
+    """The one install at a time, also for installs that do not come from the Store."""
+    return _service(host).jobs
+
+
 def _method(name):
     async def invoke(host, arg):
         try:
@@ -486,6 +567,14 @@ def _method(name):
             return {"error": "Catalog operation could not be completed", "code": "catalog_failed"}
 
     return invoke
+
+
+async def picture_source(host, arg):
+    """For fy_pictures. None when the plugin is not listed or its store knows no pictures."""
+    try:
+        return await _service(host).picture_source(arg)
+    except ValueError:  # CatalogError is one, and an older Decky package answers with one.
+        return None
 
 
 METHODS = {

@@ -327,8 +327,7 @@ class PowerCutTests(SafetyBase):
             with self.subTest(cut=what):
                 live, old = self.restart_from(loader, copy)
                 self.assertIn(live, ("1.0.0", new))
-                if live != "1.0.0":
-                    self.assertEqual(old, "1.0.0")
+                self.assertEqual(old, "0.9.0" if live == "1.0.0" else "1.0.0")
                 self.assertIn(self.leftovers(), ([], [".old-a"]))
         return result
 

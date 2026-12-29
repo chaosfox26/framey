@@ -78,6 +78,16 @@
 				.map(record => ({ code: record.code, count: Math.min(record.count, 9999) }));
 		return result;
 	};
+	const DIAGNOSTICS_HEAD = "\n\n## Optional diagnostics\n";
+	/* The service also tidies spaces and a few signs. That hides nothing, so it does not count as a change. */
+	const wording = text =>
+		text
+			.normalize("NFKC")
+			.replace(/</g, "(")
+			.replace(/>/g, ")")
+			.replace(/[^\P{C}\s]/gu, "")
+			.replace(/\s+/g, " ")
+			.trim();
 	const element = (tag, style, text) => {
 		const node = document.createElement(tag);
 		node.dataset.fy = "core";
@@ -104,6 +114,40 @@
 	};
 	const inputStyle =
 		"box-sizing:border-box;width:100%;min-height:48px;font:inherit;font-size:18px;line-height:1.45;color:#fff;background:#000;border:1px solid #62627a;border-radius:8px;padding:10px;resize:none;overflow:hidden";
+	/* In the Framey window a report has the window's own size, so Close stays where it was. There is room for whole paragraphs. Steam's small panel shows three short lines at a time. */
+	const WIDTH = 560,
+		HEIGHT = 520;
+	const SMALL = { columns: 14, lines: 3, most: 80 };
+	const room = () => {
+		const roomy = typeof core.singleWindow === "function" && core.singleWindow();
+		if (!roomy) return null;
+		const limit = (value, low, high) => Math.max(low, Math.min(high, Math.floor(value)));
+		const columns = limit((Math.min(window.innerWidth - 22, WIDTH) - 80) / 11.5, 24, 48),
+			lines = limit((Math.min(window.innerHeight - 22, HEIGHT) - 230) / 28, 6, 13);
+		return {
+			details: { columns, lines, most: 4000 },
+			diagnostics: { columns, lines: Math.max(3, lines - 6), most: 1200 },
+			title: { columns, lines: 4, most: 160 },
+			text: { columns, lines, most: 4000 },
+		};
+	};
+	const windowStyle = () => {
+		const style = element("style");
+		style.textContent = `
+.fy-report-window{width:${WIDTH}px!important;max-height:${HEIGHT}px!important;padding:12px 18px!important;border:0!important;border-radius:32px!important;background:#101018!important;font:400 20px/1.4 "Motiva Sans","Noto Sans",system-ui,sans-serif!important}
+.fy-report-window h2{font-size:26px!important;font-weight:600}
+.fy-report-window button{min-height:64px!important;min-width:64px;padding:0 22px!important;border:3px solid transparent!important;border-radius:22px!important;background:#1d1d2b!important;font-size:20px!important;outline:0}
+.fy-report-window button[data-main]{background:#4168d8!important}
+.fy-report-window button:is(:hover,:focus-visible){border-color:#5585ff!important}
+.fy-report-window button[data-main]:is(:hover,:focus-visible){border-color:#fff!important}
+.fy-report-window button:disabled{opacity:.45}
+.fy-report-window :is(textarea,input:not([type="checkbox"])){border:3px solid transparent!important;border-radius:18px!important;background:#1d1d2b!important;font-size:20px!important;line-height:28px!important;outline:0}
+.fy-report-window :is(textarea,input):focus{border-color:#5585ff!important}
+.fy-report-window [data-report-page]{height:auto!important}
+.fy-report-window [data-report-name],.fy-report-window nav div{color:#a9a9bd!important}
+.fy-report-window [data-report-page] label{min-height:64px!important}`;
+		return style;
+	};
 	let active = null;
 	const cleanup = action => {
 		try {
@@ -164,6 +208,12 @@
 		dialog.setAttribute("role", "dialog");
 		dialog.setAttribute("aria-modal", "true");
 		dialog.setAttribute("aria-labelledby", "fy-report-heading");
+		const space = room();
+		if (space) {
+			dialog.className = "fy-report-window";
+			root.style.justifyContent = "center";
+			root.append(windowStyle());
+		}
 		const heading = element("h2", "font-size:20px;line-height:1.2;margin:0;flex:1", "Report to Framey");
 		heading.id = "fy-report-heading";
 		const top = element("div", "display:flex;align-items:center;gap:12px");
@@ -173,7 +223,7 @@
 		const privacy = element(
 			"p",
 			"font-size:18px;color:#b9b9cc;margin:12px 0",
-			"Review and edit this draft, including any diagnostics. Opening GitHub sends the draft to GitHub. It becomes public only if you submit it there.",
+			"Read the whole report before you send it. Framey hides private details it recognizes, but it cannot know every name. Look for names, accounts and places, and delete them. Review and edit this draft, including any diagnostics. Opening GitHub sends the draft to GitHub. It becomes public only if you submit it there.",
 		);
 		const destination = element("input", inputStyle);
 		destination.readOnly = true;
@@ -216,6 +266,7 @@
 		const back = button("Back", close);
 		const openButton = button("Open GitHub draft", () => perform("open"));
 		openButton.style.background = "#3f68d0";
+		openButton.dataset.main = "true";
 		const copyButton = button("Copy sanitized report", () => perform("copy"));
 		const retry = button("Retry draft", () => prepare());
 		retry.hidden = true;
@@ -238,19 +289,19 @@
 			reportPages = [],
 			editorFocus = null;
 		const editors = new Map();
-		const chunks = value => {
+		const chunks = (value, { columns: width, lines: height } = SMALL) => {
 			const result = [];
 			let part = "",
 				lines = 1,
 				columns = 0;
 			for (const character of String(value || "")) {
-				if ((character === "\n" || columns >= 14) && lines >= 3) {
+				if ((character === "\n" || columns >= width) && lines >= height) {
 					result.push(part);
 					part = "";
 					lines = 1;
 					columns = 0;
 				}
-				if (columns >= 14) {
+				if (columns >= width) {
 					columns = 0;
 					lines++;
 				}
@@ -263,37 +314,92 @@
 			result.push(part);
 			return result;
 		};
+		/* The same, but by what really fits: letters differ in width, and Japanese or Korean ones need twice the room. "fits" says whether a text fits the probe. Without the page kit, or before anything has a size, the letters are counted. */
+		const measured = (value, shape, probe, fits) => {
+			const cutAt = core.kit && core.kit.cutAt;
+			probe.style.cssText +=
+				";position:absolute;visibility:hidden;left:0;top:0;box-sizing:border-box;width:" + pageArea.clientWidth + "px";
+			probe.tabIndex = -1;
+			probe.setAttribute("aria-hidden", "true");
+			dialog.append(probe);
+			try {
+				if (!space || !cutAt || !(probe.clientHeight > 0)) return chunks(value, shape);
+				const result = [];
+				let rest = String(value || "");
+				do {
+					const end = cutAt(rest.slice(0, shape.most), fits);
+					result.push(rest.slice(0, end));
+					rest = rest.slice(end);
+				} while (rest);
+				return result;
+			} finally {
+				probe.remove();
+			}
+		};
+		const boxStyle = height => inputStyle + ";min-height:0;flex:none;height:" + height + "px";
+		const boxParts = (value, shape, height) => {
+			const probe = element("textarea", boxStyle(height));
+			return measured(value, shape, probe, part => {
+				probe.value = part;
+				return probe.scrollHeight <= probe.clientHeight;
+			});
+		};
+		const paragraph = text => element("div", "font-size:18px;white-space:pre-wrap;overflow-wrap:anywhere", text);
+		const textParts = (value, shape) => {
+			const words = paragraph("");
+			const probe = section("Name", words);
+			probe.style.height = "auto";
+			return measured(value, shape, probe, part => {
+				words.textContent = part;
+				return probe.offsetHeight <= pageArea.clientHeight;
+			});
+		};
+		const section = (name, node) => {
+			const result = element("div", "height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:6px");
+			const caption = element("div", "font-size:18px;font-weight:700;color:#ff70d8", name);
+			caption.dataset.reportName = "true";
+			result.append(caption, node);
+			return result;
+		};
 		const page = (name, node, key) => {
-			const section = element("div", "height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:6px");
-			section.dataset.reportPage = key || name;
-			section.append(element("div", "font-size:18px;font-weight:700;color:#ff70d8", name), node);
-			reportPages.push(section);
-			return section;
+			const result = section(name, node);
+			result.dataset.reportPage = key || name;
+			reportPages.push(result);
+			return result;
 		};
 		const textPages = (name, value, key) =>
-			chunks(value).forEach((part, index, parts) =>
-				page(
-					name + (parts.length > 1 ? " · " + (index + 1) + " of " + parts.length : ""),
-					element("div", "font-size:18px;white-space:pre-wrap;overflow-wrap:anywhere", part),
-					key,
-				),
+			textParts(value, space ? space.text : SMALL).forEach((part, index, parts) =>
+				page(name + (parts.length > 1 ? " · " + (index + 1) + " of " + parts.length : ""), paragraph(part), key),
 			);
 		const editPages = (name, source, key) => {
+			const shape = space ? space[key] : SMALL,
+				height = space ? (key === "title" ? 90 : shape.lines * 28 + 26) : 110;
+			const split = value => boxParts(value, shape, height);
 			let record = editors.get(source);
 			if (!record || record.value !== source.value) {
-				record = { value: source.value, parts: chunks(source.value) };
+				record = { value: source.value, parts: split(source.value) };
 				editors.set(source, record);
 			}
 			record.parts.forEach((part, index) => {
-				const editor = element("textarea", inputStyle + ";height:110px;min-height:0;flex:none");
-				editor.rows = 3;
-				editor.maxLength = 80;
+				const editor = element("textarea", boxStyle(height));
+				editor.rows = shape.lines;
+				editor.maxLength = shape.most;
 				editor.value = part;
 				editor.disabled = source.disabled;
 				editor.setAttribute("aria-label", name + " part " + (index + 1));
-				editor.addEventListener("input", () => {
-					const edited = editor.value.slice(0, 80);
-					const parts = chunks(edited);
+				const store = parts => {
+					record.parts.splice(index, 1, ...parts);
+					record.value = source.value = record.parts.join("").slice(0, source.maxLength);
+				};
+				const edit = event => {
+					const edited = editor.value.slice(0, shape.most);
+					/* A word that an input method is still putting together is not cut up: taking the box away would end it. */
+					if (event.isComposing) return store([edited]);
+					const parts = split(edited);
+					if (parts.length === 1 && !view.reread) {
+						store(parts);
+						return changed(true);
+					}
 					const locate = position => {
 						let part = 0,
 							offset = Math.min(position, edited.length);
@@ -308,10 +414,11 @@
 						start: start.part === end.part ? start.offset : end.offset,
 						end: end.offset,
 					};
-					record.parts.splice(index, 1, ...parts);
-					record.value = source.value = record.parts.join("").slice(0, source.maxLength);
+					store(parts);
 					changed();
-				});
+				};
+				editor.addEventListener("input", edit);
+				editor.addEventListener("compositionend", edit);
 				const section = page(name + " · " + (index + 1) + " of " + record.parts.length, editor, key);
 				section.dataset.reportPart = String(index);
 			});
@@ -332,6 +439,55 @@
 			next.disabled = pageIndex === reportPages.length - 1;
 			pageLabel.textContent = pageIndex + 1 + " of " + reportPages.length;
 		};
+		const isPage = (section, key, part) =>
+			[section, ...section.querySelectorAll("[data-report-page]")].some(
+				node => node.dataset.reportPage === key && (part === undefined || node.dataset.reportPart === String(part)),
+			);
+		const findPage = (key, part) => reportPages.findIndex(section => isPage(section, key, part));
+		/* In the window, short sections share a sheet: about, details, diagnostics, share. */
+		const SHEET = { privacy: 0, title: 0, diagnostics: 2, destination: 2, warning: 3, status: 3 };
+		const BUTTONS = { include: 2, remove: 2, open: 3, copy: 3, retry: 3, basic: 3 };
+		const sheets = sections => {
+			const result = [];
+			let last = null;
+			for (const section of sections) {
+				const key = section.dataset.reportPage,
+					/* The notice shares the last sheet while there is room for it: before anything was sent or went wrong. */
+					group =
+						key === "notice" && !warning.textContent && !view.showFeedback ? 3 : (BUTTONS[key] ?? SHEET[key] ?? null);
+				const full = key === "diagnostics" && last === 2;
+				if (group === null || group !== last || full)
+					result.push(element("div", "height:100%;display:flex;flex-direction:column;gap:10px"));
+				if (key in BUTTONS) {
+					section.querySelector("[data-report-name]").remove();
+					let row = result[result.length - 1].querySelector("[data-report-row]");
+					if (!row) {
+						row = element("div", "display:flex;flex-wrap:wrap;gap:10px;align-items:center");
+						row.dataset.reportRow = "true";
+						result[result.length - 1].append(row);
+					}
+					row.append(section);
+				} else result[result.length - 1].append(section);
+				last = group;
+			}
+			return result;
+		};
+		/* Whatever does not fit on a sheet goes on to a sheet of its own, so nothing is ever cut off. */
+		const spill = () => {
+			for (let index = 0; index < reportPages.length; index++) {
+				const sheet = reportPages[index];
+				let rest = null;
+				while (sheet.childElementCount > 1 && sheet.scrollHeight > sheet.clientHeight + 1) {
+					if (!rest) {
+						rest = sheet.cloneNode(false);
+						sheet.after(rest);
+						reportPages.splice(index + 1, 0, rest);
+					}
+					rest.prepend(sheet.lastElementChild);
+				}
+			}
+		};
+		const fallbackHeight = space ? space.text.lines * 28 + 26 : 110;
 		const refreshPages = () => {
 			const focused = pageArea.contains(document.activeElement) ? document.activeElement : null;
 			const focusLabel = focused && focused.getAttribute("aria-label");
@@ -339,12 +495,18 @@
 				focused && typeof focused.selectionStart === "number" ? [focused.selectionStart, focused.selectionEnd] : null;
 			reportPages = [];
 			textPages("Review before sharing", privacy.textContent, "privacy");
-			textPages("Destination", destination.value, "destination");
+			const readAgain = key =>
+				view.reread && view.reread.key === key && textPages("Read it once more", view.reread.message, "reread");
+			readAgain("title");
 			editPages("Issue title", title, "title");
+			readAgain("details");
 			editPages("Report details", body, "details");
+			readAgain("diagnostics");
 			editPages("Diagnostics", diagnostics, "diagnostics");
 			page("Diagnostics choice", includeLabel, "include");
 			page("Remove diagnostics", removeDiagnostics, "remove");
+			textPages("Destination", destination.value, "destination");
+			if (view.notice) textPages("Please note", view.notice, "notice");
 			if (warning.textContent) textPages("Warning", warning.textContent, "warning");
 			textPages("Status", status.textContent, "status");
 			page("Share after review", openButton, "open");
@@ -352,25 +514,28 @@
 			if (!retry.hidden) page("Prepare again", retry, "retry");
 			if (!basic.hidden) page("Without diagnostics", basic, "basic");
 			if (!fallback.hidden)
-				chunks(fallback.value).forEach((part, index, parts) => {
-					const excerpt = element("textarea", inputStyle + ";height:110px;min-height:0");
+				boxParts(fallback.value, space ? space.text : SMALL, fallbackHeight).forEach((part, index, parts) => {
+					const excerpt = element("textarea", boxStyle(fallbackHeight));
 					excerpt.readOnly = true;
 					excerpt.value = part;
 					excerpt.rows = 3;
 					excerpt.setAttribute("aria-label", "Sanitized report part " + (index + 1) + " of " + parts.length);
 					page("Sanitized report · " + (index + 1) + " of " + parts.length, excerpt, "fallback");
 				});
+			if (space) reportPages = sheets(reportPages);
 			pageArea.replaceChildren(...reportPages);
+			if (space) spill();
 			if (editorFocus) {
 				const wanted = editorFocus;
 				editorFocus = null;
-				const destinationPage = reportPages.findIndex(
-					section => section.dataset.reportPage === wanted.key && section.dataset.reportPart === String(wanted.part),
-				);
+				const destinationPage = findPage(wanted.key, wanted.part);
 				if (destinationPage >= 0) {
 					pageIndex = destinationPage;
 					showPage();
-					const editor = reportPages[pageIndex].querySelector("textarea");
+					const editor =
+						reportPages[pageIndex].querySelector(
+							`[data-report-page="${wanted.key}"][data-report-part="${wanted.part}"] textarea`,
+						) || reportPages[pageIndex].querySelector("textarea");
 					editor.focus({ preventScroll: true });
 					editor.setSelectionRange(wanted.start, wanted.end);
 					return;
@@ -430,11 +595,11 @@
 			status.style.color = failed ? "#ff70d8" : "#fff";
 			refreshPages();
 			if (view.showFeedback) {
-				pageIndex = reportPages.findIndex(section => section.dataset.reportPage === "status");
+				pageIndex = findPage("status");
 				showPage();
 			}
 		};
-		const syncControls = () => {
+		const setControls = () => {
 			const locked = view.loading || view.busy;
 			[title, body, diagnostics, include].forEach(node => {
 				node.disabled = locked;
@@ -447,16 +612,27 @@
 			destination.value = view.repository
 				? view.repository + "/issues/new"
 				: "Framey issue repository is not configured";
+		};
+		const syncControls = () => {
+			setControls();
 			refreshPages();
 		};
-		const changed = () => {
+		/* "here": the text still fits its box, so the page being written on stays. The other pages are made again when the person turns to them. */
+		const changed = here => {
 			if (!alive()) return;
 			view.showFeedback = false;
+			view.reread = null;
 			fallback.hidden = true;
 			fallback.value = "";
 			warning.textContent = "";
-			syncControls();
-			showStatus("Review your changes before opening or copying the draft.", false);
+			const say = "Review your changes before opening or copying the draft.";
+			if (here !== true) {
+				syncControls();
+				return showStatus(say, false);
+			}
+			setControls();
+			status.textContent = say;
+			status.style.color = "#fff";
 		};
 		[title, body, diagnostics].forEach(node => node.addEventListener("input", changed));
 		include.addEventListener("change", changed);
@@ -474,7 +650,7 @@
 				fallback.value = text;
 				fallback.hidden = false;
 				showStatus("Copy failed. Select and copy the reviewed text below.", true);
-				pageIndex = reportPages.findIndex(section => section.dataset.reportPage === "fallback");
+				pageIndex = findPage("fallback");
 				showPage();
 				const excerpt = reportPages[pageIndex].querySelector("textarea");
 				excerpt.focus();
@@ -490,6 +666,8 @@
 			if (!alive() || view.busy) return;
 			view.loading = true;
 			view.ready = false;
+			view.reread = null;
+			view.notice = "";
 			syncControls();
 			retry.hidden = true;
 			basic.hidden = true;
@@ -534,6 +712,7 @@
 				diagnostics.value = limitText(draft.diagnostics, 1200);
 				include.checked = !!diagnostics.value;
 				warning.textContent = limitText(draft.warning, 500);
+				view.notice = limitText(draft.notice, 500);
 				showStatus(
 					repository
 						? "Review every field before opening GitHub or copying the report."
@@ -544,6 +723,37 @@
 			view.loading = false;
 			syncControls();
 			if (initial) dialog.scrollTop = 0;
+		};
+		/* Puts the final text into the fields when words were hidden after the person last read it. True when that happened. */
+		const readOnceMore = (sent, linked, kind) => {
+			const withDiagnostics = !!sent.diagnostics.trim(),
+				text = sent.body + (withDiagnostics ? DIAGNOSTICS_HEAD + sent.diagnostics : "");
+			if (wording(sent.title) === wording(linked.title) && wording(text) === wording(linked.body)) return false;
+			const at = withDiagnostics ? linked.body.lastIndexOf(DIAGNOSTICS_HEAD) : -1,
+				details = at < 0 ? linked.body : linked.body.slice(0, at);
+			const key =
+				wording(sent.title) !== wording(linked.title)
+					? "title"
+					: wording(sent.body) !== wording(details)
+						? "details"
+						: "diagnostics";
+			title.value = linked.title;
+			body.value = details;
+			if (withDiagnostics) {
+				diagnostics.value = at < 0 ? "" : linked.body.slice(at + DIAGNOSTICS_HEAD.length);
+				include.checked = !!diagnostics.value;
+			}
+			const message =
+				"Framey left out more text that may be private. Read it once more, then " +
+				(kind === "copy" ? "copy it." : "open the draft.");
+			view.busy = view.showFeedback = false;
+			view.reread = { key, message };
+			syncControls();
+			showStatus(message, false);
+			pageIndex = findPage("reread");
+			showPage();
+			next.focus({ preventScroll: true });
+			return true;
 		};
 		const perform = async kind => {
 			view.showFeedback = true;
@@ -559,6 +769,7 @@
 				return;
 			}
 			view.busy = true;
+			view.reread = null;
 			syncControls();
 			fallback.hidden = true;
 			fallback.value = "";
@@ -592,6 +803,7 @@
 			if (missingRepository) view.repository = null;
 			else if (repository) view.repository = repository;
 			warning.textContent = limitText(linked.warning, 500);
+			if (readOnceMore(payload, linked, kind)) return;
 			if (kind === "copy") {
 				view.busy = false;
 				await copyText(sanitizedText);

@@ -1,18 +1,14 @@
 """Keeps a plugin's one earlier copy safe while another version is put in place."""
 
-from fy_update_base import is_link
 from fy_update_words import UpdateError
-
-
-def _folder(path):
-    return path.is_dir() and not is_link(path)
 
 
 class KeptCopy:
     """The swap in framey.py empties .old-NAME first, so the earlier copy waits elsewhere.
 
     .hold-NAME: a start after a power cut puts it back as .old-NAME.
-    .stage-NAME.kept: the new version is complete, so such a start clears it away.
+    .stage-NAME.kept: the new version is complete, so such a start clears it away, unless
+    the installed one had not become .old-NAME yet.
 
     A linked plugin has the person's own folders beside it, so nothing there is touched
     unless it carries Framey's .version file. fy_install.py owns that rule and the delete that
@@ -29,6 +25,9 @@ class KeptCopy:
         self.spare = dest.with_name(".stage-" + dest.name + ".kept")
         self.owner = host.use("fy_install")
 
+    def _folder(self, path):
+        return path.is_dir() and not self.host._link(path)
+
     def claim(self):
         """Refuse every name this swap would use if Framey did not make what is there."""
         for path in (self.stage, self.old, self.hold, self.spare):
@@ -40,14 +39,14 @@ class KeptCopy:
 
     def set_aside(self):
         self.claim()
-        if _folder(self.hold):
+        if self._folder(self.hold):
             self.owner.discard(self.host, self.old)
-        elif _folder(self.old):
+        elif self._folder(self.old):
             self.old.rename(self.hold)
 
     def release(self):
         """Call once the new version is fully written: the installed one becomes the copy to keep."""
-        if _folder(self.hold):
+        if self._folder(self.hold):
             self.owner.remove(self.host, self.spare)
             self.hold.rename(self.spare)
 
@@ -60,10 +59,10 @@ class KeptCopy:
             self.log("the plugin folder is missing; its copies were left for the next start")
             return
         try:
-            if _folder(self.hold):
+            if self._folder(self.hold):
                 self.owner.discard(self.host, self.old)
                 self.hold.rename(self.old)
-            elif _folder(self.spare):
+            elif self._folder(self.spare):
                 if self.old.exists():
                     self.owner.remove(self.host, self.spare)
                 else:

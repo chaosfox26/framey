@@ -1,14 +1,20 @@
 "use strict";
 /* A Framey window with made-up answers, for the tests of its pages. */
 const assert = require("node:assert/strict");
-const { makeDom } = require("./harness");
+const { byPerson, makeDom } = require("./harness");
 
 const PAGES = [
+	"fy-pictures.js",
 	"fy-fit.js",
 	"fy-home-kit.js",
 	"fy-home-plugins.js",
 	"fy-home-store.js",
+	"fy-home-file.js",
+	"fy-news.js",
 	"fy-home-settings.js",
+	"fy-guest.js",
+	"fy-home-own.js",
+	"fy-home-dev.js",
 	"fy-home.js",
 ];
 const settle = async () => {
@@ -18,11 +24,16 @@ const plugin = (id, name, more = {}) => ({ id, name, version: "1.0.0", enabled: 
 const prefs = { autocheck: false, notify_loader: false, notify_plugins: false };
 
 /* A window with made-up answers. A method whose answer is null stays waiting, so a test can look meanwhile. */
-const open = async (t, answers = {}, { without = [], memory, session } = {}) => {
+const open = async (t, answers = {}, { without = [], more = [], memory, session, trusted } = {}) => {
 	const env = makeDom({
 		loadFiles: ["fy-api.js"],
 		before(window) {
-			window.FY_RUNTIME = { version: "1.1.0", panel_navigation: "launcher", panel_layout: "window" };
+			window.FY_RUNTIME = {
+				version: "1.1.0",
+				panel_navigation: "launcher",
+				panel_layout: "window",
+				trusted_input: trusted,
+			};
 			Object.entries(memory || {}).forEach(([key, value]) => window.localStorage.setItem(key, value));
 			Object.entries(session || {}).forEach(([key, value]) => window.sessionStorage.setItem(key, value));
 		},
@@ -57,7 +68,7 @@ const open = async (t, answers = {}, { without = [], memory, session } = {}) => 
 		});
 	});
 	env.window.Framey.pages = {};
-	PAGES.filter(file => !without.includes(file)).forEach(env.load);
+	[...more, ...PAGES].filter(file => !without.includes(file)).forEach(env.load);
 	/* The made-up browser works out every style again at each change of focus. These tests do not look at styles. */
 	env.document.querySelectorAll("style").forEach(sheet => sheet.remove());
 	env.box = () => env.document.querySelector(".fyh");
@@ -97,4 +108,18 @@ const installRain = async (t, answer, more = {}) => {
 	return env;
 };
 
-module.exports = { settle, plugin, prefs, open, kept, later, installRain };
+/* A press by a person. The made-up browser cannot make one, so what listens is told that it was one. */
+const watchPresses = env => {
+	const target = env.window.EventTarget.prototype,
+		{ addEventListener } = target;
+	target.addEventListener = function (type, run, options) {
+		const heard = event => {
+			/* On the event itself, as the browser does it: Framey asks the browser, not the object it is given. */
+			if (env.real) byPerson(event);
+			return run(event);
+		};
+		return addEventListener.call(this, type, typeof run === "function" ? heard : run, options);
+	};
+};
+
+module.exports = { watchPresses, settle, plugin, prefs, open, kept, later, installRain };

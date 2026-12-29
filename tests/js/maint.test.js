@@ -2,7 +2,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { makeDom, ROOT, TOK } = require("./harness");
+const { makeDom, ROOT, TOK, PAGE_PARTS, SETTINGS_PARTS } = require("./harness");
 
 const FILES = ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-settings.js"];
 const LABELS = { archived: "Archived", declared: "Unmaintained (declared)", recent: "Recent activity", none: "No recent activity", unknown: "Unknown" };
@@ -119,7 +119,7 @@ t("each status shows its exact label with its own icon and colour, and the text 
     const c = boot({ list: [mod("a", "Alpha")], maint_get: a => ({ records: { a: rec(label, "a") } }) });
     await c.open();
     assert.deepEqual(c.chips(), [LABELS[label]], label);
-    const chip = c.find("Upstream project status of Alpha: " + LABELS[label]);
+    const chip = c.find("Is Alpha still maintained? " + LABELS[label]);
     assert.equal(chip.textContent.endsWith(LABELS[label]), true);
     const glyph = chip.firstChild;
     assert.equal(glyph.getAttribute("aria-hidden"), "true");
@@ -141,12 +141,12 @@ t("each status shows its exact label with its own icon and colour, and the text 
 t("none and unknown are never drawn in the warning colour", async () => {
   const c = boot({ list: [mod("a", "Alpha"), mod("b", "Beta")], maint_get: () => ({ records: { a: rec("none", "a"), b: rec("unknown", "b") } }) });
   await c.open();
-  const warn = c.find("Upstream project status of Alpha: No recent activity").style.color;
+  const warn = c.find("Is Alpha still maintained? No recent activity").style.color;
   const archived = boot({ list: [mod("a", "Alpha")], maint_get: () => ({ records: { a: rec("archived", "a") } }) });
   await archived.open();
-  const real = archived.find("Upstream project status of Alpha: Archived").style.color;
+  const real = archived.find("Is Alpha still maintained? Archived").style.color;
   assert.notEqual(warn, real);
-  assert.equal(c.find("Upstream project status of Beta: Unknown").style.color, warn);
+  assert.equal(c.find("Is Beta still maintained? Unknown").style.color, warn);
 });
 
 t("three separate indicators: Framey compatibility, installed-version freshness, project maintenance", async () => {
@@ -155,12 +155,12 @@ t("three separate indicators: Framey compatibility, installed-version freshness,
   await c.open();
   await c.click("Check for updates");
   const t0 = c.text();
-  assert.ok(t0.includes("Compatible"));
+  assert.ok(t0.includes("Should work"));
   assert.ok(t0.includes("All up to date"));
-  assert.ok(t0.includes("Upstream project"));
+  assert.ok(t0.includes("Still maintained?"));
   assert.deepEqual(c.chips(), ["Recent activity"]);
   const mine = ["Archived", "Unmaintained (declared)", "Recent activity", "No recent activity", "Unknown"];
-  const theirs = ["Compatible", "Needs a newer Framey", "Built for an older Framey", "Not for this platform", "Needs a different API generation", "Compatibility not declared", "Up to date", "Update available", "All up to date"];
+  const theirs = ["Should work", "Needs a newer Framey", "Made for an older Framey", "Will not work on this device", "Made for a different kind of Framey", "Not checked: it does not say what it needs", "Up to date", "Update available", "All up to date"];
   mine.forEach(m => theirs.forEach(o => assert.notEqual(m, o)));
   const src = fs.readFileSync(path.join(ROOT, "fy-strings-en.js"), "utf8");
   const strings = Object.fromEntries([...src.matchAll(/^\s+"([a-z.]+)":\s*"((?:[^"\\]|\\.)*)"/gm)].map(m => [m[1], m[2]]));
@@ -173,9 +173,9 @@ t("the stale marker appears only for stale records, beside the chip", async () =
   const marks = [...c.box.querySelectorAll('[data-mt="stale"]')];
   assert.equal(marks.length, 1);
   assert.equal(marks[0].textContent, "stale");
-  assert.equal(marks[0].parentNode, c.find("Upstream project status of Alpha: Recent activity (stale)").parentNode);
-  assert.ok(c.has("Upstream project status of Beta: Recent activity"));
-  await c.click("Upstream project status of Alpha: Recent activity (stale)");
+  assert.equal(marks[0].parentNode, c.find("Is Alpha still maintained? Recent activity (stale)").parentNode);
+  assert.ok(c.has("Is Beta still maintained? Recent activity"));
+  await c.click("Is Alpha still maintained? Recent activity (stale)");
   assert.ok(c.text().includes("Stale: this information is older than 24 hours"));
   assert.ok(c.text().includes("(stale)"));
 });
@@ -198,37 +198,37 @@ t("details: repository, branch, scope, dates, archived flag, declaration, fork, 
   });
   const c = boot({ list: [mod("a", "Alpha")], maint_get: () => ({ records: { a: r } }) });
   await c.open();
-  await c.click("Upstream project status of Alpha: Unmaintained (declared)");
+  await c.click("Is Alpha still maintained? Unmaintained (declared)");
   const x = c.text();
-  assert.ok(x.includes("Upstream project status: Alpha"));
+  assert.ok(x.includes("Is Alpha still maintained?"));
   assert.ok(x.includes("Unmaintained (declared)"));
   assert.ok(x.includes("The maintainer declared this module unmaintained."));
   assert.ok(x.includes("Repository: acme/widget, branch stable"));
   assert.ok(x.includes("Recorded source: https://github.com/acme/widget"));
-  assert.ok(x.includes("Scope: this module's folder plugins/demo only"));
+  assert.ok(x.includes("Only this plugin's folder plugins/demo was checked"));
   assert.ok(x.includes("Latest commit: 2024-01-02"));
-  assert.ok(x.includes("Latest release: v2.3.0, 2023-05-06 (whole repository, not used for this module's status)"));
+  assert.ok(x.includes("Latest release: v2.3.0, 2023-05-06 (for the whole repository, not counted for this plugin)"));
   assert.ok(x.includes("Archived on GitHub: no"));
   assert.ok(x.includes("Fork of upstream/widget"));
   assert.ok(x.includes("Declared unmaintained by example-maintainer (2026-08-01)"));
   assert.ok(x.includes("Note: No further fixes planned."));
   assert.ok(x.includes("Read from plugins/demo/plugin.json at commit aaaaaaa"));
   assert.ok(x.includes("Last checked: "));
-  assert.ok(x.includes("Activity window: 365 days"));
+  assert.ok(x.includes("Counts as recent: the last 365 days"));
   assert.ok(x.includes("Why"));
   assert.ok(x.includes("- Declared by example-maintainer"));
   assert.ok(x.includes("- Last commit 2024-01-02"));
-  assert.ok(x.includes("Informational only. Framey never disables, removes, replaces or blocks a module"));
+  assert.ok(x.includes("For your information only. Framey never turns off, removes, replaces or blocks a plugin"));
   assert.deepEqual(c.all().map(e => e.getAttribute("aria-label")), ["Refresh", "Back", "Report to Framey"]);
 });
 
 t("details: whole-repository scope explains itself, archived is shown, no release says so", async () => {
   const c = boot({ list: [mod("a", "Alpha")], maint_get: () => ({ records: { a: rec("archived", "a", { archived: true, reason: "GitHub reports the repository as archived." }) } }) });
   await c.open();
-  await c.click("Upstream project status of Alpha: Archived");
+  await c.click("Is Alpha still maintained? Archived");
   const x = c.text();
-  assert.ok(x.includes("Scope: whole repository. No folder is recorded for this module"));
-  assert.ok(x.includes("including parts that are not this module"));
+  assert.ok(x.includes("The whole repository was checked, because no folder is recorded for this plugin"));
+  assert.ok(x.includes("It may include parts that are not this plugin"));
   assert.ok(x.includes("Archived on GitHub: yes"));
   assert.ok(x.includes("Latest release: none"));
 });
@@ -237,7 +237,7 @@ t("details: no recent activity always says it does not establish abandonment", a
   for (const reason of ["The newest activity is old. It does not establish abandonment.", "The newest activity is old."]) {
     const c = boot({ list: [mod("a", "Alpha")], maint_get: () => ({ records: { a: rec("none", "a", { reason }) } }) });
     await c.open();
-    await c.click("Upstream project status of Alpha: No recent activity");
+    await c.click("Is Alpha still maintained? No recent activity");
     assert.ok(/does not establish abandonment/.test(c.text()), reason);
   }
 });
@@ -252,7 +252,7 @@ t("details: unknown shows the reason, the failure and the retry time", async () 
   for (const [r, yes, no] of cases) {
     const c = boot({ list: [mod("a", "Alpha")], maint_get: () => ({ records: { a: r } }) });
     await c.open();
-    await c.click(c.all().find(e => e.getAttribute("aria-label").startsWith("Upstream project status of Alpha")).getAttribute("aria-label"));
+    await c.click(c.all().find(e => e.getAttribute("aria-label").startsWith("Is Alpha still maintained?")).getAttribute("aria-label"));
     yes.forEach(s => assert.ok(c.text().includes(s), s));
     no.forEach(s => assert.ok(!c.text().includes(s), s));
   }
@@ -262,7 +262,7 @@ t("Refresh asks for that module only, shows the new record, and Back returns to 
   const c = boot({ list: [mod("a", "Alpha")] });
   c.R.maint_refresh = a => rec("none", a.id, { reason: "Nothing recent. It does not establish abandonment." });
   await c.open();
-  await c.click("Upstream project status of Alpha: Recent activity");
+  await c.click("Is Alpha still maintained? Recent activity");
   await c.click("Refresh");
   assert.deepEqual(c.sent("maint_refresh").map(x => x.arg), [{ id: "a" }]);
   assert.ok(c.text().includes("No recent activity"));
@@ -276,9 +276,9 @@ t("a refresh error keeps the old record and says why", async () => {
   const c = boot({ list: [mod("a", "Alpha")] });
   c.R.maint_refresh = { error: "A maintenance check is already running", code: "busy" };
   await c.open();
-  await c.click("Upstream project status of Alpha: Recent activity");
+  await c.click("Is Alpha still maintained? Recent activity");
   await c.click("Refresh");
-  assert.ok(c.text().includes("Upstream project status: Alpha"));
+  assert.ok(c.text().includes("Is Alpha still maintained?"));
   assert.ok(c.text().includes("Recent activity"));
   assert.ok(c.d.body.textContent.includes("A maintenance check is already running"));
 });
@@ -288,12 +288,12 @@ t("Refresh all forces every module, merges the records and reports the count", a
   c.R.maint_refresh = () => ({ records: { a: rec("archived", "a"), b: rec("none", "b") } });
   await c.open();
   assert.deepEqual(c.chips(), ["Recent activity", "Recent activity"]);
-  await c.click("Refresh all");
+  await c.click("Check if plugins are still maintained");
   assert.deepEqual(c.sent("maint_refresh").map(x => x.arg), [{ id: "all" }]);
   assert.deepEqual(c.chips(), ["Archived", "No recent activity"]);
-  assert.ok(c.text().includes("2 modules refreshed"));
+  assert.ok(c.text().includes("2 plugins checked"));
   c.R.maint_refresh = { error: "x down" };
-  await c.click("Refresh all");
+  await c.click("Check if plugins are still maintained");
   assert.ok(c.text().includes("Failed: x down"));
   assert.deepEqual(c.chips(), ["Archived", "No recent activity"]);
 });
@@ -301,10 +301,10 @@ t("Refresh all forces every module, merges the records and reports the count", a
 t("the activity window is shown on the Modules page", async () => {
   const c = boot({ maint_prefs: { "maint.enabled_background": false, "maint.window_days": 90 } });
   await c.open();
-  assert.ok(c.text().includes("Project activity window: 90 days"));
+  assert.ok(c.text().includes("Counts as recent: the last 90 days"));
   const d = boot();
   await d.open();
-  assert.ok(d.text().includes("Project activity window: 365 days"));
+  assert.ok(d.text().includes("Counts as recent: the last 365 days"));
 });
 
 t("a maint event refreshes the chips on the list, and leaves an open details screen alone", async () => {
@@ -315,13 +315,13 @@ t("a maint event refreshes the chips on the list, and leaves an open details scr
   c.FY._k(TOK).event("_core", "maint", { ids: ["a"] }, 0);
   await settle();
   assert.deepEqual(c.chips(), ["Archived"]);
-  await c.click("Upstream project status of Alpha: Archived");
+  await c.click("Is Alpha still maintained? Archived");
   const before = c.sent("maint_get").length;
   c.R.maint_get = a => ({ records: { a: rec("none", "a") } });
   c.FY._k(TOK).event("_core", "maint", { ids: ["a"] }, 0);
   await settle();
   assert.equal(c.sent("maint_get").length, before);
-  assert.ok(c.text().includes("Upstream project status: Alpha"));
+  assert.ok(c.text().includes("Is Alpha still maintained?"));
   c.FY._k(TOK).event("_core", "maint", { ids: ["zzz", 5, null] }, 0);
   c.FY._k(TOK).event("_core", "maint", "junk", 0);
   await settle();
@@ -335,7 +335,7 @@ t("maintenance status never gates, disables, hides or reorders anything", async 
   await c.open();
   assert.equal(c.find("Update", 0).getAttribute("aria-disabled"), "false");
   assert.equal(c.find("Update", 1).getAttribute("aria-disabled"), "false");
-  assert.equal(c.find("Enabled", 0).getAttribute("aria-disabled"), "false");
+  assert.equal(c.find("Turned on", 0).getAttribute("aria-disabled"), "false");
   const order = () => [...c.box.querySelectorAll("div")].map(e => e.textContent).filter(s => /^(Alpha|Beta)  v1\.0\.0$/.test(s));
   assert.deepEqual(order(), ["Alpha  v1.0.0", "Beta  v1.0.0"]);
   await c.click("Check for updates");
@@ -365,14 +365,14 @@ t("an unavailable maintenance module degrades silently: no chips, no errors, the
   assert.deepEqual(c.chips(), []);
   assert.ok(c.text().includes("Alpha"));
   assert.ok(!c.text().includes("fy_maint"));
-  assert.ok(!c.text().includes("Project activity window"));
-  assert.ok(c.has("Refresh all"));
+  assert.ok(!c.text().includes("Counts as recent"));
+  assert.ok(c.has("Check if plugins are still maintained"));
   assert.equal(c.find("Update", 0).getAttribute("aria-disabled"), "false");
   const s = boot({ maint_prefs: { error: "fy_maint unavailable" } });
   await s.open("settings");
-  await s.click("Maintenance");
-  assert.ok(s.text().includes("Project maintenance status is unavailable."));
-  assert.ok(!s.has("Check project maintenance in the background"));
+  await s.click("Upkeep checks");
+  assert.ok(s.text().includes("This check is unavailable."));
+  assert.ok(!s.has("Check if plugins are still maintained"));
 });
 
 t("a missing or hostile record never breaks the card; hostile text stays text", async () => {
@@ -383,13 +383,13 @@ t("a missing or hostile record never breaks the card; hostile text stays text", 
   });
   await c.open();
   assert.deepEqual(c.chips(), ["Recent activity", "Unknown"]);
-  await c.click("Upstream project status of Alpha: Recent activity");
+  await c.click("Is Alpha still maintained? Recent activity");
   assert.equal(c.box.querySelectorAll("img").length, 0);
   assert.ok(c.text().includes(evil));
   assert.ok(![...c.box.querySelectorAll("*")].some(e => [...e.attributes].some(a => /^on/i.test(a.name))));
   await c.click("Back");
-  await c.click("Upstream project status of Beta: Unknown");
-  assert.ok(c.text().includes("Upstream project status: Beta"));
+  await c.click("Is Beta still maintained? Unknown");
+  assert.ok(c.text().includes("Is Beta still maintained?"));
 });
 
 t("one maint_get call carries the module ids, at most 64", async () => {
@@ -409,11 +409,11 @@ t("opening the page, refreshing and reading details create no timer and no liste
   const c = boot();
   const before = c.env.clock.pending();
   await c.open();
-  await c.click("Upstream project status of Alpha: Recent activity");
+  await c.click("Is Alpha still maintained? Recent activity");
   c.R.maint_refresh = a => rec("recent", a.id);
   await c.click("Refresh");
   await c.click("Back");
-  await c.click("Refresh all");
+  await c.click("Check if plugins are still maintained");
   assert.equal(c.env.clock.pending(), before);
 });
 
@@ -423,12 +423,12 @@ t("Settings: the background toggle reads maint_prefs, saves one key and reverts 
   c.R.autocheck_status = { enabled: false, last: 0, next_ok: 0, fails: 0 };
   c.R.loader = { commit: "1234567", kept: false };
   await c.open("settings");
-  await c.click("Maintenance");
+  await c.click("Upkeep checks");
   assert.ok(c.text().includes("Off by default."));
   assert.ok(c.text().includes("with the automatic update check"));
-  assert.ok(c.text().includes("A manual Check for updates also asks GitHub for maintenance information"));
+  assert.ok(c.text().includes("Pressing Check for updates also asks GitHub about this"));
   assert.ok(c.text().includes("GitHub sees your IP address"));
-  const sw = c.find("Check project maintenance in the background");
+  const sw = c.find("Check if plugins are still maintained");
   assert.equal(sw.getAttribute("aria-checked"), "false");
   sw.click();
   await settle();
@@ -451,8 +451,8 @@ t("Settings: the activity window is shown as 365 days and changes through maint_
   c.R.loader = { commit: "1234567", kept: false };
   c.R.maint_prefs = a => ({ "maint.enabled_background": false, "maint.window_days": a && a["maint.window_days"] ? a["maint.window_days"] : 365 });
   await c.open("settings");
-  await c.click("Maintenance");
-  const slider = c.find("Activity window");
+  await c.click("Upkeep checks");
+  const slider = c.find("Counts as recent");
   assert.equal(slider.getAttribute("aria-valuetext"), "365 days");
   assert.equal(slider.getAttribute("aria-valuemin"), "30");
   assert.equal(slider.getAttribute("aria-valuemax"), "1825");
@@ -464,7 +464,7 @@ t("Settings: the activity window is shown as 365 days and changes through maint_
 });
 
 t("source hygiene: the new code adds no comments, markup injection, timers or listeners", async () => {
-  ["fy-modules.js", "fy-settings.js", "fy-strings-en.js"].forEach(f => {
+  [...PAGE_PARTS, "fy-modules.js", ...SETTINGS_PARTS, "fy-settings.js", "fy-strings-en.js"].forEach(f => {
     const src = fs.readFileSync(path.join(ROOT, f), "utf8");
     assert.ok(!/(^|[^:"'\\])\/\/[^\n]*$/m.test(src.replace(/"(?:[^"\\]|\\.)*"/g, '""')), f + " comment");
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|setTimeout|setInterval/.test(src), f);

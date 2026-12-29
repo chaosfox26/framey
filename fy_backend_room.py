@@ -28,6 +28,10 @@ class MoreMemory(BackendError):
     """A backend ran out of memory, and its next start gets more."""
 
 
+def _declared(w):
+    return w.lim.get("counts_mb", w.lim["memory_mb"])
+
+
 def title(w):
     return str(w.meta.get("name") or w.pid)[:40]
 
@@ -45,7 +49,7 @@ class Room:
     """Workers have a `pid`, `os_pid`, `meta`, `state` and `lim`, as the supervisor keeps them."""
 
     def __init__(self, log):
-        self.log, self.shares = log, None
+        self.log, self.shares, self.failed = log, None, None
         try:
             self.shares = importlib.import_module("fy_backend_memory").MemoryShares()
         except Exception as e:
@@ -58,8 +62,8 @@ class Room:
         if fits:
             return None
         if fits is None:
-            used = sum(x.lim["memory_mb"] for x in others)
-            if used + w.lim["memory_mb"] <= MEMORY_SUM:
+            used = sum(map(_declared, others))
+            if used + _declared(w) <= MEMORY_SUM:
                 return None
             words = "memory limit reached: running modules use %d MB of %d MB" % (used, MEMORY_SUM)
             return BackendError("memory", words), False
@@ -84,6 +88,22 @@ class Room:
     def share(self, running):
         """Give every running backend its part of what is free now."""
         self._ask("share", running)
+
+    def look(self, at, running):
+        """Share again if one of these plugins made for 1.0 has grown."""
+        self._ask("look", at, running)
+
+    def lend(self, running):
+        """A call to a plugin made for 1.0 begins or has ended."""
+        self._ask("lend", running)
+
+    def call_ran_out(self, w, error):
+        """`error` in words if a call to a plugin made for 1.0 ran out of memory. The plugin itself goes on."""
+        if not about_memory(error):
+            return error
+        words = self._ask("call_ran_out", w) or NEEDS_MORE % w.lim["memory_mb"]
+        self.log("[%s] a call ran out of memory: %s" % (w.pid, words))
+        return BackendError("memory", words, stage=error.stage, trace=error.trace)
 
     def forget(self, pid):
         self._ask("forget", pid)
@@ -110,7 +130,10 @@ class Room:
         try:
             return getattr(self.shares, name)(*args)
         except Exception as e:
-            self._declared_only(e)
+            # Only this once: without shares nobody would be held to a limit any more.
+            if repr(e) != self.failed:
+                self.failed = repr(e)
+                self.log("fy_backend_memory: %s failed: %r" % (name, e))
             return None
 
     def _declared_only(self, error):

@@ -22,7 +22,12 @@ class PinnedUpdateTransportSocketLifetime(unittest.TestCase):
         server.sendall(response)
         server.shutdown(socket.SHUT_WR)
         addresses = ["93.184.216.34"]
-        connect = mock.Mock(return_value=client)
+
+        def connected(*given):
+            given[-1].append(client)  # As the real one does, so that a time limit can cut it.
+            return client
+
+        connect = mock.Mock(side_effect=connected)
         network = types.SimpleNamespace(_resolve=mock.Mock(return_value=addresses), _connect=connect)
         self.host.use = lambda name: network
         with mock.patch.object(urllib.request, "getproxies", return_value={}):
@@ -63,6 +68,18 @@ class PinnedUpdateTransportSocketLifetime(unittest.TestCase):
 
     def test_close_delimited_response_completes(self):
         self.assertEqual(self.fetch(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello"), b"hello")
+
+    def test_a_response_without_a_length_that_is_cut_at_the_time_limit_is_not_called_complete(self):
+        """The cut looks like the server's own end, and a half file would have passed for a whole one."""
+        limits = iter((5, 0.2, 5))  # For the whole download, for the cut, and for connecting.
+        host = type("Host", (), {"PINS": {}, "GITHUB": (), "FETCH_S": property(lambda _: next(limits))})
+        self.host, real = host(), socket.socket.shutdown
+        still_open = lambda end, how: None if how == socket.SHUT_WR else real(end, how)
+        with (
+            mock.patch.object(socket.socket, "shutdown", still_open),
+            self.assertRaisesRegex(TimeoutError, "download too slow"),
+        ):
+            self.fetch(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhel")
 
     def test_chunked_response_completes(self):
         response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"

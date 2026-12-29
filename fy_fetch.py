@@ -109,7 +109,10 @@ def fetch(host, url, headers=None, hosts=None, limit=5_000_000, progress=None, t
     try:
         request = urllib.request.Request(url, headers=headers or {})
         with urllib.request.build_opener(Https, Open).open(request, timeout=host.FETCH_S) as r:
-            return read_body(r, end, limit, progress, to)
+            body = read_body(r, end, limit, progress, to)
+        if stop.asked.is_set():  # Without a length, the cut looks like the end of the file.
+            raise TimeoutError("download too slow")
+        return body
     except Exception:
         if stop.asked.is_set():
             raise TimeoutError("download too slow") from None

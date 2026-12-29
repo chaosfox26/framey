@@ -11,6 +11,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
+import fy_decky_rules as rules
 import fy_decky_runtime as runtime
 from optional_backend_fixture import install_runtime, unlock
 
@@ -33,7 +34,7 @@ class RepeatedChecks(unittest.TestCase):
         return runtime.verify_revision(self.root, self.digest)
 
     def reads(self):
-        with mock.patch.object(runtime, "_read", wraps=runtime._read) as read:
+        with mock.patch.object(rules, "read_file", wraps=rules.read_file) as read:
             self.assertEqual(self.check()["version"], "0.1.0")
         return read.call_count
 

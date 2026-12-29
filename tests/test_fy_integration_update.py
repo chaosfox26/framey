@@ -233,6 +233,44 @@ async def call(method, arg):
         c = (await loader.core("check"))["checked"]["a"]
         self.assertEqual(c["state"], "error")
 
+    async def test_both_checks_offer_only_what_is_newer_than_the_copy_here(self):
+        loader = await self.start()
+        fy = loader.fy
+        fy.upd().auto.SPACING = 0
+        self.serve(loader, "1.1.0", NEW)
+        for name, version, commit, state in (
+            ("put in by hand", "1.1.0", "", "current"),
+            ("put in by hand, older", "1.0.0", "", "update"),
+            ("put in by hand, newer", "1.2.0", "", "current"),
+            ("newer than the project's own", "1.2.0", OLD, "current"),
+            ("older", "1.0.0", OLD, "update"),
+            ("other code under the same number", "1.1.0", OLD, "update"),
+            ("the very same code", "1.1.0", NEW, "current"),
+        ):
+            with self.subTest(name):
+                (loader.dir / ".version").write_text(commit)
+                (loader.dir / "plugin.json").write_text(meta(version))
+                found = (await loader.core("check"))["checked"]["a"]
+                self.assertEqual((found["state"], found["latest"], found["known"]), (state, NEW[:7], bool(commit)))
+                self.assertEqual(fy.upd().badge()["n"], int(state == "update"))
+                s = fy.settings()
+                s["updates"]["plugins"] = {}
+                fy.save(s)
+                await fy.upd().auto.check_all(fy.time.time())
+                self.assertEqual(fy.settings()["updates"]["plugins"]["a"], {"latest": NEW[:7], "state": state})
+
+    async def test_a_version_that_cannot_be_read_goes_by_its_commit_and_a_full_quota_says_so(self):
+        loader = await self.start()
+        loader.net.commit("o", "a", "HEAD", NEW)
+        for commit in (OLD, ""):
+            (loader.dir / ".version").write_text(commit)
+            self.assertEqual((await loader.core("check"))["checked"]["a"]["state"], "update")
+        url = "https://api.github.com/repos/o/a/contents/plugin.json?ref=" + NEW
+        loader.net.routes[url] = H.http_error(url, 429)
+        found = (await loader.core("check"))["checked"]["a"]
+        self.assertEqual(found["state"], "error")
+        self.assertIn("limit", found["msg"])
+
     async def test_sources_without_a_usable_github_link_say_why(self):
         loader = await self.start()
         (loader.dir / ".source").unlink()
@@ -562,6 +600,8 @@ class LoaderUpdateTests(Base):
         fy.restart = lambda: restarted.append(1)
         r = await loader.core("loader_update")
         self.assertEqual(r, {"ok": "framey", "tag": "v2.0.0", "restart": True})
+        self.assertIn("Framey is restarting", (await loader.core("disable", "keep"))["error"])
+        fy.RESTART_AT = None  # Framey has restarted
         root = loader.root
         self.assertEqual((root / ".version").read_text(), "b" * 40)
         self.assertTrue((root / "plugins" / "keep" / "plugin.json").exists())
@@ -573,6 +613,7 @@ class LoaderUpdateTests(Base):
         self.assertEqual(await loader.core("loader_update"), {"current": True})
         self.assertTrue(bak.is_dir())
         self.assertEqual(await loader.core("loader_roll"), {"ok": "framey", "restart": True})
+        fy.RESTART_AT = None  # Framey has restarted
         self.assertEqual((root / ".version").read_text(), "a" * 40)
         self.assertTrue((root / "plugins" / "keep").is_dir())
         self.assertFalse(bak.exists())
@@ -624,7 +665,7 @@ class LoaderUpdateTests(Base):
         before = sorted(p.name for p in loader.root.iterdir())
         self.serve_loader(loader, {"framey.py": STUB, "inject.js": "1", "bar.js": "1", "icon.svg": "<svg/>"})
         r = await loader.core("loader_update")
-        self.assertEqual(r, {"error": "Framey update not applied: the package has no native core file list"})
+        self.assertEqual(r, {"error": "Framey update not applied: it is too old for this. Versions and notes has the way back"})
         self.assertEqual(sorted(p.name for p in loader.root.iterdir()), before)
         self.assertEqual((loader.root / ".version").read_text(), "a" * 40)
         self.assertFalse(loader.root.with_name(loader.root.name + ".bak").exists())
@@ -661,6 +702,7 @@ class LoaderUpdateTests(Base):
         self.assertFalse(loader.root.with_name(loader.root.name + ".bak").exists())
         r = await loader.core("loader_update", {"confirm": True})
         self.assertEqual(r["ok"], "framey")
+        fy.RESTART_AT = None  # Framey has restarted
         await loader.core("loader_done")
         loader.net.json("chaosfox26/framey/releases/latest", release("v3.0.0-rc.1", True))
         loader.net.commit("chaosfox26", "framey", "v3.0.0-rc.1", "c" * 40)

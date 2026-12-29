@@ -21,10 +21,17 @@ PAGE_NAMES = (
         # "Close" alone is an ordinary word; Steam's scripts name this one in full.
         "Window.Close" if key == "WINDOW_CLOSE" else name
         for key, name in platform.PAGE_NAMES.items()
-        if key != "FOCUS_GETTERS"
+        # "URL" is one too, and what Framey uses in it has a name of its own.
+        if key not in ("FOCUS_GETTERS", "ADDRESSES")
     ),
     *platform.FOCUS_GETTERS,
     *platform.APP_CATEGORIES.values(),
+    # "store" is an ordinary word too, and "open/library" is part of the address of a game.
+    *(
+        place.address.removeprefix("steam://").removesuffix("/{app}")
+        for name, place in platform.PLACES.items()
+        if name not in ("store", "library")
+    ),
     platform.SHARED_TITLES[0],
     platform.OVERLAY_KEY,
     platform.MAIN_OVERLAY,

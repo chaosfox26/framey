@@ -56,6 +56,33 @@ PAGE_NAMES = {
     "APP_STORE": "appStore",
     "APP_LIST": "allApps",
     "APP_LOOKUP": "GetAppOverviewByAppID",
+    "ADDRESSES": "URL",
+    "RUN_ADDRESS": "ExecuteSteamURL",
+    "WINDOWS_ROOT": "SteamUIStore",
+    "WINDOWS": "WindowStore",
+    "VR_WINDOW": "VRGamepadUIMainWindowInstance",
+    "FLAT_WINDOW": "GamepadUIMainWindowInstance",
+    "WINDOW_PAGES": "m_history",
+    "MESSAGE_STORE": "NotificationStore",
+    "SHOW_MESSAGE": "ProcessNotification",
+}
+# Steam's numbers for a general message: in its own list of kinds, and in the one its servers use.
+MESSAGE_KIND, MESSAGE_TYPE = 31, 10
+
+
+class Place(typing.NamedTuple):
+    address: str  # What Steam is asked to open. {app} is the number of a game.
+    path: str  # How the address of Steam's own page looks once it is there.
+    app: bool = False
+
+
+# The only places in Steam a plugin can send the person to.
+PLACES = {
+    "game": Place("steam://open/library/details/{app}", r"^/library/app/{app}(/|$)", True),
+    "store": Place("steam://store/{app}", r"^/steamweb(/|$)", True),
+    "library": Place("steam://open/library", r"^/library(/home|/tab/[^/]*)?/?$"),
+    "downloads": Place("steam://open/downloads", r"^/library/downloads(/|$)"),
+    "settings": Place("steam://open/settings", r"^/settings(/|$)"),
 }
 
 OVERLAY_LIBRARY = "/opt/steamvr/bin/linuxarm64/libopenvr_api.so"
@@ -109,6 +136,9 @@ CHECKS = {
     ),
     "steamvr": Check("the SteamVR connection", "Framey cannot connect to SteamVR."),
     "steam_window": Check("Steam's window in SteamVR", "Framey cannot find Steam's window."),
+    "menu": Check(
+        "SteamVR's word that Steam's menu is open", "SteamVR says that Steam's menu is closed."
+    ),
     "bar_page": Check(
         "Steam's bottom bar", "Framey's button is missing because Steam's bottom bar has changed."
     ),
@@ -120,6 +150,10 @@ CHECKS = {
     "own_page": Check(
         "Framey's page in its own window", "Framey's page did not load in its own window."
     ),
+    "places": Check(
+        "Steam's way to its own places", "Plugins cannot open a game or a page in Steam."
+    ),
+    "messages": Check("Steam's messages", "Plugins cannot show messages in Steam."),
     "links": Check("SteamOS's link opener", "SteamOS cannot open web links for Framey."),
 }
 
@@ -158,6 +192,7 @@ WINDOW_PROBLEMS = {
     "steamvr_unavailable": Problem("steamvr", "missing"),
     "steamvr_silent": Problem("steamvr", "missing", why="SteamVR did not answer."),
     "steam_window_unavailable": Problem("steam_window", "missing"),
+    "menu_closed": Problem("menu", "missing"),
     "window_not_listed": Problem(
         "own_window", "missing", why="SteamVR did not show Framey's window."
     ),

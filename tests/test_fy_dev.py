@@ -9,6 +9,7 @@ from unittest import mock
 
 from dev_fixture import BASE, Base, FakeLibc, LINUX, tree
 import fy_dev
+import fy_update_base
 
 
 class InotifyTests(Base):
@@ -277,6 +278,79 @@ class InotifyTests(Base):
             self.assertEqual(running, ["p", "p"])
 
         asyncio.run(scenario())
+
+    def edited(self, hot):
+        self.fire(hot, self.libc.wd_for(self.host.roots["p"]), fy_dev.IN_CLOSE_WRITE, b"main.js")
+
+    def test_a_plugin_is_not_reloaded_while_plugins_are_being_changed(self):
+        """An update replaces the folder and then looks whether the plugin starts. Nothing may start it meanwhile."""
+        hot = self.hot()
+        hot.enable("p")
+
+        async def scenario():
+            async with fy_update_base.changing(self.host):
+                self.edited(hot)
+                for _ in range(100):
+                    self.loop.advance(1)
+                    self.edited(hot)
+                self.assertEqual(self.loop.tasks, [])
+            self.loop.advance(1)
+            await self.loop.tasks.pop(0).coro
+            self.assertEqual(self.host.reloaded, ["p"])
+            self.loop.advance(1)
+            self.assertEqual(self.loop.tasks, [], "one reload is enough for all of it")
+            self.assertNotIn("reload_error", hot.status()[0])
+
+        asyncio.run(scenario())
+
+    def test_a_reload_and_a_change_that_begin_together_take_turns(self):
+        hot = self.hot()
+        hot.enable("p")
+        order = []
+
+        async def reload(pid):
+            order.append("reload begins")
+            await asyncio.sleep(0.01)
+            order.append("reload ends")
+
+        async def change(name):
+            async with fy_update_base.changing(self.host):
+                order.append(name + " begins")
+                await asyncio.sleep(0.05)
+                order.append(name + " ends")
+
+        async def scenario():
+            hot.reload_one = reload
+            self.edited(hot)
+            self.loop.advance(1)
+            first = asyncio.create_task(change("first"))
+            await asyncio.sleep(0)
+            # The time spent waiting for the first change is not the plugin's fault.
+            with mock.patch.object(fy_dev, "RELOAD_TIMEOUT", 0.03):
+                task = asyncio.create_task(self.loop.tasks.pop(0).coro)
+                await asyncio.sleep(0)
+                await asyncio.gather(first, task, change("second"))
+
+        asyncio.run(scenario())
+        self.assertEqual(order, ["first begins", "first ends", "reload begins", "reload ends", "second begins", "second ends"])
+        self.assertNotIn("reload_error", hot.status()[0])
+
+    def test_a_plugin_that_is_no_longer_watched_after_the_wait_is_left_alone(self):
+        hot = self.hot()
+        hot.enable("p")
+
+        async def scenario():
+            self.edited(hot)
+            self.loop.advance(1)
+            async with fy_update_base.changing(self.host):
+                task = asyncio.create_task(self.loop.tasks.pop(0).coro)
+                await asyncio.sleep(0)
+                hot.disable("p")
+            await task
+
+        asyncio.run(scenario())
+        self.assertEqual(self.host.reloaded, [])
+        self.assertEqual(hot._busy, set())
 
     def test_changed_activity_persists_extended_expiry_after_debounce(self):
         hot = self.hot()

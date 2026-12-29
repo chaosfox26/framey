@@ -5,6 +5,55 @@ import os
 import re
 import urllib.parse
 
+# The window's scripts in the order they load. Later ones use earlier ones. framey.py's MANIFEST has them too.
+PANEL_JS = (
+    "inject.js",
+    "fy-registry.js",
+    "fy-old-plugins.js",
+    "fy-shell.js",
+    "fy-launcher.js",
+    "fy-optional.js",
+    "fy-api.js",
+    "fy-steam-asks.js",
+    "fy-ui.js",
+    "fy-pictures.js",
+    "fy-pages.js",
+    "fy-strings-en.js",
+    "fy-report.js",
+    "fy-page-kit.js",
+    "fy-window-kit.js",
+    "fy-page-results.js",
+    "fy-versions.js",
+    "fy-upstream.js",
+    "fy-plugin-actions.js",
+    "fy-plugins-window.js",
+    "fy-modules.js",
+    "fy-store-data.js",
+    "fy-store-job.js",
+    "fy-store-view.js",
+    "fy-store-panel.js",
+    "fy-store-window.js",
+    "fy-catalog.js",
+    "fy-decky-store.js",
+    "fy-fit.js",
+    "fy-home-kit.js",
+    "fy-home-plugins.js",
+    "fy-home-store.js",
+    "fy-home-file.js",
+    "fy-news.js",
+    "fy-home-settings.js",
+    "fy-guest.js",
+    "fy-home-own.js",
+    "fy-home-dev.js",
+    "fy-home.js",
+    "fy-settings-updates.js",
+    "fy-settings-decky.js",
+    "fy-settings-panel.js",
+    "fy-settings-window.js",
+    "fy-settings.js",
+    "fy-picker.js",
+)
+
 
 class Main(str):
     pass
@@ -67,7 +116,21 @@ def panel_js(host, parts, names=()):
     )
 
 
+# The controls that are fetched when a page first uses one, each from its own fy-ui-NAME.js.
+FAMILIES = ("base", "layer", "choose", "text", "show", "ask", "order", "color", "menu", "sections")
+
+# Runs with the window's private object as `this`. The file gets that and no key.
+FAMILY = "function(){const core=this,__fyt='',__FY={_k:()=>core};\n%s\n}"
+
+
+async def send_family(host, name):
+    source = js(host, f"fy-ui-{name}.js") if name in FAMILIES else ""
+    if source.strip():
+        await host.call_core(host.ui_sender(), FAMILY % source, [])
+
+
 def stamp(host, name):
+
     try:
         info = (host.ROOT / name).stat()
         return info.st_mtime_ns, info.st_size
@@ -78,7 +141,9 @@ def stamp(host, name):
 def wanted_parts(host):
     """The window's files in the order they load."""
     names = [f for f in host.PANEL_JS if not (host.safe() and f == "fy-pages.js")]
-    return names + ["fy-dev.js"] * (host.conf_file("developer") is not None)
+    if host.conf_file("developer") is None:
+        return names
+    return names + ["fy-try-build.js", "fy-dev-window.js", "fy-dev.js"]
 
 
 def absent_parts(host):
@@ -101,12 +166,23 @@ def plugin_args(host, m, keep=False):
     tok = next((t for t, p in host.TOKS.items() if keep and p == m["id"]), None) or host.new_tok(
         m["id"]
     )
-    return m, tok, (host.PLUGINS / m["id"] / "main.js").read_text()
+    main = host.plugin_dir(m["id"]) / "main.js"
+    if host.for_1_0(m) and not main.exists():
+        return m, tok, ""  # Other plugins made for 1.0 may call its backend from the page.
+    return m, tok, main.read_text()
+
+
+def plugins_start(host, pids, every=False):
+    part = host.use("fy_way_out")
+    if part:
+        part.starting(host, pids, every)
+    return not host.safe()  # Plugins may just have been turned off.
 
 
 async def load_plugin(host, m, tok, src, pid=None, redraw=True):
     f = host.ui_sender()
     if f and getattr(f, "plugin", None):
+        plugins_start(host, [m["id"]])
         await f.plugin(m, tok, src, pid, redraw)
 
 
@@ -143,25 +219,31 @@ def main_code(host, name=None):
         del host.FAILS[k]
     for m in [] if host.safe() or host.unreadable() else host.manifests():
         try:
-            f = host.PLUGINS / m["id"] / "main.js"
-            if host.may_load(m) and f.exists():
+            if host.may_load(m) and (
+                host.for_1_0(m) or (host.PLUGINS / m["id"] / "main.js").exists()
+            ):
                 out.append((plugin_args(host, m), m["id"]))
         except Exception as e:
             host.log("main.js", m["id"], "failed:", e)
+    plugins_start(host, [pid for _, pid in out[1:]], every=True)
     return out + (replay(host, "main") if name == "main" else []) + [("Framey.restore()", None)]
 
 
 def bar_code(host):
+    part = host.use("fy_way_out")
     return [
         (host.prelude() + js(host, "bar.js"), None),
         (js(host, "fy-badge.js"), None),
         ("window.FYBar&&FYBar.set(%s)" % json.dumps(host.PANEL), None),
         ("window.FYBar&&FYBar.badge(%d)" % host.badge_n(), None),
+        *((script, None) for script in (part.on_icon(host) if part else ())),
     ] + replay(host, "bar")
 
 
 async def page_reload(host, pid, redraw=True):
     send, m = host.ui_sender(), host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
-    if send and m and host.may_load(m) and (host.PLUGINS / pid / "main.js").exists():
+    if send and host.for_1_0(m):
+        host.use("fy_old_plugins").load_pages_again(host)
+    elif send and m and host.may_load(m) and (host.PLUGINS / pid / "main.js").exists():
         await host.call_core(send, host.DISPOSE, [pid])
         await load_plugin(host, *plugin_args(host, m, True), pid=pid, redraw=redraw)

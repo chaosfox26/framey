@@ -40,6 +40,9 @@ class _MoveResult(TypedDict):
 class _KeysResult(TypedDict):
     renamed: List[List[str]]
 
+class _Requested(TypedDict):
+    requested: bool
+
 PLUGIN: str
 API: int
 
@@ -127,4 +130,5 @@ async def list_dir(
     dirs_only: Optional[bool] = ...,
     exts: Optional[Sequence[str]] = ...,
 ) -> _DirectoryResult: ...
+async def steam_notify(title: Optional[str], body: Optional[str] = ...) -> _Requested: ...
 def companion(name: str) -> Path: ...

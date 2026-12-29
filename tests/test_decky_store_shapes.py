@@ -189,7 +189,7 @@ class StoreShapes(limits.ImportedCase):
                 kept = self.root / pid / "vendor/decky"
                 self.assertEqual(
                     {p.relative_to(kept).as_posix() for p in kept.rglob("*") if p.is_file()},
-                    set(files),
+                    set(files) - {"dist/index.js.map"},  # Left out on purpose: nobody needs it.
                 )
                 if "main.py" in files:
                     legacy = SHAPES[name][0] is None

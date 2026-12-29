@@ -28,6 +28,9 @@ const refuses = (method, words) => env => {
 	assert.match(env.said(), words);
 };
 
+/* Only a person's own press counts, and here a script presses. home-dev.spec.mjs presses them for real. */
+const byHand = method => env => assert.equal(env.sent(method).length, env.before[method] || 0);
+const MAKERS = "Add-on dev? Check here";
 const TABS = {
 	Plugins: sends("list", undefined, /Off|No plugins yet|Made-up fault|Version|starting|Update/),
 	Store: sends("catalog_list", undefined, /Rain Window/),
@@ -64,6 +67,27 @@ const all = { autocheck: true, notify_loader: true, notify_plugins: true };
 const state = more => ({ state_get: { order: [], hidden: [], prefs: { ...prefs, ...more } } });
 const newer = { loader: { state: "update", latest: "9.0.0", candidate: { tag: "v9.0.0", commit: "abc" } } };
 const job = { job: 7, id: "rain", label: "Downloading", index: 2, total: 5, state: "running", can_cancel: true };
+
+const inside = more => ({
+	link_look: {
+		...rain(),
+		format: "framey",
+		page: true,
+		maker: "example-maker",
+		platform: ["linux-aarch64"],
+		identity: "b".repeat(64),
+		...more,
+	},
+	file_install: { ok: "rain" },
+});
+/* A link typed in, on the way to the look inside. */
+const type = env => {
+	env.document.querySelector(".fy-panel input").value = "https://example.com/rain.zip";
+};
+const toLink = ["Store", "File or link", "From a link"],
+	toInside = [...toLink, type, "Look inside"];
+const LINK_PAGE = { Back: shows(/The link to a plugin's ZIP/), Close: closes };
+const ANOTHER = { "Another link": env => assert.equal(env.document.querySelector(".fy-panel input").value, "") };
 
 /* name, answers, the presses that lead there, and every control with what it must do. */
 const SCREENS = [
@@ -140,6 +164,18 @@ const SCREENS = [
 	],
 	["a plugin that works", one(), ["Plugins", "Night Clock", MORE], { ...BACK, "More for Night Clock": shows(/Restart/), Open: opens("clock") }, page],
 	[
+		"a plugin that is hidden from the launcher",
+		{ ...one(), state_get: { order: [], hidden: ["clock"], prefs } },
+		["Plugins", "Night Clock", MORE],
+		{
+			...BACK,
+			"More for Night Clock": shows(/Restart/),
+			Open: opens("clock"),
+			"Show it": sends("mod_hide", { id: "clock", hidden: false }),
+		},
+		page,
+	],
+	[
 		"a plugin that is off",
 		one({ enabled: false }),
 		manage,
@@ -194,6 +230,17 @@ const SCREENS = [
 		{ ...one(), state_get: { order: [], hidden: [], prefs, safe: true } },
 		manage,
 		{ ...BACK, "More for Night Clock": shows(/Restart/), "Safe mode settings": opens("#settings:preferences") },
+	],
+	[
+		"no plugin runs, because the person started Framey so",
+		{ ...one(), state_get: { order: [], hidden: [], prefs, safe: true } },
+		["Plugins"],
+		{
+			"Night Clock": shows(/Safe mode settings/),
+			"Night Clock (switch)": sends("disable", "clock"),
+			"Start plugins": byHand("start_plain"),
+			...TABS,
+		},
 	],
 	[
 		"a plugin that stopped",
@@ -310,7 +357,12 @@ const SCREENS = [
 		"the Store",
 		{},
 		["Store"],
-		{ ...TABS, "Rain Window": shows(/Version 2\.0\.0/), Search: env => assert.ok(env.box().querySelector("input")) },
+		{
+			...TABS,
+			"File or link": shows(/From a link/, /A web address from its maker/),
+			"Rain Window": shows(/Version 2\.0\.0/),
+			Search: env => assert.ok(env.box().querySelector("input")),
+		},
 	],
 	[
 		"a saved Store list",
@@ -318,9 +370,77 @@ const SCREENS = [
 		["Store"],
 		{
 			...TABS,
+			"File or link": shows(/From a link/, /A web address from its maker/),
 			"Rain Window": shows(/Version 2\.0\.0/),
 			Search: env => assert.ok(env.box().querySelector("input")),
 			Refresh: env => assert.equal(env.sent("catalog_list").at(-1).arg.refresh, true),
+		},
+	],
+	["adding a plugin that is not in the Store", {}, toLink.slice(0, 2), { ...BACK, "From a link": shows(/project page on GitHub/) }],
+	[
+		"a link to a plugin",
+		inside(),
+		toLink,
+		{
+			"Look inside": refuses("link_look", /Type or paste the link first/),
+			Cancel: shows(/A web address from its maker/),
+			Back: shows(/A web address from its maker/),
+			Close: closes,
+		},
+	],
+	[
+		"what is inside a plugin from a link",
+		inside(),
+		toInside,
+		{
+			...LINK_PAGE,
+			Cancel: shows(/The link to a plugin's ZIP/),
+			Install: sends(
+				"file_install",
+				{ link: "https://example.com/rain.zip", identity: "b".repeat(64), confirm: true },
+				/Rain Window is ready/,
+			),
+		},
+	],
+	[
+		"another plugin with the same id",
+		inside({ installed: "1.0.0", replaces: "Night Clock" }),
+		toInside,
+		{ ...LINK_PAGE, Cancel: shows(/The link to a plugin's ZIP/), Replace: sends("file_install", undefined, /Rain Window is ready/) },
+	],
+	[
+		"a Decky plugin from a link",
+		inside({ format: "decky", reason: "This is a Decky plugin." }),
+		toInside,
+		{ ...LINK_PAGE, ...ANOTHER, "Open Decky Store": opens("#decky-store") },
+	],
+	[
+		"a plugin from a link that needs a newer Framey",
+		{ ...inside({ eligible: false, code: "incompatible", ...NEWER }), loader_check: { loader: { state: "current" } } },
+		toInside,
+		{
+			...LINK_PAGE,
+			Cancel: shows(/The link to a plugin's ZIP/),
+			"Update Framey": sends("loader_check", undefined, /You have the latest version/),
+		},
+	],
+	[
+		"a plugin from a link that Framey does not replace",
+		{ list: [plugin("rain", "Rain Window")], ...inside({ eligible: false, code: "linked", reason: "It is linked.", installed: "1.0.0" }) },
+		toInside,
+		{ ...LINK_PAGE, Cancel: shows(/The link to a plugin's ZIP/), Manage: shows(/Start/) },
+	],
+	[
+		"the question about updates after an install",
+		{ ...inside(), update_ask: arg => ({ ask: !(arg && arg.answered) }) },
+		[...toInside, "Install"],
+		{
+			Plugins: TABS.Plugins,
+			Store: TABS.Store,
+			Settings: TABS.Settings,
+			Close: closes,
+			Yes: sends("prefs_set", all, /Rain Window is ready/),
+			"Not now": sends("update_ask", { answered: true }, /Rain Window is ready/),
 		},
 	],
 	[
@@ -340,8 +460,14 @@ const SCREENS = [
 		},
 	],
 	[
-		"a plugin from a saved list",
-		shop({}, { stale: true }),
+		"a plugin from a saved list, while the newest one cannot be read: a refresh would not help, so it can be installed",
+		shop({}, { stale: true, hold: null }),
+		["Store", "Rain Window"],
+		{ "All details": opens("#discover"), ...BACK, Install: shows(/Plugins can do anything you can do/) },
+	],
+	[
+		"a plugin from a saved list that is too old: a refresh can help, so it comes before installing",
+		shop({}, { stale: true, hold: { reason: "old", message: "Made-up: too old." } }),
 		["Store", "Rain Window"],
 		{ "All details": opens("#discover"), ...BACK, "Refresh first": env => assert.equal(env.sent("catalog_list").at(-1).arg.refresh, true) },
 	],
@@ -520,11 +646,32 @@ const SCREENS = [
 		["Settings", "Advanced"],
 		{
 			...BACK,
+			"Start without plugins": shows(/Start without plugins/),
+			"Start without plugins (switch)": byHand("start_plain"),
+			"Developer mode": shows(/Developer mode/),
+			"Developer mode (switch)": byHand("dev_mode"),
+			"Add a plugin": shows(/From a link/),
 			"Plugin tools": opens("#modules"),
+			"Next page": shows(/Memory/, /Upkeep checks/, /More settings/),
+		},
+	],
+	[
+		"Advanced, the second page",
+		{},
+		["Settings", "Advanced", "Next page"],
+		{
+			...BACK,
 			Memory: opens("#settings:worker"),
 			"Upkeep checks": opens("#settings:maintenance"),
 			"More settings": opens("#settings:preferences"),
+			"Previous page": shows(/Plugin tools/),
 		},
+	],
+	[
+		"adding a plugin from Settings",
+		{},
+		["Settings", "Advanced", "Add a plugin"],
+		{ Back: shows(/Plugin tools/, /Developer mode/), Close: closes, "From a link": shows(/The link to a plugin's ZIP/) },
 	],
 	[
 		"Help",
@@ -581,7 +728,10 @@ for (const [name, answers, way, controls, before] of SCREENS)
 	test("every control works: " + name, async t => {
 		const env = await start(t, answers, before);
 		await reach(env, answers, way);
-		assert.deepEqual(shown(env).map(nameOf).sort(), Object.keys(controls).sort(), "the screen has these controls");
+		const names = shown(env).map(nameOf);
+		/* The line for makers stands under many screens. What it does is tested once, below, and in home-dev.test.js. */
+		assert.ok(names.filter(x => x === MAKERS).length < 2, "the line for makers is there at most once");
+		assert.deepEqual(names.filter(x => x !== MAKERS).sort(), Object.keys(controls).sort(), "the screen has these controls");
 		assert.ok(shown(env).filter(e => /fyh-(go|stop)/.test(e.className)).length < 2, "at most one filled button");
 		for (const [label, check] of Object.entries(controls)) {
 			await t.test(label, async () => {
@@ -592,12 +742,19 @@ for (const [name, answers, way, controls, before] of SCREENS)
 		}
 	});
 
+test("the line for makers opens their page", async t => {
+	const env = await start(t, {});
+	await reach(env, {}, [MAKERS]);
+	assert.match(env.said(), /Make your own/);
+});
+
 test("no button of these pages is missing from the list above", () => {
-	const known = new Set(SCREENS.flatMap(screen => Object.keys(screen[3])));
+	/* The file picker is not in this window. home-file.test.js presses what follows it. */
+	const known = new Set([...SCREENS.flatMap(screen => Object.keys(screen[3])), "Another file"]);
 	const root = path.join(__dirname, "../..");
-	for (const file of ["fy-home.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-home-settings.js"]) {
+	for (const file of ["fy-home.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-home-settings.js", "fy-home-file.js", "fy-news.js"]) {
 		const source = fs.readFileSync(path.join(root, file), "utf8");
-		for (const [, label] of source.matchAll(/\bact\(\s*"([^"]+)"(?! \+)/g)) assert.ok(known.has(label), file + ": " + label);
+		for (const [, label] of source.matchAll(/\bact\(\s*"([^"]+)"(?! \+)/g)) assert.ok(known.has(label.split(",")[0]), file + ": " + label);
 		for (const [, label] of source.matchAll(/\btoggle\(\s*"([^"]+)"/g))
 			assert.ok(known.has(label + " (switch)"), file + ": the switch " + label);
 	}

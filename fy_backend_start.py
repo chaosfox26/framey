@@ -152,7 +152,8 @@ class Start:
             },
             "limits": {
                 key: self.limits[key]
-                for key in ("startup_timeout", "timeout", "concurrency", "memory_mb")
+                for key in ("startup_timeout", "timeout", "concurrency", "memory_mb", "top_mb")
+                if key in self.limits
             },
         }
         runtime = getattr(host, "backend_runtime", None)

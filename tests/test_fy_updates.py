@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -63,14 +64,16 @@ class FreshInterpreterTests(unittest.TestCase):
         import subprocess
 
         repo = str(Path(__file__).resolve().parent.parent)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
         code = (
-            "import sys, types, pathlib, tempfile\n"
+            "import sys, types, pathlib\n"
             "sys.path.insert(0, %r)\n"
             "import fy_updates as f\n"
-            "d = pathlib.Path(tempfile.mkdtemp())\n"
+            "d = pathlib.Path(%r)\n"
             "h = types.SimpleNamespace(plugin_dir=lambda p: d, api_json=lambda path: {'tag_name': 'v1', 'assets': [{'name': 'a.bin', 'browser_download_url': 'https://github.com/o/r/releases/download/v1/a.bin'}]})\n"
             "print(f.Updates(h).companions.find_asset(('o', 'r'), {'id': 'x', 'version': '1'}, {'asset': 'a.bin'})[0])\n"
-        ) % repo
+        ) % (repo, folder.name)
         out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.strip(), "https://github.com/o/r/releases/download/v1/a.bin")

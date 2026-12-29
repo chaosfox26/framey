@@ -62,6 +62,34 @@
 		return true;
 	};
 
+	/* Steam's small panel shows three short lines at a time. The Framey window has room for whole names. */
+	const SMALL = { columns: 14, lines: 3, row: 60, other: 280 };
+	const WINDOW = { columns: 34, lines: 9, row: 68, other: 350 };
+	const inWindow = () => {
+		const core = framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
+		return !!(core && core.singleWindow && core.singleWindow());
+	};
+	const windowStyle = () => {
+		const style = framey.el("", "");
+		const sheet = document.createElement("style");
+		style.style.display = "none";
+		sheet.textContent = `
+.fy-pick-window{padding:16px 22px!important;background:#101018!important;font:400 20px/1.35 "Motiva Sans","Noto Sans",system-ui,sans-serif!important}
+.fy-pick-window [role="button"]{min-height:64px!important;min-width:64px!important;padding:0 23px!important;border:3px solid transparent!important;border-radius:22px!important;background:#1d1d2b!important;box-shadow:none!important;filter:none!important;outline:0!important}
+.fy-pick-window [role="button"].fy-p{background:#4168d8!important}
+.fy-pick-window [role="option"]{box-sizing:border-box;flex:none;height:64px!important;min-height:64px!important;margin:0!important;border:3px solid transparent!important;border-radius:22px!important;background:none!important;box-shadow:none!important;filter:none!important;outline:0!important}
+.fy-pick-window [role="option"][aria-selected="true"]{background:#1d1d2b!important}
+.fy-pick-window :is([role="button"],[role="option"]):is(:hover,:focus-visible){border-color:#5585ff!important}
+.fy-pick-window [role="button"].fy-p:is(:hover,:focus-visible){border-color:#fff!important}
+.fy-pick-window [aria-disabled="true"]{opacity:.45}
+.fy-pick-window [role="alert"]{color:#ff9a9a!important}
+.fy-pick-window [data-picker-roots] [role="button"].fy-p{background:#33334a!important}
+.fy-pick-window [data-picker-quiet]{align-self:center;color:#a9a9bd!important}
+.fy-pick-window [data-picker-quiet="path"]{align-self:auto}`;
+		style.append(sheet);
+		return style;
+	};
+
 	const pick = (api, o, folder) =>
 		new Promise(resolve => {
 			if (busy) return resolve(null);
@@ -73,6 +101,14 @@
 				!folder && Array.isArray(o.exts) && o.exts.length
 					? o.exts.slice(0, 16).map(x => String(x).toLowerCase())
 					: undefined;
+			/* Framey's own file picking brings its own list, because plugins must not see those folders. Decky support lists
+			   folders through the plugin's own helper. */
+			const asked = (r, p) => ({ root: r, path: p, dirs_only: folder, exts });
+			const list =
+				api.own ||
+				(typeof o.list === "function"
+					? (r, p) => o.list(asked(r, p))
+					: (r, p) => api._rpc("files_list", { ...asked(r, p), pid: api.id }));
 			const name = String(o.title || "").slice(0, 80) || (folder ? "Choose a folder" : "Choose a file");
 			let root = "",
 				path = "",
@@ -84,6 +120,7 @@
 				entries = new Map(),
 				chosen = null,
 				known = [],
+				startPath = "",
 				untrack = null,
 				last = null,
 				observer = null,
@@ -101,6 +138,11 @@
 			const view = box(
 				"position:fixed;top:0;left:0;right:0;bottom:0;z-index:100000;box-sizing:border-box;padding:8px;background:#000;color:#fff;font:20px sans-serif;overflow:hidden;display:flex;flex-direction:column",
 			);
+			const space = inWindow() ? WINDOW : SMALL;
+			if (space === WINDOW) {
+				view.classList.add("fy-pick-window");
+				view.append(windowStyle());
+			}
 			view.setAttribute("role", "dialog");
 			view.setAttribute("aria-modal", "true");
 			view.setAttribute("aria-label", name);
@@ -113,6 +155,7 @@
 			const errorActions = ui.group();
 			errorActions.style.display = "none";
 			const rootRow = ui.group();
+			rootRow.dataset.pickerRoots = "true";
 			const lst = ui.list({ empty: "Nothing here", onselect: n => open(n) });
 			lst.style.overflow = "hidden";
 			lst.style.minHeight = "0";
@@ -152,8 +195,13 @@
 			});
 			const no = ui.button({ label: "Cancel", onclick: () => finish(null) });
 			const pageSize = () =>
-				Math.max(1, Math.floor(((view.clientHeight || document.documentElement.clientHeight || 320) - 280) / 60));
+				Math.max(
+					1,
+					Math.floor(((view.clientHeight || document.documentElement.clientHeight || 320) - space.other) / space.row),
+				);
 			const pageLabel = box("font-size:16px;color:#ff70d8;text-align:center;flex:1");
+			pageLabel.dataset.pickerQuiet = "page";
+			crumb.dataset.pickerQuiet = "path";
 			const previous = ui.button({ label: "Previous", onclick: () => turn(-1) });
 			const next = ui.button({ label: "Next", onclick: () => turn(1) });
 			const pager = ui.group(previous, pageLabel, next);
@@ -164,13 +212,13 @@
 					lines = 1,
 					columns = 0;
 				for (const c of String(text || "")) {
-					if ((c === "\n" || columns >= 14) && lines >= 3) {
+					if ((c === "\n" || columns >= space.columns) && lines >= space.lines) {
 						parts.push(part);
 						part = "";
 						lines = 1;
 						columns = 0;
 					}
-					if (columns >= 14) {
+					if (columns >= space.columns) {
 						columns = 0;
 						lines++;
 					}
@@ -239,7 +287,7 @@
 				rootRow,
 				lst,
 				detail,
-				ui.group(up, ok, no),
+				api.own ? ui.group(up, no) : ui.group(up, ok, no),
 				pager,
 			);
 			body.style.flexDirection = "column";
@@ -293,7 +341,9 @@
 				}
 				const x = entries.get(n);
 				if (!alive() || !x || loading) return;
-				if (!confirmed && n.length > 35) return showDetails(n, n);
+				/* Framey's own next screen says what is in the file, so one press is enough. */
+				if (api.own && x.type === "file") return finish({ root, path: join(path, n), name: n });
+				if (!confirmed && !api.own && n.length > 35) return showDetails(n, n);
 				if (x.type === "dir") load(root, join(path, n));
 				else if (!folder && ready && x.type === "file") {
 					chosen = n;
@@ -341,7 +391,7 @@
 				settle();
 			};
 			const none = () => {
-				err.textContent = "No folders are available to this module. Add one in loader.json (file_roots).";
+				err.textContent = "No folders are available to this plugin. Add one in loader.json (file_roots).";
 				err.style.display = "";
 				lst.setItems([]);
 				rootRow.replaceChildren();
@@ -352,7 +402,8 @@
 				ok.disabled = true;
 				settle();
 			};
-			const load = (r, p) => {
+			/* "notice" is why the wanted folder could not be opened; it stays on screen above the one shown instead. */
+			const load = (r, p, notice = "") => {
 				if (!alive()) return;
 				const n = ++seq;
 				mode = "entries";
@@ -374,11 +425,7 @@
 				errorActions.replaceChildren();
 				errorActions.style.display = "none";
 				Promise.resolve()
-					.then(() =>
-						!alive() || n !== seq
-							? null
-							: api._rpc("files_list", { root: r, path: p, dirs_only: folder, exts, pid: api.id }),
-					)
+					.then(() => (!alive() || n !== seq ? null : list(r, p)))
 					.then(
 						res => res,
 						e => ({ error: e && e.message, code: e && e.code }),
@@ -394,16 +441,23 @@
 						if (good && Array.isArray(res.roots)) known = rootsOf(res.roots);
 						if (r == null && !known.length && (!good || !res.error || res.code === "bad_root")) return none();
 						if (!good || res.error || !Array.isArray(res.entries)) {
+							if (startPath && r != null && p === startPath && known.length) {
+								startPath = "";
+								recordFailure("picker.request_failed");
+								const reason = good && typeof res.error === "string" ? " " + res.error.slice(0, 80) : "";
+								return load(r, "", "The saved folder could not be opened." + reason);
+							}
 							return failure(good && res.error);
 						}
+						startPath = "";
 						if (r == null) {
 							const pref = String(o.root || "");
 							const at = known.some(x => x.id === pref) ? pref : (known.find(x => x.id === "data") || known[0]).id;
-							const sp = String(o.path || "");
-							if (at !== res.root || sp) return load(at, sp);
+							startPath = String(o.path || "");
+							if (at !== res.root || startPath) return load(at, startPath);
 						}
-						err.textContent = "";
-						err.style.display = "none";
+						err.textContent = notice;
+						err.style.display = notice ? "" : "none";
 						root = String(res.root || r || "");
 						if (!root) return failure("That location is not available.");
 						path = String(res.path == null ? p || "" : res.path);
@@ -447,7 +501,9 @@
 						up.disabled = parent === null;
 						ok.disabled = !folder;
 						const locationText =
-							[root].concat(path.split("/").filter(Boolean)).join(" / ") + (res.truncated ? "  (list shortened)" : "");
+							[(api.own && known.find(x => x.id === root)?.label) || root]
+								.concat(path.split("/").filter(Boolean))
+								.join(" / ") + (res.truncated ? "  (list shortened)" : "");
 						if (locationText.length > 35)
 							crumb.replaceChildren(ui.button({ label: "Location details", onclick: () => showDetails(locationText) }));
 						else crumb.textContent = locationText;
@@ -534,5 +590,13 @@
 		if (a) attach(a);
 	});
 	if (Object.isExtensible(framey.ext)) framey.ext.push(attach);
+	/* For Framey's own pages only: "list" answers (root, path), and "onLeave" says when the page is gone. */
+	privateApi.pickFile = o => {
+		const cleanup = stop => {
+			o.onLeave(stop);
+			return () => {};
+		};
+		return pick({ id: "core", ui: privateApi.ui, own: o.list, cleanup }, { title: o.title, exts: o.exts }, false);
+	};
 	framey.pickerReady = true;
 })();

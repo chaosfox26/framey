@@ -426,6 +426,34 @@ for (const cached of [
 	});
 }
 
+test("a saved list can be installed from while the newest one cannot be read", async () => {
+	const row = entry("alpha", "Alpha");
+	const state = { origin: "cache", stale: true, hold: null, warning: "Saved catalog; refresh failed" };
+	const c = boot({ catalog_list: listing([row], state), catalog_details: details(row, state) });
+	await c.open();
+	assert.ok(c.text().includes("Saved catalog; refresh failed"), "the page still says that the list is a saved one");
+	await c.click("Details: Alpha");
+	assert.equal(c.find("Install Alpha").getAttribute("aria-disabled"), "false");
+	assert.doesNotMatch(c.text(), /refresh.*before (installing|checking)/i);
+	await c.click("Install Alpha");
+	assert.ok(c.has("Install") && c.has("Cancel"));
+});
+
+test("the page follows when the list becomes readable or unreachable while it is open", async () => {
+	const row = entry("alpha", "Alpha");
+	const state = { origin: "cache", stale: true, hold: null };
+	const hold = { reason: "newer_list", message: "Made-up reason to wait." };
+	const c = boot({
+		catalog_list: listing([row], state),
+		catalog_details: details(row, { ...state, hold }),
+	});
+	await c.open();
+	await c.click("Details: Alpha");
+	assert.equal(c.find("Install Alpha").getAttribute("aria-disabled"), "true");
+	assert.match(c.text(), /Made-up reason to wait\./, "the service says why, and the page repeats it");
+	assert.doesNotMatch(c.text(), /refresh.*before installing/i);
+});
+
 test("a current cached entry remains installable and is not described as offline", async () => {
 	const row = entry("alpha", "Alpha");
 	const c = boot({

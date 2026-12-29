@@ -2,6 +2,8 @@
    The backend decides what is true and what is wrong. This file has the words, the looks and the drawing. */
 const LIMITS = { speed: [30, 98], hotSpeed: 78, hotFrom: 80, coolest: 25, hottest: 90 };
 const PER_PAGE = 4;
+/* A warning keeps all its words, so there is room for one profile less. The rest is on the next page. */
+const PER_PAGE_WARNED = 3;
 const REFRESH = 2000;
 const SWITCHING = 15000;
 /* One entry for each code in backend.py's notices(): what is wrong, and what to do. */
@@ -165,6 +167,8 @@ const speedAt = (points, heat) => {
 	}
 	return points[points.length - 1][1];
 };
+/* Allowed, but worth a word: less than half speed at 70 °C. */
+const isQuiet = points => speedAt(points, 70) < LIMITS.speed[1] / 2;
 const tooSlow = points => speedAt(points, LIMITS.hotFrom) < LIMITS.hotSpeed;
 /* Turns a rising profile into seven points, so it can be carried on as a curve. */
 const toPoints = c => {
@@ -274,8 +278,9 @@ const openPage = (box, api) => {
 	const isRefusal = s => !!failures(s) && failures(s) !== pending.failures;
 	const isNext = p => !!pending && same(p, pending.profile);
 
+	const warnings = () => (silent ? ["silent"] : []).concat(state.notices).filter(code => NOTICES[code]);
 	const drawCard = () => {
-		const codes = (silent ? ["silent"] : []).concat(state.notices).filter(code => NOTICES[code]);
+		const codes = warnings();
 		const [word, tone] = warmth(state.temp);
 		const heat = node("fan-heat", state.temp === null ? "– °C" : degrees(state.temp));
 		const turns = state.rpm === null ? "" : (Math.round(state.rpm / 10) * 10).toLocaleString("en") + " turns a minute";
@@ -366,6 +371,17 @@ const openPage = (box, api) => {
 		redraw();
 	};
 
+	/* Runs change, which draws the list again. If the selected button is gone, "Make your own" is selected: it cannot
+	   change the fan. */
+	const keepFocus = change => {
+		const had = body.contains(document.activeElement) && document.activeElement;
+		change();
+		if (!had) return;
+		const key = e => e.dataset.profile || e.getAttribute("aria-label");
+		const buttons = [...body.querySelectorAll(".fan-b")].filter(e => e.style.visibility !== "hidden");
+		const again = buttons.find(e => key(e) === key(had)) || body.querySelector(".fan-foot .fan-b");
+		if (again) again.focus({ preventScroll: true });
+	};
 	const profileRow = (p, index, remove) => {
 		const [icon, about] = (!p.custom && ABOUT[p.name]) || ["own", "Your own profile"];
 		const tile = node("fan-tile", draw(icon));
@@ -373,6 +389,7 @@ const openPage = (box, api) => {
 		const name = node("fan-name", p.name);
 		const tag = node("");
 		const open = button("fan-open", "", () => choose(p), tile, node("fan-words", name, node("fan-soft", about)), tag);
+		open.dataset.profile = p.name;
 		const row = node("fan-row", open);
 		if (p.custom) row.append(iconButton("bin", "Remove " + p.name, remove));
 		return {
@@ -386,32 +403,35 @@ const openPage = (box, api) => {
 			},
 		};
 	};
-	const profiles = (page = 0) => {
+	/* first is the first profile of the page the person opened. A warning that comes and goes brings that page back. */
+	const profiles = (first = 0) => {
 		card.style.display = "";
 		const listed = JSON.stringify(state.profiles);
-		const pages = Math.max(1, Math.ceil(state.profiles.length / PER_PAGE));
-		page = clamp(page, 0, pages - 1);
+		const perPage = () => (warnings().length ? PER_PAGE_WARNED : PER_PAGE);
+		const count = perPage();
+		const pages = Math.max(1, Math.ceil(state.profiles.length / count));
+		const page = clamp(Math.floor(first / count), 0, pages - 1);
 		const rows = state.profiles
-			.slice(page * PER_PAGE, (page + 1) * PER_PAGE)
-			.map((p, i) => profileRow(p, i, () => confirmRemove(p, page)));
+			.slice(page * count, (page + 1) * count)
+			.map((p, i) => profileRow(p, i, () => confirmRemove(p, first)));
 		const foot = node("fan-foot", act("Make your own", editor));
 		if (pages > 1) {
-			const before = iconButton("back", "Previous page", () => profiles(page - 1)),
-				after = iconButton("next", "Next page", () => profiles(page + 1));
+			const before = iconButton("back", "Previous page", () => profiles((page - 1) * count)),
+				after = iconButton("next", "Next page", () => profiles((page + 1) * count));
 			before.style.visibility = page ? "" : "hidden";
 			after.style.visibility = page < pages - 1 ? "" : "hidden";
 			foot.append(node("fan-pages", before, node("", page + 1 + " of " + pages), after));
 		}
 		show(
 			() => {
-				if (JSON.stringify(state.profiles) !== listed) return profiles(page);
+				if (JSON.stringify(state.profiles) !== listed || perPage() !== count) return keepFocus(() => profiles(first));
 				rows.forEach(r => r.redraw());
 			},
 			node("fan-rows", ...rows.map(r => r.row)),
 			foot,
 		);
 	};
-	const confirmRemove = (p, page) =>
+	const confirmRemove = (p, first) =>
 		show(
 			() => {},
 			node(
@@ -424,8 +444,8 @@ const openPage = (box, api) => {
 			),
 			node(
 				"fan-foot",
-				act("Remove", () => send("delete", p.name).then(() => profiles(page)), "fan-go"),
-				act("Keep it", () => profiles(page)),
+				act("Remove", () => send("delete", p.name).then(() => profiles(first)), "fan-go"),
+				act("Keep it", () => profiles(first)),
 			),
 		);
 
@@ -488,7 +508,10 @@ const openPage = (box, api) => {
 				(isOn(wanted()) && "On. ") ||
 				"";
 			said.className = "fan-said" + (bad ? " fan-ask" : fault ? " fan-bad" : "");
-			said.textContent = text && text !== "On. " ? text : text + "From 80 °C the fan always runs at 80% or more.";
+			const quiet = isQuiet(own.kind === "curve" ? own.points : toPoints(own.cfg));
+			const always =
+				(quiet ? "Quiet, but the headset may get warmer. " : "") + "From 80 °C the fan always runs at 80% or more.";
+			said.textContent = text && text !== "On. " ? text : text + always;
 			main.redraw();
 		};
 		const main = own.kind === "curve" ? curve(() => redraw()) : lines(() => redraw());

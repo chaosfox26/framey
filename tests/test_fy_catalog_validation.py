@@ -84,22 +84,19 @@ class CatalogParsing(unittest.TestCase):
 
     def test_plugin_count_and_duplicate_identifiers_are_bounded(self):
         self.reject(encoded(document(plugin(), plugin())))
-        self.reject(encoded(document(*(plugin(id="sample%d" % i) for i in range(201)))))
+        many = catalog.parse_catalog(encoded(document(*(plugin(id="sample%d" % i) for i in range(201)))))
+        self.assertEqual(len(many["plugins"]), 200)
 
     def test_unknown_fields_cannot_smuggle_install_instructions(self):
-        variants = []
+        """Beside the known fields they are dropped, so nothing can act on them. Inside the source they refuse the entry."""
+        plain = catalog.parse_catalog(encoded(document()))
         value = document()
         value["command"] = "run"
-        variants.append(value)
-        value = document()
         value["plugins"][0]["install"] = "run"
-        variants.append(value)
+        self.assertEqual(catalog.parse_catalog(encoded(value)), plain)
         value = document()
         value["plugins"][0]["source"]["branch"] = "main"
-        variants.append(value)
-        for value in variants:
-            with self.subTest(value=value):
-                self.reject(encoded(value))
+        self.reject(encoded(value))
 
     def test_identifier_and_display_controls_are_rejected(self):
         for field, values in {
@@ -258,6 +255,7 @@ class CatalogConfirmation(unittest.IsolatedAsyncioTestCase):
         self.assert_no_install()
 
     async def test_invalid_refresh_retains_reviewed_identity_and_marks_cache_stale(self):
+        """The reviewed copy stays usable: test_fy_catalog_reader.py installs from it. Another one does not."""
         old = (await self.review())["rows"][0]
         self.body = b'{"schema":1,"plugins":['
         result = await self.review()
@@ -267,7 +265,8 @@ class CatalogConfirmation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["origin"], "cache")
         self.assertEqual(result["rows"][0]["identity"], old["identity"])
         self.assertEqual(result["rows"][0]["source"], old["source"])
-        denied = await self.install(old)
+        self.assertIsNone(result["hold"])
+        denied = await self.install(old, identity="0" * 64)
         self.assertEqual(denied["code"], "stale_catalog")
         self.assert_no_install()
 

@@ -541,6 +541,7 @@ def _run(
     opener,
     socks,
     binary=False,
+    stay=False,
 ):
     import http.client
 
@@ -579,6 +580,8 @@ def _run(
                     nxt = urljoin(url, loc)
                     nt = _target(nxt, allow_http)
                 except (NetError, ValueError):
+                    raise NetError("redirect_blocked", "The redirect was not allowed")
+                if stay and nt[:3] != first:
                     raise NetError("redirect_blocked", "The redirect was not allowed")
                 if r.status in (301, 302, 303):
                     if method != "HEAD":
@@ -725,7 +728,8 @@ async def fetch_plugin(
     )
 
 
-async def fetch_bytes(pid, url, *, headers=None, timeout=30, max_bytes=5_000_000):
+async def fetch_bytes(pid, url, *, headers=None, timeout=30, max_bytes=5_000_000, stay=False):
+    """A whole file. With stay, a redirect to another server is refused, not followed."""
     if not isinstance(pid, str) or not PID.fullmatch(pid):
         raise NetError("bad_request", "Unknown module")
     _target(url, False)
@@ -745,6 +749,7 @@ async def fetch_bytes(pid, url, *, headers=None, timeout=30, max_bytes=5_000_000
         None,
         None,
         binary=True,
+        stay=stay,
     )
 
 
@@ -762,6 +767,7 @@ async def _perform(
     resolver,
     opener_factory,
     binary=False,
+    stay=False,
 ):
     try:
         timeout = float(timeout)
@@ -789,6 +795,7 @@ async def _perform(
             opener_factory,
             socks,
             binary=binary,
+            stay=stay,
         )
 
     try:

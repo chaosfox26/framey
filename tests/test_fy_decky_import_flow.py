@@ -87,6 +87,8 @@ class ImportHost:
 class ImportCase(unittest.IsolatedAsyncioTestCase):
     """A Decky Store with one made-up plugin, imported by the real file swap."""
 
+    archive_max = 100_000_000
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="fy-decky-import-flow-")
         self.addCleanup(self.temporary.cleanup)
@@ -112,7 +114,7 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
             return json.dumps(self.feed).encode()
 
         async def archive(url, limit):
-            self.assertEqual(limit, 5_000_000)
+            self.assertEqual(limit, self.archive_max)
             self.downloads.append(url)
             if self.before_download:
                 self.before_download()
@@ -256,6 +258,22 @@ class DeckyImportFlow(ImportCase):
         self.assertEqual(result["code"], "unsupported_profile")
         self.assertFalse(self.destination().exists())
 
+    async def test_a_listed_package_from_the_store_may_run_its_scripts_and_nothing_else(self):
+        self.payloads["1.0.0"] = original_package(
+            flags=["root"], extra={"assets/on.sh": "#!/bin/sh\n", "assets/other.sh": "#!./on.sh\n"})
+        self.hashes["1.0.0"] = hashlib.sha256(self.payloads["1.0.0"]).hexdigest()
+        self.feed[0]["versions"][1]["hash"] = self.hashes["1.0.0"]
+        self.archives[decky.CDN + self.hashes["1.0.0"] + ".zip"] = self.payloads["1.0.0"]
+        listed = self.root / "reviewed.json"
+        listed.write_text(json.dumps({"schema": 1, "packages": {self.hashes["1.0.0"]: {
+            "note": "Runs without administrator rights."}}}))
+        with mock.patch("decky_runtime.compat.decky_flags.LIST", listed):
+            result = await self.invoke(await self.selection())
+        self.assertEqual(result.get("ok"), "decky-31", result)
+        assets = self.destination() / "vendor/decky/assets"
+        self.assertEqual((assets / "on.sh").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((assets / "other.sh").stat().st_mode & 0o111, 0)
+
     async def test_catalog_version_must_match_original_package_version(self):
         self.feed[0]["versions"][1]["name"] = "9.0.0"
         result = await self.invoke(await self.selection("9.0.0"))
@@ -339,7 +357,8 @@ class DeckyImportFlow(ImportCase):
 
     async def test_oversize_original_is_rejected_before_staging(self):
         self.archives[decky.CDN + self.hashes["1.0.0"] + ".zip"] = b"x" * 5_000_001
-        self.assertEqual((await self.invoke(await self.selection()))["code"], "bad_archive")
+        with mock.patch.object(decky.package, "ARCHIVE_MAX", 5_000_000):
+            self.assertEqual((await self.invoke(await self.selection()))["code"], "bad_archive")
         self.assertFalse(self.destination().exists())
 
     async def test_failed_backend_removes_only_new_owned_installation(self):
@@ -552,7 +571,7 @@ class DeckyImportFlow(ImportCase):
         before = files()
         for target in ("tempfile.mkdtemp", "decky_runtime.importer._Files.copy", "shutil.copyfile"):
             with self.subTest(target=target):
-                with mock.patch(target, no_space):
+                with mock.patch(target, no_space), mock.patch("os.link", no_space):
                     result = await self.invoke(selected)
                 self.assertEqual(result.get("code"), "storage_full", result)
                 self.assertIn("Nothing was changed", result["error"])

@@ -116,7 +116,7 @@ class PlaceTests(CardCase):
 
 
 class KeyTests(CardCase):
-    async def test_the_card_s_key_opens_two_things_and_nothing_else(self):
+    async def test_the_card_s_key_opens_its_own_buttons_and_nothing_else(self):
         main, _ = await self.broken_updates()
         token = cards(main)[-1]["token"]
         self.assertNotIn(token, (self.fy.CORE_TOK, *self.fy.TOKS))

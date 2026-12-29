@@ -112,7 +112,7 @@ class StatePersistenceParity(unittest.TestCase):
 
 class ModuleOrderingParity(unittest.TestCase):
     def test_reserved_navigation_ids_are_removed_from_plugin_state(self):
-        ids = ["demo", "_core", "core", "modules", "settings", "store", "discover", "developer", "dev", "decky-store"]
+        ids = ["demo", "_core", "core"]
         state, repaired = fs.validate({
             "disabled": ids,
             "modules": {
@@ -139,9 +139,16 @@ class ModuleOrderingParity(unittest.TestCase):
         self.assertEqual(list(state["updates"]["plugins"]), ["demo"])
         self.assertEqual(state["updates"]["seen"]["plugins"], {"demo": "2"})
 
+    def test_names_a_plugin_made_for_1_0_may_have_are_kept(self):
+        ids = ["modules", "settings", "store", "discover", "developer", "dev", "decky-store"]
+        state, repaired = fs.validate({"disabled": ids, "modules": {"order": ids, "hidden": ids}})
+        self.assertFalse(repaired)
+        self.assertEqual(sorted(state["disabled"]), sorted(ids))
+        self.assertEqual(fs.effective_order([(pid, pid) for pid in ids], state), ids)
+
     def test_reserved_plugin_setters_reject_without_mutating_state(self):
         state = fs.defaults()
-        for pid in ("_core", "core", "modules", "settings", "store", "discover", "developer", "dev", "decky-store"):
+        for pid in ("_core", "core"):
             for setter in (
                 lambda: fs.set_order(state, [pid]),
                 lambda: fs.set_hidden(state, pid, True),

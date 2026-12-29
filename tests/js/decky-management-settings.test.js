@@ -95,7 +95,7 @@ test("a pending Settings write cannot change the Decky page and a revisit reads 
   const c = boot({ prefs_set: DEFER });
   await c.open("#settings");
   await c.click("Preferences");
-  await c.click("Tell me about module updates");
+  await c.click("Tell me about plugin updates");
   const pending = c.last("prefs_set");
   await c.open("#decky-store");
   const destination = c.text();
@@ -103,7 +103,7 @@ test("a pending Settings write cannot change the Decky page and a revisit reads 
   assert.equal(c.text(), destination);
   await c.open("#settings");
   await c.click("Preferences");
-  assert.equal(c.find("Tell me about module updates").getAttribute("aria-checked"), "false");
+  assert.equal(c.find("Tell me about plugin updates").getAttribute("aria-checked"), "false");
 });
 
 test("Decky testing selection never changes the Framey release channel", async () => {

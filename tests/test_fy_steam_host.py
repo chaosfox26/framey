@@ -62,7 +62,7 @@ class SteamHostTests(unittest.IsolatedAsyncioTestCase):
         self.fy.new_tok("owner")
         self.assertNotEqual(first, self.fy.steam_caller("owner"))
         second = self.fy.steam_caller("owner")
-        self.manifests[0]["version"] = "2"
+        (self.fy.PLUGINS / "owner" / "plugin.json").write_text('{"version":"2"}')
         self.assertNotEqual(second, self.fy.steam_caller("owner"))
         third = self.fy.steam_caller("owner")
         replacement = self.fy.PLUGINS / "replacement"
@@ -76,7 +76,7 @@ class SteamHostTests(unittest.IsolatedAsyncioTestCase):
         self.settings["disabled"] = ["owner"]
         self.assertIsNone(self.fy.steam_caller("owner"))
         self.settings["disabled"] = []
-        self.manifests.clear()
+        (installed / "plugin.json").unlink()
         self.assertIsNone(self.fy.steam_caller("owner"))
 
     def test_target_policy_requires_owned_steam_origin_and_excludes_injection_surfaces(self):

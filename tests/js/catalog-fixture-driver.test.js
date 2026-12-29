@@ -24,6 +24,8 @@ module.exports = (env, getBox) => {
 		if (!nav || owner !== box) return read(box);
 		const original = nav.index,
 			focused = env.document.activeElement;
+		/* Moving focus on every step costs jsdom most of the test's time. Put it back once, at the end. */
+		if (focused && box.contains(focused)) focused.blur();
 		const values = [];
 		for (let index = 0; index < nav.count; index++) {
 			nav.onPage(index);
@@ -58,15 +60,21 @@ module.exports = (env, getBox) => {
 		}
 		return nodes;
 	};
+	const inBox = name =>
+		visit(
+			box => [...box.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === name),
+			true,
+		);
 	const label = name => {
+		if (navigation && !env.document.querySelector('[role="dialog"]')) {
+			const direct = inBox(name);
+			if (direct) return direct;
+		}
 		const found = controls().find(n => (n.getAttribute("aria-label") || n.textContent) === name);
 		if (!found) return null;
 		if (found.textContent === "Back" && !found.getAttribute("aria-label")) return found;
 		if (env.document.querySelector('[role="dialog"]')) return found;
-		return visit(
-			box => [...box.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === name),
-			true,
-		);
+		return inBox(name);
 	};
 	const proxies = new WeakMap();
 	const proxy = box => {

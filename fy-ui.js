@@ -1,3 +1,6 @@
+/* The controls plugins and Framey's pages are made of.
+   Front door: api.ui for a plugin, core.ui for Framey's pages. A family of newer controls has a file of its own, which is
+   fetched when one of them is first asked for, and hands itself in with core.controls.add. */
 (() => {
 	const framey = __FY;
 	const privateApi = framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
@@ -38,6 +41,8 @@
 		".fy-o>div{min-width:0;max-width:100%;overflow-wrap:anywhere}",
 		".fy-em{padding:14px;font-size:20px;color:#a9a9bd}",
 		".fy-g{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}",
+		".fy-g>.fy-w{flex:1 1 240px;min-width:0}",
+		".fy-w[aria-busy=true]{height:28px;padding:18px 20px;border-radius:22px;background:#1d1d2b;color:#a9a9bd;font-size:22px;overflow:hidden}",
 	].join("");
 
 	const diagnostic = code => {
@@ -529,7 +534,8 @@
 							? -1
 							: 0;
 				const c = [...g.children].find(x => x.contains(ev.target));
-				if (!active(g) || !d || !c || (side && (c._fyFocus || c.getAttribute("role") === "slider"))) return;
+				const keeps = c && (c._fyFocus ? !c._fyPlain : c.getAttribute("role") === "slider");
+				if (!active(g) || !d || !c || (side && keeps)) return;
 				for (
 					let n = d > 0 ? c.nextElementSibling : c.previousElementSibling;
 					n;
@@ -548,7 +554,94 @@
 			return g;
 		};
 
-	const kit = (id, alive = () => true) => {
+	/* The newer controls and the files that draw them, the last one its own. The files are fetched at the first use, with
+	   fy-ui-base.js, which has all the rest. Until then there is an element that keeps what the plugin tells it. */
+	const NEWER = {
+		ask: "layer ask",
+		check: "choose",
+		color: "layer color",
+		dropdown: "layer choose",
+		menu: "layer menu",
+		sections: "layer sections",
+		order: "layer order",
+		progress: "show",
+		spinner: "show",
+		tabs: "choose",
+		text: "text",
+		value: "show",
+	};
+	/* These two give an answer, not an element. */
+	const ANSWERS = ["ask", "menu"];
+	const SETTABLE = "label value items placeholder disabled kind lines min max check note".split(" ");
+	const families = new Map(),
+		asked = new Map();
+	const fetchFamily = name => {
+		if (!asked.has(name))
+			asked.set(
+				name,
+				Promise.resolve(privateApi.call("asset", { name }))
+					.finally(() => families.has(name) || asked.delete(name))
+					.then(() => {
+						if (!families.has(name)) throw new Error("Part of Framey did not load: " + name);
+					}),
+			);
+		return asked.get(name);
+	};
+	const newer = (name, id, alive, from) => {
+		const files = ["base", ...NEWER[name].split(" ")];
+		const about = { id, alive, from, family: files[files.length - 1], shared },
+			fetched = () => Promise.all(files.map(fetchFamily)),
+			own = given => ({ ...(typeof given === "object" && given) });
+		if (ANSWERS.includes(name))
+			return given => fetched().then(() => families.get("base").answer(name, own(given), about));
+		return given => {
+			const o = own(given),
+				e = mk(id, "fy-w", "", txt(o.label));
+			let changed = null;
+			const start = () => {
+				if (!alive()) return;
+				e.removeAttribute("aria-busy");
+				changed = families.get("base").start(e, name, o, about);
+			};
+			const failed = () => {
+				if (!alive()) return;
+				diagnostic("ui.control_failed");
+				e.removeAttribute("aria-busy");
+				e.replaceChildren(
+					mk(id, "fy-em", "", "This control did not load."),
+					kit(id, alive).button({ label: "Try again", onclick: load }),
+				);
+			};
+			const load = () => fetched().then(start, failed);
+			SETTABLE.forEach(key =>
+				Object.defineProperty(e, key, {
+					get: () => (key === "disabled" ? !!o.disabled : o[key]),
+					set: value => {
+						o[key] = value;
+						if (changed) changed(key);
+					},
+				}),
+			);
+			e._fyFocus = () => [...e.querySelectorAll("[tabindex='0'],input,textarea")].find(x => !x.disabled) || null;
+			/* Unlike a list, it has no use for left and right of its own. */
+			e._fyPlain = true;
+			Object.defineProperty(e, "_fyAlive", { value: alive });
+			e.setAttribute("aria-busy", "true");
+			if (files.every(x => families.has(x))) start();
+			else load();
+			return e;
+		};
+	};
+	const add = (name, { css, ...family }) => {
+		if (families.has(name)) return;
+		const sheet = document.createElement("style");
+		sheet.dataset.fy = "core";
+		sheet.textContent = css;
+		document.head.append(sheet);
+		families.set(name, family);
+	};
+
+	const kit = (id, alive = () => true, from = "") => {
 		const own =
 			factory =>
 			(...args) => {
@@ -563,17 +656,36 @@
 			list: own(list),
 			group: own(group),
 			focus,
+			...(privateApi && Object.fromEntries(Object.keys(NEWER).map(name => [name, newer(name, id, alive, from)]))),
 		};
+	};
+	const shared = {
+		mk,
+		kit,
+		txt,
+		num,
+		invoke,
+		active,
+		framey,
+		trusted: __trusted,
+		namedError,
+		failed: callbackFailed,
+		part: name => families.get(name),
 	};
 	try {
 		document.head.append(style);
 		framey.ext.push((api, p) => {
-			api.ui = kit(api.id, () => !p || !p.dead);
+			/* The name is the one in plugin.json, as for messages, so that no plugin can ask as somebody else. */
+			api.ui = kit(api.id, () => !p || !p.dead, txt((p && p.meta && p.meta.name) || api.id));
 		});
 	} catch (error) {
 		style.remove();
 		throw error;
 	}
-	if (privateApi) privateApi.ui = Object.freeze(kit("core"));
+	if (privateApi) {
+		privateApi.ui = Object.freeze(kit("core"));
+		privateApi.controls = Object.freeze({ add });
+	}
+
 	framey.uiReady = true;
 })();

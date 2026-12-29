@@ -1,8 +1,9 @@
-"""Follow one Store install: say how far it is, and stop it while stopping is still safe.
+"""Follow one Store install or check: say how far it is, and stop it while stopping is still safe.
 
 A cancel is accepted until the new files are swapped in. From then on the plugin may
 already be running and changing its own settings, so the install is seen through and
-its normal start check decides whether the new version stays.
+its normal start check decides whether the new version stays. A compatibility check changes
+nothing, so it can be stopped for as long as it runs.
 """
 
 import asyncio
@@ -21,7 +22,16 @@ STAGES = {
     "install": "Putting it in place",
     "start": "Starting the plugin",
 }
+CHECK_STAGES = {
+    "check": "Checking the Store",
+    "download": "Downloading",
+    "read": "Reading the package",
+}
 WAITING = "Waiting for another change to finish"
+NOT_NOW = {
+    "moving": "Framey's panel is changing. Try again in a moment",
+    "restarting": "Framey is restarting. Try again in a few seconds",
+}
 EVENT = "catalog_progress"
 NOTIFY_WAIT = 2
 MEASURE_EVERY = 0.25
@@ -64,19 +74,20 @@ class ChangeLock:
         return host.LOCK
 
     async def acquire(self):
+        import fy_calls
+
         await self._own.acquire()
         try:
             shared = self._shared()
             if shared:
                 await shared.acquire()
-            self._taken = shared
+                self._taken = shared
+                why = await fy_calls.window_still(self.host)
+                if why:
+                    raise CatalogError("busy", NOT_NOW[why])
         except BaseException:
-            self._own.release()
-            raise
-        panel = getattr(self.host, "panel_controller", None) if shared else None
-        if panel is not None and panel.status().get("pending"):
             self.release()
-            raise CatalogError("busy", "Framey's panel is changing. Try again in a moment")
+            raise
 
     def release(self):
         shared, self._taken = self._taken, None
@@ -92,6 +103,11 @@ class ChangeLock:
 
 
 class InstallJob:
+    STAGES, CANCELLED = STAGES, CANCELLED
+    BUSY = "Another plugin is being installed"
+    GONE = "That installation is not running any more"
+    BROKEN = "The installation did not finish"
+
     def __init__(self, host=None, number=0, pid="", action="install", lock=None):
         self.host, self.number, self.pid, self.action = host, number, pid, action
         self._lock, self._queued = lock or ChangeLock(), False
@@ -115,9 +131,9 @@ class InstallJob:
             "id": self.pid,
             "action": self.action,
             "stage": self._stage,
-            "index": list(STAGES).index(self._stage) + 1,
-            "total": len(STAGES),
-            "label": WAITING if self._queued else STAGES[self._stage],
+            "index": list(self.STAGES).index(self._stage) + 1,
+            "total": len(self.STAGES),
+            "label": WAITING if self._queued else self.STAGES[self._stage],
             "state": self._state,
             "measured": self._measured,
             "error": self._error,
@@ -144,7 +160,7 @@ class InstallJob:
 
     def check(self):
         if self._state == "cancelling":
-            raise CatalogError("cancelled", CANCELLED)
+            raise CatalogError("cancelled", self.CANCELLED)
 
     def commit(self):
         """The last moment to stop. After this returns, the new files are going in."""
@@ -230,8 +246,21 @@ class InstallJob:
                 await asyncio.wait_for(notify("_core", EVENT, self.event()), NOTIFY_WAIT)
 
 
+class CheckJob(InstallJob):
+    STAGES, CANCELLED = CHECK_STAGES, "The check was stopped. Nothing was kept."
+    BUSY = "A plugin compatibility check is already running"
+    GONE = "That check is not running any more"
+    BROKEN = "The check did not finish. Check it again."
+    version = ""
+
+    def event(self):
+        return {**super().event(), "version": self.version}
+
+
 class JobDesk:
     """Holds the running install, or the last one, so a reopened page can pick it up."""
+
+    kind = InstallJob
 
     def __init__(self, host):
         self.host, self.job, self.lock = host, None, ChangeLock(host)
@@ -243,10 +272,10 @@ class JobDesk:
     @contextlib.contextmanager
     def track(self, pid, action):
         if self.job and self.job.running:
-            raise CatalogError("busy", "Another plugin is being installed")
+            raise CatalogError("busy", self.kind.BUSY)
         known = isinstance(pid, str) and fy_pkg.ID.fullmatch(pid)
         number = self.job.number + 1 if self.job else 1
-        job = self.job = InstallJob(self.host, number, pid if known else "", action, self.lock)
+        job = self.job = self.kind(self.host, number, pid if known else "", action, self.lock)
         token = _CURRENT.set(job)
         try:
             yield job
@@ -255,7 +284,7 @@ class JobDesk:
             job.close("cancelled" if error.code == "cancelled" else "failed", error.message)
             raise
         except BaseException:
-            job.close("failed", "The installation did not finish")
+            job.close("failed", job.BROKEN)
             raise
         finally:
             _CURRENT.reset(token)
@@ -263,6 +292,55 @@ class JobDesk:
     def cancel(self, number):
         job = self.job
         if type(number) is not int or not job or job.number != number or not job.running:
-            raise CatalogError("no_job", "That installation is not running any more")
+            raise CatalogError("no_job", self.kind.GONE)
         job.cancel()
         return {"ok": True, "job": job.number}
+
+
+class CheckDesk(JobDesk):
+    """The one compatibility check at a time. It can take longer than a page waits for an answer,
+    so its answer is kept for the page that asks for it again."""
+
+    kind = CheckJob
+
+    def __init__(self, host):
+        super().__init__(host)
+        self._asked = self._answer = None
+
+    async def run(self, arg, work):
+        """work: gives the reply, or a reply that says what went wrong."""
+        with self.track(arg.get("id"), "check") as job:
+            version = arg.get("version_identity")
+            job.version = version if isinstance(version, str) else ""
+            self._asked = self._what(arg)
+            answer = self._answer = asyncio.get_running_loop().create_future()
+            try:
+                reply = await work()
+            except BaseException:
+                answer.cancel()
+                raise
+            answer.set_result(reply)
+            if reply.get("error"):
+                raise CatalogError(reply.get("code") or "", reply["error"])
+        return reply
+
+    async def again(self, arg):
+        """The answer of the check that was already asked for. Starts nothing."""
+        answer = self._answer
+        if answer is not None and self._asked == self._what(arg):
+            await asyncio.wait((answer,))
+            if not answer.cancelled():
+                return answer.result()
+        raise CatalogError("no_job", self.kind.BROKEN)
+
+    def about(self, source, pid):
+        """The check of this plugin that runs or gave a result, for a page that opens now."""
+        if self._asked and self._asked[:2] == (source, pid):
+            last = self.last
+            if last["state"] in ("running", "cancelling", "ok"):
+                return last
+        return None
+
+    @staticmethod
+    def _what(arg):
+        return tuple(arg.get(part) for part in ("source", "id", "version_identity"))

@@ -1,316 +1,260 @@
 "use strict";
 const assert = require("assert");
-const { makeDom } = require("./harness");
-const optionalStore = require("./optional-store-fixture.cjs");
-const settle = async () => {
-	for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
-};
-const description = "A complete description\r\n".repeat(80) + "Final line";
-const entry = (id, extra = {}) => ({
-	id,
-	name: "Module " + id,
-	identity: id,
-	version: "1",
-	description,
-	eligible: true,
-	platform_declared: true,
-	compatibility: { status: "compatible", basis: "declared_requirements", reason: "Declared requirements match." },
-	source: { repository: "https://example.com/" + id, commit: "a".repeat(40) },
-	permissions: ["filesystem", "network"],
-	...extra,
+const { boot, description, entry, rowsFrom, run, wait } = require("./catalog-window-fixture.cjs");
+const tests = [];
+const t = (name, run) => tests.push([name, run]);
+
+t("four plugins a page, each saying what is known about it, with no scrolling or panel pager", async () => {
+	const c = boot(false, { catalog_list: arg => rowsFrom(arg, 512) });
+	await c.open();
+	assert.equal(c.box.querySelectorAll("[data-catalog-result]").length, 4);
+	assert.match(c.text(), /1 of 128/);
+	assert.match(c.text(), /Should work/);
+	assert.equal(c.box.querySelectorAll("select,input").length, 0, "no small native controls on the list");
+	assert.equal(c.navCalls, 0, "the window has its own pager");
+	assert.equal(c.last("catalog_list").limit, 50, "the look does not change what is asked for");
+	assert.equal(c.filled(), 0);
 });
-const boot = (decky = false, replies = {}) => {
-	const calls = [],
-		reports = [];
-	const env = makeDom({
-		before(w) {
-			w.FY_RUNTIME = { panel_navigation: "launcher", panel_layout: "window", trusted_input: "off" };
-			w.fyCall = encoded => {
-				const c = JSON.parse(encoded);
-				calls.push(c);
-				if (!c.id) return;
-				const chosen = entry(
-					c.arg.id || "first",
-					decky
-						? {
-								format: "decky",
-								read_only: true,
-								versions: [{ name: "1", identity: "version-one", hash: "b".repeat(64) }],
-							}
-						: {},
-				);
-				let r = {};
-				if (c.method === "decky_runtime_status") r = optionalStore.status;
-				if (c.method === "catalog_sources") r = { source: { id: "stable" } };
-				if (c.method === "catalog_list") r = { rows: [chosen], total: c.arg.query ? 1 : 75, origin: "downloaded" };
-				if (c.method === "catalog_details") r = { entry: chosen, origin: "downloaded" };
-				if (c.method === "catalog_install") r = { ok: c.arg.id };
-				if (c.method === "catalog_assess")
-					r = {
-						id: c.arg.id,
-						format: "decky",
-						read_only: true,
-						version: "1",
-						hash: "b".repeat(64),
-						assessment: { not_executed: true, verified_sha256: true, architecture: "x86_64", reasons: [description] },
-					};
-				if (replies[c.method]) r = replies[c.method](c.arg);
-				Promise.resolve(r).then(result => w.Framey._reply(c.gen, c.id, result));
-			};
-		},
-		loadFiles: ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-catalog.js"],
-	});
-	if (decky) optionalStore.install(env);
-	const w = env.window,
-		box = env.document.createElement("div");
-	env.document.body.append(box);
-	const K = w.__S.K;
-	let navCalls = 0;
-	const set = K.setPageNavigation;
-	K.setPageNavigation = o => {
-		navCalls++;
-		return set(o);
-	};
-	K.report = r => {
-		reports.push(r);
-		return replies.report ? replies.report(r) : Promise.resolve();
-	};
-	const find = label => [...box.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === label);
-	const click = async label => {
-		assert.ok(find(label), "Missing " + label);
-		find(label).click();
-		await settle();
-	};
-	return {
-		w,
-		box,
-		calls,
-		reports,
-		find,
-		click,
-		get navCalls() {
-			return navCalls;
-		},
-		async open() {
-			w.Framey.pages[decky ? "decky_store" : "store"].render(box);
-			await settle();
-		},
-	};
-};
-(async () => {
+
+t("every plugin can be reached, also past the first fifty", async () => {
+	const c = boot(true, { catalog_list: arg => rowsFrom(arg, 58) });
+	await c.open();
+	const seen = new Set();
+	for (;;) {
+		c.box.querySelectorAll("[data-catalog-result]").forEach(e => seen.add(e.getAttribute("aria-label")));
+		const next = c.find("Next page");
+		if (!next || next.hidden) break;
+		await c.click("Next page");
+	}
+	assert.equal(seen.size, 58);
+	for (let n = 0; n < 14; n++) await c.click("Previous page");
+	assert.ok(c.has("Details: Entry 0"));
+});
+
+t("search has its own screen and sends nothing until Search is pressed", async () => {
 	const c = boot();
 	await c.open();
-	assert.equal(c.navCalls, 0, "window catalog must not publish paginated page navigation");
-	assert.ok(c.find("Search modules") && c.find("Search") && c.find("Filters") && c.find("Refresh"));
-	assert.ok(c.find("Details: Module first"), "matches open directly from the search screen");
-	assert.equal(c.box.querySelectorAll("select").length, 0, "main results must not use a scrolling native chooser");
-	assert.match(c.box.textContent, /75/);
-	assert.match(c.box.textContent, /narrow|refine/i);
-	assert.ok(!c.find("Next results") && !c.find("Previous results"));
-	c.find("Search modules").value = "last-module";
-	c.find("Search modules").dispatchEvent(new c.w.Event("input", { bubbles: true }));
+	const before = c.sent("catalog_list").length;
 	await c.click("Search");
-	assert.equal(c.calls.filter(x => x.method === "catalog_list").at(-1).arg.query, "last-module");
-	assert.equal(c.calls.filter(x => x.method === "catalog_list").at(-1).arg.limit, 50);
+	assert.equal(c.w.document.activeElement, c.box.querySelector("input"));
+	c.type("last-module");
+	assert.equal(c.sent("catalog_list").length, before);
+	assert.equal(c.filled(), 1);
+	await c.click("Search");
+	assert.equal(c.last("catalog_list").query, "last-module");
+	assert.ok(c.has("Details: Module first"));
+});
+
+t("a list that arrives while someone types does not take the words away", async () => {
+	const first = wait();
+	const c = boot(false, { catalog_list: arg => (arg.query ? { rows: [], total: 0 } : first.reply) });
+	await c.open();
+	await c.click("Search");
+	c.type("half a wo");
+	const field = c.box.querySelector("input");
+	await first.answer({ rows: [entry("first")], total: 1, origin: "downloaded" });
+	assert.equal(c.box.querySelector("input"), field);
+	assert.equal(field.value, "half a wo");
+	await c.click("Back");
+	assert.ok(c.has("Details: Module first"), "the list that arrived is there afterwards");
+});
+
+t("details to install: a review comes first, Cancel is chosen, and one button is filled", async () => {
+	const c = boot();
+	await c.open();
 	await c.click("Details: Module first");
-	assert.ok(c.find("Install Module first") && c.find("Read details") && c.find("Back"));
+	assert.match(c.text(), /Should work on this headset/);
+	assert.match(c.text(), /Nobody has recorded a test in VR/);
+	assert.ok(!/tested in vr|working on this headset/i.test(c.text().replace(/Nobody has recorded a test in VR/, "")));
+	assert.equal(c.filled(), 1);
+	c.find("Install Module first").focus();
+	await c.click("Install Module first");
+	assert.equal(c.sent("catalog_install").length, 0);
+	assert.match(c.text(), /Install it only if you trust where it comes from/);
+	assert.equal(c.w.document.activeElement, c.find("Cancel"));
+	assert.equal(c.filled(), 1);
+	await c.click("Install");
+	assert.deepEqual(c.last("catalog_install"), { id: "first", identity: "first", source: "stable", confirm: true });
+	assert.equal(c.navCalls, 0);
+});
+
+t("long words are complete in the reader, and Escape leads back one screen at a time", async () => {
+	const c = boot();
+	await c.open();
+	await c.click("Details: Module first");
 	await c.click("Read details");
-	assert.ok(c.find("Details to read"));
-	c.find("Details to read").value = "Description";
-	c.find("Details to read").dispatchEvent(new c.w.Event("change", { bubbles: true }));
-	assert.equal(c.find("Full details").textContent, description, "contextual reader preserves complete long text");
-	await c.click("Done reading");
+	assert.ok(c.has("Read: Name"));
+	while (!c.has("Read: Description")) await c.click("Next page");
+	c.find("Read: Description").focus();
+	await c.click("Read: Description");
+	assert.equal(c.box.querySelector("[data-catalog-reader]").textContent, description);
+	c.find("Back").focus();
+	await c.press("Escape");
+	assert.ok(c.has("Read: Description"));
+	assert.equal(c.w.document.activeElement, c.find("Read: Description"), "back on the row that was opened");
+	await c.press("Escape");
+	assert.ok(c.has("Install Module first"));
+	await c.press("Escape");
+	assert.ok(c.has("Details: Module first"));
+});
+
+t("a report names the plugin on screen, and a preview that fails is said", async () => {
+	const c = boot(false, { report: () => Promise.reject(new Error("preview failed")) });
+	await c.open();
+	await c.click("Details: Module first");
+	await c.click("Read details");
+	while (!c.has("Report to Framey")) await c.click("Next page");
 	await c.click("Report to Framey");
 	assert.equal(c.reports[0].plugin.name, "Module first");
-	await c.click("Install Module first");
-	assert.equal(c.calls.filter(x => x.method === "catalog_install").length, 0);
-	assert.ok(c.find("Install") && c.find("Cancel"));
-	await c.click("Install");
-	assert.deepEqual(c.calls.filter(x => x.method === "catalog_install").at(-1).arg, {
-		id: "first",
-		identity: "first",
-		source: "stable",
-		confirm: true,
-	});
-	assert.equal(c.navCalls, 0);
-	c.w.close();
-	const d = boot(true);
-	await d.open();
-	await d.click("Details: Module first");
-	assert.ok(d.find("Version") && d.find("Inspect compatibility"));
-	await d.click("Inspect compatibility");
-	assert.equal(d.calls.filter(x => x.method === "catalog_install").length, 0);
-	await d.click("Read details");
-	assert.ok([...d.find("Details to read").options].some(o => o.value === "Archive inspection"));
-	assert.equal(d.navCalls, 0);
-	d.w.close();
-	let firstSearch, secondSearch;
-	const late = boot(false, {
-		catalog_list: arg =>
-			arg.query === "older"
-				? new Promise(resolve => {
-						firstSearch = resolve;
-					})
-				: arg.query === "newer"
-					? new Promise(resolve => {
-							secondSearch = resolve;
-						})
-					: { rows: [entry("first")], total: 1, origin: "downloaded" },
-	});
-	await late.open();
-	const search = async query => {
-		late.find("Search modules").value = query;
-		late.find("Search modules").dispatchEvent(new late.w.Event("input", { bubbles: true }));
-		await late.click("Search");
-	};
-	await search("older");
-	await search("newer");
-	secondSearch({ rows: [entry("newer")], total: 1, origin: "downloaded" });
-	await settle();
-	firstSearch({ rows: [entry("older")], total: 1, origin: "downloaded" });
-	await settle();
-	assert.ok(late.find("Details: Module newer"), "stale search replies cannot replace newer results");
-	assert.ok(!late.find("Details: Module older"));
-	late.w.close();
-	let finishFirst;
-	const selection = boot(false, {
-		catalog_list: () => ({ rows: [entry("first"), entry("second")], total: 2, origin: "downloaded" }),
-		catalog_details: arg =>
-			arg.id === "first"
-				? new Promise(resolve => {
-						finishFirst = resolve;
-					})
-				: { entry: entry(arg.id), origin: "downloaded" },
-	});
-	await selection.open();
-	await selection.click("Details: Module first");
-	await selection.click("Back");
-	await selection.click("Details: Module second");
-	finishFirst({ entry: entry("first"), origin: "downloaded" });
-	await settle();
-	assert.ok(selection.find("Install Module second"));
-	assert.ok(!selection.find("Install Module first"));
-	await selection.click("Report to Framey");
-	assert.equal(selection.reports[0].plugin.name, "Module second");
-	selection.w.close();
-	const ineligible = boot(false, {
-		catalog_details: () => ({
-			entry: entry("first", { eligible: false, reason: "Unsupported architecture" }),
-			origin: "downloaded",
-		}),
-	});
-	await ineligible.open();
-	await ineligible.click("Details: Module first");
-	assert.equal(ineligible.find("Install Module first").getAttribute("aria-disabled"), "true");
-	await ineligible.click("Install Module first");
-	assert.ok(!ineligible.find("Install"));
-	assert.equal(ineligible.calls.filter(x => x.method === "catalog_install").length, 0);
-	ineligible.w.close();
-	const failedReport = boot(false, { report: () => Promise.reject(new Error("preview failed")) });
-	await failedReport.open();
-	await failedReport.click("Details: Module first");
-	await failedReport.click("Report to Framey");
-	assert.match(failedReport.box.textContent, /attention/);
-	await failedReport.click("Read details");
-	assert.ok([...failedReport.find("Details to read").options].some(option => option.value === "Report unavailable"));
-	failedReport.w.close();
-	let savedSource;
-	const draft = boot(false, {
-		catalog_sources: arg =>
-			arg.source === "custom"
-				? new Promise(resolve => {
-						savedSource = resolve;
-					})
-				: { source: { id: "stable" } },
-	});
-	await draft.open();
-	await draft.click("Filters");
-	draft.find("Source").value = "custom";
-	draft.find("Source").dispatchEvent(new draft.w.Event("change", { bubbles: true }));
-	await settle();
-	const editURL = value => {
-		draft.find("Custom catalog URL").value = value;
-		draft.find("Custom catalog URL").dispatchEvent(new draft.w.Event("input", { bubbles: true }));
-	};
-	editURL("https://example.com/older.json");
-	await draft.click("Apply source");
-	assert.match(draft.box.textContent, /Saving catalog source/);
-	editURL("https://example.com/newer.json");
-	assert.ok(!/Saving catalog source/.test(draft.box.textContent), "editing the URL ends the pending source notice");
-	savedSource({ source: { id: "custom" } });
-	await settle();
-	assert.equal(
-		draft.calls.filter(c => c.method === "catalog_list").length,
-		1,
-		"a stale source save must not load the edited URL",
-	);
-	draft.w.close();
-	const many = boot(false, {
-		catalog_list: arg => ({
-			rows: arg.query ? [entry("last")] : Array.from({ length: 50 }, (_, index) => entry(String(index))),
-			total: arg.query ? 1 : 512,
-			origin: "downloaded",
-		}),
-	});
-	await many.open();
-	assert.equal(
-		many.box.querySelectorAll("[data-catalog-result]").length,
-		3,
-		"only three direct matches can appear at once",
-	);
-	assert.match(many.box.textContent, /3 of 512/);
-	assert.match(many.box.textContent, /narrow|refine/i);
-	assert.equal(many.box.querySelectorAll("select").length, 0);
-	many.find("Search modules").value = "last";
-	many.find("Search modules").dispatchEvent(new many.w.Event("input", { bubbles: true }));
-	await many.click("Search");
-	assert.equal(
-		many.calls.filter(call => call.method === "catalog_list").at(-1).arg.limit,
-		50,
-		"visible result bounds do not alter server request semantics",
-	);
-	await many.click("Details: Module last");
-	assert.equal(
-		many.calls.filter(call => call.method === "catalog_details").at(-1).arg.id,
-		"last",
-		"refining a query can reach entries beyond the initial returned matches",
-	);
-	many.w.close();
-	const entries = Array.from({ length: 58 }, (_, i) =>
-		entry("candidate-" + i, {
-			name: i === 3 ? "Fan Control" : i === 54 ? "Target after first batch" : "A Fan Control " + i,
-		}),
-	);
-	const collision = boot(true, {
-		catalog_list: arg => ({
-			rows: entries.slice(arg.offset, arg.offset + 50),
-			total: entries.length,
-			origin: "downloaded",
-		}),
-	});
-	await collision.open();
-	const jump = async n => {
-		const input = collision.find("First match");
-		assert.ok(input, "all matching entries have a direct position selector");
-		input.focus();
-		input.value = String(n);
-		input.dispatchEvent(new collision.w.Event("change", { bubbles: true }));
-		await settle();
-		assert.equal(collision.w.document.activeElement.getAttribute("aria-label"), "First match");
-	};
-	await jump(4);
-	assert.ok(collision.find("Details: Fan Control"), "an exact-name collision cannot hide the fourth matching entry");
-	await jump(55);
-	assert.ok(
-		collision.find("Details: Target after first batch"),
-		"all server batches remain reachable without window page arrows",
-	);
-	assert.equal(collision.calls.filter(c => c.method === "catalog_list").at(-1).arg.offset, 50);
-	collision.w.close();
-	console.log(
-		"ok   catalog window keeps search, details, review, reports and inspection in one destination without pagination",
-	);
-})().catch(error => {
-	console.error(error);
-	process.exitCode = 1;
+	assert.match(c.text(), /report preview could not be opened/);
 });
+
+t("a plugin that does not fit says why and cannot be installed", async () => {
+	const c = boot(false, {
+		catalog_details: () => ({
+			entry: entry("first", {
+				eligible: false,
+				compatibility: { status: "incompatible", reason: "Unsupported architecture" },
+			}),
+			origin: "downloaded",
+		}),
+	});
+	await c.open();
+	await c.click("Details: Module first");
+	assert.match(c.text(), /Won't work on this headset/);
+	assert.match(c.text(), /Unsupported architecture/);
+	assert.ok(!c.has("Install Module first"), "no button that does nothing");
+	assert.equal(c.filled(), 0);
+	assert.equal(c.sent("catalog_install").length, 0);
+});
+
+t("an old search reply cannot replace a newer one", async () => {
+	const older = wait(),
+		newer = wait();
+	const c = boot(false, {
+		catalog_list: arg =>
+			({ older: older.reply, newer: newer.reply })[arg.query] || { rows: [entry("first")], total: 1 },
+	});
+	await c.open();
+	await c.search("older");
+	await c.search("newer");
+	await newer.answer({ rows: [entry("newer")], total: 1, origin: "downloaded" });
+	await older.answer({ rows: [entry("older")], total: 1, origin: "downloaded" });
+	assert.ok(c.has("Details: Module newer"));
+	assert.ok(!c.has("Details: Module older"));
+});
+
+t("details that arrive late cannot replace another plugin's page", async () => {
+	const first = wait();
+	const c = boot(false, {
+		catalog_list: () => ({ rows: [entry("first"), entry("second")], total: 2, origin: "downloaded" }),
+		catalog_details: arg => (arg.id === "first" ? first.reply : { entry: entry(arg.id), origin: "downloaded" }),
+	});
+	await c.open();
+	await c.click("Details: Module first");
+	await c.click("Back");
+	await c.click("Details: Module second");
+	await first.answer({ entry: entry("first"), origin: "downloaded" });
+	assert.ok(c.has("Install Module second"));
+	assert.ok(!c.has("Install Module first"));
+});
+
+t("a custom catalog is saved before it is shown, and a problem saving it is said", async () => {
+	const saved = wait();
+	const c = boot(false, {
+		catalog_sources: arg => (arg.source === "custom" ? saved.reply : { source: { id: "stable" } }),
+	});
+	await c.open();
+	const lists = c.sent("catalog_list").length;
+	await c.click("Filters");
+	await c.click("Source");
+	await c.click("Custom");
+	assert.match(c.text(), /Enter a custom catalog URL/);
+	await c.click("Custom catalog URL");
+	c.type("https://example.com/list.json");
+	await c.click("Apply source");
+	assert.match(c.text(), /Saving catalog source/);
+	assert.equal(c.sent("catalog_list").length, lists);
+	await saved.answer({ error: "Example address refused" });
+	assert.match(c.text(), /Example address refused/);
+	assert.equal(c.sent("catalog_list").length, lists, "a catalog that was not saved is not loaded");
+});
+
+t("a list that fails can be tried again, and an old list says so", async () => {
+	let broken = true;
+	const c = boot(false, {
+		catalog_list: () =>
+			broken
+				? { error: "Example outage", code: "offline" }
+				: { rows: [entry("first")], total: 1, origin: "cache", stale: true },
+	});
+	await c.open();
+	assert.match(c.text(), /could not be loaded/);
+	assert.match(c.text(), /Example outage/);
+	assert.equal(c.filled(), 1);
+	broken = false;
+	await c.click("Retry");
+	assert.match(c.text(), /Saved list/);
+	await c.click("Refresh");
+	assert.equal(c.last("catalog_list").refresh, true);
+});
+
+t("why nothing can be installed from a list is said once on a plugin's page", async () => {
+	const held = { origin: "cache", stale: true, hold: { reason: "old", message: "Made-up reason to wait." } };
+	const c = boot(false, {
+		catalog_list: () => ({ rows: [entry("first")], total: 1, ...held }),
+		catalog_details: () => ({ entry: entry("first"), ...held }),
+	});
+	await c.open();
+	await c.click("Details: Module first");
+	assert.equal(c.text().split("Made-up reason to wait.").length - 1, 1);
+	assert.match(c.text(), /This list may be out of date/, "the card says why it cannot say more");
+	assert.equal(c.find("Install Module first").getAttribute("aria-disabled"), "true");
+});
+
+t("the Decky Store says what is known, and checking a package never installs it", async () => {
+	const c = boot(true, {
+		catalog_assess: () => new Promise(() => {}),
+	});
+	await c.open();
+	assert.match(c.text(), /Decky Store/);
+	assert.match(c.text(), /Not checked|Won't work/);
+	await c.click("Details: Module first");
+	assert.match(c.text(), /Nobody has recorded a test in VR/);
+	assert.ok(c.filled() <= 1);
+	await c.click("Inspect compatibility");
+	assert.match(c.text(), /Checking the package/);
+	assert.equal(c.last("catalog_assess").id, "first");
+	assert.equal(c.sent("catalog_install").length + c.sent("catalog_import").length, 0);
+});
+
+t("a checked Decky package made for PC chips is never called fine", async () => {
+	const c = boot(true);
+	await c.open();
+	await c.click("Details: Module first");
+	await c.click("Inspect compatibility");
+	assert.match(c.text(), /made for PC chips/);
+	assert.match(c.text(), /Unlikely to work|Won't work/);
+	assert.ok(!/Should work|Tested/.test(c.text()));
+	await c.click("Read details");
+	while (!c.has("Read: Archive inspection")) await c.click("Next page");
+	await c.click("Read: Archive inspection");
+	assert.match(c.text(), /No code was executed/);
+	assert.equal(c.navCalls, 0);
+});
+
+t("with the keys, a plugin's page starts on its main button once the details are there", async () => {
+	const c = boot();
+	await c.open();
+	c.find("Details: Module first").focus();
+	await c.click("Details: Module first");
+	assert.equal(c.w.document.activeElement.getAttribute("aria-label"), "Install Module first");
+	await c.press("ArrowRight");
+	assert.equal(c.box.dataset.by, "keys", "the ring follows the keys");
+	c.box.dispatchEvent(new c.w.Event("pointermove", { bubbles: true }));
+	assert.equal(c.box.dataset.by, "pointer", "and then what is pointed at");
+	c.w.Framey.pages.store.leave();
+	assert.ok(!("by" in c.box.dataset));
+});
+
+run(tests);

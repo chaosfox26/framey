@@ -1,6 +1,11 @@
-"""Starts the optional parts one by one, so one that fails cannot stop the rest, and ends them."""
+"""Names the files Framey has lost, starts the optional parts one by one, and ends them."""
 
 import asyncio
+import time
+
+NEW = 600  # Seconds since .version was written.
+
+PARTS = "Parts of Framey are missing or damaged: "
 
 
 def start_optional(host):
@@ -10,18 +15,95 @@ def start_optional(host):
         host.MODS["fy_dev"].get(host).resume()
 
 
+def reads_whole(host, name):
+    """Would this file of Framey load? It is read, not run, and may differ from the released one."""
+    part = name.removesuffix(".py")
+    try:
+        source = (host.ROOT / name).read_bytes()
+        found = compile(source, name, "exec", dont_inherit=True).co_names
+    except (OSError, SyntaxError, ValueError):
+        return False
+    needed = {*host.REQUIRED.get(part, ()), *(n for n, owner in host.LENT.items() if owner == part)}
+    return bool(source) and needed <= set(found)
+
+
+def is_whole(host, name):
+    """The same, without reading a part that Framey has already loaded or could not load."""
+    part = name.removesuffix(".py")
+    return host.MODS[part] is not None if part in host.MODS else reads_whole(host, name)
+
+
+def lost_files(host):
+    paths = {name: host.ROOT / name for name in host.MANIFEST}
+    return [name for name, p in paths.items() if not (p.is_file() and p.stat().st_size)]
+
+
+def words(lost):
+    return PARTS + ", ".join(lost[:8]) + "." if lost else None
+
+
 def name_lost_files(host):
     """Most parts load at first use, so say now which are gone. The card then offers a repair."""
-    paths = {name: host.ROOT / name for name in host.MANIFEST}
-    lost = [name for name, p in paths.items() if not (p.is_file() and p.stat().st_size)]
+    lost = lost_files(host)
     if lost:
         host.log("missing or empty files:", ", ".join(lost))
-        words = "Files of Framey are missing: %s." % ", ".join(lost[:8])
-        host.UNREPAIRED = host.UNREPAIRED or words
+        host.UNREPAIRED = host.UNREPAIRED or words(lost)
+
+
+async def name_damaged(host, names):
+    """Put these files on the card, with those found before. Another reason that is there stays."""
+    host.log("damaged files:", ", ".join(names))
+    host.NOTED.update(("damaged", name) for name in names)
+    lost = lost_files(host)
+    text = words([n for n in host.MANIFEST if n in lost or ("damaged", n) in host.NOTED])
+    if (host.UNREPAIRED or PARTS).startswith(PARTS):
+        host.UNREPAIRED = text
+    if (host.CARD or PARTS).startswith(PARTS) and host.CARD != text:
+        await host.show_card(text)
+
+
+async def name_damaged_parts(host):
+    """Name the parts that are there but cannot load, and the card's own file. Reading them all takes
+    a while, so this comes once Framey's window has loaded, and only once."""
+    if "parts read" in host.NOTED:
+        return
+    host.NOTED.add("parts read")
+    bad = []
+    for name in host.MANIFEST:
+        if name.startswith("fy_") and name.endswith(".py"):
+            await asyncio.sleep(0)  # One takes up to 40 ms, and a press must not wait for them all.
+            if not is_whole(host, name):
+                bad.append(name)
+    card = host.use("fy_rescue")
+    if card and not card.readable(host):
+        bad.append(card.CARD)
+    if bad:
+        await name_damaged(host, bad)
+
+
+def flush_install(host):
+    """The released Framey App restarts Framey without a flush, so a power cut could empty new files.
+
+    Beside the start, and only soon after an install: a game waits for the same disk.
+    """
+    try:
+        age = time.time() - (host.ROOT / ".version").stat().st_mtime
+    except OSError:
+        return
+    if age < NEW:  # Below zero when the clock was wrong: better one flush too many.
+        host.spawn(host.sync_disk())
 
 
 async def start_parts(host):
-    for step in ("name_lost_files", "load_backends", "start_optional"):
+    for step in (
+        "remove_went_back",
+        "more_memory",
+        "flush_install",
+        "name_lost_files",
+        "read_setup",
+        "load_backends",
+        "start_optional",
+    ):
         try:
             getattr(host, step)()
         except Exception as e:
@@ -52,6 +134,9 @@ async def clear_pages(host):
 
 
 async def down(host):
+    minute = host.MODS.get("fy_first_minute")
+    if minute:
+        minute.ended(host)
     await clear_pages(host)
     targets = getattr(host, "targets", None)
     controller = getattr(host, "panel_controller", None)

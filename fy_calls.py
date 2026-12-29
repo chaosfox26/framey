@@ -1,31 +1,59 @@
 """Page requests: which part answers each method, one change at a time."""
 
 import asyncio
+import contextlib
+import json
 import time
 
 EDIT = ("install", "add", "enable", "disable", "uninstall", "reload", "settings_repair")
 UPDATED = ("update", "rollback", "retry", "ver_install", "repair", "batch_apply")
-RELOAD = EDIT + ("finish", "catalog_install", "catalog_import")
+RELOAD = EDIT + (
+    "finish",
+    "catalog_install",
+    "catalog_import",
+    "file_install",
+    "dev_mode",
+    "own_ready",
+)
 
 PAGE_FORBIDDEN = ("file_roots", "safe", "channel")
 
+TURN_WAIT = 20.0  # Seconds a press waits for the window or another change. The page waits for longer than that.
+RESTART_WAIT = (
+    60.0  # Seconds after which a restart that did not happen no longer holds anything up.
+)
 BUSY = {"busy": True, "error": "Busy: another check or update is running"}
+RESTARTING = {
+    "busy": True,
+    "error": "Framey is restarting, so nothing was changed. Try again in a few seconds.",
+}
 OWNER = {}
 for _mod, _names in (
-    ("fy_state", "state_get mod_order mod_sort mod_hide mod_freeze prefs_set"),
+    ("fy_state", "state_get mod_order mod_sort mod_hide mod_quiet mod_freeze prefs_set"),
     (
         "fy_updates",
         "ver_list ver_install repair notes batch_plan batch_apply loader_check badge autocheck_status companion_fetch",
     ),
+    ("fy_try_build", "build_look build_try"),
+    ("fy_inside", "inside_look inside_set"),
     ("fy_targets", "target_add target_remove"),
     ("fy_net", "fetch"),
     ("fy_files", "files_list"),
     ("fy_media", "resource"),
+    ("fy_pictures", "picture"),
     ("fy_dev", "dev_set dev_status devtools_info"),
     ("fy_diag", "diag"),
+    ("fy_guest", "try_cards try_start try_stop try_alive"),
+    ("fy_switches", "dev_mode start_plain"),
+    (
+        "fy_own",
+        "own_make own_list own_start own_fresh own_watch own_log own_line own_ready own_remove",
+    ),
     ("fy_report", "report_draft report_link report_open"),
     ("fy_browser", "open_url"),
     ("fy_steam", "steam_read"),
+    ("fy_steam_places", "steam_open"),
+    ("fy_steam_messages", "steam_notify"),
     (
         "fy_decky_runtime",
         "decky_code_issue decky_code_touch decky_code_revoke decky_runtime_frontend "
@@ -38,6 +66,8 @@ for _mod, _names in (
         "catalog_list catalog_details catalog_install catalog_sources catalog_assess catalog_import "
         "catalog_job catalog_cancel",
     ),
+    ("fy_update_news", "update_ask update_news"),
+    ("fy_file_install", "file_places file_look link_look file_install"),
 ):
     OWNER.update(dict.fromkeys(_names.split(), _mod))
 LOCKED = frozenset(
@@ -45,12 +75,26 @@ LOCKED = frozenset(
         "panel_mode",
         "panel_launch",
         "catalog_sources",
+        "dev_mode",
+        "start_plain",
+        "own_make",
+        "own_ready",
+        "own_remove",
     )
 )
 # These wait for the internet first, one of them at a time. They hold the lock for changing
 # plugins only while they change files: see fy_update_base.changing.
 WAITING = frozenset(
-    ("check", "loader_check", "update", "ver_install", "repair", "batch_apply", "companion_fetch")
+    (
+        "check",
+        "loader_check",
+        "update",
+        "ver_install",
+        "repair",
+        "batch_apply",
+        "companion_fetch",
+        "build_try",
+    )
 )
 DEV_OFF = {
     "dev_status": {"enabled": False, "hot": [], "exposure": {"state": "unknown", "addresses": []}}
@@ -66,16 +110,34 @@ JOBS = {
     "loader_done": "loader_done",
     "loader_roll": "loader_roll",
 }
+# Without these the window opens, but its own Update button cannot be reached.
+UPDATE_PAGE = ("fy_state", "fy_updates")
+REPAIR = "Framey cannot open. Press Repair Framey on the card in Steam."
+NO_CARD = "Framey cannot open. Repair it with the Framey App."
+AGAIN = "Framey could not open. Press again in a moment."
 DECKY_OFF = "Enable Decky compatibility in Settings; legacy imports may need refreshing"
 
 
-def mark(host, pid, what, msg, stage=None):
+def page_place(host, details):
+    part = host.use("fy_place")
+    return part.of_page(details) if part else None
+
+
+def mark(host, pid, what, msg, stage=None, place=None):
+    """Remember why a plugin failed. place is the file and line in it, if that is known."""
+    part = host.use("fy_place") if what == "backend" else None
+    if part:
+        place = part.of_program(msg, getattr(msg, "trace", None), host.plugin_dir(pid))
     host.FAILS[pid] = {
         "what": what,
         "msg": str(msg)[:300],
         "at": time.time(),
         **({"stage": stage} if stage else {}),
+        **(place or {}),
     }
+    if host.guest(pid):  # Its page is on the screen now, and says so there.
+        news = {"id": pid, "msg": str(msg)[:300], **(place or {})}
+        host.spawn(host.notify_page("_core", "guest", news))
 
 
 async def report(host, arg):
@@ -90,7 +152,9 @@ async def report(host, arg):
 
 def info(host, m):
     pid = m["id"]
+    messages = host.MODS.get("fy_steam_messages")  # Not loaded: no plugin has sent one yet.
     return {
+        "messages": bool(messages and messages.asked(host, pid)),
         "commit": host.installed(pid)[:7],
         "nosource": host.source(m)[1],
         "pending": host.pending(pid),
@@ -114,7 +178,7 @@ async def reload_one(host, pid):
 async def offer_repair(host, name):
     """The window needs this part to update Framey, so the repair card does it instead."""
     card = host.use("fy_rescue")
-    if name in host.UPDATE_PAGE and card:
+    if name in UPDATE_PAGE and card:
         await host.show_card(card.partly([name]))
 
 
@@ -157,29 +221,93 @@ async def resync(host):
 
 async def settled(host, method, arg):
     if method == "prefs_set" and isinstance(arg, dict) and "autocheck" in arg and host.upd():
-        host.upd().arm_autocheck() if arg["autocheck"] is True else host.upd().disarm()
+        if arg["autocheck"] is True:
+            host.upd().arm_autocheck()
+        else:
+            host.upd().disarm()
+            await host.upd().record.forget()
     if method in ("prefs_set", "target_add", "target_remove"):
         host.sync_watches()
+
+
+@contextlib.asynccontextmanager
+async def my_turn(host):
+    """Hold the lock for changing plugins while Framey's window stands still. Gives None, or why it is not to be.
+
+    A press on a switch right after the window has opened, or while something is installed, must not be lost. Presses
+    wait in a line, so the last one also has the last word.
+    """
+    host.LOCK = host.LOCK or asyncio.Lock()
+    end = asyncio.get_running_loop().time() + TURN_WAIT
+    try:
+        await asyncio.wait_for(host.LOCK.acquire(), TURN_WAIT)
+    except asyncio.TimeoutError:
+        yield BUSY
+        return
+    try:
+        yield {None: None, "restarting": RESTARTING, "moving": BUSY}[await window_still(host, end)]
+    finally:
+        host.LOCK.release()
+
+
+async def window_still(host, end=None):
+    """Wait while Framey's window opens or moves, for TURN_WAIT seconds if no end is given.
+
+    Gives None once plugins may change, "moving" when the time is up, or "restarting" at once. Whoever waits here
+    holds the lock for changing plugins, so the window must never need that lock.
+    """
+    clock = asyncio.get_running_loop().time
+    end = clock() + TURN_WAIT if end is None else end
+    controller = getattr(host, "panel_controller", None)
+    while not restarting(host):
+        if controller is None or not controller.status().get("pending"):
+            return None
+        if clock() >= end:
+            return "moving"
+        await asyncio.sleep(0.05)
+    return "restarting"
+
+
+def restarting(host):
+    """Is Framey about to restart? What begins now would be cut off in the middle."""
+    began = getattr(host, "RESTART_AT", None)
+    return began is not None and host.mono() - began < RESTART_WAIT
+
+
+async def before_restart(host):
+    """The page gets its answer first, and a change that still runs may finish. No new one begins."""
+    await asyncio.sleep(1)
+    if host.LOCK is not None:
+        try:
+            await asyncio.wait_for(host.LOCK.acquire(), TURN_WAIT)
+            host.LOCK.release()
+        except asyncio.TimeoutError:
+            pass
 
 
 async def core(host, method, arg):
     only_reads = method == "catalog_sources" and not arg
     changes = method in JOBS or method in LOCKED or method in EDIT or method in WAITING
-    if changes and not only_reads:
-        controller = getattr(host, "panel_controller", None)
-        if controller is not None and controller.status().get("pending"):
-            return BUSY
-        host.LOCK = host.LOCK or asyncio.Lock()
-        if host.LOCK.locked():
-            return BUSY
-        lock = host.LOCK
-        if method in WAITING:
-            lock = host.UPDATING = host.UPDATING or asyncio.Lock()
-            if lock.locked():
-                return BUSY
-        async with lock:
-            return await run(host, method, arg)
-    return await run(host, method, arg)
+    if not changes or only_reads:
+        return await run(host, method, arg)
+    waits = method in WAITING
+    if waits and host.UPDATING and host.UPDATING.locked():
+        return BUSY
+    async with my_turn(host) as refused:
+        if refused or not waits:
+            return refused or await change(host, method, arg)
+    host.UPDATING = host.UPDATING or asyncio.Lock()
+    if host.UPDATING.locked():
+        return BUSY
+    async with host.UPDATING:
+        return await change(host, method, arg)
+
+
+async def change(host, method, arg):
+    out = await run(host, method, arg)
+    if isinstance(out, dict) and out.get("restart"):
+        host.RESTART_AT = host.mono()
+    return out
 
 
 async def toggle(host, arg):
@@ -191,11 +319,42 @@ async def toggle(host, arg):
         return None
     host.TOGGLES.append(t)
     if isinstance(arg, dict) and "anchor_x" in arg:
-        return await host.launcher(arg["anchor_x"])
+        doubt = host.use("fy_doubt")
+        try:
+            if doubt:
+                doubt.pressed(host)
+        except Exception as e:  # This part only helps. Framey opens without it.
+            host.log("presses are not counted:", str(e) or type(e).__name__)
+        return await press(host, arg["anchor_x"])
     sender = host.ui_sender()
     if sender:
         await sender("Runtime.evaluate", expression="Framey.toggle()")
     return None
+
+
+async def bring_card_back(host):
+    """Also after "Later", which was the answer before this press. True if the card can be drawn."""
+    await host.send("main", "delete window.FYRescueLater")
+    return await host.draw_card()
+
+
+async def press(host, anchor_x):
+    """Open Framey, or say at the button why not. The button waits for no answer, so an error is lost."""
+    try:
+        if host.use("fy_way_in"):
+            return await host.launcher(anchor_x)
+        return await host.use("fy_panel").get(host).toggle_launcher(anchor_x)
+    except Exception as e:
+        host.log("a press could not open Framey:", str(e) or type(e).__name__)
+    words = NO_CARD if host.CARD else AGAIN
+    if host.CARD:  # Steam's main page may be gone or stuck. The button must speak all the same.
+        try:
+            if await asyncio.wait_for(bring_card_back(host), 2):
+                words = REPAIR
+        except Exception as e:
+            host.log("repair card:", str(e) or type(e).__name__)
+    await host.send("bar", "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(words))
+    return {"error": words}
 
 
 async def show_panel(host, arg):
@@ -215,24 +374,37 @@ async def list_plugins(host, _):
             row["decky_runtime_reason"] = "" if allowed else DECKY_OFF
         folder = host.PLUGINS / m["id"]
         row["has_page"], row["linked"] = (folder / "main.js").is_file(), folder.is_symlink()
+        row["has_backend"] = (folder / "backend.py").is_file()
         rows.append({**row, **info(host, m)})
     return rows
 
 
 async def loader_info(host, _):
-    return {"commit": host.loader_sha()[:7], "kept": host.sib(".bak").is_dir()}
+    now, part = {"commit": host.loader_sha()[:7], "kept": host.sib(".bak").is_dir()}, host.first()
+    tries = host.use("fy_try_build")
+    build = tries.trying(host) if tries else None
+    return {
+        **now,
+        **({"first": part.VERSION} if part else {}),
+        **({"trying": build} if build else {}),
+    }
 
 
 async def store_list(host, _):
     return host.catalog()
 
 
-async def asset(host, _):
+async def asset(host, arg):
+    name = arg.get("name") if isinstance(arg, dict) else None
+    if isinstance(name, str):
+        await host.send_family(name)
     return {"ok": True}
 
 
 async def status(host, _):
-    return {"settings_state": host.settings_state()}
+    part = host.use("fy_setup")
+    wrong = part.wrong(host) if part else []
+    return {"settings_state": host.settings_state(), **({"setup": wrong} if wrong else {})}
 
 
 async def settings_repair(host, _):
@@ -250,7 +422,7 @@ def plugin_text(host, pid):
     st = host.use("fy_store")
     if not st:
         return None, {"error": "fy_store unavailable"}
-    if not (host.ok_id(pid) and host.manifest(host.PLUGINS / pid)):
+    if not (host.ok_id(pid) and host.manifest(host.plugin_dir(pid))):
         return None, {"error": "unknown plugin"}
     return st, None
 
@@ -258,7 +430,7 @@ def plugin_text(host, pid):
 async def locale(host, arg):
     a = arg if isinstance(arg, dict) else {}
     st, bad = plugin_text(host, a.get("id"))
-    return bad or {"strings": st.read_locale(host.PLUGINS / a["id"], a.get("lang"))}
+    return bad or {"strings": st.read_locale(host.plugin_dir(a["id"]), a.get("lang"))}
 
 
 async def plugin_log(host, arg):

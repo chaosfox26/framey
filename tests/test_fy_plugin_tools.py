@@ -219,6 +219,27 @@ class PluginToolsTests(unittest.TestCase):
         self.assertEqual(len(tool.validate(self.source)["warnings"]), 2)
 
     @unittest.skipUnless(hasattr(os, "symlink"), "symlinks unavailable")
+    def test_an_icon_that_framey_will_not_show_is_a_warning(self):
+        self.write("assets/icon.png", b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + b"\0\0\0\x40" * 2 + bytes(9))
+        self.write("assets/icon.svg", b"<svg/>")
+        self.write("assets/fake.png", b"<svg/>")
+        self.write("icon.png")
+        quiet = len(tool.validate(self.source)["warnings"])
+        for icon, words in (
+            ("assets/icon.png", ""),
+            ("assets/icon.svg", "must name a PNG, JPEG or WebP file"),
+            ("assets/fake.png", "it is not a PNG, JPEG or WebP picture"),
+            ("assets/gone.png", "is not in the package"),
+            ("icon.png", "is not in the package"),
+            (5, "must name a PNG, JPEG or WebP file"),
+        ):
+            with self.subTest(icon=icon):
+                self.manifest["icon"] = icon
+                self.save_manifest()
+                found = tool.validate(self.source)["warnings"]
+                self.assertEqual(len(found), quiet + bool(words))
+                self.assertIn(words, found[-1] if words else "")
+
     def test_source_and_included_symlinks_refused(self):
         link = self.root / "linked-source"
         link.symlink_to(self.source, target_is_directory=True)
@@ -313,7 +334,8 @@ class PluginToolsTests(unittest.TestCase):
         checkout = self.root / "checkout"
         (checkout / "tools").mkdir(parents=True)
         (checkout / "tools" / SCRIPT.name).write_bytes(SCRIPT.read_bytes())
-        (checkout / "fy_pkg.py").write_bytes((ROOT / "fy_pkg.py").read_bytes())
+        for rules in ("fy_pkg.py", "fy_image.py"):
+            (checkout / rules).write_bytes((ROOT / rules).read_bytes())
         result = subprocess.run([sys.executable, "-I", str(checkout / "tools" / SCRIPT.name), "validate", str(self.source)],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -22,7 +22,7 @@
 		const cancelTimeout = clearTimeout;
 		const requestFrame = requestAnimationFrame;
 		const cancelFrame = cancelAnimationFrame;
-		const NAME = /^[a-z0-9_.-]{1,40}$/;
+		const NAME = /^[A-Za-z0-9_.-]{1,40}$/;
 		const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 		const LEVELS = ["debug", "info", "warning", "error"];
 		const STEAM_CATEGORY_FIELDS = [
@@ -227,7 +227,8 @@
 		const vis = new Set();
 		const nowVisible = () => isPanel && document.visibilityState === "visible";
 		/* Whether one of this plugin's own pages is on the screen, not only whether Framey is open. */
-		const nowShown = id => nowVisible() && !!privateApi.shell && privateApi.shell.owner() === id;
+		const nowShown = id =>
+			nowVisible() && !!privateApi.shell && (privateApi.shell.owner() === id || privateApi.guestShown === id);
 		const poke = () =>
 			[...vis].forEach(r => {
 				const v = r.now();
@@ -343,25 +344,32 @@
 			if (text) e.textContent = text;
 			return e;
 		};
-		const btn = (label, fn, css) => {
+		const btn = (label, fn) => {
 			const b = mk(
 				"button",
-				"font:inherit;font-weight:700;color:#fff;background:#2a2a3a;border:0;border-radius:12px;padding:10px 18px;min-height:48px;" +
-					(css || ""),
+				"font:inherit;font-weight:700;color:#fff;border:3px solid transparent;border-radius:14px;padding:7px 18px;min-height:48px",
 				label,
 			);
+			b.className = "fy-note-b";
 			b.type = "button";
 			b.tabIndex = 0;
 			b.addEventListener("click", fn);
 			return b;
 		};
+		/* The Framey window begins at the top and has room under it, so a message goes there: it covers neither the title
+		   nor Close. Newer ones go on top of older ones. */
+		const NOTES = "position:fixed;z-index:100000;display:flex;gap:8px;";
+		const UNDER =
+			"bottom:11px;left:50%;transform:translateX(-50%);width:560px;max-width:calc(100vw - 22px);max-height:calc(100vh - 100px);overflow:hidden;flex-direction:column-reverse";
+		const CORNER = "top:11px;left:11px;width:460px;max-width:90vw;flex-direction:column";
+		const RING = `.fy-note-b{background:#2a2a3a}
+.fy-note-b:is(:hover,:focus-visible){outline:0;background:linear-gradient(#2a2a3a,#2a2a3a) padding-box,linear-gradient(135deg,#5585ff,#d940b8) border-box}`;
 		const stack = () => {
 			if (!ns.host || !ns.host.isConnected) {
-				ns.host = mk(
-					"div",
-					"position:fixed;top:11px;left:11px;z-index:100000;display:flex;flex-direction:column;gap:8px;width:460px;max-width:90vw",
-				);
+				const under = privateApi.singleWindow && privateApi.singleWindow();
+				ns.host = mk("div", NOTES + (under ? UNDER : CORNER));
 				ns.host.dataset.fy = "core";
+				ns.host.append(mk("style", "", RING));
 				document.body.append(ns.host);
 			}
 			return ns.host;
@@ -394,8 +402,11 @@
 		};
 		const pick = (r, a) => {
 			/* Framey's own message is about a new Framey, so it leads to the button that updates it. */
-			const home = r.pid === "_core" && a.id === "open:settings" && privateApi.openHome;
-			if (home) invokeSafely("api.notification_failed", () => home({ tab: "settings", section: "check" }));
+			const place = { "open:settings": { tab: "settings", section: "check" }, "open:modules": { tab: "plugins" } }[
+				a.id
+			];
+			const home = r.pid === "_core" && place && privateApi.openHome;
+			if (home) invokeSafely("api.notification_failed", () => home(place));
 			else if (OPEN.has(a.id)) invokeSafely("api.notification_failed", () => framey.open(OPEN.get(a.id)));
 			if (r.onaction) {
 				invokeSafely("api.notification_failed", () => r.onaction(a.id));
@@ -405,10 +416,18 @@
 		const draw = r => {
 			const b = mk(
 				"div",
-				"background:#101018;color:#fff;border-radius:14px;padding:14px 18px;font:20px sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.5)",
+				"background:#101018;color:#fff;border-radius:22px;padding:10px 18px;font:20px/26px sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.5)",
 			);
 			b.dataset.fy = r.pid;
 			b.setAttribute("role", "status");
+			if (r.from)
+				b.append(
+					mk(
+						"div",
+						"font-size:16px;line-height:20px;color:#a9a9bd;overflow-wrap:anywhere",
+						"From your plugin: " + r.from,
+					),
+				);
 			const h = mk("div", "display:flex;gap:10px;align-items:center;font-weight:700;font-size:22px");
 			if (r.icon) h.append(mk("span", "", r.icon));
 			if (r.title) h.append(mk("span", "word-break:break-word", r.title));
@@ -417,16 +436,12 @@
 				b.append(
 					mk("div", "margin-top:6px;font-size:19px;white-space:pre-wrap;word-break:break-word;color:#d0d0e0", r.body),
 				);
-			const row = mk("div", "display:flex;flex-wrap:wrap;gap:10px;margin-top:12px");
+			const row = mk("div", "display:flex;flex-wrap:wrap;gap:10px;margin-top:8px");
 			r.acts.forEach(a =>
 				row.append(
-					btn(
-						a.label,
-						ev => {
-							if (__trusted(ev)) pick(r, a);
-						},
-						"background:#5585ff",
-					),
+					btn(a.label, ev => {
+						if (__trusted(ev)) pick(r, a);
+					}),
 				),
 			);
 			row.append(btn(I18N.t("core", "notify.dismiss"), () => close(r, "dismiss")));
@@ -439,7 +454,7 @@
 			ns.vis.push(r);
 			if (r.ms) r.t = scheduleTimeout(() => close(r, "timeout"), r.ms);
 		};
-		const notify = (p, pid, o) => {
+		const notify = (p, pid, o, from) => {
 			o = o && typeof o === "object" ? o : {};
 			const title = cut(o.title, 80);
 			const body = cut(o.body, 400);
@@ -453,7 +468,8 @@
 				id: ++ns.n,
 				p,
 				pid,
-				title: p ? "[" + pid + "] " + title : title,
+				title,
+				from: p ? from || pid : "",
 				body,
 				acts,
 				icon: cut(o.icon, 8),
@@ -475,6 +491,8 @@
 		framey.ext.push((api, p, res, io) => {
 			const s = { p, regs: 0, raf: new Set(), tok: new Map(), lt: 0, ln: 0 };
 			const key = api.id;
+			/* From plugin.json, so a plugin cannot sign as somebody else later. */
+			const from = cut(p.meta && p.meta.name, 40);
 			Object.defineProperty(api, "id", {
 				value: key,
 				enumerable: true,
@@ -660,14 +678,28 @@
 				s.raf.add(h);
 				return h;
 			};
+			const saidWrong = new Set();
+			const listen = (name, fn, once) => {
+				if (p.dead) return noop;
+				const shown = cut(name, 60);
+				const wrong = typeof name !== "string" || !NAME.test(name);
+				if (wrong && !saidWrong.has(shown) && saidWrong.size < 20) {
+					saidWrong.add(shown);
+					s.log(
+						"warning",
+						`The event "${shown}" can never arrive: a name has 1 to 40 characters, only A-Z, a-z, 0-9, dot, dash and underscore`,
+					);
+				}
+				return s.hub.on(name, fn, once);
+			};
 			api.events = {
-				on: (name, fn) => (p.dead ? noop : s.hub.on(name, fn, false)),
-				once: (name, fn) => (p.dead ? noop : s.hub.on(name, fn, true)),
+				on: (name, fn) => listen(name, fn, false),
+				once: (name, fn) => listen(name, fn, true),
 				off: (name, fn) => {
 					if (!p.dead) s.hub.off(name, fn);
 				},
 			};
-			api.notify = o => (p.dead ? { id: 0, dismiss: noop } : notify(p, key, o));
+			api.notify = o => (p.dead ? { id: 0, dismiss: noop } : notify(p, key, o, from));
 			const tellWhen = now => fn => {
 				if (p.dead || typeof fn !== "function") return noop;
 				let off = noop;

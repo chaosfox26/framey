@@ -133,6 +133,28 @@ t("events: on, off, once, order, dropped info, bad names", () => {
   assert.strictEqual(got.length, 1);
 });
 
+t("events: a name may have capital letters, and upper and lower case are two names", () => {
+  const e = fresh();
+  const api = e.plugin("a");
+  const got = [];
+  api.events.on("FanSpeed", p => got.push(p));
+  e.event("a", "FanSpeed", 1);
+  e.event("a", "fanspeed", 2);
+  assert.deepStrictEqual(got, [1]);
+  assert.strictEqual(e.sent("log").length, 0);
+});
+
+t("events: listening for a name that can never arrive says so in the plugin's log", () => {
+  const e = fresh();
+  const api = e.plugin("a");
+  assert.strictEqual(typeof api.events.on("fan speed", () => {}), "function");
+  api.events.once(undefined, () => {});
+  api.events.on("fan speed", () => {});
+  const said = e.sent("log").map(call => call.arg);
+  assert.deepStrictEqual(said.map(line => [line.pid, line.level]), [["a", "warning"], ["a", "warning"]]);
+  assert.match(said[0].msg, /"fan speed" can never arrive/);
+});
+
 t("events: unsubscribing inside a handler takes effect immediately", () => {
   const e = fresh();
   const api = e.plugin("a");

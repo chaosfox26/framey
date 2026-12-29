@@ -48,18 +48,24 @@ async def session(host, name, tab, code, probe_expr, marker=None):
     return await host._surface_session(name, tab, code, probe_expr, marker)
 
 
+def way_out(host, name, event, *args):
+    """Tell the part that counts how often Steam's main page breaks."""
+    part = host.use("fy_way_out") if name == "main" else None
+    return getattr(part, event)(host, *args) if part else None
+
+
 async def _surface_session(host, name, tab, code, probe_expr, marker=None):
     ws = await host.WS.open(tab["webSocketDebuggerUrl"])
     ids = iter(range(1, 1 << 30))
     pending = {}
     source_tokens = {}
     waiters = {}
-    probe = missed = empty = 0
+    probe = missed = empty = same = 0
     loading = refused = None
     blamed = ""
     probe_world = None
     load_epoch = 0
-    held = checking = False
+    held = checking = ours = False  # ours: what Framey put into the page was seen there.
     ui = name == host.ui_name()
     owns_surface = ui or name == "bar"
     todo = []
@@ -263,7 +269,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
             else "not loaded"
         ).split("\n")[0]
         host.log("plugin", pid, "failed:", msg)
-        host.mark(pid, "load", msg)
+        host.mark(pid, "load", msg, place=host.page_place(d))
         await send(
             "Runtime.evaluate",
             expression="Framey.fail(%s,{message:%s})" % (json.dumps(pid), json.dumps(msg)),
@@ -271,6 +277,16 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
 
     async def plug(manifest, token, source, pid, redraw=True):
         if not host.enabled(pid) or host.TOKS.get(token) != pid:
+            return
+        old = host.use("fy_old_plugins") if host.for_1_0(manifest) else None
+        if old:
+            ws.most = old.MESSAGE_MAX + (
+                1 << 20
+            )  # What is over the limit is then refused in words.
+            await host.call_core(send, old.ADMIT, [pid, token, manifest])
+            await send("Runtime.evaluate", _pid=pid, expression=old.script(pid, source))
+            if redraw and not todo:
+                await registered(load_epoch, world_now(), pid)
             return
         await send(
             "Runtime.evaluate",
@@ -354,6 +370,17 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
     send.core = None
     host.LIVE[name] = send
 
+    def taker(req):
+        """Hands the parts of a long answer to the page, which puts them together."""
+
+        async def take(text):
+            if not send.accepting or host.LIVE.get(name) is not send:
+                raise ConnectionError("the page is gone")
+            part = host.use("fy_old_plugins").TAKE_PART
+            await host.call_core(send, part, [req.get("gen"), req.get("id"), text])
+
+        return take
+
     async def handle(req, full):
         if req.get("gen") == "rescue":
             card = host.use("fy_rescue")
@@ -375,7 +402,9 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 out = await host.core(req.get("method"), arg) if allowed else host.NOAUTH
             else:
                 out = (
-                    await host.backend(req.get("plugin"), req.get("method"), req.get("arg"))
+                    await host.backend(
+                        req.get("plugin"), req.get("method"), req.get("arg"), taker(req)
+                    )
                     if ui
                     and name == host.ui_name()
                     and host.LIVE.get(name) is send
@@ -406,10 +435,11 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 if controller is not None:
                     host.spawn(controller.apply_pending())
             if out.get("restart"):
-                await asyncio.sleep(1)
+                await host.before_restart()
                 try:
                     host.restart()
                 except OSError as e:
+                    host.RESTART_AT = None
                     host.log("restart failed:", e)
             elif method in host.RELOAD and ("ok" in out or "staged" in out):
                 await host.refresh()
@@ -422,6 +452,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
             await asyncio.sleep(5)
             missed += 1
             if missed > 6:
+                way_out(host, name, "ended", "silent")
                 getattr(ws, "abort", ws.close)()
                 return
             try:
@@ -431,6 +462,10 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
 
     t = None
     try:
+        if way_out(host, name, "opened", tab.get("id")):
+            # Before Framey clears the page, or the answer would always be no.
+            ask = host.use("fy_way_out").SAME
+            same = await send("Runtime.evaluate", _main=True, expression=ask, returnByValue=True)
         mode = owns_surface and host.isolation()
         mod = mode and host.use("fy_iso")
         iso = mod.Iso(rpc, host.log) if mod else None
@@ -450,11 +485,17 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 continue
             m = host.parse(raw)
             if m.get("id") in waiters:
+                missed = 0  # While Framey looks for a broken script, these are the only answers.
                 if not waiters[m["id"]].done():
                     waiters[m["id"]].set_result(m)
                 continue
             if iso and iso.on:
                 iso.event(m)
+            if same and m.get("id") == same:
+                same = 0
+                answer = ((m.get("result") or {}).get("result") or {}).get("value")
+                way_out(host, name, "same", answer is True)
+                continue
             if m.get("id") == probe:
                 if (
                     probe_world is not None
@@ -479,6 +520,12 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                         continue
                     v = "undefined" if act == "inject" else None
                 empty = empty + 1 if v == "undefined" else 0
+                if v != "undefined":
+                    ours = True
+                    way_out(host, name, "answered")
+                elif send.core if ui else ours:
+                    ours = False
+                    way_out(host, name, "ended", "reloaded")
                 if name == "bar" and empty > 2 and host.CARD is None:
                     await host.show_card(NO_BAR)
                 elif name == "bar" and not empty and host.CARD == NO_BAR:
@@ -531,6 +578,9 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                             host.log(name, "left out missing or damaged files:", absent)
                         await host.show_card(LEFT_OUT % absent if absent else host.UNREPAIRED)
                         await step()
+                        startup = host.use("fy_startup")
+                        if startup:
+                            host.spawn(startup.name_damaged_parts(host))
                     else:
                         todo.clear()
                         d = res.get("exceptionDetails") or {}
@@ -596,9 +646,9 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 ):
                     continue
                 payload = p.get("payload")
-                if isinstance(payload, str) and len(payload) > host.PAYLOAD_IN:
+                if isinstance(payload, str) and len(payload) > host.payload_max(payload):
                     head = re.match(
-                        r'\{\s*"gen"\s*:\s*("(?:[^"\\]|\\.){1,200}")\s*,\s*"id"\s*:\s*(\d{1,12})',
+                        r'\{\s*(?:"t"\s*:\s*"[^"\\]{0,256}"\s*,\s*)?"gen"\s*:\s*("(?:[^"\\]|\\.){1,200}")\s*,\s*"id"\s*:\s*(\d{1,12})',
                         payload[:512],
                     )
                     if head:
@@ -613,6 +663,10 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                     task = asyncio.create_task(handle(req, len(host.TASKS) >= 32))
                     host.TASKS.add(task)
                     task.add_done_callback(host.TASKS.discard)
+        way_out(host, name, "ended", "closed")
+    except OSError:
+        way_out(host, name, "ended", "closed")
+        raise
     finally:
         if t:
             t.cancel()
@@ -643,6 +697,15 @@ def retire_surface(host, name, sender):
 
 
 async def watch(host, name, marker, code, probe_expr):
+    try:
+        await keep_attached(host, name, marker, code, probe_expr)
+    except asyncio.CancelledError:
+        if host.stopping:
+            way_out(host, name, "ended", "stopped")
+        raise
+
+
+async def keep_attached(host, name, marker, code, probe_expr):
     last = absent = None
     while True:
         try:

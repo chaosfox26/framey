@@ -353,6 +353,32 @@ test("scoped plugin disposal still restores the panel hidden by its full page", 
   assert.equal(e.window.sessionStorage.fyTab, "#decky-store");
 });
 
+/* The service hides Framey's own window as soon as it hears "closed", and the full page is in that window. */
+const fullPage = t => {
+  const e = cleanup(t, fresh({ loadFiles: ["fy-api.js", "fy-ui.js", "fy-pages.js"] }));
+  const page = e.plugin("a").pages.register({ id: "full", mode: "full", render() {} });
+  e.window.Framey.open("#decky-store");
+  const before = e.sent("panel").length;
+  return { e, page, told: () => e.sent("panel").slice(before).map(x => x.arg) };
+};
+
+test("a full page counts as an open Framey, from its first moment to its last", t => {
+  const { page, told } = fullPage(t);
+  page.open();
+  page.close();
+  assert.equal(told().includes(false), false, "the window would be hidden, and the page with it");
+  assert.equal(told().at(-1), true);
+});
+
+test("closing Framey over a full page is not undone when that page ends", t => {
+  const { e, page } = fullPage(t);
+  page.open();
+  e.window.__S.K.closePanel();
+  e.window.Framey.dispose("a", TOK);
+  const panel = e.document.querySelector('[role="region"][aria-label="Framey"]');
+  assert.equal(panel.style.display, "none");
+});
+
 test("global cleanup still sends already-owned resource token revocations", async t => {
   const e = cleanup(t, fresh()), api = e.plugin("a");
   const resource = api.resource("data", "cover.png");

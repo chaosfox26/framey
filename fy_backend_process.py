@@ -29,18 +29,20 @@ PASSES = 5
 END_WAIT = 3.0
 BACKLOG_MAX = 8 << 20
 READ_BURST = 64
-ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR") + (
+ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "FRAMEY_LOG_LEVEL") + (
     ("SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "TMP") if os.name == "nt" else ()
 )
 
 
-def memory_kb(os_pid):
+def memory_kb(os_pid, shared=False):
+    """`shared`: this process shares memory with others, so only its part of that counts."""
     if not os_pid or not sys.platform.startswith("linux"):
         return None
+    name, key = ("smaps_rollup", "Pss:") if shared else ("status", "VmRSS:")
     try:
-        with open("/proc/%d/status" % os_pid) as f:
+        with open("/proc/%d/%s" % (os_pid, name)) as f:
             for line in f:
-                if line.startswith("VmRSS:"):
+                if line.startswith(key):
                     return int(line.split()[1])
     except (OSError, ValueError, IndexError):
         pass
@@ -172,10 +174,10 @@ async def read_line(proc, count):
     return await proc.stdout.readline()
 
 
-def overloaded(proc):
-    """True when Framey holds too much for a worker that has stopped reading."""
+def overloaded(proc, message=0):
+    """True when Framey holds too much for a worker that has stopped reading. `message`: the longest it may get."""
     transport = getattr(proc.stdin, "transport", None)
-    return transport is not None and transport.get_write_buffer_size() > BACKLOG_MAX
+    return transport is not None and transport.get_write_buffer_size() > BACKLOG_MAX + message
 
 
 class Processes:
@@ -188,8 +190,12 @@ class Processes:
         self._searcher = concurrent.futures.ThreadPoolExecutor(1)
         self.run, self.count = secrets.token_hex(8), 0  # together they mark what a start brings
 
-    async def launch(self, root, pid, folder, logs):
-        argv = [sys.executable, "-I", "-B", str(Path(root) / "fy_worker.py")]
+    async def launch(self, root, pid, folder, logs, before=(), split=None):
+        """Start a worker. `before` are words before its command, for a program that becomes it.
+
+        `split` is given for a plugin made for 1.0: it takes the environment and returns the process.
+        """
+        argv = [*before, sys.executable, "-I", "-B", str(Path(root) / "fy_worker.py")]
         env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
         self.count += 1
         env.update(FRAMEY_PLUGIN=pid, PYTHONDONTWRITEBYTECODE="1")
@@ -199,6 +205,8 @@ class Processes:
         await clear_temp(logs)
         for path in (folder, logs, logs / TEMP):
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if split is not None:
+            return await split({k: env[k] for k in ("FRAMEY_PLUGIN", "FRAMEY_RUN", "TMPDIR")})
         if self._spawn is not None:
             proc = self._spawn(argv, env, str(folder))
             return await proc if inspect.isawaitable(proc) else proc
@@ -214,8 +222,8 @@ class Processes:
             start_new_session=os.name != "nt",
         )
 
-    def memory(self, os_pid):
-        return memory_kb(os_pid) if self._spawn is None else None
+    def memory(self, os_pid, shared=False):
+        return memory_kb(os_pid, shared) if self._spawn is None else None
 
     def signal(self, proc, hard):
         try:

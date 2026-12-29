@@ -600,9 +600,10 @@ const createFrameyViewRuntime = function (document, options) {
 			// Initial mounting still throws to the loader's direct try/catch. A
 			// later event-driven update may cross realms, so notify its owner
 			// directly after cleanup instead of relying on a window error event.
-			if (root.committed && typeof options.onError === "function") {
+			const tell = root.onUncaughtError || options.onError;
+			if (root.committed && typeof tell === "function") {
 				try {
-					options.onError(error);
+					tell(error);
 				} catch {
 					throw error;
 				} // Preserve the originating error if reporting fails.
@@ -626,13 +627,22 @@ const createFrameyViewRuntime = function (document, options) {
 		}
 		if (errors.length) throw errors[0];
 	}
-	function createRoot(container) {
+	/* As in React 19, a root may bring its own `onUncaughtError`; the others share options.onError. */
+	function createRoot(container, { onUncaughtError } = {}) {
 		if (disposed) throw new Error("Framey view: runtime disposed");
 		if (!container || typeof container.insertBefore !== "function")
 			throw new Error("Framey view: invalid root container");
 		if (roots.has(container)) throw new Error("Framey view: container already has a root");
 		container.textContent = "";
-		const root = { container, children: [], owned: new Set(), active: true, rendering: false, pending: false };
+		const root = {
+			container,
+			children: [],
+			owned: new Set(),
+			active: true,
+			rendering: false,
+			pending: false,
+			onUncaughtError,
+		};
 		roots.set(container, root);
 		return {
 			render(value) {

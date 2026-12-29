@@ -36,6 +36,11 @@ class Sender:
             await self.resume.wait()
 
 
+def plugin_events(page):
+    """What plugins sent to the page. The steps of a check go to Framey's own pages beside it."""
+    return [event for event in page.events() if event[:2] != ["_core", "catalog_progress"]]
+
+
 class DeckyRuntimeEvents(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.loader = H.Loader()
@@ -130,9 +135,9 @@ class DeckyRuntimeEvents(unittest.IsolatedAsyncioTestCase):
         page.bind(id=7, gen="store-old", plugin="_core", method="catalog_assess", arg=request)
         await asyncio.wait_for(self.archive_entered.wait(), 2)
         page.bind(id=7, gen="plugin-new", plugin="live", method="emit", arg="native-payload")
-        await self.assert_settled(lambda: page.replies() and page.events())
+        await self.assert_settled(lambda: page.replies() and plugin_events(page))
         self.assertEqual(page.replies(), [["plugin-new", 7, {"native": "native-payload"}]])
-        self.assertEqual(page.events(), [["live", "live", "native-payload", 0]])
+        self.assertEqual(plugin_events(page), [["live", "live", "native-payload", 0]])
         self.archive_resume.set()
         await self.assert_settled(lambda: len(page.replies()) == 2)
         assessment = page.replies()[1]
@@ -142,7 +147,7 @@ class DeckyRuntimeEvents(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(marker.exists())
         self.assertEqual(set(self.fy.supervisor.status()), {"live"})
         self.assertEqual(sorted(path.name for path in self.loader.plugins.iterdir()), ["live"])
-        self.assertEqual(page.events(), [["live", "live", "native-payload", 0]])
+        self.assertEqual(plugin_events(page), [["live", "live", "native-payload", 0]])
         self.assertFalse(any("INSPECTED_FRONTEND_EXECUTED" in source for source in page.exprs()))
 
     async def test_late_inspection_reply_is_not_redirected_to_a_replacement_session(self):
@@ -153,11 +158,11 @@ class DeckyRuntimeEvents(unittest.IsolatedAsyncioTestCase):
         await self.finish_session(session)
         new, _ = await self.attach()
         new.bind(id=4, gen="new-plugin", plugin="live", method="emit", arg="new")
-        await self.assert_settled(lambda: new.replies() and new.events())
+        await self.assert_settled(lambda: new.replies() and plugin_events(new))
         self.archive_resume.set()
         await self.assert_settled(lambda: not self.fy.TASKS)
         self.assertEqual(new.replies(), [["new-plugin", 4, {"native": "new"}]])
-        self.assertEqual(new.events(), [["live", "live", "new", 0]])
+        self.assertEqual(plugin_events(new), [["live", "live", "new", 0]])
         self.assertFalse(marker.exists())
 
     async def test_cancelled_inspection_cleans_up_without_cancelling_native_work(self):
@@ -172,9 +177,9 @@ class DeckyRuntimeEvents(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.archive_cancelled.wait(), 2)
         await self.assert_settled(lambda: not self.fy.TASKS)
         page.bind(id=2, gen="native", plugin="live", method="emit", arg="still-live")
-        await self.assert_settled(lambda: page.replies() and page.events())
+        await self.assert_settled(lambda: page.replies() and plugin_events(page))
         self.assertEqual(page.replies(), [["native", 2, {"native": "still-live"}]])
-        self.assertEqual(page.events(), [["live", "live", "still-live", 0]])
+        self.assertEqual(plugin_events(page), [["live", "live", "still-live", 0]])
         self.assertFalse(marker.exists())
         self.assertEqual(set(self.fy.supervisor.status()), {"live"})
 
@@ -197,9 +202,9 @@ class DeckyRuntimeEvents(unittest.IsolatedAsyncioTestCase):
         await self.finish_session(old_task)
         self.assertIs(self.fy.LIVE.get("main"), replacement)
         new.bind(id=1, gen="replacement", plugin="live", method="emit", arg="survives")
-        await self.assert_settled(lambda: new.replies() and new.events())
+        await self.assert_settled(lambda: new.replies() and plugin_events(new))
         self.assertEqual(new.replies(), [["replacement", 1, {"native": "survives"}]])
-        self.assertEqual(new.events(), [["live", "live", "survives", 0]])
+        self.assertEqual(plugin_events(new), [["live", "live", "survives", 0]])
 
     async def test_drained_events_cannot_cross_into_a_replacement_main_session(self):
         old, new = Sender("old-core"), Sender("new-core")

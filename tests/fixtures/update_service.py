@@ -64,6 +64,7 @@ class Service:
     async def answer(self, method, arg):
         if method.startswith("fixture_"):
             return getattr(self, method)(arg)
+        self.fy.RESTART_AT = None  # Framey has restarted by the time of the next request.
         try:
             return await self.fy.core(method, arg)
         except Exception as error:

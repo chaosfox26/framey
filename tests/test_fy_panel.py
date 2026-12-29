@@ -47,6 +47,9 @@ class FakeNative:
     def position_right(self, key=None):
         return self.result("position_right", *(() if key is None else (key,)))
 
+    def window_above_bar(self):
+        return self.result("window_above_bar")
+
     def position_above_bar(self, anchor_x=0.5, width=382):
         return self.result("position_above_bar", anchor_x, *(() if width == 382 else (width,)))
 
@@ -310,16 +313,7 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.host.config["prefs"]["panel_mode"], "compact")
         self.assertTrue(result.get("error"))
 
-    async def test_window_mode_needs_a_verified_app_target_without_native_side_effects(self):
-        result = await self.controller.request("window")
-        self.assertEqual(result.get("code"), "target_unavailable")
-        self.assertFalse(result["pending"])
-        self.assertEqual(result["mode"], "embedded")
-        self.assertFalse(self.calls("browser", "ensure"))
-        self.assertFalse(self.calls("host", "switch"))
-
-    async def test_window_mode_positions_beside_visible_steam_when_no_application_is_focused(self):
-        self.next_target = {"ok": True, "target": "steam"}
+    async def test_window_mode_positions_beside_steam_whichever_app_is_in_front(self):
         result = await self.select("window")
         self.assertEqual(result["mode"], "window")
         self.assertIn(("native", "position_right", b"valve.steam.gamepadui.main"), self.host.trace)
@@ -410,7 +404,6 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("native", "position_above_bar", 0.75, 662), self.host.trace)
 
     async def test_launch_prepares_selected_route_and_acknowledges_before_handoff(self):
-        self.next_target = {"ok": True, "target": "steam"}
         await self.controller.toggle_launcher(0.5)
         previous = self.calls("host", "switch")[:]
         result = await self.controller.launch("fan")
@@ -424,7 +417,6 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(entry[2] == "main" for entry in self.calls("host", "switch")))
 
     async def test_launcher_handoff_keeps_verified_steam_when_its_visibility_flag_changes(self):
-        self.next_target = {"ok": True, "target": "steam"}
         await self.controller.toggle_launcher(0.5)
         with mock.patch.object(FakeNative, "steam_visible", return_value=False):
             result = await self.controller.launch("fan")
@@ -436,7 +428,6 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("native", "position_right", b"valve.steam.gamepadui.main"), self.host.trace)
 
     async def test_launcher_handoff_failure_keeps_the_main_steam_document_closed(self):
-        self.next_target = {"ok": True, "target": "steam"}
         await self.controller.toggle_launcher(0.5)
         await self.controller.launch("#discover")
         self.host.switch_failure = True
@@ -453,6 +444,7 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_saved_unavailable_window_mode_reports_why_it_could_not_restore(self):
         self.host.config["prefs"]["panel_mode"] = "window"
+        self.next_native_available = False
         result = await self.controller.start()
         self.assertEqual(result["mode"], "embedded")
         self.assertTrue(result.get("error"), "Failed placement restoration must remain visible")

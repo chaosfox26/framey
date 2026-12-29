@@ -5,7 +5,6 @@ import asyncio
 from fy_update_base import (
     disabled_in,
     frozen_in,
-    parse_version,
     prefs_of,
 )
 from fy_update_record import normalise
@@ -93,13 +92,7 @@ class AutoCheck:
             limited = cand.get("code") == "rate_limit"
         else:
             good += 1
-            cur = self.ctx.loader_sha()
-            new, old = parse_version(cand["tag"]), parse_version(host.VERSION)
-            loader = (
-                "current"
-                if cand["commit"] == cur
-                else ("downgrade" if new and old and new < old else "update")
-            )
+            loader = self.ctx.loader_state(cand)
         first = True
         for m in ms[:CYCLE_MAX]:
             if limited:
@@ -115,7 +108,13 @@ class AutoCheck:
                 continue
             good += 1
             if r["state"] in ("update", "current"):
-                recs[m["id"]] = {"latest": r["latest"], "state": r["state"]}
+                recs[m["id"]] = self.record.judged(m, r, prior["plugins"].get(m["id"]))
+        news = host.use("fy_update_news")
+        if news:
+            try:
+                recs.update(await news.from_store(host, ms))
+            except Exception as e:
+                host.log("the Store was not checked for updates:", e)
         fails = prior["fails"]
 
         def mutate(u):

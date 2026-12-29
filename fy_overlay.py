@@ -14,7 +14,8 @@ STEAM_KEY = fy_platform.MAIN_OVERLAY.encode()
 BAR_KEY = fy_platform.BAR_OVERLAY.encode()
 OVERLAY, BACKGROUND = 2, 3  # Kinds of program, from Valve's openvr.h.
 STANDING = 1
-WIDTH_RATIO = 800 / 1280
+WINDOW_WIDTH, WINDOW_HEIGHT = 800, 720  # As fy_overlay_browser makes it.
+WIDTH_RATIO = WINDOW_WIDTH / 1280
 LAUNCHER_MIN_WIDTH = 382
 LAUNCHER_MAX_WIDTH = 662
 LAUNCHER_HEIGHT = 140
@@ -63,20 +64,20 @@ class _Failure(Exception):
 
 def _frame(pose, width):
     if not math.isfinite(width) or width <= 0:
-        raise _Failure("Steam panel size is unavailable")
+        raise _Failure("Steam panel size is unavailable", "steam_window_unavailable")
     values = [[float(pose.m[r][k]) for k in range(4)] for r in range(3)]
     if not all(math.isfinite(v) for row in values for v in row):
-        raise _Failure("Steam panel pose is invalid")
+        raise _Failure("Steam panel pose is invalid", "steam_window_unavailable")
     lengths = [math.sqrt(sum(values[r][k] ** 2 for r in range(3))) for k in range(3)]
     scale = sum(lengths) / 3
     if not math.isfinite(scale) or scale <= 0 or max(lengths) - min(lengths) > scale * 0.001:
-        raise _Failure("Steam panel pose is invalid")
+        raise _Failure("Steam panel pose is invalid", "steam_window_unavailable")
     rotation = [[values[r][k] / scale for k in range(3)] for r in range(3)]
     for a in range(3):
         for b in range(a, 3):
             dot = sum(rotation[r][a] * rotation[r][b] for r in range(3))
             if abs(dot - (1 if a == b else 0)) > 0.02:
-                raise _Failure("Steam panel pose is invalid")
+                raise _Failure("Steam panel pose is invalid", "steam_window_unavailable")
     a, b, d = rotation
     det = (
         a[0] * (b[1] * d[2] - b[2] * d[1])
@@ -84,7 +85,7 @@ def _frame(pose, width):
         + a[2] * (b[0] * d[1] - b[1] * d[0])
     )
     if abs(det - 1) > 0.02:
-        raise _Failure("Steam panel pose is invalid")
+        raise _Failure("Steam panel pose is invalid", "steam_window_unavailable")
     return values, rotation, width * scale
 
 
@@ -109,10 +110,10 @@ def _right_pose(pose, width):
     return _placed_pose(values, rotation, 0, offset, own_width)
 
 
-def _above_pose(pose, width, launcher_width=LAUNCHER_MIN_WIDTH):
+def _above_pose(pose, width, pixel_width=LAUNCHER_MIN_WIDTH, pixel_height=LAUNCHER_HEIGHT):
     values, rotation, world_width = _frame(pose, width)
-    own_width = c.c_float(world_width * launcher_width / 1280).value
-    offset = own_width * LAUNCHER_HEIGHT / launcher_width / 2 + BAR_GAP
+    own_width = c.c_float(world_width * pixel_width / 1280).value
+    offset = own_width * pixel_height / pixel_width / 2 + BAR_GAP
     return _placed_pose(values, rotation, 1, offset, own_width)
 
 
@@ -357,6 +358,14 @@ class NativeOverlay:
             BAR_KEY,
             (anchor_x, 1.0),
             lambda pose, width: _above_pose(pose, width, launcher_width),
+        )
+
+    def window_above_bar(self):
+        """For a page when SteamVR has no window of Steam to stand beside."""
+        return self._position(
+            BAR_KEY,
+            (0.5, 1.0),
+            lambda pose, width: _above_pose(pose, width, WINDOW_WIDTH, WINDOW_HEIGHT),
         )
 
     def _action(self, name, *args):

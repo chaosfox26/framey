@@ -14,8 +14,8 @@ spec.loader.exec_module(maps)
 
 FRAMEY = """
 raise SystemExit("the map checker must not run Framey")
-PANEL_JS = ("inject.js",)
 """
+FRONTEND = 'PANEL_JS = ("inject.js",)\n'
 CALLS = """
 OWNER = {"lamp_set": "fy_lamp", "lamp_get": "fy_lamp"}
 JOBS = {"update": "do_update", "loader_update": "loader_update"}
@@ -98,6 +98,7 @@ class MapsTests(unittest.TestCase):
         self.root = Path(temporary.name)
         for name, text in {
             "framey.py": FRAMEY,
+            "fy_frontend.py": FRONTEND,
             "fy_calls.py": CALLS,
             "fy_access.py": ACCESS,
             "fy_names.py": 'LENT = {"do_update": "fy_jobs", "js": "fy_frontend"}\n',

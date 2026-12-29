@@ -16,6 +16,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import fy_decky_manager
+import fy_decky_rules as rules
 from test_fy_decky_runtime import ENTRY, Host, payload, runtime
 
 BROKEN = ENTRY.replace(
@@ -451,7 +452,7 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
 
     async def test_switching_on_reads_every_file_again_even_if_none_seems_changed(self):
         # A program that mapped a file into its memory can change it before Linux notes a new time.
-        blind = mock.patch.object(runtime, "_stamp", lambda meta: (meta.st_ino, meta.st_size, 0))
+        blind = mock.patch.object(rules, "_stamp", lambda meta: (meta.st_ino, meta.st_size, 0))
         with blind:
             await runtime.set_enabled(self.host, True)
             changed = runtime.acquire(self.host).root / "helper.py"
@@ -474,7 +475,7 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
             return real(root, digest, **options)
 
         self.publish("0.2.0")
-        with mock.patch.object(runtime, "verify_revision", verify):
+        with mock.patch.object(rules, "verify_revision", verify):
             stopped = await runtime.resume(self.host)
             self.assertEqual(stopped["error"]["code"], "core_abi")
             self.assertNotEqual(stopped["error"]["message"], "core_abi")

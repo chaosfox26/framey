@@ -12,8 +12,25 @@ const files = [
 	"fy-ui.js",
 	"fy-pages.js",
 	"fy-strings-en.js",
+	"fy-page-kit.js",
+	"fy-window-kit.js",
+	"fy-page-results.js",
+	"fy-versions.js",
+	"fy-upstream.js",
+	"fy-plugin-actions.js",
+	"fy-plugins-window.js",
 	"fy-modules.js",
+	"fy-store-data.js",
+	"fy-store-job.js",
+	"fy-store-view.js",
+	"fy-store-panel.js",
+	"fy-store-window.js",
 	"fy-catalog.js",
+	"fy-decky-store.js",
+	"fy-settings-updates.js",
+	"fy-settings-decky.js",
+	"fy-settings-panel.js",
+	"fy-settings-window.js",
 	"fy-settings.js",
 ];
 const script =
@@ -112,35 +129,11 @@ async function openSettings(page, category = "preferences", width = 746, height 
 		}.bind(null);
 	});
 	await page.addScriptTag({ content: script });
-	// An inert, exact-size owned content fixture isolates Options from changes to
-	// the shared shell; launcher/native routing has its own integration coverage.
-	await page.evaluate(
-		({ category, width, height }) => {
-			const shell = document.createElement("section");
-			shell.className = "fy-panel";
-			shell.dataset.fyNavigation = "single";
-			shell.dataset.fyLayout = "window";
-			shell.style.cssText =
-				"display:flex;position:absolute;inset:11px auto auto 11px;padding:16px;background:#0e141b;color:#fff;border-radius:6px;font:18px sans-serif;width:" +
-				width +
-				"px";
-			const box = document.createElement("div");
-			box.setAttribute("role", "tabpanel");
-			box.id = "settings-fixture";
-			box.style.height = height + "px";
-			box.style.width = width + "px";
-			shell.append(box);
-			document.body.append(shell);
-			window.openSettingsRoute = category =>
-				window.settingsCore.windowPages.find(route => route.id === "#settings:" + category).render(box);
-			window.openSettingsRoute(category);
-		},
-		{ category, width, height },
-	);
-	await expect(page.locator("#settings-fixture")).not.toContainText("Loading");
+	await page.evaluate(route => window.Framey.open(route), "#settings:" + category);
+	await expect(page.getByRole("tabpanel")).not.toContainText("Loading");
 }
 async function fits(page) {
-	const issues = await page.locator("#settings-fixture").evaluate(box => {
+	const issues = await page.getByRole("tabpanel").evaluate(box => {
 		const bounds = box.getBoundingClientRect();
 		return [...box.querySelectorAll("[role=button],[role=switch],[role=slider],input")]
 			.filter(node => {
@@ -155,62 +148,128 @@ async function fits(page) {
 			.map(node => node.getAttribute("aria-label"));
 	});
 	expect(issues).toEqual([]);
-	const overflow = await page.locator("#settings-fixture").evaluate(box => ({
+	const overflow = await page.getByRole("tabpanel").evaluate(box => ({
 		vertical: box.scrollHeight > box.clientHeight + 1,
 		horizontal: box.scrollWidth > box.clientWidth + 1,
 	}));
 	expect(overflow).toEqual({ vertical: false, horizontal: false });
 	await expect(
 		page
-			.locator("#settings-fixture")
+			.getByRole("tabpanel")
 			.getByRole("button", { name: /^(Previous|Next|Updates|Preferences|Maintenance|Worker|Support)$/ }),
 	).toHaveCount(0);
 }
-for (const [category, control] of [
-	["preferences", "Check automatically"],
-	["updates", "Check for updates"],
-	["maintenance", "Check project maintenance in the background"],
-	["worker", "Modules running at once"],
-	["decky", "Enable Decky compatibility"],
-	["support", "Panel status"],
+/* Sizes, targets and paging of these screens are checked in management-window.spec.mjs. */
+for (const [category, title, control] of [
+	["preferences", "More settings", "Check automatically"],
+	["updates", "Versions and notes", "Check for updates"],
+	["maintenance", "Upkeep checks", "Check if plugins are still maintained"],
+	["worker", "Memory", "Plugins running at once"],
+	["decky", "Decky support package", "Use Decky plugins"],
+	["support", "Status", /^Panel status/],
 ]) {
-	test("focused " + category + " screen fits large and reduced window bounds", async ({ page }) => {
+	test(category + " opens under its own title and fits two window sizes", async ({ page }) => {
 		await openSettings(page, category);
-		await expect(page.locator("#settings-fixture").getByLabel(control, { exact: true })).toBeVisible();
+		await expect(page.locator(".fy-panel-header")).toContainText(title);
+		await expect(page.getByRole("tabpanel").getByLabel(control, { exact: true })).toBeVisible();
 		await fits(page);
-		await page.screenshot({ path: "/tmp/framey-options-" + category + ".png" });
-		await page.locator("#settings-fixture").evaluate(box => {
-			box.style.width = "488px";
-			box.style.height = "493px";
-		});
+		await page.setViewportSize({ width: 520, height: 560 });
+		await page.evaluate(route => window.Framey.open(route), "#settings:" + category);
+		await expect(page.locator(".fyp-foot")).toBeVisible();
 		await fits(page);
 	});
 }
 test("Update confirmation, result and exact candidate stay inside one window", async ({ page }) => {
 	await openSettings(page, "updates");
-	const box = page.locator("#settings-fixture");
+	const box = page.getByRole("tabpanel");
+	await box.getByRole("button", { name: "Check for updates", exact: true }).click();
 	await box.getByRole("button", { name: "Update", exact: true }).click();
 	await expect(box).toContainText("Available: v1.2.0");
 	await fits(page);
 	expect(await page.evaluate(() => window.requests.filter(request => request.method === "loader_update").length)).toBe(
 		0,
 	);
+	/* A question takes no press by pointer in its first half second. */
+	await page.waitForTimeout(600);
 	await box.getByRole("button", { name: "Update now", exact: true }).click();
 	await expect(box).toContainText("Updated, Framey is restarting");
 	await fits(page);
 	await box.getByRole("button", { name: "Back", exact: true }).click();
 	await expect(box.getByRole("button", { name: "Check for updates", exact: true })).toBeVisible();
 });
-test("history filtering reaches the final version and notes expose complete searchable text", async ({ page }) => {
+for (const [width, height] of [
+	[746, 608],
+	[488, 493],
+])
+	test("going back to Framey 1.0.1 and its question fit " + width + "x" + height, async ({ page }, testInfo) => {
+		await openSettings(page, "updates", width, height);
+		const box = page.getByRole("tabpanel");
+		await page.evaluate(() => {
+			window.replies.loader = { commit: "1234567", kept: true, first: "1.0.1" };
+			window.replies.loader_roll = { ok: true };
+			window.Framey.open("#home");
+			window.Framey.open("#settings:updates");
+		});
+		const row = box.getByRole("button", { name: /^Use Framey 1\.0\.1/ });
+		await expect(box.getByRole("button", { name: "Check for updates", exact: true })).toBeVisible();
+		for (let turn = 0; turn < 5 && !(await row.isVisible()); turn++)
+			await box.getByRole("button", { name: "Next page", exact: true }).click();
+		await expect(row).toBeVisible();
+		await expect(box.getByRole("button", { name: /^Go back a version/ })).toHaveCount(0);
+		await fits(page);
+		await page.screenshot({ path: testInfo.outputPath("first-row.png") });
+		await row.click();
+		await expect(page.locator(".fy-panel-header")).toContainText("Go back to Framey 1.0.1?");
+		await expect(box).toContainText("Only the Framey App brings the new Framey back.");
+		await expect(box).toContainText("has no safe mode");
+		await fits(page);
+		await page.screenshot({ path: testInfo.outputPath("first-question.png") });
+		/* A question takes no press by pointer in its first half second. */
+		await page.waitForTimeout(600);
+		await box.getByRole("button", { name: "Go back", exact: true }).click();
+		await expect(box).toContainText("Framey is restarting");
+	});
+test("the repair card and its question about Framey 1.0.1 stay inside the card", async ({ page }, testInfo) => {
 	await openSettings(page, "updates");
-	const box = page.locator("#settings-fixture");
-	await box.getByRole("button", { name: "History", exact: true }).click();
-	await box.getByRole("searchbox", { name: "Find a version" }).fill("Build 29");
-	await box.getByRole("button", { name: "Build 29", exact: true }).click();
+	const source = readFileSync(resolve(root, "fy-rescue.js"), "utf8").trim().replace(/;$/, "");
+	const problem = "Its window cannot open because this part of it is damaged: fy_session.";
+	await page.addScriptTag({ content: source + "(" + JSON.stringify({ problem, token: "t", first: "1.0.1" }) + ");" });
+	const card = page.locator("#framey-rescue");
+	// The buttons of the question wait in the card, hidden, and would measure 0.
+	const inside = () =>
+		card.evaluate(node => {
+			const around = node.getBoundingClientRect(),
+				rows = [...node.querySelectorAll("button")].filter(b => b.offsetParent).map(b => b.getBoundingClientRect());
+			return (
+				around.top >= 0 &&
+				rows.every(r => r.right <= around.right && r.bottom <= around.bottom && r.top === rows[0].top)
+			);
+		});
+	expect(await inside()).toBe(true);
+	await page.screenshot({ path: testInfo.outputPath("card.png") });
+	await card.getByRole("button", { name: "Use Framey 1.0.1" }).click();
+	await expect(card.getByRole("button", { name: "Go back" })).toBeVisible();
+	expect(await inside()).toBe(true);
+	await page.screenshot({ path: testInfo.outputPath("card-question.png") });
+});
+test("the version list reaches the last version, and its notes can be read to the end", async ({ page }) => {
+	await openSettings(page, "updates");
+	const box = page.getByRole("tabpanel");
+	const next = box.getByRole("button", { name: "Next page", exact: true });
+	const history = box.getByRole("button", { name: /^History/ });
+	while (!(await history.count()) && (await next.isEnabled())) await next.click();
+	await history.click();
+	await expect(box.getByRole("button", { name: /^Build 0,/ })).toBeVisible();
+	while ((await next.count()) && (await next.isEnabled())) await next.click();
+	await box.getByRole("button", { name: /^Build 29,/ }).click();
 	await expect(box).toContainText("Compatible fixture");
 	await fits(page);
 	await box.getByRole("button", { name: "Release notes", exact: true }).click();
-	await box.getByRole("searchbox", { name: "Find in text" }).fill("LAST NOTE MARKER");
+	await expect(box).toContainText("Fixture release notes");
+	while ((await next.count()) && (await next.isEnabled())) {
+		await fits(page);
+		await next.click();
+	}
 	await expect(box).toContainText("LAST NOTE MARKER");
 	await fits(page);
 });
@@ -218,7 +277,6 @@ test("history filtering reaches the final version and notes expose complete sear
 test("launcher-owned Options routes render directly in the real shared window", async ({ page }) => {
 	await openSettings(page, "preferences");
 	await page.evaluate(() => {
-		document.querySelector("#settings-fixture").parentElement.remove();
 		window.Framey.open("#settings:updates");
 	});
 	const content = page.getByRole("tabpanel");
@@ -237,20 +295,17 @@ test("Decky download failure stays off and the disabled Store points directly to
 	page,
 }, testInfo) => {
 	await openSettings(page, "decky", 488, 493);
-	const box = page.locator("#settings-fixture");
-	await box.getByRole("switch", { name: "Enable Decky compatibility" }).click();
+	const box = page.getByRole("tabpanel");
+	await box.getByRole("switch", { name: "Use Decky plugins" }).click();
 	await expect(box).toContainText("No runtime release has been published");
-	await expect(box.getByRole("switch", { name: "Enable Decky compatibility" })).toHaveAttribute(
-		"aria-checked",
-		"false",
-	);
+	await expect(box.getByRole("switch", { name: "Use Decky plugins" })).toHaveAttribute("aria-checked", "false");
 	await fits(page);
 	await page.screenshot({
 		path: testInfo.outputPath("decky-download-unavailable.png"),
 	});
-	await page.evaluate(() => window.Framey.pages.decky_store.render(document.getElementById("settings-fixture")));
-	await expect(box).toContainText("Decky compatibility is off");
-	await expect(box.getByRole("button", { name: "Decky compatibility settings" })).toBeVisible();
+	await page.evaluate(() => window.Framey.open("#decky-store"));
+	await expect(box).toContainText("Decky support is off");
+	await expect(box.getByRole("button", { name: "Decky settings" })).toBeVisible();
 	await fits(page);
 	await expect
 		.poll(() => page.evaluate(() => window.requests.filter(request => request.method === "catalog_list").length))

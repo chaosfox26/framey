@@ -23,7 +23,15 @@ CODE = {".py", ".pyi", ".js", ".mjs", ".ts", ".sh"}
 MADE = {"node_modules", "__pycache__"}
 # In the top folder: tests are described by their own names; the rest is made by tools, or a
 # person's own plugins.
-TOP_NOT_LISTED = {"tests", "plugins", "store", "dist", "test-results", "playwright-report"}
+TOP_NOT_LISTED = {
+    "starters",
+    "tests",
+    "plugins",
+    "store",
+    "dist",
+    "test-results",
+    "playwright-report",
+}
 FILE_CELL = re.compile(r"`([\w./-]+\.(?:pyi?|m?js|ts|sh))`")
 CALL_CELL = re.compile(r"`(?:await )?([\w.]*\w).*`")
 DATA_TITLE = ["What", "Owner", "Where"]
@@ -75,10 +83,10 @@ class Tables:
 
 
 def panel_scripts(root):
-    for node in parse(root / "framey.py").body:
+    for node in parse(root / "fy_frontend.py").body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "PANEL_JS":
             return ast.literal_eval(node.value)
-    raise SystemExit("framey.py no longer has the list PANEL_JS")
+    raise SystemExit("fy_frontend.py no longer has the list PANEL_JS")
 
 
 def parse(path):

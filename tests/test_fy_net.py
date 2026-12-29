@@ -479,6 +479,19 @@ class Redirects(Base):
         r = await self.get(self.target(302, "http://good.test/ok"), allow_http=True)
         self.assertEqual(r["status"], 200)
 
+    def fetched_staying(self, path):
+        track, end = fy_net._Transfer(), time.monotonic() + 5
+        return fy_net._run("https://good.test" + path, "GET", {}, None, end, 1000, None, False,
+                           lambda h, p: [PUBLIC], local_opener(self.port), track, binary=True, stay=True)
+
+    async def test_a_download_that_must_stay_never_asks_another_server(self):
+        self.assertTrue(await asyncio.to_thread(self.fetched_staying, self.target(302, "/ok")))
+        for url in ("https://other.test/ok", "https://good.test:444/ok"):
+            with self.assertRaises(fy_net.NetError) as c:
+                await asyncio.to_thread(self.fetched_staying, self.target(302, url))
+            self.assertEqual(c.exception.code, "redirect_blocked")
+        self.assertEqual([p for _, p, _, _ in self.server.log if p == "/ok"], ["/ok"])
+
     async def test_redirect_limit(self):
         self.assertEqual(await self.code("/self"), "redirect_blocked")
         self.assertEqual(sum(1 for _, p, _, _ in self.server.log if p == "/self"), 6)
@@ -631,8 +644,10 @@ class Adapter(Base):
         r = await fy_net.METHODS["fetch"](self.host(), {"pid": "fan", "url": "http://good.test/x"})
         self.assertEqual(r["code"], "scheme")
         self.assertIn("error", r)
-        r = await fy_net.METHODS["fetch"](self.host(), {"pid": "fan", "url": "https://good.test/x", "dest": "runtime:evil"})
-        self.assertNotEqual(r.get("code"), "bad_dest")
+        with mock.patch.object(fy_net, "_gai", side_effect=OSError("no network in tests")) as lookup:
+            r = await fy_net.METHODS["fetch"](self.host(), {"pid": "fan", "url": "https://good.test/x", "dest": "runtime:evil"})
+        lookup.assert_called_once()
+        self.assertEqual(r["code"], "network")
         self.assertFalse((self.dirs.runtime / "evil").exists())
         r = await fy_net.METHODS["fetch"](self.host(), "junk")
         self.assertEqual(r["code"], "bad_request")

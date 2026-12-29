@@ -13,7 +13,7 @@ const wrapper = execFileSync(
 		"import sys; sys.path.insert(0, sys.argv[1])\n" +
 			"from decky_runtime import importer\n" +
 			"report = dict(name='Example', frontend_format='esm', module_graph={}, has_backend=False)\n" +
-			"sys.stdout.write(importer._main_source({'dist/index.js': b'export default 1'}, report, {}))",
+			"sys.stdout.write(importer.wrapper.main_source({'dist/index.js': b'export default 1'}, report, {}))",
 		path.resolve(__dirname, "../.."),
 	],
 	{ encoding: "utf8" },

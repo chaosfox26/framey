@@ -266,17 +266,22 @@ class ArchiveIdentityTests(unittest.IsolatedAsyncioTestCase):
     async def test_timed_out_header_thread_keeps_the_slot_until_it_finishes(self):
         await self.stalled_inspection(True)
 
-    async def test_default_archive_download_uses_bounded_cancellable_bytes_fetch(self):
+    async def test_default_archive_download_goes_through_the_disk_with_a_limit(self):
         selected = await self.selection()
         self.catalog.archive_fetcher = None
-        data = self.data["2.0.0"]
-        fetch = mock.AsyncMock(return_value=data)
-        with mock.patch.object(decky.fy_net, "fetch_bytes", fetch):
+        asked = []
+
+        def fetch(host, url, headers, hosts, limit, progress, to):
+            asked.append((url, headers, limit))
+            to.write(self.data["2.0.0"])
+            return to
+
+        with mock.patch.object(decky.package.fy_fetch, "fetch", fetch):
             result = await self.catalog.assess(selected)
         self.assert_receipt(result, selected, "2.0.0")
-        fetch.assert_awaited_once_with("_core", decky.CDN + self.hashes["2.0.0"] + ".zip",
-                                      headers={"User-Agent": "Framey/1.0.2 (+https://github.com/chaosfox26/framey)"},
-                                      timeout=30, max_bytes=decky.ARCHIVE_MAX)
+        self.assertEqual(asked, [(decky.CDN + self.hashes["2.0.0"] + ".zip",
+                                  {"User-Agent": "Framey/1.0.2 (+https://github.com/chaosfox26/framey)"},
+                                  decky.ARCHIVE_MAX)])
 
     async def test_successful_inspection_is_read_only_and_does_not_reuse_a_stale_verdict(self):
         selected = await self.selection()
@@ -295,8 +300,9 @@ class ArchiveIdentityTests(unittest.IsolatedAsyncioTestCase):
         selected = await self.selection()
         before = self.disk_snapshot()
         url = decky.CDN + self.hashes["2.0.0"] + ".zip"
-        self.artifacts[url] = b"x" * (decky.ARCHIVE_MAX + 1)
-        result = await self.catalog.assess(selected)
+        self.artifacts[url] = b"x" * 5_000_001
+        with mock.patch.object(decky.package, "ARCHIVE_MAX", 5_000_000):
+            result = await self.catalog.assess(selected)
         self.assertEqual(result.get("code"), "bad_archive")
         self.assertNotIn("assessment", result)
         self.assertEqual(self.archive_calls, [(url, decky.ARCHIVE_MAX)])

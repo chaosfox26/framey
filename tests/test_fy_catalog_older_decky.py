@@ -41,6 +41,8 @@ def older_package(folder):
 
 
 class OlderPackage(decky.ImportCase):
+    archive_max = 5_000_000  # What it asked for then.
+
     def setUp(self):
         super().setUp()
         self.addCleanup(self.forget)

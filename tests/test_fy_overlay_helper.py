@@ -55,8 +55,9 @@ class HelperTests(unittest.TestCase):
 
     def test_a_failure_keeps_its_code(self):
         adapter = self.adapter("barless")
-        self.assertFalse(adapter.position_above_bar(0.5)["ok"])
-        self.assertEqual(adapter.problem, "steam_window_unavailable")
+        for place in (adapter.window_above_bar, lambda: adapter.position_above_bar(0.5)):
+            self.assertFalse(place()["ok"])
+            self.assertEqual(adapter.problem, "steam_window_unavailable")
         self.assertTrue(adapter.last_error)
         self.assertTrue(adapter.show_own()["ok"])
         self.assertIsNone(adapter.problem)

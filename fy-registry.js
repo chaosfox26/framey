@@ -133,6 +133,7 @@
 			core.dispose(id);
 			mods[k] = p;
 		}
+		if (core.onRegister) core.onRegister(p);
 		return api;
 	};
 	const proxy = i => {
@@ -163,10 +164,11 @@
 		defineProperty(o, "panelOpen", { get: () => framey.panelOpen, enumerable: true });
 		return freezeObject(o);
 	};
-	const bindPlugin = (id, tok, meta) => {
+	/* `old`: a plugin made for Framey 1.0, which may have the name of a later part of Framey. Only fy-old-plugins.js says so. */
+	const bindPlugin = (id, tok, meta, old) => {
 		if (core.ended()) throw new Error("Framey panel disposed");
 		if (typeof id !== "string" || !ID.test(id)) throw new Error("invalid module id");
-		if (RESERVED.includes(id)) throw new Error("module id " + id + " is reserved");
+		if (RESERVED.includes(id) && !(old === true && id !== "core")) throw new Error("module id " + id + " is reserved");
 		if (typeof tok !== "string" || tok.length < 8 || tok.length > 256) throw new Error("invalid module token");
 		if (callers.has(id) ? callers.get(id) !== tok : callers.size >= 64)
 			throw new Error("module id " + id + " is already in use");

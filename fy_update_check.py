@@ -29,6 +29,7 @@ from fy_update_words import (
     LINKED,
     NEEDS_CHANNEL,
     PROTECTED_UPDATE,
+    TEST_VERSION,
     UpdateError,
     is_rate_limit,
 )
@@ -86,6 +87,13 @@ def is_prerelease(host, g, tag):
     return bool(release and release["prerelease"])
 
 
+def manifest_of(host, g, sha):
+    """The plugin.json of that commit, or None when it is not usable."""
+    j = host.api_json("%s/%s/contents/plugin.json?ref=%s" % (g[0], g[1], sha))
+    meta = loads(base64.b64decode(j["content"]).decode("utf-8"))
+    return meta if isinstance(meta, dict) and isinstance(meta.get("version", ""), str) else None
+
+
 class Releases:
     """Release lists and notes from GitHub, kept in memory for five minutes."""
 
@@ -129,7 +137,8 @@ class Releases:
         linked = pid != "_loader" and is_link(host.plugin_dir(pid))
         installed = self.ctx.loader_sha() if pid == "_loader" else self.ctx.sha(pid)
         cur = parse_version(curver)
-        stable = self.ctx.channel() != "prerelease"
+        own = pid == "_loader"
+        stable = (self.ctx.loader_channel() if own else self.ctx.channel()) != "prerelease"
         try:
             rows, more = await self.page(g, page)
             missing = page == 1 and not rows
@@ -185,7 +194,9 @@ class Releases:
             elif linked:
                 reason = LINKED
             elif r["prerelease"] and stable:
-                reason = "Prerelease: switch the channel to Prerelease first"
+                reason = (
+                    TEST_VERSION if own else "Prerelease: switch the channel to Prerelease first"
+                )
             compat = {"badge": "unknown", "msg": "Checked before install"}
             if now_ and m is not None:
                 bad = host.gate(m)
@@ -222,15 +233,7 @@ class Releases:
 
     async def manifest_at(self, g, sha):
         try:
-            j = await asyncio.to_thread(
-                self.host.api_json, "%s/%s/contents/plugin.json?ref=%s" % (g[0], g[1], sha)
-            )
-            meta = loads(base64.b64decode(j["content"]).decode("utf-8"))
-            return (
-                meta
-                if isinstance(meta, dict) and isinstance(meta.get("version", ""), str)
-                else None
-            )
+            return await asyncio.to_thread(manifest_of, self.host, g, sha)
         except Exception:
             return None
 
@@ -253,8 +256,31 @@ class Releases:
             if not new:
                 raise ValueError("unrecognised release tag " + tag)
             return {"state": "update" if cur is None or new > cur else "current", "latest": tag}
-        sha = host.latest(*g)
-        return {"state": "current" if sha == self.ctx.sha(m["id"]) else "update", "latest": sha[:7]}
+        return self._compared(m, g)
+
+    def newest(self, m, g):
+        """Whether a plugin's project has newer code than the copy here.
+
+        Older code is no update, but Versions still offers it.
+        """
+        found = self._compared(m, g)
+        return {"state": found["state"], "latest": found["latest"]}
+
+    def _compared(self, m, g):
+        """The same, with the version number the project gives, or an empty one when it cannot be read."""
+        sha, version = self.host.latest(*g), ""
+        if sha != self.ctx.sha(m["id"]):
+            try:
+                version = (manifest_of(self.host, g, sha) or {}).get("version", "")
+            except Exception as e:
+                if is_rate_limit(e):
+                    raise
+        state = self.ctx.plugin_state(m, version, sha)
+        return {
+            "state": "update" if state == "update" else "current",
+            "latest": sha[:7],
+            "version": version,
+        }
 
 
 class LoaderVersions:
@@ -265,7 +291,7 @@ class LoaderVersions:
 
     async def candidate(self, channel=None):
         host = self.host
-        ch = self.ctx.channel(channel)
+        ch = self.ctx.loader_channel(channel)
         try:
             if ch == "stable":
                 r = parse_release(
@@ -275,8 +301,10 @@ class LoaderVersions:
                 raw = await asyncio.to_thread(
                     host.api_json, "%s/%s/releases?per_page=%d" % (LOADER + (PAGE,))
                 )
-                r = next(
-                    (x for x in map(parse_release, raw if isinstance(raw, list) else []) if x), None
+                found = [x for x in map(parse_release, raw if isinstance(raw, list) else []) if x]
+                known = [x for x in found if parse_version(x["tag"])]
+                r = max(
+                    known, key=lambda x: parse_version(x["tag"]), default=next(iter(found), None)
                 )
             if not r:
                 raise ValueError("unexpected reply from GitHub")
@@ -290,7 +318,9 @@ class LoaderVersions:
             "commit": sha,
             "prerelease": r["prerelease"],
             "published": r["published"],
-            "label": self.ctx.label(r["prerelease"]),
+            "label": "Test version"
+            if r["prerelease"] and self.ctx.tests_framey()
+            else self.ctx.label(r["prerelease"]),
             "channel": ch,
             "notes": r["body"][:600],
         }
@@ -298,15 +328,20 @@ class LoaderVersions:
     def allowed(self, cand, confirm=False):
         if not isinstance(cand, dict) or not cand.get("tag"):
             return {"error": "Choose a Framey version from the list first.", "code": "no_candidate"}
-        if cand.get("prerelease") and self.ctx.channel() != "prerelease":
-            return {
-                "error": NEEDS_CHANNEL,
-                "code": "prerelease",
-            }
+        if cand.get("prerelease") and self.ctx.loader_channel() != "prerelease":
+            return {"error": TEST_VERSION, "code": "prerelease"}
         new, cur = parse_version(cand["tag"]), parse_version(self.host.VERSION)
         if (new is None or (cur and new < cur)) and not confirm:
             return {"confirm": (CONFIRM if new else CONFIRM_UNKNOWN) % cand["tag"]}
         return None
+
+    async def pick(self, confirm=False):
+        """What an ordinary update installs: its tag and commit. Without a commit: why not."""
+        cand = await self.candidate()
+        if cand.get("error"):
+            return {"error": cand["error"]}
+        picked = {"tag": cand["tag"], "commit": cand["commit"]}
+        return self.allowed(cand, confirm) or picked
 
     @safe
     async def install(self, tag, confirm):
@@ -330,30 +365,28 @@ class LoaderVersions:
         cand = await self.candidate()
         if cand.get("error"):
             return {"loader": {"state": "error", "msg": cand["error"]}}
-        cur = self.ctx.loader_sha()
-        same = cand["commit"] == cur
-        new, old = parse_version(cand["tag"]), parse_version(self.host.VERSION)
-        down = not same and bool(new and old and new < old)
-        state = "current" if same else "update"
+        stored = self.ctx.loader_state(cand)
+        state = "current" if stored == "current" else "update"
+        commit = self.ctx.loader_sha()[:7]
+        tag = cand["tag"] if state == "current" else ""
         installed = {
             "version": self.host.VERSION,
-            "commit": cur[:7],
-            "tag": cand["tag"] if same else "",
+            "commit": commit,
+            "tag": tag,
         }
         loader = {
             "state": state,
             "latest": cand["tag"],
-            "installed": cand["tag"] if same else cur[:7],
+            "installed": tag or commit,
             "candidate": {
                 k: cand[k] for k in ("tag", "commit", "prerelease", "published", "label", "channel")
             },
-            "downgrade": down,
+            "downgrade": stored == "downgrade",
             "channel_fallback": self.ctx.pref("channel") == "prerelease"
-            and self.ctx.channel() != "prerelease",
+            and self.ctx.loader_channel() != "prerelease",
         }
         if state == "update":
             loader["notes"] = cand["notes"]
-        stored = "current" if same else ("downgrade" if down else "update")
         try:
             s = self.record.store(lambda u: u["loader"].update(tag=cand["tag"], state=stored))
             await self.record.notify(s)

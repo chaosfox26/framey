@@ -73,7 +73,7 @@ class InspectionLimitReason(unittest.IsolatedAsyncioTestCase):
             return json.dumps(feed).encode()
         async def archive(url, max_bytes):
             attempts.append(url)
-            self.assertEqual(max_bytes, 5_000_000)
+            self.assertEqual(max_bytes, 100_000_000)
             if len(attempts) == 1:
                 raise fy_net.NetError("too_large", "private internal details")
             return payload
@@ -84,7 +84,7 @@ class InspectionLimitReason(unittest.IsolatedAsyncioTestCase):
             request = {"source": "decky_stable", "id": entry["id"], "identity": entry["identity"],
                        "version_identity": entry["versions"][0]["identity"], "confirm": True}
             result = await service.assess(request)
-            self.assertEqual(result, {"code": "too_large", "error": "This package exceeds the 5 MB inspection limit; compatibility remains unverified."})
+            self.assertEqual(result, {"code": "too_large", "error": "The package is over 100 MB, which is the most that Framey takes."})
             self.assertIsNone(service.inspection)
             retried = await service.assess(request)
             self.assertEqual(retried["assessment"]["status"], "incompatible")

@@ -1,6 +1,15 @@
 """Remembers what the last update checks found, and tells the badge and the notices."""
 
-from fy_update_base import clean_text, disabled_in, frozen_in, prefs_of, valid_id
+from fy_catalog_format import read_decky_receipt, read_receipt
+from fy_update_base import (
+    clean_text,
+    disabled_in,
+    frozen_in,
+    is_protected,
+    parse_version,
+    prefs_of,
+    valid_id,
+)
 
 
 def number(x):
@@ -17,6 +26,7 @@ def normalise(u):
         "last": number(u.get("last")),
         "next_ok": number(u.get("next_ok")),
         "fails": int(number(u.get("fails"))),
+        "asked": u.get("asked") is True,
         "loader": {
             "tag": loader.get("tag") if isinstance(loader.get("tag"), str) else "",
             "state": loader.get("state") if isinstance(loader.get("state"), str) else "",
@@ -27,6 +37,26 @@ def normalise(u):
             "plugins": {k: v for k, v in sp.items() if valid_id(k) and isinstance(v, str)},
         },
     }
+
+
+def message(tag, names):
+    """The words for a new Framey (its version, or ""), for the named plugins, or for both."""
+    framey = "Framey %s is ready." % tag
+    listed = ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
+    settings = {"id": "open:settings", "label": "Open Settings"}
+    plugins = {"id": "open:modules", "label": "Open Plugins"}
+    if not names:
+        title, body = "Framey update available", framey + " Open Settings to review and update."
+    elif not tag:
+        title, body = (
+            "Plugin updates available (%d)" % len(names),
+            "Updates are ready for: " + listed,
+        )
+    else:
+        title = "Updates available (%d)" % (len(names) + 1)
+        body = framey + " Updates are also ready for: " + listed
+    actions = [plugins] * bool(names) + [settings] * bool(tag)
+    return {"title": clean_text(title, 80), "body": clean_text(body, 400), "actions": actions}
 
 
 class Record:
@@ -45,25 +75,72 @@ class Record:
         host.save(s)
         return s
 
+    def judged(self, m, found, before):
+        """The record of one checked plugin. A plugin put there by hand does not know its commit. When the version
+        numbers do not tell either, its first check only remembers the newest one, and a later one is news."""
+        r = {"latest": found["latest"], "state": found["state"]}
+        told = parse_version(found.get("version")) and parse_version(m.get("version"))
+        if (
+            r["state"] == "update"
+            and not told
+            and not self.ctx.sha(m["id"])
+            and not is_protected(m)
+        ):
+            r["base"] = (before or {}).get("base") or r["latest"]
+            r["state"] = "current" if r["base"] == r["latest"] else "update"
+        return r
+
+    def replaced(self, pid):
+        """Another package is in place, so what was found out about the one before does not count for it."""
+        try:
+            self.store(lambda u: u["plugins"].pop(pid, None))
+        except Exception as e:
+            self.host.log("could not store update state:", e)
+
     def mark(self, pid, latest, state="current"):
         try:
             self.store(lambda u: u["plugins"].__setitem__(pid, {"latest": latest, "state": state}))
         except Exception as e:
             self.host.log("could not store update state:", e)
 
+    def _news(self, s):
+        """The plugins with an update that somebody would want to hear about, as {id: version}."""
+        u, off, frozen = normalise(s.get("updates")), disabled_in(s), frozen_in(s)
+        ids = {m["id"] for m in self.host.manifests()}
+        return {
+            pid: r.get("latest")
+            for pid, r in sorted(u["plugins"].items())
+            if pid in ids
+            and pid not in off
+            and pid not in frozen
+            and r.get("state") == "update"
+            and not self._has(pid, r.get("latest"))
+        }
+
+    def _has(self, pid, latest):
+        """An update that arrived another way, such as from the Store, is no news any more."""
+        receipt = read_receipt(self.host.PLUGINS / pid) or {"source": {}}
+        decky = read_decky_receipt(self.host.PLUGINS / pid) or {}
+        have = self.ctx.sha(pid) or receipt["source"].get("commit") or decky.get("hash") or ""
+        return bool(have) and have[:7] == latest
+
+    def waiting(self, state=None):
+        """The plugins that have an update, and whether Framey itself has one."""
+        s = state if isinstance(state, dict) else self.host.settings()
+        return list(self._news(s)), normalise(s.get("updates"))["loader"]["state"] == "update"
+
     def badge(self, state=None):
-        host = self.host
-        s = state if isinstance(state, dict) else host.settings()
-        u = normalise(s.get("updates"))
-        off, frozen = disabled_in(s), frozen_in(s)
-        ids = {m["id"] for m in host.manifests()}
-        n = sum(
-            1
-            for pid, r in u["plugins"].items()
-            if pid in ids and pid not in off and pid not in frozen and r.get("state") == "update"
-        )
-        loader = u["loader"]["state"] == "update"
-        return {"n": n + int(loader), "loader": loader}
+        plugins, loader = self.waiting(state)
+        return {"n": len(plugins) + int(loader), "loader": loader}
+
+    async def forget(self):
+        """Nobody looks any more, so nothing found earlier is shown. The next look starts afresh."""
+        try:
+            s = self.store(lambda u: u.update(plugins={}, loader={"tag": "", "state": ""}, last=0))
+        except Exception as e:
+            self.host.log("could not store update state:", e)
+            return
+        await self.push(s)
 
     async def checked(self, checked):
         recs = {
@@ -94,71 +171,40 @@ class Record:
             except Exception as e:
                 self.host.log("badge push failed:", e)
 
-    async def notify(self, s):
-        host = self.host
+    def _unsaid(self, s):
+        """What the person wants to hear about and has not been told: Framey's version, and {id: version}."""
         prefs, u = prefs_of(s), normalise(s.get("updates"))
+        tag, plugins = "", {}
+        if prefs.get("notify_loader") is True and u["loader"]["state"] == "update":
+            tag = u["loader"]["tag"] if u["loader"]["tag"] != u["seen"]["loader"] else ""
+        if prefs.get("notify_plugins") is True:
+            plugins = {
+                pid: latest
+                for pid, latest in self._news(s).items()
+                if isinstance(latest, str) and latest and u["seen"]["plugins"].get(pid) != latest
+            }
+        return tag, plugins
+
+    async def notify(self, s):
+        """One message for everything new, and never again for the same versions."""
+        host = self.host
         if not host.attached("main"):
             return
-        off, frozen = disabled_in(s), frozen_in(s)
-        ms = {m["id"]: m for m in host.manifests()}
-        sent = {}
-        tag = u["loader"]["tag"]
-        if (
-            prefs.get("notify_loader") is True
-            and u["loader"]["state"] == "update"
-            and tag
-            and tag != u["seen"]["loader"]
-        ):
-            try:
-                await host.notify_page(
-                    "_core",
-                    "notice",
-                    {
-                        "title": "Framey update available",
-                        "body": clean_text(
-                            "Framey %s is ready. Open Settings to review and update." % tag, 400
-                        ),
-                        "actions": [{"id": "open:settings", "label": "Open Settings"}],
-                    },
-                )
-                sent["loader"] = tag
-            except Exception as e:
-                host.log("notice failed:", e)
-        if prefs.get("notify_plugins") is True:
-            fresh = [
-                (pid, r["latest"])
-                for pid, r in sorted(u["plugins"].items())
-                if pid in ms
-                and pid not in off
-                and pid not in frozen
-                and r.get("state") == "update"
-                and isinstance(r.get("latest"), str)
-                and r["latest"]
-                and u["seen"]["plugins"].get(pid) != r["latest"]
-            ]
-            if fresh:
-                names = ", ".join(ms[p].get("name", p) for p, _ in fresh[:5]) + (
-                    " and more" if len(fresh) > 5 else ""
-                )
-                try:
-                    await host.notify_page(
-                        "_core",
-                        "notice",
-                        {
-                            "title": clean_text("Plugin updates available (%d)" % len(fresh), 80),
-                            "body": clean_text("Updates are ready for: " + names, 400),
-                            "actions": [{"id": "open:modules", "label": "Open Plugins"}],
-                        },
-                    )
-                    sent["plugins"] = dict(fresh)
-                except Exception as e:
-                    host.log("notice failed:", e)
-        if sent:
+        tag, plugins = self._unsaid(s)
+        if not tag and not plugins:
+            return
+        names = {m["id"]: m.get("name", m["id"]) for m in host.manifests()}
+        try:
+            await host.notify_page("_core", "notice", message(tag, [names[p] for p in plugins]))
+        except Exception as e:
+            host.log("notice failed:", e)
+            return
 
-            def mark(x):
-                if "loader" in sent:
-                    x["seen"]["loader"] = sent["loader"]
-                x["seen"]["plugins"].update(sent.get("plugins", {}))
-                x["seen"]["plugins"] = {k: v for k, v in x["seen"]["plugins"].items() if k in ms}
+        def mark(u):
+            seen = u["seen"]
+            seen["loader"] = tag or seen["loader"]
+            seen["plugins"] = {
+                k: v for k, v in {**seen["plugins"], **plugins}.items() if k in names
+            }
 
-            self.store(mark)
+        self.store(mark)

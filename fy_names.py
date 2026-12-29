@@ -6,13 +6,13 @@ LENT = {
     for module, names in {
         "fy_cdp": "WS tabs cdp_owner_ok close_writer overlay_key MAX_MSG",
         "fy_frontend": (
-            "js trusted_input ICON_DEFAULT Main prelude panel_js wanted_parts absent_parts parse_check leave_out replay plugin_args "
-            "load_plugin page_reload main_code bar_code"
+            "PANEL_JS js trusted_input ICON_DEFAULT Main prelude panel_js wanted_parts absent_parts parse_check leave_out replay plugin_args "
+            "load_plugin page_reload main_code bar_code plugins_start FAMILIES send_family"
         ),
         "fy_access": (
             "SCOPED NOAUTH decky_managed runtime_allows may_load enabled backend_admitted "
             "invalidate_callers steam_revoke_targets caller_identity steam_caller "
-            "steam_target_allowed same drop_tok new_tok page_root_ok request authorize "
+            "steam_target_allowed same drop_tok new_tok page_root_ok payload_max request authorize "
             "backend_ok"
         ),
         "fy_surface": (
@@ -33,23 +33,27 @@ LENT = {
         "fy_github": "api api_json latest release",
         "fy_diag": "log_tail",
         "fy_way_in": "page_absent no_place open_inside launcher",
-        "fy_startup": "name_lost_files start_optional start_parts down",
+        "fy_setup": "read_setup",
+        "fy_old_service": "more_memory",
+        "fy_first_minute": "remove_went_back",
+        "fy_protected": "SUDO ENV ETC KEYGEN PRINCIPAL HOSTS NOSETUP",
+        "fy_startup": "flush_install name_lost_files start_optional start_parts down",
         "fy_jobs": (
             "rand mark_current probe rel_probe explained look update_event after_update "
             "maint_run maint_spawn do_check do_update do_finish do_retry do_rollback"
         ),
         "fy_calls": (
-            "EDIT UPDATED RELOAD PAGE_FORBIDDEN BUSY OWNER LOCKED DEV_OFF JOBS "
-            "mark report reload_one info delegate resync settled core run"
+            "EDIT UPDATED RELOAD PAGE_FORBIDDEN BUSY OWNER LOCKED DEV_OFF JOBS restarting before_restart "
+            "page_place mark report reload_one info delegate resync settled core run bring_card_back"
         ),
         "fy_backends": (
-            "sup backend backend_check backend_runtime decky_runtime_stop "
-            "refresh_decky_surfaces decky_runtime_start load_backends drop reload"
+            "sup backend backend_check backend_runtime backend_before decky_runtime_stop "
+            "refresh_decky_surfaces decky_runtime_start load_backends load_backend drop reload"
         ),
         "fy_plugins": (
-            "valid manifest manifests catalog plugin_dir dirs snapshot_settings "
+            "valid guest manifest for_1_0 manifests catalog plugin_dir dirs snapshot_settings "
             "drop_snapshot restore_snapshot purge installed source compat gate version_of "
-            "vkey ZERO gh platform_name PLATFORM NAME RESERVED_IDS ok_id"
+            "vkey ZERO gh platform_name PLATFORM NAME RESERVED_IDS ok_id name_taken"
         ),
         "fy_config": (
             "conf_file trust overlay settings unreadable settings_state save pref safe "
@@ -72,7 +76,11 @@ REQUIRED = {
         "StateError",
     ),
     "fy_supervisor": ("Supervisor", "BackendError"),
-    "fy_updates": ("Updates",),
+    "fy_startup": ("reads_whole", "name_damaged", "name_damaged_parts"),
+    "fy_backends": ("program_whole",),
+    "fy_worker": ("main",),
+    "fy_sdk": ("build",),
+    "fy_updates": ("Updates", "shared"),
     "fy_unfinished_install": (
         "bring_back",
         "finish_resets",
@@ -80,10 +88,27 @@ REQUIRED = {
         "trade_places",
         "tell",
     ),
+    "fy_app_lock": ("held",),
+    "fy_old_service": ("more_memory", "released"),
+    "fy_first_minute": ("went_back", "ended", "remove_went_back"),
+    "fy_from_first": ("whole", "lay_beside", "VERSION"),
+    "fy_way_out": (
+        "SAME",
+        "opened",
+        "same",
+        "answered",
+        "ended",
+        "starting",
+        "breaks",
+        "tell",
+        "on_icon",
+    ),
     "fy_catalog": ("METHODS",),
     "fy_report": ("METHODS",),
     "fy_browser": ("METHODS", "shutdown"),
     "fy_steam": ("METHODS", "invalidate", "invalidate_targets", "shutdown"),
+    "fy_steam_places": ("METHODS",),
+    "fy_steam_messages": ("METHODS", "hostcall", "asked"),
     "fy_decky_runtime": ("METHODS", "allowed", "status", "shutdown"),
     "fy_panel": ("METHODS", "get"),
     "fy_iso": ("mode", "Iso", "wanted"),
@@ -104,8 +129,15 @@ REQUIRED = {
     "fy_files": ("roots", "hostcall"),
     "fy_protected": ("update", "settle", "run_helper"),
     "fy_media": ("get", "hostcall"),
+    "fy_pictures": ("METHODS", "icon_problem"),
     "fy_maint": ("background", "check_all"),
     "fy_targets": ("target_add", "target_remove", "get"),
     "fy_dev": ("get", "shutdown"),
-    "fy_rescue": ("run", "draw", "answer", "partly"),
+    "fy_doubt": ("could_help", "pressed"),
+    "fy_guest": ("METHODS", "stop", "run", "watch"),
+    "fy_own": ("METHODS",),
+    "fy_place": ("of_page", "of_program"),
+    "fy_starters": ("cards", "write"),
+    "fy_switches": ("METHODS", "switch"),
+    "fy_rescue": ("run", "run_until", "draw", "answer", "partly", "readable"),
 }

@@ -44,16 +44,24 @@ class DeckyArchiveBounds(unittest.TestCase):
             self.inspect(data)
 
     def test_compressed_byte_budget_is_checked_before_zip_parsing(self):
-        data = b"x" * (decky.ARCHIVE_MAX + 1)
+        self.smaller_limit()
+        data = b"x" * (decky.package.ARCHIVE_MAX + 1)
         with mock.patch.object(zipfile, "ZipFile", side_effect=AssertionError("oversize archive reached ZIP parser")):
             self.reject(data)
 
+    def smaller_limit(self):
+        """The real one is 100 MB. The rule is the same, and the test stays small."""
+        patched = mock.patch.object(decky.package, "ARCHIVE_MAX", 5_000_000)
+        patched.start()
+        self.addCleanup(patched.stop)
+
     def test_compressed_byte_budget_is_inclusive(self):
+        self.smaller_limit()
         rows = files() + [("assets/payload.bin", b"")]
         overhead = len(archive(rows, compression=zipfile.ZIP_STORED))
-        rows[-1] = ("assets/payload.bin", b"x" * (decky.ARCHIVE_MAX - overhead))
+        rows[-1] = ("assets/payload.bin", b"x" * (decky.package.ARCHIVE_MAX - overhead))
         data = archive(rows, compression=zipfile.ZIP_STORED)
-        self.assertEqual(len(data), decky.ARCHIVE_MAX)
+        self.assertEqual(len(data), decky.package.ARCHIVE_MAX)
         self.assertTrue(self.inspect(data)["not_executed"])
         self.reject(data + b"x")
 
@@ -78,22 +86,14 @@ class DeckyArchiveBounds(unittest.TestCase):
         struct.pack_into("<I", data, end + 12, 2_000_000)
         self.reject(bytes(data))
 
-    def test_per_file_expansion_limit_is_inclusive(self):
-        rows = files() + [("assets/payload.bin", b"x" * fy_pkg.ENTRY_MAX)]
-        result = self.inspect(archive(rows))
-        self.assertTrue(result["not_executed"])
-        rows[-1] = ("assets/payload.bin", b"x" * (fy_pkg.ENTRY_MAX + 1))
-        self.reject(archive(rows))
-
     def test_total_expansion_limit_includes_metadata_and_sources(self):
+        # One large file or many small ones: only the sum counts. The real limit is 150 MB.
+        patched = mock.patch.object(decky.package, "UNPACKED_MAX", 9_000_000)
+        patched.start()
+        self.addCleanup(patched.stop)
         rows = files()
-        remaining = fy_pkg.TOTAL_MAX - sum(len(value) for _, value in rows)
-        number = 0
-        while remaining:
-            size = min(fy_pkg.ENTRY_MAX, remaining)
-            rows.append(("assets/part%d.bin" % number, b"x" * size))
-            remaining -= size
-            number += 1
+        remaining = 9_000_000 - sum(len(value) for _, value in rows)
+        rows += [("assets/one.bin", b"x" * 7_000_000), ("assets/two.bin", b"x" * (remaining - 7_000_000))]
         result = self.inspect(archive(rows))
         self.assertTrue(result["not_executed"])
         self.reject(archive(rows + [("one-extra-byte", b"x")]))

@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import pathlib
+import re
 import stat
 
 UNSIGNED = (
@@ -148,13 +149,19 @@ def recover_plugins(host):
         for p in host.entries(host.PLUGINS)
         if p.name.startswith((".old-", ".hold-"))
     }
+    ids |= {
+        p.name[len(".stage-") : -len(".kept")]
+        for p in host.entries(host.PLUGINS)
+        if p.name.startswith(".stage-") and p.name.endswith(".kept")
+    }
     for pid in sorted(ids):
         if not host.ok_id(pid) or host._link(host.PLUGINS / pid):
             continue
-        live, old, hold = (
+        live, old, hold, spare = (
             host.PLUGINS / pid,
             host.PLUGINS / (".old-" + pid),
             host.PLUGINS / (".hold-" + pid),
+            host.PLUGINS / (".stage-" + pid + ".kept"),
         )
         try:
             if not os.path.lexists(live):
@@ -168,6 +175,8 @@ def recover_plugins(host):
                     continue
                 discard(host, old)
                 hold.rename(old)
+            elif live.is_dir() and usable(spare, pid) and not os.path.lexists(old):
+                spare.rename(old)  # Cut off before the installed version became the copy to keep.
         except OSError as e:
             host.log("recover", pid, "failed:", e)
     for p in host.entries(host.PLUGINS):
@@ -247,6 +256,18 @@ def fix_identity(host, stage):
         f.unlink(missing_ok=True)
 
 
+def check_icon(host, pid, stage):
+    """Say in the log why a plugin's own picture will not be shown. It never stops an install."""
+    try:
+        problem = host.use("fy_pictures").icon_problem(
+            stage, host.parse(host.read(stage / "plugin.json", 65536))
+        )
+        if problem:
+            host.log("plugin", pid + ":", problem)
+    except Exception as e:
+        host.log("the picture of", pid, "was not checked:", e)
+
+
 def stage_swap(host, pid, fill, dest=None, keep=False, new_only=False):
     dest = dest or host.PLUGINS / pid
     stage = dest.with_name(".stage-" + dest.name)
@@ -308,6 +329,7 @@ def stage_swap(host, pid, fill, dest=None, keep=False, new_only=False):
         fill(stage)
         host.rmtree(stage / ".git")  # A Store copy may be a checkout. The plugin is not one.
         fix_identity(host, stage)
+        check_icon(host, pid, stage)
         had = dest.exists()
         if hasattr(os, "sync"):
             os.sync()
@@ -390,6 +412,9 @@ def vet(host, data, loader=False):
     pid = meta.get("id") if host.valid(meta) else None
     if not host.ok_id(pid):
         return {"error": "bad plugin id"}
+    taken = host.name_taken(pid, meta)
+    if taken:
+        return {"error": taken.replace(" Its files are kept.", "")}
     native_entry = any(base + f in infos for f in ("main.js", "backend.py"))
     decky_layout = "api_version" in meta or any(
         base + f in infos for f in ("main.py", "dist/index.js")
@@ -540,6 +565,40 @@ def held(host, pid):
     return old.parent == host.PLUGINS or (old / ".version").is_file()
 
 
+SOURCE_MAX = 1 << 20
+CLEANS_UP = {  # Decky's is a method, Framey's a function of the file. A Decky plugin has both files.
+    "vendor/decky/main.py": re.compile(
+        rb"^[ \t]+(async[ \t]+)?def[ \t]+_uninstall\b", re.MULTILINE
+    ),
+    "backend.py": re.compile(rb"^(async[ \t]+)?def[ \t]+uninstall\b", re.MULTILINE),
+}
+
+
+def _cleans_up(folder):
+    """Whether a plugin's helper has something to do when the plugin is removed. Read, never run."""
+    for name, hook in CLEANS_UP.items():
+        try:
+            with open(folder / name, "rb") as source:
+                return hook.search(source.read(SOURCE_MAX)) is not None
+        except OSError:
+            continue
+    return False
+
+
+def _untidied(pid, said, cleans_up, why):
+    """What a person must know about a clean-up that did not run or failed, or ""."""
+    hook, error = said.get("hook", "skipped"), said.get("error")
+    if hook != "failed" and (hook != "skipped" or not cleans_up):
+        return ""
+    if error:
+        return "%s was removed, but could not tidy up after itself: %s" % (pid, error)
+    return (
+        "%s was removed, but it did not tidy up after itself, because %s. What it changed "
+        "outside its own folder may still be there. To let it tidy up, add it again, turn it on "
+        "and then remove it." % (pid, why)
+    )
+
+
 async def uninstall(host, arg):
     a = arg if isinstance(arg, dict) else {"id": arg}
     pid, wipe, left, warnings = a.get("id"), a.get("purge") is True, [], []
@@ -552,14 +611,21 @@ async def uninstall(host, arg):
                 spare(host, host.PLUGINS / (name + pid))
     except OSError as e:
         return {"error": str(e)}
+    # Plugins from the time of 1.0 had no clean-up, whatever their functions are called.
+    old = host.for_1_0(host.manifest(p))
+    said, cleans_up = {}, not old and await asyncio.to_thread(_cleans_up, p)
     if host.supervisor:
-        await host.supervisor.uninstall(pid, wipe, do_purge=False)
+        said = await host.supervisor.uninstall(pid, wipe, do_purge=False)
     store = host.use("fy_store")
     if store:
         store.discard_held(host.PLUGINS, pid)
     p.unlink() if p.is_symlink() else host.rmtree(p)
     if os.path.lexists(p):
         return {"error": "could not remove " + pid}
+    why = "it was off" if host.supervisor else "a part of Framey is missing"
+    if untidied := _untidied(pid, said, cleans_up, why):
+        warnings.append(untidied)
+        host.log(untidied)
     for step in ("data", "settings"):
         try:
             if step == "settings":

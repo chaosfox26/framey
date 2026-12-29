@@ -12,6 +12,7 @@ const createFrameyDeckyControls = function ({
 	sidebar,
 	dialogs,
 	routes,
+	parts,
 }) {
 	const h = R.createElement;
 	const children = p => p.children;
@@ -20,6 +21,35 @@ const createFrameyDeckyControls = function ({
 		if (reported.has(name)) return;
 		reported.add(name);
 		missing(name);
+	};
+	/* What a renderer can draw of a plugin's children, for a part that does not know their meaning. */
+	const drawable = value => {
+		if (Array.isArray(value)) return value.map(drawable);
+		return typeof value === "function" || (value && typeof value === "object" && !value.$$typeof) ? null : value;
+	};
+	const standIns = new Map();
+	/* Stands in for a control Framey does not have, so only that control is missing and not the
+	 * whole page. A function has a lower-case name: nothing can stand in for its answer. */
+	const absentControl = key => {
+		if (!/^[A-Z][a-z]/.test(key)) return undefined;
+		if (!standIns.has(key)) {
+			const name = "DFL." + key;
+			const draw = (p = {}) => {
+				reportOnce(name);
+				return h(
+					R.Fragment,
+					null,
+					h("span", { className: "fy-decky-absent", style: { color: "#b5c0cb" } }, "This part is not available here"),
+					drawable(p.children),
+				);
+			};
+			const get = (target, part) => {
+				if (typeof part === "string" && /^[A-Z]/.test(part)) reportOnce(name + "." + part);
+				return target[part];
+			};
+			standIns.set(key, new Proxy(draw, { get }));
+		}
+		return standIns.get(key);
 	};
 	/* The control, or the label of one, that a click started on inside the pressed element. */
 	const startedInside = event => {
@@ -197,7 +227,15 @@ const createFrameyDeckyControls = function ({
 		DialogButton: button,
 		DialogButtonPrimary: button,
 		DialogButtonSecondary: button,
-		...(menus ? { Menu: menus.Menu, MenuItem: menus.MenuItem, showContextMenu: openContextMenu } : {}),
+		...parts,
+		...(menus
+			? {
+					Menu: menus.Menu,
+					MenuGroup: menus.MenuGroup,
+					MenuItem: menus.MenuItem,
+					showContextMenu: openContextMenu,
+				}
+			: {}),
 		...(sidebar ? { SidebarNavigation: sidebar.SidebarNavigation } : {}),
 		...dialogs,
 		Field,
@@ -311,6 +349,13 @@ const createFrameyDeckyControls = function ({
 			return {};
 		},
 	};
-	return provider("DFL", dfl, false, [menus?.Menu, menus?.MenuItem, sidebar?.SidebarNavigation]);
+	const asTheyAre = [
+		menus?.Menu,
+		menus?.MenuGroup,
+		menus?.MenuItem,
+		sidebar?.SidebarNavigation,
+		parts?.useQuickAccessVisible,
+	];
+	return provider("DFL", dfl, false, asTheyAre, absentControl);
 };
 if (typeof module === "object" && module && module.exports) module.exports = { createFrameyDeckyControls };

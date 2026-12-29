@@ -6,8 +6,57 @@ import inspect
 import fy_proto
 from fy_backend_rules import BackendError
 
-HOST_OPS = ("fetch", "resource", "files", "log")
+HOST_OPS = ("fetch", "resource", "files", "log", "steam_message")
 HOST_TIMEOUT = 65.0
+HOST_MAX = 4
+
+
+class Requests:
+    """Takes the requests of all backends. `known(w)`: this backend's plugin is still there.
+
+    `w.takers` has, by call, who takes an answer of a plugin made for 1.0 that comes in parts.
+    """
+
+    def __init__(self, host, send, task, known):
+        self.host, self._send, self._task, self._known = host, send, task, known
+
+    def take(self, w, m):
+        op, rid = m.get("host"), m.get("id")
+        if not isinstance(rid, int) or isinstance(rid, bool):
+            return
+        if op == "part" and w.lim.get("old"):
+            self._task(self._pass_on(w, w.proc, rid, m.get("arg")))
+        elif not self._known(w):
+            self._reply(w, rid, error=fy_proto.error("unavailable", "module removed"))
+        elif op not in HOST_OPS:
+            self._reply(w, rid, error=fy_proto.error("bad_op", "unknown host call"))
+        elif len(w.host_tasks) >= HOST_MAX:
+            self._reply(w, rid, error=fy_proto.error("busy", "too many host calls running"))
+        else:
+            task = self._task(self._run(w, w.proc, op, rid, m.get("arg")))
+            w.host_tasks.add(task)
+            task.add_done_callback(w.host_tasks.discard)
+
+    def _reply(self, w, rid, result=None, error=None):
+        msg = {"op": "host_reply", "id": rid, "ok": error is None}
+        msg["error" if error else "result"] = error or result
+        self._send(w, msg)
+
+    async def _pass_on(self, w, proc, rid, arg):
+        """The backend sends the next part once this one is on its way to the page."""
+        error = None
+        try:
+            call, text = arg
+            await w.takers[call](text)
+        except Exception as e:
+            error = fy_proto.error("too_large", "nobody takes an answer of this size: %r" % e)
+        if w.proc is proc:
+            self._reply(w, rid, True, error)
+
+    async def _run(self, w, proc, op, rid, arg):
+        result, error = await answer(self.host, w.pid, op, arg)
+        if w.proc is proc:
+            self._reply(w, rid, result, error)
 
 
 async def answer(host, pid, op, arg):

@@ -256,7 +256,6 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
         for problem in fy_platform.WINDOW_PROBLEMS.values():
             if not problem.lasting:  # Those open Framey inside Steam at the first press.
                 self.assert_short_and_plain(fy_panel_trouble.at_button(problem.words + " " + fy_panel.ERROR))
-        self.assert_short_and_plain(fy_panel_trouble.at_button(fy_panel.TARGET_ERROR))
 
     async def until(self, ready):
         async with asyncio.timeout(5):
@@ -408,16 +407,12 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.get("error"), result)
         self.assertEqual(result["mode"], "compact")
 
-    async def test_a_lost_record_of_the_app_in_front_is_noted(self):
+    async def test_a_lost_record_of_the_app_in_front_stops_nothing(self):
         await self.click()
         self.steam.break_with["target"] = "target_context_unavailable"
-        result = await self.panel.launch("#settings")
-        self.assertEqual(result["code"], "target_unavailable")
-        self.assertEqual(self.panel.mode, "compact")
-        self.assertEqual(
-            fy_platform.get(self.host).report()["checks"]["focus"],
-            {"state": "missing", "code": "target_context_unavailable"},
-        )
+        await self.panel.launch("#settings")
+        await self.panel.apply_pending()
+        self.assertEqual((self.panel.mode, self.host.said), ("window", []))
 
     async def test_every_way_the_window_can_fail_is_logged_and_explained(self):
         async def silent(fn, *args):
@@ -665,19 +660,6 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_person_is_told_that_framey_tries_again(self):
         await self.long_wait()
         self.assertIn("tries its own window again", self.host.notices[0]["body"])
-
-    async def test_a_game_in_front_is_not_a_broken_window(self):
-        for _ in range(3):
-            await self.click()
-            await self.panel.launch("#settings")
-            await self.panel.apply_pending()
-            self.steam.break_with["target"] = "app_target_unavailable"
-            self.panel._shown = None
-            await self.panel.panel_changed(True)
-            self.assertNotIn("inside_steam", self.panel.status())
-            self.steam.break_with.clear()
-        self.assertEqual(self.host.lines, [])
-        self.assertEqual((await self.click())["mode"], "compact")
 
     async def test_a_page_still_loading_at_startup_is_not_changed_for_good(self):
         self.steam.break_with["ensure"] = "page_loading"

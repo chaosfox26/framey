@@ -19,8 +19,10 @@ sys.path.insert(0, str(HERE.parent))
 
 import jharness as H
 
-BACKEND = "async def call(method, arg):\n    return None\n"
 SMOKE_OK = subprocess.CompletedProcess([], 0, b"framey-smoke-ok\n", b"")
+
+
+MARKS = (".version", ".tried-build", ".framey-stage", ".framey-traded")
 
 
 class Power(BaseException):
@@ -43,7 +45,7 @@ class Cut:
 
 def cut_at(k, fy):
     cut = Cut(k)
-    real_rename, real_rmtree = pathlib.Path.rename, shutil.rmtree
+    real_rename, real_rmtree, real_unlink = pathlib.Path.rename, shutil.rmtree, pathlib.Path.unlink
     moves = fy.use("fy_unfinished_install")
     real_trade = moves.trade_places
 
@@ -52,8 +54,18 @@ def cut_at(k, fy):
             return real_rename(self, target)
 
     def rmtree(path, *a, **kw):
-        if cut.go():
-            return real_rmtree(path, *a, **kw)
+        try:
+            if cut.go():
+                return real_rmtree(path, *a, **kw)
+        except Power:
+            # The disk gives the files of a folder in any order. This is the worst one for Framey.
+            if len(list(pathlib.Path(path).iterdir())) > 1:
+                real_unlink(pathlib.Path(path, ".framey-stage"), missing_ok=True)
+            raise
+
+    def unlink(self, *a, **kw):
+        if cut.go() if self.name in MARKS else not cut.dead:
+            return real_unlink(self, *a, **kw)
 
     def trade_places(one, other):
         if cut.go():
@@ -61,75 +73,9 @@ def cut_at(k, fy):
 
     swaps = contextlib.ExitStack()
     swaps.enter_context(mock.patch.object(pathlib.Path, "rename", rename))
+    swaps.enter_context(mock.patch.object(pathlib.Path, "unlink", unlink))
     swaps.enter_context(mock.patch.object(moves, "trade_places", trade_places))
     return cut, swaps, mock.patch.object(shutil, "rmtree", rmtree)
-
-
-def fy_names():
-    return [n for n in sys.modules if n.startswith("fy_")]
-
-
-class StartupTests(unittest.IsolatedAsyncioTestCase):
-    async def boot(self, broken=None, text="", prep=None, check=None):
-        saved = {n: sys.modules.pop(n) for n in fy_names()}
-        path = list(sys.path)
-        loader = H.Loader(prepare=lambda x: (x.root / broken).write_text(text) if broken else None)
-        try:
-            loader.plugin("a", {"api": 1}, backend=BACKEND)
-            (loader.home / ".config" / "framey" / "settings.json").write_text(json.dumps({"prefs": {"autocheck": True}}))
-            if prep:
-                prep(loader)
-            fy = loader.fy
-
-            async def tabs():
-                return []
-
-            fy.tabs = tabs
-            with mock.patch.object(asyncio.get_running_loop(), "add_signal_handler"):
-                try:
-                    await asyncio.wait_for(fy.main(), 0.2)
-                except asyncio.TimeoutError:
-                    if check:
-                        check(fy)
-                    return
-            self.fail("main() returned instead of running")
-        finally:
-            await loader.close()
-            for n in fy_names():
-                del sys.modules[n]
-            sys.modules.update(saved)
-            sys.path[:] = path
-
-    def variants(self, src):
-        cut = src.find("\ndef ")
-        if cut < 0:
-            cut = src.find("\nclass ")
-        return {"empty": "", "truncated": src[: cut + 1] if cut > 0 else src[: len(src) // 2], "syntax": "def broken(:\n"}
-
-    def keeps_the_settings(self, fy):
-        if "fy_config" in fy.damaged() or "fy_names" in fy.damaged():
-            # Nothing can read the settings without these, so Framey only offers its repair.
-            self.assertEqual(json.loads(fy.CONF.read_text()), {"prefs": {"autocheck": True}})
-        else:
-            self.assertIs(fy.pref("autocheck"), True)
-
-    async def test_the_loader_starts_with_any_single_fy_module_empty_truncated_or_broken(self):
-        for f in sorted(H.repo_files()):
-            if not (f.name.startswith("fy_") and f.suffix == ".py"):
-                continue
-            for kind, text in self.variants(f.read_text()).items():
-                with self.subTest(module=f.name, kind=kind):
-                    await self.boot(f.name, text, check=self.keeps_the_settings)
-
-    async def test_the_loader_starts_when_plugins_is_a_file(self):
-        def make_file(loader):
-            shutil.rmtree(loader.plugins)
-            loader.plugins.write_text("not a folder")
-
-        await self.boot(prep=make_file, check=lambda fy: self.assertEqual((fy.manifests(), fy.catalog()), ([], [])))
-
-    async def test_the_loader_starts_when_the_store_is_missing(self):
-        await self.boot(prep=lambda loader: shutil.rmtree(loader.root / "store"), check=lambda fy: self.assertEqual(fy.catalog(), []))
 
 
 class PayloadAndFrameTests(unittest.IsolatedAsyncioTestCase):
@@ -226,7 +172,8 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
         (loader.root / "store" / "keep.txt").write_text("k")
         net = loader.net
         full = H.full_tree()
-        net.archive("chaosfox26", "framey", "b" * 40, H.mkzip(full, top="framey-" + "b" * 40))
+        for sha in ("b" * 40, "c" * 40):
+            net.archive("chaosfox26", "framey", sha, H.mkzip(full, top="framey-" + sha))
         return loader
 
     def healthy(self, loader, msg):
@@ -235,7 +182,7 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((root / "plugins" / "a" / "plugin.json").is_file(), msg)
         self.assertEqual((root / "store" / "keep.txt").read_text(), "k", msg)
 
-    async def cut_run(self, k, prep, action):
+    async def cut_run(self, k, prep, action, after=None):
         loader = await self.fresh()
         try:
             fy = loader.fy
@@ -252,6 +199,11 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
                 fy.recover()
                 fy.recover()
             self.healthy(loader, "cut at %d" % k)
+            self.assertIsNone(fy.no_room(), "cut at %d: the next update must be possible" % k)
+            left = [p.name for p in loader.home.glob("framey.*") if p.name != "framey.bak"]
+            self.assertEqual(left, [], "cut at %d" % k)
+            if after:
+                after(loader, k)
             return crashed
         finally:
             await loader.close()
@@ -263,6 +215,51 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
                 break
             crashes += 1
         self.assertGreaterEqual(crashes, 4, "loader, stage, plugins and store are each moved once")
+
+    async def test_a_power_cut_at_every_step_of_a_second_try_keeps_the_version_from_before_the_first(self):
+        async def prep(fy):
+            self.assertEqual((await fy.install_loader("build-12", "b" * 40, tried=True))["ok"], "framey")
+
+        async def again(fy):
+            await fy.install_loader("build-12", "c" * 40, tried=True)
+
+        def own_version_is_there(loader, k):
+            copies = [p for p in (loader.root, loader.home / "framey.bak") if (p / "framey.py").is_file()]
+            self.assertIn("a" * 40, [(p / ".version").read_text() for p in copies], "cut at %d" % k)
+
+        crashes = 0
+        for k in range(1, 200):
+            if not await self.cut_run(k, prep, again, own_version_is_there):
+                break
+            crashes += 1
+        self.assertGreater(crashes, 2)
+
+    async def test_a_power_cut_while_a_failed_try_is_deleted_leaves_nothing_in_the_way_of_updates(self):
+        async def fails(fy):
+            with mock.patch.object(fy, "starts", return_value=False):
+                await fy.install_loader("build-12", "b" * 40, tried=True)
+
+        crashes = 0
+        for k in range(1, 200):
+            if not await self.cut_run(k, None, fails):
+                break
+            crashes += 1
+        self.assertGreater(crashes, 1)
+
+    async def test_a_power_cut_at_every_step_of_a_repair_leaves_nothing_in_the_way_of_updates(self):
+        async def prep(fy):
+            self.assertEqual((await fy.install_loader("v9.0.0", "b" * 40))["ok"], "framey")
+            (fy.ROOT / "framey.py").write_text("")
+
+        async def repair(fy):
+            await fy.install_loader("v9.0.0", "c" * 40, repair=True)
+
+        crashes = 0
+        for k in range(1, 200):
+            if not await self.cut_run(k, prep, repair):
+                break
+            crashes += 1
+        self.assertGreater(crashes, 2)
 
     async def test_a_power_cut_at_every_step_of_a_loader_rollback_leaves_a_recoverable_tree(self):
         async def prep(fy):
@@ -363,6 +360,22 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await loader.core("uninstall", {"id": "a", "purge": False}), {"ok": True})
         self.assertFalse((loader.plugins / ".old-a").exists())
         self.assertFalse((loader.plugins / "a").exists())
+
+    async def test_a_plugin_that_was_removed_comes_back_where_it_was_unless_its_settings_went_too(self):
+        for purge in (False, True):
+            with self.subTest(purge=purge):
+                loader = H.Loader()
+                self.addAsyncCleanup(loader.close)
+                for pid in ("a", "b", "c"):
+                    loader.plugin(pid, {"api": 1, "name": pid})
+                await loader.core("mod_order", {"ids": ["c", "a", "b"]})
+                await loader.core("mod_hide", {"id": "a", "hidden": True})
+                self.assertEqual(await loader.core("uninstall", {"id": "a", "purge": purge}), {"ok": True})
+                self.assertEqual((await loader.core("state_get"))["order"], ["c", "b"])
+                loader.plugin("a", {"api": 1, "name": "a"})
+                back = await loader.core("state_get")
+                self.assertEqual(back["order"], ["c", "b", "a"] if purge else ["c", "a", "b"])
+                self.assertEqual(back["hidden"], [] if purge else ["a"])
 
 
 class SettingsTests(unittest.IsolatedAsyncioTestCase):

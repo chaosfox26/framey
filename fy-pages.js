@@ -19,6 +19,7 @@
 	const pages = new Map();
 	const zones = {};
 	let full = [];
+	let opening = "";
 	let redrawing = false;
 	const diagnose = code => {
 		if (privateApi && typeof privateApi.diagnostic === "function") privateApi.diagnostic(code);
@@ -81,6 +82,14 @@
 				rendered(el, layer),
 		);
 	const top = () => full[full.length - 1];
+	if (privateApi) {
+		/* Whose full page took the place of Framey's window, if any: then Framey is still open, and must not be hidden. */
+		privateApi.fullPage = () => opening || (full.find(e => e.panel) || {}).plugin || "";
+		/* The person closed Framey, so the end of a full page must not open it again. */
+		privateApi.forgetPanel = () => full.forEach(e => (e.panel = false));
+		/* The person left what this plugin has on the whole screen, however many pages that is. */
+		privateApi.leaveFull = plugin => full.filter(e => e.plugin === plugin).forEach(finish);
+	}
 	const syncFull = () =>
 		full.forEach(e => {
 			const active = e === top();
@@ -142,6 +151,7 @@
 		if (e.shown) return false;
 		e.from = document.activeElement;
 		e.panel = !!framey.panelOpen;
+		opening = e.panel ? e.plugin : "";
 		if (e.panel) framey.toggle();
 		const layer = framey.el(FULL);
 		layer.setAttribute("role", "dialog");
@@ -176,6 +186,7 @@
 		e.layer = layer;
 		e.shown = true;
 		full.push(e);
+		opening = "";
 		syncFull();
 		isolateCallback(() => b.focus(), undefined, "page.focus_failed");
 		render(e, body);

@@ -87,7 +87,9 @@
 			single = core.singleWindow();
 		/* Framey's own window hides this header. A page that could not be drawn needs it: there is always a way out. */
 		panel.dataset.fyHome = String(onHome() && drawn);
-		const height = single ? HEIGHT + grown : compact ? 298 : 585,
+		/* Framey's own first screens have one line more at the bottom: see fy-home-dev.js. */
+		const more = (onHome() && core.homeLine) || 0;
+		const height = single ? HEIGHT + more + grown : compact ? 298 : 585,
 			width = single ? (wide.has(currentTab) ? WIDE : WIDTH) : compact ? 360 : 520;
 		panel.style.maxHeight = "min(" + height + "px,calc(100vh - 22px))";
 		if (currentTab === "#launcher") {
@@ -643,7 +645,7 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		nameLost();
 		if (core.homeKit) core.homeKit.tellLate();
 	};
-	const note = () => core.post("panel", isOpen());
+	const note = () => core.post("panel", isOpen() || !!(core.fullPage && core.fullPage()));
 	/* Closing only hides the window. Framey's own pages are taken down, so they hold no memory and do no work until they
 	   are opened again. A plugin's page stays, because it may have work to finish; api.onShown tells it. */
 	const rest = () => {
@@ -712,7 +714,10 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		else paint();
 	};
 	core.openLauncher = () => go(true, "#launcher");
-	core.closePanel = () => go(false);
+	core.closePanel = () => {
+		if (core.forgetPanel) core.forgetPanel();
+		go(false);
+	};
 	framey.toggle = () => go(!isOpen());
 	framey.open = id => go(true, id);
 	framey.restore = () => {

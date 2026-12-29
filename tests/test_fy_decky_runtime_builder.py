@@ -22,7 +22,13 @@ PAYLOAD = (
     "catalog.py",
     "feed.py",
     "install.py",
+    "update.py",
     "importer.py",
+    "wrapper.py",
+    "renewal.py",
+    "stand_ins.py",
+    "scripts.py",
+    "package.py",
     "code.py",
     "http.py",
     "compat/framey-view.js",
@@ -33,16 +39,30 @@ PAYLOAD = (
     "compat/decky-modules.js",
     "compat/decky-bridge.js",
     "compat/decky-toasts.js",
+    "compat/decky-files.js",
+    "compat/decky_files.py",
     "compat/decky-routes.js",
     "compat/decky-dialogs.js",
+    "compat/decky-names.js",
+    "compat/decky-tabs.js",
+    "compat/decky-fields.js",
+    "compat/decky-reorder.js",
     "compat/decky-controls.js",
     "compat/decky-frame.js",
     "compat/decky-host.js",
     "compat/decky_backend.py",
     "compat/decky_calls.py",
+    "compat/decky_flags.py",
+    "compat/steam_door.py",
     "compat/decky_log.py",
     "compat/decky_patches.py",
+    "compat/parts/click.py",
+    "compat/parts/watchdog/__init__.py",
+    "compat/parts/watchdog/events.py",
+    "compat/parts/watchdog/observers.py",
+    "compat/reviewed.json",
     "client.js",
+    "frontend/known.js",
     "frontend/store.js",
 )
 
@@ -294,6 +314,18 @@ class RuntimeBuilderTests(unittest.TestCase):
         self.builder().build_runtime(self.source, output, tag="decky-runtime-v0.1.0")
         with zipfile.ZipFile(output / "decky-runtime-0.1.0.zip") as archive:
             self.assertFalse(any("__pycache__" in name for name in archive.namelist()))
+
+    def test_the_real_package_holds_no_react(self):
+        # React 19 is a test tool only; people must never receive a copy of it from Framey.
+        builder = self.builder()
+        self.assertEqual(set(builder.PAYLOAD_FILES), set(PAYLOAD))
+        output = self.root / "real"
+        builder.build_runtime(ROOT / "decky_runtime", output, tag="decky-runtime-v0.1.0")
+        with zipfile.ZipFile(output / "decky-runtime-0.1.0.zip") as archive:
+            for name in archive.namelist():
+                self.assertNotRegex(name, r"(^|/)(react|scheduler|node_modules)")
+                for mark in (b"@license React", b"_CLIENT_INTERNALS_DO_NOT_USE", b"Meta Platforms"):
+                    self.assertNotIn(mark, archive.read(name), name)
 
     def test_failed_cli_does_not_claim_a_release(self):
         (self.source / "client.js").unlink()

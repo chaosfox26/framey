@@ -17,10 +17,13 @@ import jharness as H
 NEXT = "b" * 40
 SMOKE_OK = subprocess.CompletedProcess([], 0, b"framey-smoke-ok\n", b"")
 PARTS = sorted(
-    f.name for f in H.repo_files() if f.suffix in (".py", ".js") and f.name != "framey.py"
+    f.relative_to(H.REPO).as_posix()
+    for f in H.repo_files()
+    if f.suffix in (".py", ".js") and f.name != "framey.py"
 )
 PACKAGE = H.mkzip(H.full_tree(), top="framey-" + NEXT)
-MODULES = [name for name in PARTS if name.endswith(".py")]
+# The Python files in starters/ are shown and copied, never loaded as a part of Framey.
+MODULES = [name for name in PARTS if name.endswith(".py") and "/" not in name]
 
 
 def cut_short(text, python):

@@ -144,10 +144,14 @@ test("edited fields are re-sanitized before copy and merged diagnostics never re
   h.set("Report details", "Edited PRIVATE_BODY");
   h.set("Diagnostics (editable)", "Edited PRIVATE_DIAGNOSTIC");
   await h.click("Copy sanitized report");
+  assert.equal(h.copied.length, 0, "nothing is copied before the person has read the final text");
+  assert.equal(h.status(), "Framey left out more text that may be private. Read it once more, then copy it.");
+  assert.equal(h.field("Issue title").value, "Edited [removed]");
+  assert.equal(h.field("Report details").value, "Edited [removed]");
+  assert.equal(h.field("Diagnostics (editable)").value, "Edited [removed]");
+  await h.click("Copy sanitized report");
   assert.equal(h.copied.length, 1);
   assert.equal(h.copied[0], "Edited [removed]\n\nEdited [removed]\n\n## Optional diagnostics\nEdited [removed]");
-  assert.equal(h.field("Report details").value, "Edited PRIVATE_BODY");
-  assert.equal(h.field("Diagnostics (editable)").value, "Edited PRIVATE_DIAGNOSTIC");
   await h.click("Copy sanitized report");
   assert.equal((h.copied[1].match(/Optional diagnostics/g) || []).length, 1);
   assert.equal(h.sent("report_open").length, 0);
@@ -170,15 +174,18 @@ test("diagnostics can be edited, opted out, and removed before sharing", async t
   assert.equal(h.sent("report_open")[0].arg.diagnostics, "");
 });
 
-test("browser request uses original captured editor payload and never claims issue creation", async t => {
+test("the browser gets only text the person has seen, and never claims issue creation", async t => {
   const h = boot(t);
   await h.open();
   h.set("Report details", "Edited PRIVATE_BODY");
   h.set("Diagnostics (editable)", "PRIVATE_DIAGNOSTIC");
   await h.click("Open GitHub draft");
+  assert.equal(h.sent("report_open").length, 0);
+  assert.equal(h.status(), "Framey left out more text that may be private. Read it once more, then open the draft.");
+  await h.click("Open GitHub draft");
   assert.equal(h.sent("report_open").length, 1);
-  assert.equal(h.sent("report_open")[0].arg.body, "Edited PRIVATE_BODY");
-  assert.equal(h.sent("report_open")[0].arg.diagnostics, "PRIVATE_DIAGNOSTIC");
+  assert.equal(h.sent("report_open")[0].arg.body, "Edited [removed]");
+  assert.equal(h.sent("report_open")[0].arg.diagnostics, "[removed]");
   assert.ok(!h.sent("report_open")[0].arg.body.includes("Optional diagnostics"));
   assert.ok(h.status().includes("Browser launch requested"));
   assert.ok(h.status().includes("Framey has not created an issue"));
@@ -189,6 +196,9 @@ test("long URLs offer complete sanitized copy without a browser request", async 
   const full = "Full sanitized body ".repeat(450);
   const h = boot(t, { handlers: { report_link: payload => link(payload, { title: "Long draft", body: full, url: null, code: "too_long" }) } });
   await h.open();
+  await h.click("Open GitHub draft");
+  assert.equal(h.dialog().querySelector('[aria-label="Sanitized report to copy"]').value, "", "a long report is read again first too");
+  assert.equal(h.field("Report details").value, full);
   await h.click("Open GitHub draft");
   assert.equal(h.sent("report_open").length, 0);
   assert.ok(h.status().includes("too long"));
@@ -202,6 +212,8 @@ test("clipboard rejection exposes selectable sanitized text only", async t => {
   await h.open();
   h.set("Report details", "PRIVATE_BODY");
   h.window.navigator.clipboard.writeText = () => Promise.reject(new Error("private system error"));
+  await h.click("Copy sanitized report");
+  assert.equal(h.field("Report details").value, "[removed]", "the cleaned text is read first");
   await h.click("Copy sanitized report");
   const fallback = h.dialog().querySelector('[aria-label="Sanitized report to copy"]');
   assert.equal(fallback.hidden, false);
@@ -357,7 +369,7 @@ const showRuntimePage = h => {
     button.textContent = name + " action";
     box.append(button);
   };
-  framey.pages.modules = { render: render("Modules") };
+  framey.pages.modules = { render: render("Plugins") };
   framey.pages.settings = { render: render("Settings") };
   framey.open("#modules");
   h.document.querySelector('[role="tabpanel"] button').focus();
@@ -506,4 +518,112 @@ test("typing across a report chunk boundary preserves cursor order and the compl
   assert.equal(h.document.activeElement.value, "xy");
   await h.click("Copy sanitized report");
   assert.equal(h.copied[0], "Framey: Example problem\n\n" + "A".repeat(42) + "xyTAIL");
+});
+
+const inWindow = { panel_navigation: "launcher", panel_layout: "window" };
+const visible = h => [...h.dialog().querySelectorAll("button,input,textarea")].filter(node => !node.closest("[hidden]"));
+test("in the window, a short report reaches Open GitHub draft within three presses", async t => {
+  const body = "Steps and what happened. ".repeat(12).slice(0, 260);
+  const h = boot(t, { runtime: inWindow, handlers: { report_draft: () => draft({ body }) } });
+  await h.open();
+  let presses = 0;
+  while (!visible(h).includes(h.button("Open GitHub draft"))) {
+    await h.click("Next");
+    assert.ok(++presses <= 3, "pressed Next " + presses + " times");
+  }
+  assert.ok(visible(h).includes(h.button("Copy sanitized report")));
+  await h.click("Open GitHub draft");
+  assert.equal(h.sent("report_open")[0].arg.body, body);
+  assert.ok(!h.dialog().querySelector('[role="status"]').textContent.includes("Could not"));
+});
+test("in the window, long text keeps every character and an edit stays in its place", async t => {
+  const body = "Line of the report. ".repeat(200) + "TAIL";
+  const h = boot(t, { runtime: inWindow, handlers: { report_draft: () => draft({ body, diagnostics: "" }) } });
+  await h.open();
+  while (!h.dialog().querySelector('[data-report-page="details"]:not([hidden] *)')) await h.click("Next");
+  const editor = visible(h).find(node => node.tagName === "TEXTAREA");
+  editor.focus();
+  editor.setSelectionRange(0, 0);
+  editor.setRangeText("NEW ", 0, 0, "end");
+  editor.dispatchEvent(new h.window.InputEvent("input", { bubbles: true }));
+  assert.equal(h.field("Report details").value, "NEW " + body);
+  assert.equal(h.document.activeElement.selectionStart, 4);
+  assert.ok(!h.document.activeElement.closest("[hidden]"));
+});
+test("the report says what Framey cannot know, and shows the notice that came with the draft", async t => {
+  const notice = "Review and remove private details before sharing. Some text was left out because it may be private.";
+  const h = boot(t, { runtime: inWindow, handlers: { report_draft: () => draft({ notice }) } });
+  await h.open();
+  assert.match(h.dialog().querySelector('[data-report-page="privacy"]').textContent, /Read the whole report before you send it\. Framey hides private details it recognizes, but it cannot know every name\. Look for names, accounts and places, and delete them\./);
+  assert.match(h.dialog().textContent, /Some text was left out because it may be private\./);
+  h.set("Report details", "Edited");
+  assert.match(h.dialog().textContent, /Some text was left out because it may be private\./);
+  const hostile = boot(t, { runtime: inWindow, handlers: { report_draft: () => draft({ notice: { text: "object" } }) } });
+  await hostile.open();
+  assert.equal(hostile.dialog().querySelector('[data-report-page="notice"]'), null);
+});
+test("after more text was left out, the page with that text comes up, and the next press goes on", async t => {
+  const h = boot(t, { runtime: inWindow });
+  await h.open();
+  h.set("Report details", "What PRIVATE_NAME saw");
+  await h.click("Open GitHub draft");
+  assert.equal(h.sent("report_open").length, 0);
+  const shown = [...h.dialog().querySelectorAll("[data-report-page]")].filter(node => !node.closest("[hidden]"));
+  assert.deepEqual(shown.map(node => node.dataset.reportPage), ["reread"]);
+  assert.equal(h.document.activeElement, h.button("Next"));
+  await h.click("Next");
+  assert.ok(visible(h).some(node => node.value === "What [removed] saw"));
+  await h.click("Open GitHub draft");
+  assert.equal(h.sent("report_open").length, 1);
+  assert.equal(h.sent("report_open")[0].arg.body, "What [removed] saw");
+  assert.equal(h.dialog().querySelector('[data-report-page="reread"]'), null);
+});
+test("diagnostics the person left out stay as they were while the rest is cleaned", async t => {
+  const h = boot(t);
+  await h.open();
+  const before = h.field("Diagnostics (editable)").value;
+  const include = h.dialog().querySelector('input[type="checkbox"]');
+  include.checked = false;
+  include.dispatchEvent(new h.window.Event("change", { bubbles: true }));
+  h.set("Report details", "PRIVATE_NAME");
+  await h.click("Copy sanitized report");
+  assert.equal(h.field("Diagnostics (editable)").value, before);
+  assert.equal(include.checked, false);
+  await h.click("Copy sanitized report");
+  assert.equal(h.copied[0], "Framey: Example problem\n\n[removed]");
+});
+test("tidied spaces, signs and shortened text are never called private", async t => {
+  const tidy = value => value.normalize("NFKC").replace(/</g, "(").replace(/>/g, ")").split("\n").map(line => line.trim()).join("\n").trim();
+  const h = boot(t, { runtime: inWindow, handlers: { report_link: payload => link({ title: tidy(payload.title), body: tidy(payload.body), diagnostics: tidy(payload.diagnostics) }, { url: null, code: "too_long" }) } });
+  await h.open();
+  h.set("Issue title", "T".repeat(170));
+  h.set("Report details", "It said <none>\u2026  \n1. \n" + "x".repeat(10100));
+  h.set("Diagnostics (editable)", "  ");
+  await h.click("Copy sanitized report");
+  assert.equal(h.copied.length, 1);
+  assert.ok(h.copied[0].includes("It said (none)...\n1.\nxxx"));
+  assert.doesNotMatch(h.dialog().textContent, /may be private/);
+});
+test("in the window, the report takes the window's own place and size", async t => {
+  const h = boot(t, { runtime: inWindow });
+  await h.open();
+  const style = h.window.getComputedStyle(h.dialog());
+  assert.deepEqual([style.width, style.maxHeight], ["560px", "520px"]);
+  assert.equal(h.window.getComputedStyle(h.dialog().parentElement).justifyContent, "center");
+  const small = boot(t);
+  await small.open();
+  assert.equal(small.window.getComputedStyle(small.dialog().parentElement).justifyContent, "flex-end");
+});
+test("in the window, a page that is too full goes on to the next page and loses nothing", async t => {
+  const h = boot(t, { runtime: inWindow });
+  const parts = node => node.querySelectorAll("[data-report-page]").length;
+  /* Every part is 100 high and a page has room for two. */
+  Object.defineProperty(h.window.Element.prototype, "clientHeight", { configurable: true, get: () => 200 });
+  Object.defineProperty(h.window.Element.prototype, "scrollHeight", { configurable: true, get() { return 100 * parts(this); } });
+  await h.open();
+  const keys = [...h.dialog().querySelectorAll("[data-report-page]")].map(node => node.dataset.reportPage);
+  assert.deepEqual(keys, ["privacy", "title", "details", "diagnostics", "include", "remove", "destination", "notice", "status", "open", "copy"]);
+  const pages = [...h.dialog().querySelector('[aria-live="polite"]').children];
+  assert.ok(pages.length && pages.every(node => parts(node) <= 2), pages.map(parts).join(" "));
+  assert.equal(pages.filter(node => !node.hidden).length, 1);
 });

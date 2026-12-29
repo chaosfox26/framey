@@ -10,6 +10,7 @@ const createFrameyDeckyMenus = function (options) {
 	const realm = document.defaultView,
 		h = R.createElement,
 		Context = R.createContext(null),
+		GroupOff = R.createContext(false),
 		unavailable = new Set();
 	let current = null,
 		generation = 0,
@@ -57,7 +58,15 @@ const createFrameyDeckyMenus = function (options) {
 		if (typeof props.label !== "string" || !props.label.trim()) unsupported("Menu.label");
 		if (props.cancelText !== undefined && typeof props.cancelText !== "string") unsupported("Menu.cancelText");
 		if (props.onCancel !== undefined && typeof props.onCancel !== "function") unsupported("Menu.onCancel");
-		for (const item of R.Children.toArray(props.children)) {
+		validateItems(props.children);
+	}
+	function validateItems(children) {
+		for (const item of R.Children.toArray(children)) {
+			if (R.isValidElement(item) && item.type === MenuGroup) {
+				validateProps(item.props, ["label", "disabled", "className", "children"], "MenuGroup");
+				validateItems(item.props.children);
+				continue;
+			}
 			if (!R.isValidElement(item) || item.type !== MenuItem || item.ref != null) unsupported("Menu.children");
 			validateProps(item.props, ["onSelected", "disabled", "children"], "MenuItem");
 			if (item.props.onSelected !== undefined && typeof item.props.onSelected !== "function")
@@ -143,18 +152,30 @@ const createFrameyDeckyMenus = function (options) {
 			),
 		);
 	}
+	/* Steam opens a group as a second menu. Here its items stand under its name in the same one. */
+	function MenuGroup(props) {
+		const off = R.useContext(GroupOff) || !!props.disabled;
+		if (!R.useContext(Context)) return unsupported("MenuGroup.outsideContext");
+		return h(
+			"div",
+			{ role: "group", "aria-label": props.label, className: props.className },
+			h("div", { className: "fy-decky-menu-label" }, props.label),
+			h(GroupOff.Provider, { value: off }, props.children),
+		);
+	}
 	function MenuItem(props) {
-		const record = R.useContext(Context);
+		const record = R.useContext(Context),
+			disabled = R.useContext(GroupOff) || props.disabled;
 		if (!record) return unsupported("MenuItem.outsideContext");
 		return h(
 			"button",
 			{
 				type: "button",
 				role: "menuitem",
-				disabled: props.disabled,
-				"aria-disabled": !!props.disabled,
+				disabled,
+				"aria-disabled": !!disabled,
 				onClick: event => {
-					if (!props.disabled && usable(record) && close(record)) invoke(props.onSelected, event);
+					if (!disabled && usable(record) && close(record)) invoke(props.onSelected, event);
 				},
 			},
 			props.children,
@@ -340,6 +361,7 @@ const createFrameyDeckyMenus = function (options) {
 	}
 	return {
 		Menu,
+		MenuGroup,
 		MenuItem,
 		showContextMenu,
 		status,

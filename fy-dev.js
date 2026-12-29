@@ -18,7 +18,7 @@
 		developer_diagnostics_failed: "The Developer page could not collect diagnostics.",
 		developer_debug_targets_failed: "The Developer page could not discover Steam debug targets.",
 		developer_status_failed: "The Developer page could not refresh loader status.",
-		developer_module_list_failed: "The Developer page could not list installed modules.",
+		developer_module_list_failed: "The Developer page could not list installed plugins.",
 		developer_hot_reload_failed: "A hot-reload setting change could not be completed.",
 	};
 	const cut = (v, n) => String(v == null ? "" : v).slice(0, n);
@@ -127,9 +127,9 @@
 		if (!st.enabled) return box.append(note("Developer mode is off."));
 		addNotes(
 			box,
-			"Reloads a module when its files change. Each switch turns itself off after an hour without changes.",
+			"Reloads a plugin when its files change. Each switch turns itself off after an hour without changes.",
 		);
-		if (list && list.error) return addNotes(box, "Could not load modules: " + cut(list.error, 200), RED);
+		if (list && list.error) return addNotes(box, "Could not load plugins: " + cut(list.error, 200), RED);
 		const on = new Map(
 			(Array.isArray(st.hot) ? st.hot : []).filter(h => h && typeof h === "object").map(h => [h.id, h]),
 		);
@@ -219,7 +219,27 @@
 	const text = () => snapshot().then(r => r.text);
 	let live = null;
 
+	const windowRender = box => {
+		if (typeof privateApi.devWindow !== "function" || !privateApi.singleWindow || !privateApi.singleWindow())
+			return null;
+		try {
+			live = null;
+			return privateApi.devWindow(box, {
+				ask,
+				copy,
+				snapshot,
+				cut,
+				exposures: EXPOSURE,
+				contexts: { label: "Report to Framey", texts: REPORT_CONTEXTS },
+			});
+		} catch (e) {
+			box.classList.remove("fyp");
+			return null;
+		}
+	};
 	const render = box => {
+		const inWindow = windowRender(box);
+		if (inWindow) return inWindow;
 		const view = {
 			pending: new Set(),
 			refresh: 0,

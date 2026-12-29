@@ -31,6 +31,7 @@ class SlowPage(H.Page):
     """Answers a load of the panel script only when told to."""
 
     held = None
+    late = 0  # Seconds it takes to answer anything else, once a load is held.
 
     async def send(self, obj):
         expression = obj["params"].get("expression", "")
@@ -38,6 +39,8 @@ class SlowPage(H.Page):
             self.sent.append(obj)
             self.held.append(obj["id"])
             return
+        if self.held and self.late:
+            await asyncio.sleep(self.late)
         await super().send(obj)
 
     def loads(self):
@@ -117,8 +120,22 @@ class SessionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         page.q.put_nowait(
             json.dumps({"id": page.held[0], "result": {"result": {}, "exceptionDetails": failure}})
         )
+        # Every script of the window is tried by itself first. Its answers are a sign of life.
         self.assertTrue(await H.settle(lambda: len(page.held) > 1, 3))
         self.assertIn("panel code did not load: Error: fixture", self.loader.errors.getvalue())
+
+    async def test_a_slow_page_is_kept_while_framey_looks_for_the_broken_script(self):
+        """It answers about one script after the other. That takes longer than a silent page is given."""
+        page = SlowPage()
+        page.held, page.late = [], 0.02
+        task = await self.attach(page)
+        self.assertTrue(await H.settle(lambda: page.held, 3))
+        failure = {"text": "Uncaught", "exception": {"description": "Error: fixture\n at x"}}
+        page.q.put_nowait(
+            json.dumps({"id": page.held[0], "result": {"result": {}, "exceptionDetails": failure}})
+        )
+        self.assertTrue(await H.settle(lambda: len(page.held) > 1 or task.done(), 10))
+        self.assertFalse(task.done(), "Framey hung up in the middle of the search")
 
     async def test_a_reply_after_its_deadline_does_not_end_the_session(self):
         page = SlowPage()

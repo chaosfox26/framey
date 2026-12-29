@@ -1,0 +1,20 @@
+# What GitHub leaves out of the copies that people download. Framey's updater and the
+# Framey App install from such a copy, and older versions refuse more than 500 entries.
+# tests/test_download.py checks that nothing needed is missing and that version 1.0.2 accepts it.
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/.prettierrc.json export-ignore
+/eslint.config.mjs export-ignore
+/package-lock.json export-ignore
+/package.json export-ignore
+/playwright.config.mjs export-ignore
+/pyproject.toml export-ignore
+/pyrightconfig.json export-ignore
+/requirements-dev.txt export-ignore
+/tests export-ignore
+/tsconfig.checks.json export-ignore
+
+# Of the tools, only the ones for plugin makers are included.
+/tools/* export-ignore
+/tools/framey_*.py -export-ignore

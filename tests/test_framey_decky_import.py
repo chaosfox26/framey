@@ -159,6 +159,7 @@ Framey.register = owned;
         self.tool.import_plugin(raw, sha, destination, 'decky-example')
         provenance = json.loads((destination / 'decky-provenance.json').read_text())
         self.assertEqual(provenance['module_graph'], graph)
+        del files['dist/chunks/page.js.map']  # Notes for developers, which are left out.
         self.assertEqual(provenance['original_files'], {
             path: hashlib.sha256(value).hexdigest() for path, value in files.items()
         })
@@ -195,7 +196,7 @@ Framey.register = owned;
                     changes['dist/chunk.js'] = b'export const untouched=1;'
                 raw, sha, files = self.archive(changes)
                 report = self.tool.inspect_package(raw, sha)
-                wrapper = self.tool._impl._main_source(files, report, {})
+                wrapper = self.tool._impl.wrapper.main_source(files, report, {})
                 actual = json.JSONDecoder().raw_decode(wrapper.split('.compat.mount(container, ', 1)[1])[0]
                 self.assertEqual(actual['moduleGraph'], report['module_graph'])
                 self.assertEqual(actual['moduleGraph']['required'], modern and extra)
@@ -272,7 +273,7 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
             import harness
         worker_root = self.root / 'worker'
         worker_root.mkdir()
-        for name in ('fy_worker.py', 'fy_proto.py', 'fy_sdk.py', 'fy_store.py', 'fy_decky_runtime.py'):
+        for name in ('fy_worker.py', 'fy_proto.py', 'fy_sdk.py', 'fy_store.py', 'fy_decky_rules.py', 'fy_decky_runtime.py'):
             shutil.copy(ROOT / name, worker_root / name)
 
         async def check():
@@ -442,8 +443,8 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
         raw, sha, _ = self.archive({'plugin.json': b'{"name":"Example/Unsafe","api_version":2,"flags":[]}'})
         report = self.tool.inspect_package(raw, sha)
         self.assertTrue(report['eligible'])
-        _, files, _, _ = self.tool._contents(raw, sha)
-        wrapper = self.tool._impl._main_source(files, report, {})
+        _, files, _, _ = self.tool._contents(io.BytesIO(raw), sha)
+        wrapper = self.tool._impl.wrapper.main_source(files, report, {})
         actual = json.JSONDecoder().raw_decode(wrapper.split('.compat.mount(container, ', 1)[1])[0]
         self.assertEqual(actual['assets'], {})
         self.assertEqual(actual['name'], 'Example/Unsafe')
@@ -841,7 +842,7 @@ class DeckyModuleGraphTests(unittest.TestCase):
 
 class DeckyPngAssetTests(unittest.TestCase):
     def setUp(self):
-        self.implementation = load_tool()._impl
+        self.implementation = load_tool()._impl.wrapper
 
     def build(self, files):
         self.assertTrue(hasattr(self.implementation, 'build_png_asset_map'),

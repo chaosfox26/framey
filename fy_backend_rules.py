@@ -12,6 +12,8 @@ META_KEYS = ("id", "name", "version", "api", "data_version")
 
 
 class BackendError(RuntimeError):
+    wait: float | None = None  # seconds until a new try makes sense, where that is known
+
     def __init__(self, code, message, stage=None, trace=None):
         message = str(message)[:300]
         super().__init__(message)
@@ -26,6 +28,10 @@ def number(value, key):
 
 
 def limits(meta):
+    if meta.get("_framey_1_0") is True:
+        import fy_old_plugins  # it has said that this plugin was made for 1.0, so it is there
+
+        return fy_old_plugins.limits()
     b = meta.get("backend") if isinstance(meta.get("backend"), dict) else {}
     return {
         "timeout": number(b.get("timeout", meta.get("timeout")), "timeout"),

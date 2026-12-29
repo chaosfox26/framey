@@ -1,251 +1,585 @@
+/* The built-in Plugins and Settings pages in the real Framey window: nothing cut off, nothing scrolls, easy to hit. */
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
-const src =
+const loader = readFileSync(resolve(root, "fy_frontend.py"), "utf8");
+const files = [...loader.match(/\nPANEL_JS = \(([^)]*)\)/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
+const source =
 	"(function(__fyt){" +
-	[
-		"inject.js",
-		"fy-registry.js",
-		"fy-shell.js",
-		"fy-launcher.js",
-		"fy-api.js",
-		"fy-ui.js",
-		"fy-pages.js",
-		"fy-strings-en.js",
-		"fy-modules.js",
-	]
+	[...files, "fy-picker.js", "fy-try-build.js", "fy-dev-window.js", "fy-dev.js"]
+		.filter((f, i, all) => all.indexOf(f) === i)
 		.map(f => readFileSync(resolve(root, f), "utf8"))
 		.join("\n") +
-	"\nwindow.managementFY=__FY;})('test-token')";
-for (const size of [
-	{ width: 488, height: 493 },
-	{ width: 746, height: 608 },
-]) {
-	test(`management focused flows fit ${size.width}×${size.height}`, async ({ page }) => {
-		await page.setViewportSize({ width: 900, height: 800 });
-		await page.route("**/*", route =>
-			route.request().url() === "https://framey.test/"
-				? route.fulfill({ contentType: "text/html", body: "<!doctype html><html><head></head><body></body></html>" })
-				: route.abort(),
-		);
-		await page.goto("https://framey.test/");
-		await page.evaluate(() => {
-			window.FY_RUNTIME = {
-				version: "1.2.0",
-				api: 1,
-				lang: "en",
-				platform: "linux-aarch64",
-				trusted_input: "off",
-				panel_navigation: "launcher",
-				panel_layout: "window",
-			};
-			window.managementCalls = [];
-			window.managementReplies = {
-				list: Array.from({ length: 100 }, (_, i) => ({
-					id: "p" + i,
-					name: "Plugin " + i,
-					version: "1.0",
-					enabled: true,
-					commit: "a".repeat(40),
-					compat: { badge: "ok", msg: "Compatible" },
-					pending: i === 99,
-					fail: i === 99 ? { what: "backend", msg: "Failure evidence ".repeat(40), stage: "download" } : null,
-					companions: Array.from({ length: 6 }, (_, j) => ({ name: "Helper " + j })),
-				})),
-				store: Array.from({ length: 50 }, (_, i) => ({ id: "store" + i, name: "Available " + i })),
-				state_get: { sort: "custom", order: [], hidden: [], frozen: {}, safe: true },
-				status: { settings_state: "corrupt" },
-				maint_prefs: { "maint.window_days": 365 },
-				maint_get: {
-					records: {
-						p99: {
-							label: "recent",
-							reason: "Maintenance evidence ".repeat(80) + " END EVIDENCE",
-							evidence: Array.from({ length: 30 }, (_, i) => "Evidence " + i),
-						},
-					},
-				},
-				ver_list: {
-					versions: Array.from({ length: 30 }, (_, i) => ({
-						tag: "v" + i,
-						version: "2.0." + i,
-						eligible: true,
-						compat: { badge: "ok" },
-					})),
-				},
-				notes: { notes: "line\n".repeat(20) + "Release notes ".repeat(200) },
-				ver_install: { error: "Version install failed. ".repeat(30), stage: "download" },
-				batch_plan: {
-					items: Array.from({ length: 70 }, (_, i) => ({
-						id: "p" + i,
-						name: "Plugin " + i,
-						from: "1.0",
-						to: "2.0",
-						eligible: i < 65,
-						reason: "Not eligible",
-					})),
-				},
-				batch_apply: {
-					results: Array.from({ length: 70 }, (_, i) => ({
-						id: "p" + i,
-						name: "Plugin " + i,
-						state: i === 69 ? "failed" : "ok",
-						error: "FINAL RESULT EVIDENCE ".repeat(30),
-						to: "2.0",
-					})),
-				},
-			};
-			window.fyCall = function (raw) {
-				const c = JSON.parse(raw);
-				window.managementCalls.push(c);
-				if (c.id) queueMicrotask(() => Framey._reply(c.gen, c.id, window.managementReplies[c.method] || {}));
-			}.bind(null);
-		});
-		await page.addScriptTag({ content: src });
-		await page.evaluate(size => {
-			const p = document.createElement("div");
-			p.className = "fy-panel";
-			p.style.cssText = `position:relative;display:block;left:0;top:0;width:${size.width}px;height:${size.height}px;padding:0;border:0;background:#0e141b;color:#fff;font:20px sans-serif`;
-			const b = document.createElement("div");
-			b.id = "management-fixture";
-			b.style.cssText = "height:100%;width:100%;box-sizing:border-box";
-			p.append(b);
-			document.body.append(p);
-			window.managementFY.pages.modules.render(b);
-		}, size);
-		const content = page.locator("#management-fixture");
-		const bounds = async () => {
-			const result = await content.evaluate(box => {
-				const rect = box.getBoundingClientRect();
-				return {
-					w: box.clientWidth,
-					h: box.clientHeight,
-					sw: box.scrollWidth,
-					sh: box.scrollHeight,
-					out: [...box.querySelectorAll("input,select,[role=button],[role=switch]")]
-						.filter(n => {
-							const r = n.getBoundingClientRect();
-							return (
-								r.width &&
-								r.height &&
-								(r.bottom > rect.bottom + 1 ||
-									r.right > rect.right + 1 ||
-									r.left < rect.left - 1 ||
-									r.top < rect.top - 1)
-							);
-						})
-						.map(n => n.getAttribute("aria-label")),
-				};
-			});
-			expect(result.sw).toBeLessThanOrEqual(result.w + 1);
-			expect(result.sh).toBeLessThanOrEqual(result.h + 1);
-			expect(result.out).toEqual([]);
-			expect(await page.getByRole("button", { name: "Previous", exact: true }).count()).toBe(0);
-			expect(await page.getByRole("button", { name: "Next", exact: true }).count()).toBe(0);
-		};
-		const run = async label => {
-			await content.getByRole("combobox", { name: "Actions", exact: true }).selectOption({ label });
-			await content.getByRole("button", { name: "Run action", exact: true }).click();
-		};
-		await expect(content.getByRole("textbox", { name: "Search installed plugins" })).toBeVisible();
-		await bounds();
-		await content.getByRole("textbox", { name: "Search installed plugins" }).fill("p99");
-		await content.getByRole("button", { name: "Plugin 99", exact: true }).click();
-		await bounds();
-		await content.getByRole("button", { name: "Details", exact: true }).click();
-		await content.getByRole("textbox", { name: "Find a detail" }).fill("END EVIDENCE");
-		await content.getByRole("combobox", { name: "Text segment" }).selectOption("last");
-		await expect(content).toContainText("END EVIDENCE");
-		await bounds();
-		await content.getByRole("button", { name: "Back", exact: true }).click();
-		await run("Remove and delete data");
-		await expect(content).toContainText("cannot be undone");
-		await bounds();
-		expect(await page.evaluate(() => window.managementCalls.filter(c => c.method === "uninstall").length)).toBe(0);
-		await content.getByRole("button", { name: "Cancel", exact: true }).click();
-		await run("Versions");
-		await expect(content.getByRole("combobox", { name: "Actions", exact: true })).toBeVisible();
-		await bounds();
-		await run("2.0.29");
-		await bounds();
-		await content.getByRole("button", { name: "Release notes", exact: true }).click();
-		await bounds();
-		await content.getByRole("combobox", { name: "Text segment" }).selectOption("last");
-		await bounds();
-		await content.getByRole("button", { name: "Back", exact: true }).click();
-		await content.getByRole("button", { name: "Install this version", exact: true }).click();
-		await expect(content).toContainText("Version install failed");
-		await bounds();
-		await page.screenshot({ path: `/tmp/framey-management-window-${size.width}.png` });
-	});
-}
+	"\n})('test-token')";
+const LONG = "Release notes with several words. ".repeat(160) + "END-OF-NOTES";
 
-test("actual window shell keeps management focus and all controls inside the enlarged content", async ({ page }) => {
-	await page.setViewportSize({ width: 800, height: 720 });
-	await page.route("**/*", route =>
-		route.request().url() === "https://framey.test/"
-			? route.fulfill({ contentType: "text/html", body: "<!doctype html><html><head></head><body></body></html>" })
-			: route.abort(),
+const open = async (page, route, size) => {
+	page.on("pageerror", error => {
+		throw error;
+	});
+	await page.setViewportSize(size);
+	await page.route("**/*", request =>
+		request.request().url() === "https://framey.test/"
+			? request.fulfill({ contentType: "text/html", body: "<!doctype html><html><body></body></html>" })
+			: request.abort(),
 	);
 	await page.goto("https://framey.test/");
-	await page.evaluate(() => {
+	await page.evaluate(notes => {
 		window.FY_RUNTIME = {
 			version: "1.2.0",
 			api: 1,
 			lang: "en",
-			trusted_input: "off",
+			platform: "linux-aarch64",
+			trusted_input: "require",
 			panel_navigation: "launcher",
 			panel_layout: "window",
+			report_repository: "https://github.com/example/framey",
+		};
+		window.calls = [];
+		window.replies = {
+			list: Array.from({ length: 30 }, (_, i) => ({
+				id: "p" + i,
+				name: i === 1 ? "A plugin with a very long name that cannot fit on one line of the window" : "Plugin " + i,
+				version: "1.0",
+				enabled: i !== 2,
+				commit: "a".repeat(40),
+				compat: { badge: i === 3 ? "newer" : "ok" },
+				pending: i === 29,
+				fail: i === 28 ? { what: "backend", msg: "The backend stopped. ".repeat(60) } : null,
+				companions: Array.from({ length: 4 }, (_, j) => ({ name: "Helper " + j })),
+			})),
+			store: Array.from({ length: 12 }, (_, i) => ({ id: "s" + i, name: "Local " + i })),
+			state_get: {
+				sort: "custom",
+				order: [],
+				hidden: [],
+				frozen: {},
+				safe: true,
+				prefs: { autocheck: false, notify_loader: true, notify_plugins: false, workers_max: 2, dev: { enabled: true } },
+			},
+			status: { settings_state: "corrupt" },
+			loader: { commit: "1234567", kept: true },
+			loader_done: { ok: true },
+			autocheck_status: { enabled: false, last: 0 },
+			maint_prefs: { "maint.enabled_background": false, "maint.window_days": 365 },
+			maint_get: { records: { p0: { label: "recent", reason: "Evidence ".repeat(80) } } },
+			check: { checked: { p0: { state: "update", latest: "2.0", notes } } },
+			ver_list: {
+				versions: Array.from({ length: 20 }, (_, i) => ({ tag: "v" + i, version: "2.0." + i, eligible: true })),
+				more: true,
+			},
+			notes: { notes },
+			ver_install: { error: "The download stopped. ".repeat(30), stage: "download" },
+			inside_look: { valve: true, react: false },
+			build_look: {
+				number: 1234567,
+				commit: "c".repeat(40),
+				title: "A change with a title that is as long as Framey shows, which is ninety letters and no more",
+				by: "a-maker-with-a-rather-long-name-of-forty",
+				warning:
+					"Nobody has read or accepted this build yet. It runs as Framey itself, so it can read and change all that you can. Go on only if you trust its maker.",
+				kept: "The Framey from before build 1234567 is still kept. To go back, choose Roll back in Settings > Updates > Versions and notes. If Framey does not open any more, press Install / Update in the Framey App on your computer.",
+			},
+			dev_status: {
+				enabled: true,
+				exposure: { state: "exposed", addresses: ["192.0.2.1:8080"] },
+				hot: [{ id: "p4", mode: "watch", remaining_s: 3600 }],
+			},
+			diag: { log: "A line of the log. ".repeat(300) },
+			devtools_info: {
+				available: true,
+				targets: Array.from({ length: 9 }, (_, i) => ({
+					name: "page " + i,
+					title: "A title that is rather long for one line of the window",
+					inspector: "http://127.0.0.1:8080/" + i,
+				})),
+			},
+			report_draft: {
+				repository: "https://github.com/example/framey",
+				title: "Framey: Example problem",
+				body: "## Steps to reproduce\n1. Open Example.\n\n" + "What happened, in several words. ".repeat(6),
+				diagnostics: "core.storage_failed: 2",
+				notice:
+					"Review and remove private details before sharing. No full logs are collected. Submit on GitHub only when you are ready. Some text was left out because it may be private.",
+			},
+			files_list: {
+				root: "data",
+				path: "",
+				parent: null,
+				roots: [
+					{ id: "data", label: "data" },
+					{ id: "media", label: "media" },
+				],
+				entries: Array.from({ length: 14 }, (_, i) => ({
+					name: i ? "Folder " + i : "A folder with a very long name ".repeat(8).trim(),
+					type: "dir",
+				})),
+			},
+			panel_status: { mode: "window", layout: "window", available: true, active: true },
+			decky_runtime_status: { installed: true, enabled: true, version: "1.0.0", phase: "enabled" },
+			loader_check: {
+				loader: { state: "update", latest: "2.0.0", notes },
+				candidate: { tag: "v2.0.0", commit: "b".repeat(40), published: "2026-10-01" },
+			},
 		};
 		window.fyCall = function (raw) {
 			const c = JSON.parse(raw);
-			if (c.id)
-				queueMicrotask(() =>
-					Framey._reply(
-						c.gen,
-						c.id,
-						{
-							list: Array.from({ length: 30 }, (_, i) => ({
-								id: "p" + i,
-								name: "Plugin " + i,
-								enabled: true,
-								version: "1.0",
-								commit: "a".repeat(40),
-								compat: { badge: "ok" },
-							})),
-							store: [],
-							state_get: { sort: "custom", order: [], hidden: [], frozen: {} },
-							maint_get: { records: {} },
-							status: {},
-							maint_prefs: {},
-						}[c.method] || {},
-					),
-				);
+			window.calls.push(c);
+			if (c.id) queueMicrotask(() => window.Framey._reply(c.gen, c.id, window.replies[c.method] || {}));
 		}.bind(null);
+	}, LONG);
+	await page.addScriptTag({ content: source });
+	await page.evaluate(to => window.Framey.open(to), route);
+	await expect(page.locator(".fyp-foot")).toBeVisible();
+	await expect(page.locator(".fyp-body")).not.toContainText("Loading...");
+	await fits(page);
+};
+/* 30 plugins make 15 pages or more in the smallest window. */
+const MOST_PAGES = 40;
+/* Every page of the screen is measured, then the first page is shown again. A screen that was measured before and shows
+   the same words is not measured twice: the long plugin list is passed many times. */
+const measured = new WeakMap();
+const fits = async page => {
+	if (!measured.has(page)) measured.set(page, new Set());
+	const seen = await page.locator(".fy-panel").innerText();
+	if (measured.get(page).has(seen)) return;
+	measured.get(page).add(seen);
+	const look = () =>
+		page.evaluate(() => {
+			const panel = document.querySelector(".fy-panel"),
+				box = panel.querySelector(".fyp"),
+				body = box.querySelector(".fyp-body"),
+				frame = panel.getBoundingClientRect(),
+				inner = body.getBoundingClientRect(),
+				found = [];
+			if (getComputedStyle(panel).backgroundColor !== "rgb(16, 16, 24)") found.push("wrong surface");
+			for (const e of [panel, box, body])
+				if (e.scrollHeight > e.clientHeight + 1)
+					found.push("cut off: " + e.className + " " + e.scrollHeight + ">" + e.clientHeight);
+			/* The words are measured, not the element: the ring around a pointed row is drawn outside it on purpose. */
+			for (const e of body.children) {
+				const inside = document.createRange();
+				inside.selectNodeContents(e);
+				const text = inside.getBoundingClientRect(),
+					row = e.getBoundingClientRect();
+				if (text.height && (text.top < row.top - 1 || text.bottom > row.bottom + 1))
+					found.push("spills out of its row: " + (e.getAttribute("aria-label") || e.textContent.slice(0, 30)));
+			}
+			const shown = [...panel.querySelectorAll('[role="button"],[role="switch"],[role="slider"],input')].filter(e => {
+				const r = e.getBoundingClientRect();
+				return r.width && r.height && getComputedStyle(e).visibility !== "hidden";
+			});
+			shown.forEach(e => {
+				const r = e.getBoundingClientRect(),
+					name = e.getAttribute("aria-label");
+				if (Math.min(r.width, r.height) < 63.5) found.push("small: " + name + " " + r.width + "x" + r.height);
+				if (r.left < frame.left || r.right > frame.right || r.top < frame.top || r.bottom > frame.bottom)
+					found.push("outside: " + name);
+				if (body.contains(e) && r.bottom > inner.bottom + 1) found.push("below the page: " + name);
+				const words = document.createRange();
+				words.selectNodeContents(e);
+				if (e.matches(".fyp-act") && words.getBoundingClientRect().width > r.width - 40)
+					found.push("label cut: " + name);
+				shown.forEach(o => {
+					const s = o.getBoundingClientRect();
+					if (o !== e && r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1)
+						found.push("overlap: " + name + " / " + o.getAttribute("aria-label"));
+				});
+			});
+			if (box.querySelectorAll(".fyp-go,.fyp-stop").length > 1) found.push("more than one filled button");
+			return found;
+		});
+	const next = page.getByRole("button", { name: "Next page", exact: true }),
+		before = page.getByRole("button", { name: "Previous page", exact: true });
+	expect(await look()).toEqual([]);
+	let turned = 0;
+	while (turned < MOST_PAGES && (await next.count()) && (await next.isEnabled())) {
+		await next.click();
+		turned++;
+		expect(await look()).toEqual([]);
+	}
+	while (turned-- > 0) await before.click();
+};
+const press = async (page, name, role = "button") => {
+	const target = page.getByRole(role, { name, exact: typeof name === "string" }).first();
+	/* Back returns to the page you left, so what you look for can also be on a page before this one. */
+	for (const way of ["Next page", "Previous page"]) {
+		const arrow = page.getByRole("button", { name: way, exact: true });
+		for (let at = 0; at < MOST_PAGES && !(await target.count()); at++) {
+			if (!(await arrow.count()) || !(await arrow.isEnabled())) break;
+			await arrow.click();
+		}
+	}
+	await target.click();
+	await expect(page.locator(".fyp-body")).not.toContainText("Loading...");
+	await fits(page);
+};
+const shot = (page, name) =>
+	process.env.FRAMEY_SHOTS
+		? page.locator(".fy-panel").screenshot({ path: resolve(process.env.FRAMEY_SHOTS, name + ".png") })
+		: null;
+
+for (const size of [
+	{ width: 800, height: 720 },
+	{ width: 582, height: 542 },
+	{ width: 520, height: 560 },
+]) {
+	const at = " " + size.width + "x" + size.height;
+	test("plugin pages fit" + at, async ({ page }) => {
+		test.slow(); /* A tour of every page: well over a hundred presses, on two slow cores. */
+		await open(page, "#modules", size);
+		await shot(page, "plugins-" + size.width);
+		await press(page, "Check for updates");
+		await expect(page.locator(".fyp-foot")).toContainText("1 update available");
+		await press(page, /^Plugin 0,/);
+		await shot(page, "plugin-" + size.width);
+		await press(page, "Update");
+		await expect(page.locator(".fyp-body")).toContainText("1.0 to");
+		await shot(page, "update-" + size.width);
+		await press(page, "Cancel");
+		await press(page, /^Versions/);
+		await press(page, /^2\.0\.19/);
+		await press(page, "Release notes");
+		await shot(page, "notes-" + size.width);
+		const next = page.getByRole("button", { name: "Next page", exact: true });
+		let presses = 0;
+		while ((await next.count()) && (await next.isEnabled())) {
+			await next.click();
+			presses++;
+		}
+		await expect(page.locator(".fyp-body")).toContainText("END-OF-NOTES");
+		const { width } = await page.locator(".fy-panel").boundingBox();
+		expect(presses).toBeLessThan(width > 700 ? 6 : 18);
+		await press(page, "Back");
+		await press(page, "Install this version");
+		await expect(page.locator(".fyp-body")).toContainText("The download stopped.");
+		await press(page, "Back");
+		await press(page, /^More options/);
+		await press(page, /^Technical details/);
+		await press(page, "Back");
+		await press(page, "Back");
+		await press(page, /^Remove/);
+		await shot(page, "remove-" + size.width);
+		await press(page, "Remove and delete data");
+		expect(await page.evaluate(() => window.calls.filter(c => c.method === "uninstall").length)).toBe(0);
+		await press(page, "Cancel");
 	});
-	await page.addScriptTag({ content: src });
-	await page.evaluate(() => window.managementFY.open("#modules"));
-	const content = page.getByRole("tabpanel");
-	const panel = page.locator(".fy-panel");
-	await expect(content.getByRole("textbox", { name: "Search installed plugins" })).toBeVisible();
-	await content.getByRole("textbox", { name: "Search installed plugins" }).fill("p29");
-	await content.getByRole("button", { name: "Plugin 29", exact: true }).click();
-	await expect(content.getByRole("combobox", { name: "Actions", exact: true })).toBeVisible();
-	await content.getByRole("button", { name: "Details", exact: true }).click();
-	await expect(content.getByRole("textbox", { name: "Find a detail" })).toBeFocused();
-	const geometry = await content.evaluate(n => ({
-		w: n.clientWidth,
-		h: n.clientHeight,
-		sw: n.scrollWidth,
-		sh: n.scrollHeight,
-	}));
-	expect(geometry.w).toBeGreaterThan(700);
-	expect(geometry.h).toBeGreaterThan(550);
-	expect(geometry.sw).toBeLessThanOrEqual(geometry.w + 1);
-	expect(geometry.sh).toBeLessThanOrEqual(geometry.h + 1);
-	await expect(panel.getByRole("tab")).toHaveCount(0);
-	await expect(panel.getByRole("button", { name: "Previous", exact: true })).toHaveCount(0);
-	await expect(panel.getByRole("button", { name: "Next", exact: true })).toHaveCount(0);
-	await page.screenshot({ path: "/tmp/framey-management-shell.png" });
+	test("the end of a long plugin list and its other tools fit" + at, async ({ page }) => {
+		test.slow();
+		await open(page, "#modules", size);
+		for (const name of [/^Plugin 28,/, /^Plugin 29,/]) {
+			await press(page, name);
+			await press(page, "Back");
+		}
+		await press(page, "More");
+		await press(page, /^Install from a link/);
+		await press(page, "Back");
+		await press(page, /^Local store folder/);
+	});
+	test("settings pages fit" + at, async ({ page }) => {
+		test.slow();
+		await open(page, "#settings:updates", size);
+		await shot(page, "updates-" + size.width);
+		await press(page, "Check for updates");
+		await shot(page, "updates-found-" + size.width);
+		await press(page, "Update");
+		await expect(page.locator(".fyp-foot")).toContainText("Update now");
+		await shot(page, "update-kept-" + size.width);
+		await press(page, "Cancel");
+		await press(page, /^Go back a version/);
+		await press(page, "Cancel");
+		await press(page, /^Update channel/);
+		await press(page, "Back");
+		await press(page, /^History/);
+		await press(page, /^2\.0\.3/);
+		await press(page, "Install this version");
+		await expect(page.locator(".fyp-body")).toContainText("that is the Framey you use now");
+		await press(page, "Cancel");
+		await press(page, "Back");
+		await press(page, "Back");
+		await press(page, /^Keep this version/);
+		/* A question takes no press by pointer in its first half second. */
+		await page.waitForTimeout(600);
+		await press(page, /^Keep this version/);
+		await press(page, "Back");
+		await page.evaluate(() => window.Framey.open("#settings:decky"));
+		await expect(page.locator(".fyp-body")).toContainText("1.0.0");
+		/* This button is red too, and the page has only just opened. */
+		await page.waitForTimeout(600);
+		await press(page, "Remove support package");
+		await shot(page, "decky-remove-" + size.width);
+		await press(page, "Cancel");
+		for (const group of ["preferences", "decky", "maintenance", "worker", "support"]) {
+			await page.evaluate(to => window.Framey.open(to), "#settings:" + group);
+			await expect(page.locator(".fyp-foot")).toBeVisible();
+			await expect(page.locator(".fyp-body")).not.toContainText("Loading...");
+			await fits(page);
+			await shot(page, group + "-" + size.width);
+		}
+		await press(page, /^Panel status/);
+		await press(page, "Back");
+		await expect(page.getByRole("button", { name: /^Panel status/ })).toBeVisible();
+	});
+}
+
+test("the search field keeps its place and focus while typing", async ({ page }) => {
+	await open(page, "#modules", { width: 800, height: 720 });
+	const field = page.getByRole("textbox", { name: "Search your plugins" });
+	await field.pressSequentially("p29");
+	await expect(field).toBeFocused();
+	await expect(field).toHaveValue("p29");
+	await expect(page.locator(".fyp-row")).toHaveCount(1);
+	await fits(page);
 });
+
+/* How often this field was taken out of the page or lost the focus. */
+const watch = field =>
+	field.evaluate(e => {
+		window.lost = 0;
+		e.addEventListener("blur", () => window.lost++);
+	});
+/* Writes 日本 the way an input method does: に, にほ, にほん, and then the choice. */
+const compose = async page => {
+	const browser = await page.context().newCDPSession(page);
+	for (const text of ["に", "にほ", "にほん"]) {
+		await browser.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+		await page.waitForTimeout(80);
+	}
+	await browser.send("Input.insertText", { text: "日本" });
+};
+test("the search field takes words from an input method and never loses the focus", async ({ page }) => {
+	await open(page, "#modules", { width: 800, height: 720 });
+	const field = page.getByRole("textbox", { name: "Search your plugins" });
+	await field.click();
+	await watch(field);
+	await field.pressSequentially("plug");
+	expect(await page.evaluate(() => window.lost)).toBe(0);
+	await field.fill("");
+	await compose(page);
+	await expect(field).toHaveValue("日本");
+	expect(await page.evaluate(() => window.lost)).toBe(0);
+});
+
+test("a double press does not delete a plugin or the Decky package", async ({ page }) => {
+	await open(page, "#modules", { width: 800, height: 720 });
+	const seek = async name => {
+		for (let i = 0; i < 20 && !(await page.getByRole("button", { name }).count()); i++)
+			await page.getByRole("button", { name: "Next page", exact: true }).click();
+		return page.getByRole("button", { name }).first();
+	};
+	const sent = method => page.evaluate(m => window.calls.filter(c => c.method === m).length, method);
+	await (await seek(/^Plugin 0,/)).click();
+	await (await seek(/^Remove/)).click();
+	await page.waitForTimeout(600);
+	await (await seek("Remove and delete data")).dblclick();
+	await expect(page.getByRole("button", { name: "Delete everything" })).toBeVisible();
+	expect(await sent("uninstall")).toBe(0);
+	await page.waitForTimeout(600);
+	await page.getByRole("button", { name: "Delete everything" }).click();
+	await expect.poll(() => sent("uninstall")).toBe(1);
+	await page.evaluate(() => window.Framey.open("#settings:decky"));
+	await page.waitForTimeout(600);
+	await (await seek("Remove support package")).dblclick();
+	await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+	expect(await sent("decky_runtime_remove")).toBe(0);
+});
+
+/* A dialog over the window: whole targets, nothing past its edge, no scrolling. */
+const dialogFits = async (page, selector) => {
+	const wrong = await page.evaluate(sel => {
+		const dialog = document.querySelector(sel),
+			frame = dialog.getBoundingClientRect(),
+			found = [];
+		if (frame.right > innerWidth || frame.bottom > innerHeight) found.push("dialog outside the window");
+		for (const e of [
+			dialog,
+			...dialog.querySelectorAll('[role="listbox"],textarea,[data-picker-details],[aria-live="polite"]'),
+		])
+			if (e.clientHeight && e.scrollHeight > e.clientHeight + 1)
+				found.push(
+					"cut off: " + (e.getAttribute("aria-label") || e.tagName) + " " + e.scrollHeight + ">" + e.clientHeight,
+				);
+		const shown = [...dialog.querySelectorAll('button,input,textarea,[role="button"],[role="option"]')].filter(
+			e => e.getBoundingClientRect().height,
+		);
+		shown.forEach(e => {
+			const r = e.getBoundingClientRect(),
+				name = e.getAttribute("aria-label") || e.textContent.slice(0, 30);
+			const target = e.type === "checkbox" ? e.closest("label").getBoundingClientRect() : r;
+			if (Math.min(target.width, target.height) < 63.5) found.push("small: " + name + " " + r.width + "x" + r.height);
+			if (r.left < frame.left || r.right > frame.right || r.top < frame.top || r.bottom > frame.bottom)
+				found.push("outside: " + name);
+			shown.forEach(o => {
+				const t = o.getBoundingClientRect();
+				if (o !== e && r.left < t.right - 1 && t.left < r.right - 1 && r.top < t.bottom - 1 && t.top < r.bottom - 1)
+					found.push("overlap: " + name + " / " + (o.getAttribute("aria-label") || o.textContent.slice(0, 30)));
+			});
+		});
+		const filled = shown.filter(e => getComputedStyle(e).backgroundColor === "rgb(65, 104, 216)");
+		if (filled.length > 1) found.push("more than one filled button");
+		return found;
+	}, selector);
+	expect(wrong).toEqual([]);
+};
+const dialogShot = (page, name) =>
+	process.env.FRAMEY_SHOTS ? page.screenshot({ path: resolve(process.env.FRAMEY_SHOTS, name + ".png") }) : null;
+const seekReport = async page => {
+	const button = page.getByRole("button", { name: "Report to Framey" });
+	for (let i = 0; i < 20 && !(await button.count()); i++)
+		await page.getByRole("button", { name: "Next page", exact: true }).click();
+	return button.first();
+};
+for (const size of [
+	{ width: 800, height: 720 },
+	{ width: 582, height: 542 },
+	{ width: 520, height: 560 },
+]) {
+	const at = " " + size.width + "x" + size.height;
+	test("developer tools fit" + at, async ({ page }) => {
+		await open(page, "#developer", size);
+		await shot(page, "developer-" + size.width);
+		for (const name of ["Debug port is open", "Reload while you code", "Steam debug addresses", "Run diagnostics"]) {
+			await press(page, new RegExp("^" + name));
+			await shot(page, "developer-" + name.split(" ")[0] + "-" + size.width);
+			await press(page, "Back");
+		}
+		await press(page, /^Inside Steam/);
+		await shot(page, "developer-inside-" + size.width);
+		await press(page, "Back");
+		await press(page, /^Try a build/);
+		await shot(page, "developer-try-" + size.width);
+		await press(page, "Look");
+		await shot(page, "developer-try-found-" + size.width);
+		/* Who made it, which commit, and the warning are on the same screen as the button that says yes. */
+		await expect(page.getByText(/By a-maker-with-a-rather-long-name-of-forty, commit ccccccc/)).toBeVisible();
+		await expect(page.getByText(/Nobody has read or accepted/)).toBeVisible();
+		await press(page, "Try this build");
+	});
+	test("a report can be read, edited and sent from big pages" + at, async ({ page }) => {
+		await open(page, "#settings:support", size);
+		const report = page.getByRole("button", { name: "Report to Framey", exact: true });
+		if (!(await report.count())) await page.getByRole("button", { name: "Next page", exact: true }).click();
+		await report.click();
+		const dialog = page.getByRole("dialog");
+		await expect(dialog.getByText("Review before sharing").first()).toBeVisible();
+		const next = dialog.getByRole("button", { name: "Next", exact: true });
+		/* The report stands where the Framey window stands, so Close does not jump sideways. */
+		const place = await dialog.boundingBox(),
+			wide = Math.min(560, size.width - 22);
+		expect([place.x, place.y, place.width]).toEqual([(size.width - wide) / 2, 11, wide]);
+		expect(place.height).toBeLessThanOrEqual(520);
+		for (let i = 0; i < 12; i++) {
+			await dialogFits(page, ".fy-report-window");
+			await dialogShot(page, "report-" + i + "-" + size.width);
+			if (!(await next.isEnabled())) break;
+			await next.click();
+		}
+		await expect(dialog.getByRole("button", { name: "Open GitHub draft" })).toBeVisible();
+		/* The service hides more words than the person has read: nothing opens, and the final text comes up. */
+		await page.evaluate(() => {
+			window.replies.report_link = {
+				repository: "https://github.com/example/framey",
+				title: "Framey: Example problem",
+				body: "What [name removed] saw",
+				url: "https://github.com/example/framey/issues/new?title=a&body=b",
+				code: "",
+			};
+		});
+		await dialog.getByRole("button", { name: "Open GitHub draft" }).click();
+		await expect(dialog.getByText("Framey left out more text that may be private.").first()).toBeVisible();
+		await dialogFits(page, ".fy-report-window");
+		await dialogShot(page, "report-reread-" + size.width);
+		await next.click();
+		await dialogFits(page, ".fy-report-window");
+		expect(await page.evaluate(() => window.calls.filter(c => c.method === "report_open").length)).toBe(0);
+		await dialog.getByRole("button", { name: "Close report" }).click();
+		await expect(dialog).toHaveCount(0);
+	});
+	test("a report shows every word in any language" + at, async ({ page }) => {
+		test.slow();
+		await open(page, "#settings:support", size);
+		for (const body of [
+			"読み込みに失敗しました。もう一度お試しください。".repeat(50),
+			"불러오지 못했습니다. 다시 시도해 주세요. ".repeat(50),
+			"Не удалось загрузить данные игры. ".repeat(30),
+			"internationalisation-failure/of-some-component ".repeat(26),
+			"a\tb\tc\td\te\tf\n".repeat(60),
+			"😀".repeat(600),
+			"𠮷".repeat(600),
+		]) {
+			await page.evaluate(text => {
+				/* The service sends a title in one line. */
+				const title = text.slice(0, 160).replace(/\s+/g, " ").trim();
+				Object.assign(window.replies.report_draft, {
+					body: text,
+					title,
+					notice: text.slice(0, 500),
+				});
+				window.replies.report_link = {
+					repository: "https://github.com/example/framey",
+					title,
+					body: text + "\n\n## Optional diagnostics\n" + window.replies.report_draft.diagnostics,
+					code: "too_long",
+				};
+			}, body);
+			await (await seekReport(page)).click();
+			const dialog = page.getByRole("dialog"),
+				next = dialog.getByRole("button", { name: "Next", exact: true });
+			await expect(dialog).toBeVisible();
+			const read = async key => {
+				let text = "";
+				for (let i = 0; i < 80; i++) {
+					await dialogFits(page, ".fy-report-window");
+					text += await dialog
+						.locator('[data-report-page="' + key + '"] textarea')
+						.evaluateAll(all => all.map(e => (e.offsetHeight ? e.value : "")).join(""));
+					if (await next.isDisabled()) break;
+					await next.click();
+				}
+				return text;
+			};
+			expect(await read("details")).toBe(body);
+			await dialog.getByRole("button", { name: "Open GitHub draft" }).click();
+			await expect(dialog.getByText("This report is too long for a GitHub link.").first()).toBeVisible();
+			expect(await read("fallback")).toContain(body);
+			await dialog.getByRole("button", { name: "Close report" }).click();
+		}
+	});
+	test("a report takes words from an input method" + at, async ({ page }) => {
+		await open(page, "#settings:support", size);
+		await (await seekReport(page)).click();
+		const dialog = page.getByRole("dialog");
+		await dialog.getByRole("button", { name: "Next", exact: true }).click();
+		const box = dialog.locator('[data-report-page="details"] textarea').first();
+		await box.click();
+		await box.press("Control+End");
+		await watch(box);
+		const before = await box.inputValue();
+		await compose(page);
+		await page.keyboard.type("ab");
+		await expect(box).toHaveValue(before + "日本ab");
+		expect(await page.evaluate(() => window.lost)).toBe(0);
+	});
+	test("the folder picker fits" + at, async ({ page }) => {
+		await open(page, "#modules", size);
+		await page.evaluate(() => {
+			const core = window.Framey._k("test-token");
+			core.bind("demo", "demo-token", { name: "Demo" }).register({ render() {} });
+			const api = core.apiOf(window.Framey.plugins.find(plugin => plugin.id === "demo"));
+			api.pickFolder({ title: "Choose a folder" });
+		});
+		const dialog = page.getByRole("dialog");
+		await expect(dialog.getByRole("option").first()).toBeVisible();
+		await dialogFits(page, ".fy-pick-window");
+		await dialogShot(page, "picker-" + size.width);
+		await dialog.getByRole("button", { name: "Next", exact: true }).click();
+		await dialogFits(page, ".fy-pick-window");
+		await dialog.getByRole("button", { name: "Previous", exact: true }).click();
+		await dialog.getByRole("option").first().click();
+		await dialogFits(page, ".fy-pick-window");
+		await dialogShot(page, "picker-name-" + size.width);
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+	});
+}

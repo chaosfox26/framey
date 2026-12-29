@@ -23,7 +23,7 @@ import harness
 from decky_runtime import importer
 from optional_backend_fixture import install_runtime, package_files
 
-WORKER_FILES = ("fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_store.py", "fy_decky_runtime.py")
+WORKER_FILES = ("fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_store.py", "fy_decky_rules.py")
 SOURCE = """
 import asyncio
 import decky

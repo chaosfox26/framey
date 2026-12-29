@@ -33,6 +33,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	let realm,
 		view,
 		root,
+		titleRoot,
 		plugin,
 		disposed = false,
 		dismounted = false,
@@ -167,7 +168,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 				return unsupported(name);
 			},
 		});
-	const provider = (name, supplied, query = false, identities = []) =>
+	const provider = (name, supplied, query = false, identities = [], standIn = () => undefined) =>
 		new Proxy(supplied || {}, {
 			get(target, key) {
 				if (typeof key !== "string" || key === "then") return undefined;
@@ -184,7 +185,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 						missing(name + "." + key);
 						return undefined;
 					};
-				return (..._args) => unsupported(name + "." + key);
+				return standIn(key) || ((..._args) => unsupported(name + "." + key));
 			},
 		});
 	const graphDisposedError = () =>
@@ -261,6 +262,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		onBackend: options.onBackend,
 	});
 	const { call, request, addEventListener, removeEventListener, fetchNoCors } = bridge;
+	const files = createFrameyDeckyFiles({ api, name: options.name, ask: bridge.askFiles });
 	const toaster = createFrameyDeckyToasts({
 		api,
 		view: liveView,
@@ -309,6 +311,12 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			publish();
 		},
 	});
+	/* Whether the person can see the plugin's page: Framey's window may be closed around it. */
+	const shown = {
+		now: () => api.visible !== false,
+		listen: fn => own(api.onVisible?.(() => safely(fn)) || (() => {})),
+	};
+	let parts = {};
 	const routerHook = provider("routerHook", options.router || (nativeRoutesEnabled ? routes.router : undefined));
 	const modern = {
 		_version: options.apiVersion ?? 2,
@@ -323,6 +331,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		toaster,
 		fetchNoCors,
 		executeInTab: () => unsupported("executeInTab"),
+		openFilePicker: files.openFilePicker,
 	};
 	const legacy = {
 		callPluginMethod: async (method, kwargs = {}) => {
@@ -340,6 +349,8 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		addEventListener,
 		removeEventListener,
 		callServerMethod: () => unsupported("legacy.callServerMethod"),
+		openFilePicker: files.legacyFilePicker,
+		openFilePickerV2: files.openFilePicker,
 	};
 	function controls() {
 		const localNavigation = {
@@ -352,6 +363,13 @@ const createFrameyDeckyHost = function (api, options = {}) {
 				: {}),
 			...(nativeRoutesEnabled ? routes.navigation : {}),
 			...(navigationAdapter ? { NavigateToExternalWeb: url => navigationAdapter.navigateToExternalWeb(url) } : {}),
+		};
+		const needs = { React: view.React, missing, realm, shown };
+		parts = {
+			...createFrameyDeckyNames(needs),
+			...createFrameyDeckyTabs(needs),
+			...createFrameyDeckyFields(needs),
+			...createFrameyDeckyReorder(needs),
 		};
 		return createFrameyDeckyControls({
 			React: view.React,
@@ -366,6 +384,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			sidebar: sidebarAdapter,
 			dialogs: dialogs.components(),
 			routes: nativeRoutesEnabled ? routes : null,
+			parts,
 		});
 	}
 	function cleanupHost(nextPanel) {
@@ -388,6 +407,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		dialogs.closeAll();
 		safely(routes.close);
 		routes.clear();
+		safely(() => titleRoot?.unmount());
 		safely(() => root?.unmount());
 		closing = false;
 		safely(() => view?.dispose());
@@ -542,10 +562,12 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			// Translate the browser/document locale data contract; no Steam hook is claimed.
 			realm.LocalizationManager = {
 				m_rgLocalesToUse: [container.ownerDocument.documentElement.lang || realm.navigator.language || "en"],
+				m_mapTokens: new Map(),
+				m_mapFallbackTokens: new Map(frameyDeckySteamWords),
 			};
 			realm.SP_REACT = new Proxy(view.React, {
 				get(target, key, receiver) {
-					if (typeof key === "string" && !(key in target)) missing("SP_REACT." + key);
+					if (typeof key === "string" && key !== "__esModule" && !(key in target)) missing("SP_REACT." + key);
 					return Reflect.get(target, key, receiver);
 				},
 			});
@@ -559,7 +581,8 @@ const createFrameyDeckyHost = function (api, options = {}) {
 					if (name !== options.name) throw new Error("Plugin identity mismatch");
 					if (!Number.isInteger(version) || version < 1 || version > modern._version)
 						throw new Error("Unsupported Decky API version");
-					return { ...modern, _version: version };
+					// Plugins take this one from here or from DFL, so both give the same.
+					return { ...modern, useQuickAccessVisible: parts.useQuickAccessVisible, _version: version };
 				},
 			};
 			let factory;
@@ -597,6 +620,8 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			root = view.ReactDOM.createRoot(doc.querySelector("main"));
 			root.render(plugin.content);
 			active();
+			drawTitle(doc);
+			active();
 			frame.watchLayout();
 			panel = "mounted";
 			publish();
@@ -608,6 +633,22 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			if (!disposed) cleanupHost("failed");
 			else publish();
 			throw options.moduleGraph === true ? graphFailure(error) : error;
+		}
+	}
+	/* The plugin's own title bar, for its buttons. When it fails, the page goes on without it. */
+	function drawTitle(doc) {
+		if (!plugin.titleView) return;
+		const place = doc.querySelector("header");
+		const failed = error => {
+			if (disposed) return;
+			recordError(error);
+			place.replaceChildren();
+		};
+		try {
+			titleRoot = view.ReactDOM.createRoot(place, { onUncaughtError: failed });
+			titleRoot.render(plugin.titleView);
+		} catch (error) {
+			failed(error);
 		}
 	}
 	unregister = api.cleanup(dispose);

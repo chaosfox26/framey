@@ -11,6 +11,13 @@ const files = [
 	"fy-ui.js",
 	"fy-pages.js",
 	"fy-strings-en.js",
+	"fy-page-kit.js",
+	"fy-window-kit.js",
+	"fy-page-results.js",
+	"fy-versions.js",
+	"fy-upstream.js",
+	"fy-plugin-actions.js",
+	"fy-plugins-window.js",
 	"fy-modules.js",
 ];
 const src =
@@ -166,7 +173,7 @@ for (const layout of ["compact"]) {
 		await back();
 		await back();
 		await (await seek("Alpha")).click();
-		await (await seek("Upstream project status of Alpha: Recent activity")).click();
+		await (await seek("Is Alpha still maintained? Recent activity")).click();
 		await scan();
 		await back();
 		await back();

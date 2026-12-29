@@ -9,9 +9,7 @@ FILE_MAX = 65536
 READ_MAX = 262144
 LIST_MAX = 200
 ID = re.compile(r"[a-z0-9_-]{1,32}")
-RESERVED = frozenset(
-    ("_core", "core", "modules", "settings", "store", "discover", "developer", "dev", "decky-store")
-)
+RESERVED = frozenset(("_core", "core"))
 LOCALE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?")
 VERSION = re.compile(r"[0-9A-Za-z.+~_-]{0,40}")
 TARGET = re.compile(r"[a-z0-9_-]{1,24}")
@@ -151,6 +149,14 @@ def _entry(spec):
     return lambda x: _apply(spec, x) if isinstance(x, dict) else (None, True)
 
 
+def _found_by_a_check(x):
+    spec = {"latest": (_text(64), ""), "state": (_text(32), ""), "base": (_text(64), "")}
+    r, bad = _entry(spec)(x)
+    if r is not None and not r["base"]:
+        del r["base"]
+    return r, bad
+
+
 def _map(rec):
     def run(v):
         if not isinstance(v, dict):
@@ -189,6 +195,7 @@ PREFS = {
     "notify_loader": (_flag, False),
     "notify_plugins": (_flag, False),
     "channel": (_choice("stable", "prerelease"), "stable"),
+    "test_versions": (_flag, False),
     "lang": (_lang, ""),
     "safe": (_flag, False),
     "workers_max": (_workers, 3),
@@ -200,6 +207,7 @@ MODULES = {
     "order": (_ids, []),
     "sort": (_choice("custom", "name"), "custom"),
     "hidden": (_ids, []),
+    "quiet": (_ids, []),
     "frozen": (_map(_entry(FROZEN)), {}),
     "state": (_map(_entry(MSTATE)), {}),
 }
@@ -207,8 +215,12 @@ UPDATES = {
     "last": (_number, 0),
     "next_ok": (_number, 0),
     "fails": (_count, 0),
+    "asked": (_flag, False),
     "loader": (_group({"tag": (_text(64), ""), "state": (_text(32), "")}), {}),
-    "plugins": (_map(_entry({"latest": (_text(64), ""), "state": (_text(32), "")})), {}),
+    "plugins": (
+        _map(_found_by_a_check),
+        {},
+    ),
     "seen": (_group({"loader": (_text(64), ""), "plugins": (_map(_tag_entry), {})}), {}),
 }
 TOP = {
@@ -226,6 +238,7 @@ PREF_F = {
         "notify_loader",
         "notify_plugins",
         "channel",
+        "test_versions",
         "lang",
         "safe",
         "workers_max",
@@ -463,15 +476,23 @@ def _need_flag(flag):
     return flag
 
 
-def set_hidden(state, pid, flag):
+def _set_listed(state, name, pid, flag):
     _need_id(pid)
-    hidden = state["modules"]["hidden"]
-    if _need_flag(flag) and pid not in hidden:
-        if len(hidden) >= LIST_MAX:
-            raise StateError("too many hidden modules", "too_many")
-        hidden.append(pid)
-    elif not flag and pid in hidden:
-        hidden.remove(pid)
+    listed = state["modules"][name]
+    if _need_flag(flag) and pid not in listed:
+        if len(listed) >= LIST_MAX:
+            raise StateError("too many %s modules" % name, "too_many")
+        listed.append(pid)
+    elif not flag and pid in listed:
+        listed.remove(pid)
+
+
+def set_hidden(state, pid, flag):
+    _set_listed(state, "hidden", pid, flag)
+
+
+def set_quiet(state, pid, flag):
+    _set_listed(state, "quiet", pid, flag)
 
 
 def set_frozen(state, pid, flag, version="", at=None):
@@ -501,12 +522,17 @@ def set_pref(state, key, value):
     (state["prefs"][group] if group else state["prefs"])[name] = v
 
 
-def forget_module(state, pid):
+def forget_module(state, pid, keep=False):
     m, u = state["modules"], state["updates"]
-    for lst in (m["order"], m["hidden"], state["prefs"]["dev"]["hot"]):
+    lists = [state["prefs"]["dev"]["hot"]]
+    records = [m["frozen"], u["plugins"], u["seen"]["plugins"]]
+    if not keep:
+        lists += [m["order"], m["hidden"], m["quiet"]]
+        records.append(m["state"])
+    for lst in lists:
         while pid in lst:
             lst.remove(pid)
-    for d in (m["frozen"], m["state"], u["plugins"], u["seen"]["plugins"]):
+    for d in records:
         d.pop(pid, None)
 
 
@@ -538,6 +564,7 @@ def view(host, state):
         "order": effective_order(_rows(host), state),
         "sort": state["modules"]["sort"],
         "hidden": list(state["modules"]["hidden"]),
+        "quiet": list(state["modules"]["quiet"]),
         "frozen": copy.deepcopy(state["modules"]["frozen"]),
         "prefs": copy.deepcopy(p),
         "safe": p["safe"],
@@ -565,6 +592,11 @@ def _m_sort(host, s, a):
 def _m_hide(host, s, a):
     a = _obj(a)
     set_hidden(s, a.get("id"), a.get("hidden"))
+
+
+def _m_quiet(host, s, a):
+    a = _obj(a)
+    set_quiet(s, a.get("id"), a.get("quiet"))
 
 
 def _m_freeze(host, s, a):
@@ -609,6 +641,7 @@ METHODS = {
     "mod_order": _method(_m_order),
     "mod_sort": _method(_m_sort),
     "mod_hide": _method(_m_hide),
+    "mod_quiet": _method(_m_quiet),
     "mod_freeze": _method(_m_freeze),
     "prefs_set": _method(_m_prefs),
 }

@@ -5,6 +5,7 @@ It shares no code with the modules it stands in for, so any one of them may be m
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -15,13 +16,35 @@ CARD = "fy-rescue.js"
 PAGE = "vrOverlayKey=valve.steam.gamepadui.main"
 REDRAW = 5
 PATIENCE = 90
-ACTIONS = {"loader_update": {"repair": True, "confirm": True}, "loader_roll": None}
+BUTTONS = {
+    "loader_update": ("loader_update", {"repair": True, "confirm": True}),
+    "loader_roll": ("loader_roll", None),
+    "loader_first": ("loader_roll", "first"),
+    "start_plain": ("start_plain", True),
+}
+# Only a Framey that runs has plugins to do without. The card can turn them off, never on.
+WHILE_RUNNING = {"start_plain"}
+
+
+def source(host):
+    """The card's own file. One that is cut short or overwritten would draw nothing, so say so here."""
+    text = (pathlib.Path(host.ROOT) / CARD).read_text().strip().rstrip(";")
+    if "\0" in text or not text.endswith("})"):
+        raise ValueError(CARD + " is damaged")
+    return text
+
+
+def readable(host):
+    """Can there be a card at all?"""
+    try:
+        return bool(source(host))
+    except (OSError, ValueError):
+        return False
 
 
 def expression(host, **options):
     """The script that draws, updates or closes the card."""
-    source = (pathlib.Path(host.ROOT) / CARD).read_text().strip().rstrip(";")
-    return "%s(%s)" % (source, json.dumps(options))
+    return "%s(%s)" % (source(host), json.dumps(options))
 
 
 def problem(names):
@@ -32,8 +55,30 @@ def partly(names):
     return "Its Settings page cannot work because this part is damaged: %s." % ", ".join(names)
 
 
-def show(host, text, token):
-    return expression(host, problem=text, token=token, previous=host.loader_ok(host.sib(".bak")))
+def trusted_input(host):
+    """Which presses count. Read here, because the part that reads settings may be the damaged one."""
+    try:
+        mode = json.loads((host.CONF.parent / "loader.json").read_text())["trusted_input"]
+    except (OSError, ValueError, LookupError, TypeError, RecursionError):
+        mode = None
+    return mode if mode in ("off", "require") else "auto"
+
+
+def show(host, text, token, plain=False, doubt=False):
+    """plain: offer to start without plugins. doubt: nothing is damaged, a plugin may be in the way."""
+    first = host.first()
+    card = {
+        "problem": text,
+        "token": token,
+        "previous": host.kept_works(),
+        "first": first.VERSION if first else "",
+        "trusted": trusted_input(host),
+        "plain": plain,
+        "doubt": doubt,
+    }
+    # The page may read the mark, which says whether a card is the same one. It does not give the token away.
+    mark = hashlib.sha256(json.dumps(card, sort_keys=True).encode()).hexdigest()[:16]
+    return expression(host, mark=mark, **card)
 
 
 def outcome(reply):
@@ -43,11 +88,13 @@ def outcome(reply):
 
 
 def draw(host, status=None):
-    """The card for a Framey that runs. Its key opens the two repairs and nothing else."""
+    """The card for a Framey that runs. Damage is named first. Its key opens BUTTONS and nothing else."""
     if status:
         return expression(host, status=status)
     host.CARD_TOKEN = host.CARD_TOKEN or os.urandom(16).hex()
-    return show(host, host.CARD, host.CARD_TOKEN)
+    doubt = host.use("fy_doubt")
+    plain = bool(doubt and doubt.could_help(host))
+    return show(host, host.CARD or host.DOUBT, host.CARD_TOKEN, plain, not host.CARD)
 
 
 def steam_owned_by_us(address):
@@ -126,13 +173,14 @@ class Steam:
         return data if first == 0x81 else b""
 
 
-def allowed(call, token):
+def allowed(call, token, running=False):
     """The button behind this request, if the card itself sent it."""
     method, key = call.get("method"), call.get("t")
     ours = (
         isinstance(key, str) and bool(token) and hmac.compare_digest(key.encode(), token.encode())
     )
-    return method if ours and method in ACTIONS else None
+    known = method in BUTTONS and (running or method not in WHILE_RUNNING)
+    return method if ours and known else None
 
 
 def pressed(message, token):
@@ -146,28 +194,29 @@ def pressed(message, token):
         return None
 
 
-async def act(host, method):
-    return await getattr(host, method)(ACTIONS[method])
+async def act(host, button):
+    method, arg = BUTTONS[button]
+    return await getattr(host, method)(arg)
 
 
 async def answer(host, call):
     """A button was pressed while Framey runs. Other work is waited for, not reported as busy."""
-    method = allowed(call, host.CARD_TOKEN)
+    shown = host.CARD or host.DOUBT  # The key ends with its card.
+    method = allowed(call, host.CARD_TOKEN, running=True) if shown else None
     if not method or "repairing" in host.NOTED:
         return
     host.NOTED.add("repairing")
     try:
         end = host.mono() + PATIENCE
-        while (
-            reply := await host.core(method, ACTIONS[method])
-        ) == host.BUSY and host.mono() < end:
+        while (reply := await host.core(*BUTTONS[method])) == host.BUSY and host.mono() < end:
             await asyncio.sleep(0.5)
         if reply.get("restart"):
-            await asyncio.sleep(1)
+            await host.before_restart()
             host.restart()
         else:
             await host.draw_card(status=outcome(reply))
     except Exception as e:
+        host.RESTART_AT = None  # Framey goes on, so other presses may change things again.
         host.log("repair card:", str(e) or type(e).__name__)
         await host.draw_card(status="That did not finish: %s" % (str(e) or type(e).__name__))
     finally:
@@ -213,3 +262,11 @@ async def run(host, names):
                 last = repr(e)
                 host.log("repair card:", last)
         await asyncio.sleep(REDRAW)
+
+
+async def run_until(host, names, stop):
+    """The same, but it ends when Framey is to stop. If the card itself fails, it ends too."""
+    waits = [asyncio.ensure_future(work) for work in (stop.wait(), run(host, names))]
+    await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+    for wait in waits:
+        wait.cancel()

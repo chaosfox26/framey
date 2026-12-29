@@ -223,6 +223,7 @@ const createFrameyDeckyBridge = function ({
 		removeEventListener,
 		fetchNoCors,
 		legacyFetchNoCors,
+		askFiles: question => reach("framey_files", { files: question }), // decky_files.py answers.
 		dispose,
 	});
 };

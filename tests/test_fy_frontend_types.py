@@ -60,8 +60,8 @@ class FrontendTypesTests(unittest.TestCase):
         self.assertNotIn("dest", interface_members(self.source, "FrameyFetchOptions"))
 
     def test_catalog_inspection_is_a_loader_ui_operation(self):
-        catalog_ui = (ROOT / "decky_runtime" / "frontend" / "store.js").read_text()
-        self.assertRegex(catalog_ui, r'call\("catalog_assess", request\)')
+        catalog_ui = (ROOT / "fy-store-job.js").read_text()
+        self.assertRegex(catalog_ui, r'call\("catalog_assess", ')
         for interface in ("FrameyApi", "FrameyBinding", "FrameyGlobal"):
             members = interface_members(self.source, interface)
             self.assertFalse({"catalog", "catalog_assess", "catalogAssess"} & members,
@@ -156,6 +156,7 @@ try {
   toggle.value = true;
   slider.value = 7;
   single.setItems([{ id: 'a', label: 'Updated A' }]);
+  const refusal = (call) => { try { call(); return 'allowed'; } catch (e) { return e.message; } };
   const describe = (element, names) => Object.fromEntries(names.map(name => {
     const descriptor = Object.getOwnPropertyDescriptor(element, name);
     return [name, { type: typeof element[name], writable: !!descriptor &&
@@ -171,7 +172,7 @@ try {
     },
     values: { disabled: button.disabled, toggle: toggle.value, slider: slider.value,
       single: single.selected, multi: multi.selected },
-    loaderHasRegister: 'register' in env.window.Framey,
+    loaderRegister: refusal(() => env.window.Framey.register({ render() {} })),
     pickers: [typeof api.pickFile, typeof api.pickFolder],
   }));
 } finally { env.window.close(); }
@@ -184,7 +185,9 @@ try {
         self.assertEqual(result.returncode, 0, result.stderr)
         observed = json.loads(result.stdout)
         self.assertEqual(set(observed["binding"]), interface_members(self.source, "FrameyBinding"))
-        self.assertFalse(observed["loaderHasRegister"])
+        # Only files made for Framey 1.0 may use it there, so the types do not offer it.
+        self.assertIn("Only a plugin made for Framey 1.0", observed["loaderRegister"])
+        self.assertNotIn("register", interface_members(self.source, "FrameyGlobal"))
         for name, fields in observed["controls"].items():
             body = interface_body(self.source, name)
             self.assertEqual(set(fields), interface_members(self.source, name))
@@ -246,6 +249,36 @@ const selected: (string | number)[] = multi.selected;
 single.setItems([{ label: 'B' }]);
 // @ts-expect-error List selection is exposed as a getter.
 single.selected = 'a';
+const choice = api.ui.dropdown({ label: 'Size', items: ['Small', { id: 2, label: 'Large' }], onchange: id => String(id) });
+choice.items = ['One'];
+choice.value = null;
+// @ts-expect-error A dropdown needs its items.
+api.ui.dropdown({ label: 'Size' });
+const words = api.ui.text({ label: 'Name', check: value => (value.trim() ? '' : 'Give it a name.') });
+words.value = 'Ann';
+const count = api.ui.text({ kind: 'number', min: 1, onchange: value => value?.toFixed() });
+const amount: number | null = count.value;
+const parts = api.ui.tabs({ items: [{ id: 'a', label: 'A', render: box => box.append('A') }] });
+parts.value = 'a';
+// @ts-expect-error A tab draws its own inside.
+api.ui.tabs({ items: [{ id: 'a', label: 'A' }] });
+api.ui.sections({ items: [{ id: 'a', label: 'A', render: box => box.append('A') }], onchange: id => id }).value = 'a';
+api.ui.ask({ title: 'Remove it?', danger: true }).then(sure => sure === true);
+// @ts-expect-error A question needs its words.
+api.ui.ask({ text: 'It cannot be undone.' });
+api.ui.menu({ title: 'This game', items: ['Play', { id: 2, label: 'Remove', danger: true }] }).then(id => id === null || id === 'Play');
+// @ts-expect-error A menu needs something to choose.
+api.ui.menu({ title: 'This game' });
+const sorted = api.ui.order({ items: ['A', 'B'], onchange: ids => ids.join() });
+sorted.value = ['B'];
+const colour = api.ui.color({ value: '#5585ff', items: ['#5585ff', { id: '#ffffff', label: 'White' }] });
+colour.value = null;
+const agreed: boolean = api.ui.check({ label: 'Remember this' }).value;
+api.ui.value({ label: 'Battery', value: 80 }).value = '79%';
+const copying = api.ui.progress({ label: 'Copying', max: 12 });
+copying.value = 3;
+copying.value = null;
+api.ui.spinner().label = 'Looking';
 api.ui.focus(null);
 api.ui.button({ label: 'Async', onclick: async () => 1 });
 api.on(document.body, 'keydown', event => { const key: string = event.key; });

@@ -259,7 +259,7 @@ class LifecycleFixTests(SupCase):
         self.reg("a", "ok")
         await self.sup.call("a", "echo", 1)
         w = self.worker("a")
-        await self.sup._host_run(w, w.proc, "files", 77, {"pid": "victim", "root": "data"})
+        await self.sup.requests._run(w, w.proc, "files", 77, {"pid": "victim", "root": "data"})
         self.assertEqual(seen, [("a", {"pid": "victim", "root": "data"})])
 
 
@@ -287,13 +287,13 @@ class SweepTests(SupCase):
             return None
 
         with mock.patch.object(os, "killpg", lambda pg, sig: calls.append((pg, sig)), create=True), mock.patch.object(fy_backend_process.signal, "SIGKILL", 9, create=True), mock.patch.object(fy_supervisor, "EXIT_WAIT", 0.01), mock.patch.object(self.sup.processes, "exited", exited):
-            await asyncio.wait_for(self.sup._reap(fy_supervisor._W("a"), proc, reader), 2)
+            await asyncio.wait_for(self.sup._reap(fy_supervisor.Record("a"), proc, reader), 2)
         reader.cancel()
         self.assertEqual(calls, [(4242, 9)])
         self.assertEqual(proc.stdout.eof, 1)
 
     async def test_down_sweeps_the_group_of_an_exited_worker(self):
-        calls, proc, w = [], ExitedProc(), fy_supervisor._W("a")
+        calls, proc, w = [], ExitedProc(), fy_supervisor.Record("a")
         w.proc, w.stopping = proc, True
         with mock.patch.object(os, "killpg", lambda pg, sig: calls.append((pg, sig)), create=True), mock.patch.object(fy_backend_process.signal, "SIGKILL", 9, create=True):
             self.sup._down(w, proc)

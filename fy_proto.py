@@ -8,7 +8,7 @@ LINE_MAX = 1048576
 PAYLOAD_MAX = 786432
 EVENT_MAX = 16384
 EXIT_MEMORY = 4
-EVENT_NAME = re.compile(r"[a-z0-9_.-]{1,40}\Z")
+EVENT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}\Z")
 
 
 class ProtocolError(Exception):
@@ -40,16 +40,16 @@ def dumps(obj: object) -> str:
         raise ProtocolError("not serialisable: %s" % type(exception).__name__)
 
 
-def encode(obj: object) -> bytes:
+def encode(obj: object, most: int = LINE_MAX) -> bytes:
     data = dumps(obj).encode("ascii") + b"\n"
-    if len(data) > LINE_MAX:
+    if len(data) > most:
         raise ProtocolError("line too large")
     return data
 
 
-def decode(line: bytes) -> dict[str, object]:
+def decode(line: bytes, most: int = LINE_MAX) -> dict[str, object]:
     data = line.rstrip(b"\r\n")
-    if len(data) > LINE_MAX:
+    if len(data) > most:
         raise ProtocolError("line too large")
     try:
         message = loads(data)

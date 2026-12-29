@@ -113,6 +113,8 @@ class Batch:
         cur = parse_version(m.get("version", ""))
         if meta and "id" in meta and meta["id"] != pid:
             row["reason"] = "the newest code is for a different plugin"
+        elif meta and self.ctx.plugin_state(m, meta.get("version", ""), sha) == "current":
+            row["reason"] = "current"
         elif bad:
             row["reason"] = "incompatible: " + bad
         elif new and new.prerelease and self.ctx.channel() != "prerelease":

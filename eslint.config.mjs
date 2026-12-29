@@ -8,7 +8,7 @@ export default [
 		rules: js.configs.recommended.rules,
 	},
 	{
-		files: ["*.js", "compat/*.js", "decky_runtime/**/*.js", "examples/*/*.js"],
+		files: ["*.js", "compat/*.js", "decky_runtime/**/*.js", "examples/*/*.js", "modules/*/*.js"],
 		languageOptions: {
 			ecmaVersion: 2022,
 			sourceType: "script",
@@ -17,6 +17,7 @@ export default [
 				__FY: "readonly",
 				__fyt: "readonly",
 				__trusted: "readonly",
+				__byPerson: "readonly",
 				Framey: "readonly",
 				FY_ICON_URL: "readonly",
 			},
@@ -31,10 +32,10 @@ export default [
 	{
 		files: ["inject.js"],
 		languageOptions: {
-			globals: { __FY: "off", __trusted: "off" },
+			globals: { __FY: "off", __trusted: "off", __byPerson: "off" },
 		},
 		rules: {
-			"no-unused-vars": ["error", { varsIgnorePattern: "^__FY$", args: "none", caughtErrors: "none" }],
+			"no-unused-vars": ["error", { varsIgnorePattern: "^__(FY|byPerson)$", args: "none", caughtErrors: "none" }],
 		},
 	},
 	{
@@ -48,9 +49,15 @@ export default [
 				createFrameyDeckyBridge: "readonly",
 				createFrameyDeckyControls: "readonly",
 				createFrameyDeckyDialogs: "readonly",
+				createFrameyDeckyFields: "readonly",
+				createFrameyDeckyFiles: "readonly",
 				createFrameyDeckyFrame: "readonly",
+				createFrameyDeckyNames: "readonly",
+				createFrameyDeckyReorder: "readonly",
 				createFrameyDeckyRoutes: "readonly",
+				createFrameyDeckyTabs: "readonly",
 				createFrameyDeckyToasts: "readonly",
+				frameyDeckySteamWords: "readonly",
 			},
 		},
 	},
@@ -70,7 +77,32 @@ export default [
 		},
 	},
 	{
+		files: ["decky_runtime/frontend/known.js"],
+		/* The importer's lists, put before this file. */
+		languageOptions: { globals: { FRAMEY_DECKY_HELD: "readonly", FRAMEY_DECKY_NOTES: "readonly" } },
+		rules: {
+			"no-unused-vars": [
+				"error",
+				{
+					varsIgnorePattern: "^(FRAMEY_DECKY_HARMLESS|frameyDecky(Expected|Note))$",
+					args: "none",
+					caughtErrors: "none",
+				},
+			],
+		},
+	},
+	{
 		files: ["decky_runtime/frontend/store.js"],
+		languageOptions: {
+			/* From known.js, which comes before it. */
+			globals: {
+				FRAMEY_DECKY_BUILT: "readonly",
+				FRAMEY_DECKY_HARMLESS: "readonly",
+				FRAMEY_DECKY_STEPS: "readonly",
+				frameyDeckyExpected: "readonly",
+				frameyDeckyNote: "readonly",
+			},
+		},
 		rules: {
 			"no-unused-vars": [
 				"error",

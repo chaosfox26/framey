@@ -1,9 +1,10 @@
-"""Runs Fan Control's own tests with Framey's. Fan Control is optional, so a copy without it is fine."""
+"""Fan Control as Framey sees it. Its own tests are in modules/fan/tests, and tools/check.py runs those too.
+
+Fan Control is optional, so a copy without it is fine.
+"""
 
 import json
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,23 +22,6 @@ FAN = ROOT / "modules" / "fan"
 
 @unittest.skipUnless(FAN.is_dir(), "this copy of Framey has no Fan Control module")
 class FanModule(unittest.TestCase):
-    def test_its_own_tests_pass(self):
-        result = subprocess.run(
-            [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"],
-            cwd=FAN,
-            env={k: v for k, v in os.environ.items() if k != "LD_PRELOAD"},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=300,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
-        self.assertNotIn("Ran 0 tests", result.stdout)
-        skipped = [line for line in result.stdout.splitlines() if " ... skipped " in line]
-        if skipped:  # the others passed, but safety tests that did not run must not look like a pass
-            self.skipTest("%d of Fan Control's own tests did NOT run:\n%s" % (len(skipped), "\n".join(skipped)))
-
     def test_framey_does_not_depend_on_it(self):
         listed = (ROOT / "core-files.txt").read_text().split()
         self.assertEqual([name for name in listed if name.startswith("modules/")], [])

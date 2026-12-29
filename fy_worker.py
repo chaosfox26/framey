@@ -30,7 +30,6 @@ DROP_MAX = (1 << 31) - 1
 OOM_FIRST = 500  # Linux ends a plugin, or a program it started, before it ends Framey
 CALLS_MAX = 32
 TRACE_MAX = 8192
-READ_MAX = fy_proto.LINE_MAX + 2
 PLUGIN_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
 HOOKS = ("call", "startup", "unload", "migrate", "uninstall")
 OPS = ("startup", "migrate", "call", "uninstall", "unload")
@@ -124,7 +123,8 @@ def vmdata_bytes():
     return None
 
 
-def limit_data(megabytes):
+def limit_data(megabytes, top=0):
+    """This process may grow by `megabytes`, and by `top` once Framey says so: it cannot raise that itself."""
     try:
         import resource
     except ImportError:
@@ -133,10 +133,11 @@ def limit_data(megabytes):
     if used is None:
         return False, "VmData unreadable"
     limit = used + (int(megabytes) << 20)
+    most = max(limit, used + (int(top) << 20))
     try:
         share = resource.getrlimit(resource.RLIMIT_DATA)[0]  # Framey may have set less already
         share = limit if share == resource.RLIM_INFINITY else min(share, limit)
-        resource.setrlimit(resource.RLIMIT_DATA, (share, limit))
+        resource.setrlimit(resource.RLIMIT_DATA, (share, most))
     except (OSError, ValueError, AttributeError) as e:
         return False, str(e)
     return True, None
@@ -157,9 +158,13 @@ def limit_boot():
         import resource
     except ImportError:
         return
-    for name, value in (("RLIMIT_CORE", 0), ("RLIMIT_NOFILE", 256), ("RLIMIT_FSIZE", 64 << 20)):
+    # No limit for the size of a file: it would cut a large one off in the middle, and 1.0 had none either.
+    for name, value, fixed in (("RLIMIT_CORE", 0, True), ("RLIMIT_NOFILE", 1024, False)):
         try:
-            resource.setrlimit(getattr(resource, name), (value, value))
+            kind = getattr(resource, name)
+            most = value if fixed else resource.getrlimit(kind)[1]  # A plugin may ask for more
+            soft = value if most == resource.RLIM_INFINITY else min(value, most)
+            resource.setrlimit(kind, (soft, most))
         except (ValueError, OSError, AttributeError):
             pass
 
@@ -224,6 +229,8 @@ class Rpc:
 
 
 class Worker:
+    line_max = fy_proto.LINE_MAX
+
     def __init__(self, loop, out, sdk_module=None, store_module=None):
         self.loop, self.out, self.sdk_module, self.store_module = (
             loop,
@@ -243,10 +250,10 @@ class Worker:
         self.limits_reason = "startup incomplete"
         self.mod = self.sdk = self.plugin = self.key = None
         self.startup_timeout = 10.0
-        self.runtime = self.dirs = None
+        self.runtime = self.dirs = self.reader = None
 
     def write(self, obj):
-        data = fy_proto.encode(obj)
+        data = fy_proto.encode(obj, self.line_max)
         with self.lock:
             return self.write_data(data)
 
@@ -340,7 +347,7 @@ class Worker:
 
     def on_line(self, line):
         try:
-            m = fy_proto.decode(line)
+            m = fy_proto.decode(line, self.line_max)
         except fy_proto.ProtocolError as e:
             return self.die("too_large" if "large" in str(e) else "exception", str(e))
         op, rid = m.get("op"), m.get("id")
@@ -433,8 +440,9 @@ class Worker:
                 k: None if k == "runtime" and d[k] is None else pathlib.Path(d[k]) for k in DIR_KEYS
             }
             if not self.limits_configured:
+                top = [limits["top_mb"]] if limits.get("top_mb") else []  # only those made for 1.0
                 self.limits_applied, self.limits_reason = limit_data(
-                    clamp(limits.get("memory_mb"), 32, 16, 64)
+                    clamp(limits.get("memory_mb"), 32, 16, 64), *top
                 )
                 self.limits_configured = True
             store = self.store_module
@@ -577,11 +585,15 @@ class Worker:
         except Exception as e:
             raise Fail(describe(e))
         try:
-            size = len(fy_proto.dumps(result))
+            return await self.deliver(rid, result)
         except fy_proto.ProtocolError:
             raise failure(
                 "bad_result", "result of type %s is not JSON serialisable" % type(result).__name__
             )
+
+    async def deliver(self, rid, result):
+        """What to answer to this call."""
+        size = len(fy_proto.dumps(result))
         if size > fy_proto.PAYLOAD_MAX:
             raise failure(
                 "too_large", "result is %d bytes; limit is %d" % (size, fy_proto.PAYLOAD_MAX)
@@ -626,11 +638,11 @@ class Worker:
         stream = os.fdopen(fd, "rb")
         try:
             while True:
-                line = stream.readline(READ_MAX)
+                line = stream.readline(self.line_max + 2)
                 if not line:
                     break
                 if not line.endswith(b"\n"):
-                    if len(line) >= READ_MAX:
+                    if len(line) >= self.line_max + 2:
                         self.die("too_large", "line too large")
                     break
                 try:
@@ -647,7 +659,7 @@ class Worker:
             leave(0)
 
 
-def main():
+def main(kind=Worker, limit=limit_boot):
     rfd, wfd = os.dup(0), os.dup(1)
     nul = os.open(os.devnull, os.O_RDONLY)
     os.dup2(nul, 0)
@@ -668,18 +680,18 @@ def main():
             os.nice(max(0, 19 - os.nice(0)))
         except OSError:
             pass
-    limit_boot()
+    limit()
     end_first()
     safe, reason = privileges()
     if not safe:
-        worker = Worker(None, wfd)
+        worker = kind(None, wfd)
         worker.reply(0, err=fy_proto.error("exception", reason, stage="import"))
         leave(3)
         return
     sdk_module, store_module = optional("fy_sdk"), optional("fy_store")
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    worker = Worker(loop, wfd, sdk_module, store_module)
+    worker = kind(loop, wfd, sdk_module, store_module)
     try:
         loop.add_signal_handler(signal.SIGTERM, worker.term)
     except (NotImplementedError, RuntimeError, ValueError):
@@ -688,8 +700,8 @@ def main():
         threading.stack_size(262144)
     except (ValueError, RuntimeError):
         pass
-    reader = threading.Thread(target=worker.read, args=(rfd,), daemon=True)
-    reader.start()
+    worker.reader = threading.Thread(target=worker.read, args=(rfd,), daemon=True)
+    worker.reader.start()
     try:
         threading.stack_size(1 << 20)  # the usual 8 MB each would use up a plugin's memory
     except (ValueError, RuntimeError):

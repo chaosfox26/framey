@@ -33,6 +33,7 @@ DIAGNOSTIC_CODES = frozenset(
         "page.navigation_failed",
         "page.focus_failed",
         "ui.callback_failed",
+        "ui.control_failed",
         "ui.pointer_capture_failed",
         "ui.pointer_release_failed",
         "picker.cleanup_failed",

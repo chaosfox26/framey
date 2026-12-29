@@ -47,7 +47,7 @@ class LoadValidation(TmpCase):
     def test_defaults_shape(self):
         d = fs.defaults()
         self.assertEqual(d["v"], 1)
-        self.assertEqual(d["modules"], {"order": [], "sort": "custom", "hidden": [], "frozen": {}, "state": {}})
+        self.assertEqual(d["modules"], {"order": [], "sort": "custom", "hidden": [], "quiet": [], "frozen": {}, "state": {}})
         self.assertEqual(d["prefs"]["workers_max"], 3)
         self.assertEqual(d["prefs"]["channel"], "stable")
         self.assertIs(d["prefs"]["safe"], False)
@@ -450,6 +450,7 @@ class Setters(unittest.TestCase):
         s = fresh()
         fs.set_order(s, ["a", "b"])
         fs.set_hidden(s, "a", True)
+        fs.set_quiet(s, "a", True)
         fs.set_frozen(s, "a", True, "1.0")
         fs.set_module_state(s, "a", {"ver": "1.0", "data_v": 1})
         fs.set_pref(s, "dev.hot", ["a", "b"])
@@ -459,11 +460,43 @@ class Setters(unittest.TestCase):
         fs.forget_module(s, "never-there")
         self.assertEqual(s["modules"]["order"], ["b"])
         self.assertEqual(s["modules"]["hidden"], [])
+        self.assertEqual(s["modules"]["quiet"], [])
         self.assertEqual(s["modules"]["frozen"], {})
         self.assertEqual(s["modules"]["state"], {})
         self.assertEqual(s["prefs"]["dev"]["hot"], ["b"])
         self.assertEqual(s["updates"]["plugins"], {})
         self.assertEqual(s["updates"]["seen"]["plugins"], {})
+
+    def test_a_plugin_whose_settings_are_kept_keeps_its_place_and_stays_hidden_and_quiet(self):
+        s = fresh()
+        fs.set_order(s, ["c", "a", "b"])
+        fs.set_hidden(s, "a", True)
+        fs.set_quiet(s, "a", True)
+        fs.set_frozen(s, "a", True, "1.0")
+        fs.set_module_state(s, "a", {"ver": "1.0", "data_v": 1})
+        fs.set_pref(s, "dev.hot", ["a", "b"])
+        s["updates"]["plugins"]["a"] = {"latest": "2", "state": "update"}
+        s["updates"]["seen"]["plugins"]["a"] = "2"
+        fs.forget_module(s, "a", keep=True)
+        self.assertEqual(s["modules"]["order"], ["c", "a", "b"])
+        self.assertEqual(s["modules"]["hidden"], ["a"])
+        self.assertEqual(s["modules"]["quiet"], ["a"], "messages turned off stay off")
+        self.assertEqual(fs.module_state(s, "a")["ver"], "1.0")
+        # These belong to the copy that is gone.
+        self.assertEqual(s["modules"]["frozen"], {})
+        self.assertEqual(s["prefs"]["dev"]["hot"], ["b"])
+        self.assertEqual(s["updates"]["plugins"], {})
+        self.assertEqual(s["updates"]["seen"]["plugins"], {})
+
+    def test_moving_others_while_a_plugin_is_away_leaves_its_place(self):
+        s = fresh()
+        fs.set_order(s, ["c", "a", "b"])
+        fs.forget_module(s, "a", keep=True)
+        rows = [("b", "B"), ("c", "C")]
+        self.assertEqual(fs.effective_order(rows, s), ["c", "b"])
+        fs.move(s, rows, "b", -1)
+        self.assertEqual(fs.effective_order(rows, s), ["b", "c"])
+        self.assertEqual(fs.effective_order([*rows, ("a", "A")], s), ["b", "a", "c"])
 
     def test_module_state_helpers(self):
         s = fresh()
@@ -614,13 +647,13 @@ class Methods(TmpCase):
         self.host = fake_host(self.path, [{"id": "a", "name": "Zeta", "version": "1.0.0"}, {"id": "b", "name": "Alpha", "version": "2.0.0"}, {"id": "c", "version": "3.0.0"}])
 
     def test_method_names_match_contract(self):
-        self.assertEqual(sorted(fs.METHODS), ["mod_freeze", "mod_hide", "mod_order", "mod_sort", "prefs_set", "state_get"])
+        self.assertEqual(sorted(fs.METHODS), ["mod_freeze", "mod_hide", "mod_order", "mod_quiet", "mod_sort", "prefs_set", "state_get"])
         for fn in fs.METHODS.values():
             self.assertTrue(inspect.iscoroutinefunction(fn))
 
     def test_state_get_shape_and_no_write(self):
         r = self.call(self.host, "state_get")
-        self.assertEqual(sorted(r), ["frozen", "hidden", "order", "prefs", "safe", "sort"])
+        self.assertEqual(sorted(r), ["frozen", "hidden", "order", "prefs", "quiet", "safe", "sort"])
         self.assertEqual(r["order"], ["b", "c", "a"])
         self.assertEqual(r["sort"], "custom")
         self.assertIs(r["safe"], False)

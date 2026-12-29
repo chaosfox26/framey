@@ -7,6 +7,9 @@ const boot = (opts = {}) => {
   const env = makeDom({
     before(w) {
       w.FY_ICON_URL = "icon.svg";
+      // Every browser has these two; the test page does not.
+      w.document.elementsFromPoint = () => [w.document.body, w.document.documentElement];
+      w.document.elementFromPoint = () => w.document.body;
       if (opts.now) w.Date.now = () => opts.now.value;
       w.Element.prototype.getBoundingClientRect = function () {
         const width = this.tagName === "IMG" ? 50 : 300;
@@ -301,6 +304,26 @@ t("the captured request serializer keeps the native button binding usable after 
   btn().click();
   assert.deepEqual(env.calls, [{ id: 0, plugin: "_core", method: "toggle", arg: { anchor_x: 0.146484375 } }]);
   bar.dispose();
+});
+
+t("news shows the dot and says its words, and stays when the updates go", () => {
+  const { btn, dots, bar } = boot();
+  const words = "Your plugins are off. Press to see why.";
+  bar.news(words);
+  assert.equal(dots().length, 1);
+  assert.equal(btn().querySelector("span").textContent, words);
+  assert.equal(btn().getAttribute("aria-label"), words);
+  bar.badge(2);
+  bar.badge(0);
+  bar.set(true);
+  assert.equal(dots().length, 1);
+  assert.equal(btn().getAttribute("aria-label"), "Framey. " + words);
+  bar.news("");
+  assert.equal(dots().length, 0);
+  assert.equal(btn().getAttribute("aria-label"), "Framey");
+  bar.dispose();
+  bar.news(words);
+  assert.equal(dots().length, 0);
 });
 
 (async () => {

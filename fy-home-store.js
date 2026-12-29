@@ -1,5 +1,6 @@
 /* The Store page: finding a plugin, seeing whether it suits this headset, and adding it.
-   Front door: open(page), and resume(id) for an install that began before this window was opened. */
+   Front door: open(page), resume(id) for an install that began before this window was opened, and install(…), which
+   fy-home-file.js uses as well. */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
@@ -17,6 +18,7 @@
 			card,
 			foot,
 			forget,
+			iconButton,
 			keepFocus,
 			landing,
 			loading,
@@ -47,30 +49,48 @@
 				store = {
 					rows: list(reply.rows).filter(x => typeof x.id === "string"),
 					old: reply.stale === true || reply.origin === "bundled",
+					/* Why nothing can be installed from this list, in the service's words, or nothing. */
+					hold: obj(reply.hold),
 				};
 				const place = store.rows.findIndex(x => x.id === id);
 				if (id && place < 0) {
 					if (message) tell(message);
 					return shop(page);
 				}
+				if (!id && refresh && reply.no_connection === true)
+					return shop(page, "No connection. You can look, but not install.", "ask", true);
 				if (!id) return shop(page, message);
 				details(store.rows[place], place, () => shop(Math.floor(place / PER_PAGE)), message);
 			});
 		};
 		const offer = x => {
 			const sure = fit(x, false),
-				item = { name: text(x.name, 80) || x.id, sub: text(x.description, 200), icon: x.id === "fan" ? "fan" : "" };
+				item = {
+					id: x.id,
+					name: text(x.name, 80) || x.id,
+					maker: text(x.maker, 120),
+					sub: text(x.description, 200),
+					icon: x.id === "fan" ? "fan" : "",
+					version: x.version,
+					store: x.picture === true && { source: "stable", id: x.id },
+				};
 			if (x.installed) return { ...item, tag: x.update_available && x.eligible ? "Update" : "Installed" };
 			if (x.eligible !== true && sure.status !== "bad") return { ...item, tag: "Can't add here", tagTone: "ask" };
 			return { ...item, tag: sure.short, tagTone: sure.status === "likely" ? "soft" : sure.status };
 		};
-		const shop = (page = 0, message, tone) => {
+		/* again keeps Refresh beside the message, in the place of Search, where there is room for it. */
+		const shop = (page = 0, message, tone, again = false) => {
 			const count = Math.max(1, Math.ceil(store.rows.length / PER_PAGE));
 			page = Math.max(0, Math.min(page, count - 1));
-			const old = store.old && !message;
+			const old = store.old && !message,
+				retry = again && page === 0,
+				/* Later pages keep room for two arrows. With Refresh and its mark, the other buttons are on the first page only. */
+				tight = old && page > 0;
 			remember({ tab: "store", ...(page && { page }) });
 			/* A message needs the room of the page count, and beside it that of the button, which is back on the next screen. */
-			const long = text(message).length > (count > 1 ? 20 : BESIDE);
+			const long = text(message).length > (count > 1 ? 20 : BESIDE),
+				file = core.homeFile && core.homeFile(ui),
+				addOwn = () => file.start(() => shop(page));
 			show([
 				tabsBar("store"),
 				store.rows.length
@@ -83,10 +103,15 @@
 						)
 					: node("fyh-none", "The Store is empty right now."),
 				foot(
-					!long && act("Search", () => search("")),
-					old && act("Refresh", () => openStore(page, "", true)),
+					!long && !retry && !tight && act("Search", () => search("")),
+					!message &&
+						file &&
+						!tight &&
+						(old ? iconButton("plus", "File or link", addOwn) : act("File or link", addOwn)),
+					(old || retry) && act("Refresh", () => openStore(page, "", true)),
 					said(message || (old ? "Saved list" : ""), tone),
-					pager(page, count, to => shop(to), !!message),
+					/* The buttons need the room of the page count, also where the letters are wider. */
+					pager(page, count, to => shop(to), !!message || !!file),
 				),
 			]);
 		};
@@ -133,12 +158,20 @@
 			const everything = () =>
 				act("All details", () => (core.openInStore ? core.openInStore(x.id) : framey.open("#discover")));
 			let main;
-			if (x.eligible === true && store.old) main = act("Refresh first", () => openStore(0, "", true), "fyh-go");
+			const held = x.eligible === true && text(store.hold.message, 300),
+				update = () => act("Update Framey", () => tab("settings", "check"), "fyh-go");
+			if (held)
+				main =
+					store.hold.reason === "newer_list" ? update() : act("Refresh first", () => openStore(0, "", true), "fyh-go");
 			else if (x.eligible === true)
 				main = act(x.installed ? "Update" : "Install", () => review(x, index, again), "fyh-go");
-			else if (sure.wantsNewer) main = act("Update Framey", () => tab("settings", "check"), "fyh-go");
+			else if (sure.wantsNewer) main = update();
 			else if (x.installed) main = act("Manage", () => ui.pages.plugins.find(x.id), "fyh-go");
-			const why = !x.installed && x.eligible !== true && sure.status !== "bad" ? plain(text(x.reason, 300)) : "";
+			const why = held
+				? held
+				: !x.installed && x.eligible !== true && sure.status !== "bad"
+					? plain(text(x.reason, 300))
+					: "";
 			show(
 				[
 					top(back, "Store"),
@@ -148,8 +181,9 @@
 						[x.version && "Version " + text(x.version, 40), x.installed && "Installed"].filter(Boolean).join(", "),
 						"soft",
 						message ? node("fyh-text fyh-why", message) : story && node("fyh-text", story),
-						text(message, 600).length < 100 && card(sure),
-						why && node("fyh-text fyh-ask", why),
+						/* Why nothing can be installed from this list takes the room of the card, which counts once it can be. */
+						!held && text(message, 600).length < 100 && card(sure),
+						why && node("fyh-text fyh-ask" + (held ? " fyh-why" : ""), why),
 					),
 					foot(
 						main,
@@ -254,7 +288,10 @@
 			return look;
 		};
 		const tells = (id, { at }) => (teller = { id, told: false, here: () => alive(at) });
-		const install = (x, index, back) => {
+		const listed = x => () =>
+			call("catalog_install", { source: "stable", id: x.id, identity: x.identity, confirm: true });
+		/* "request" asks the service for the install, so a plugin from a file takes the same way as one from the Store. */
+		const install = (x, index, back, request = listed(x)) => {
 			const item = offer(x);
 			if (teller && teller.told) teller = null;
 			const screen = working("Store", item, index, x.installed ? "Updating" : "Installing", () => openStore()),
@@ -266,11 +303,15 @@
 					"Store",
 					wrong,
 					back,
-					code === "stale_catalog" ? () => openStore(0, "", true) : () => install(x, index, back),
+					code === "stale_catalog"
+						? () => openStore(0, "", true)
+						: code === "changed"
+							? back
+							: () => install(x, index, back, request),
 					x,
 					text(code, 60) || "unconfirmed_install",
 				);
-			const asked = call("catalog_install", { source: "stable", id: x.id, identity: x.identity, confirm: true });
+			const asked = request();
 			follow(x.id, screen);
 			return asked.then(reply => {
 				const wrong =
@@ -294,8 +335,14 @@
 				if (reply.code === "busy" || reply.busy === true)
 					return waitForFirst(x, item, index).then(waiting => waiting || refused(wrong, reply.code));
 				if (wrong) return refused(wrong, reply.code);
-				remember({ tab: "plugins" });
-				tab("plugins", 0, item.name + " is ready");
+				const done = () => {
+					const ready = item.name + " is ready";
+					/* The service may load the window again before the next page has its answers. */
+					remember({ tab: "plugins", arrived: x.id });
+					if (ui.pages.plugins) ui.pages.plugins.arrived(x.id, ready);
+					else tab("plugins", 0, ready);
+				};
+				return core.homeNews ? core.homeNews(ui, item.name, done) : done();
 			});
 		};
 		/* An earlier request for the same plugin can still be ending, for example after the plugin was removed. Shows how
@@ -332,7 +379,7 @@
 							);
 					};
 				if (job.state !== "running" && job.state !== "cancelling") return over(job);
-				const screen = working("Store", { name: id }, 0, "Installing", back),
+				const screen = working("Store", { id, name: id }, 0, "Installing", back),
 					mine = tells(id, screen);
 				mine.look = follow(id, screen, job, last => {
 					mine.told = true;
@@ -340,6 +387,6 @@
 				});
 			});
 
-		return { open: openStore, resume };
+		return { open: openStore, resume, install };
 	};
 })();

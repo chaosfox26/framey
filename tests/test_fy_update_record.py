@@ -387,7 +387,7 @@ class NotificationTests(Base):
         self.assertEqual(self.up.badge()["n"], 3)
         self.host.attached_main = True
         await self.up.record_checked({})
-        self.assertEqual(len(self.host.notices), 2)
+        self.assertEqual(len(self.host.notices), 1, "one message for Framey and the plugins")
 
     async def test_notice_delivery_failure_does_not_consume(self):
         self.host.prefs(notify_loader=True)

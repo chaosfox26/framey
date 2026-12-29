@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import hmac
-import io
 import json
 import re
 import stat
@@ -27,12 +26,16 @@ from fy_catalog import (
     decode_json,
     encode_json,
     finish,
+    naming_full_storage,
     read_request,
     select_rows,
     transport_access,
     user_agent,
+    work_folder,
 )
 
+from . import package, scripts
+from .compat import steam_door
 from .feed import (
     CDN,
     FEED_MAX,
@@ -46,10 +49,16 @@ from .feed import (
     parse_rows,
 )
 
-ARCHIVE_MAX = 5_000_000
+ARCHIVE_MAX = package.ARCHIVE_MAX
+SAMPLE_MAX = 65536
+# bin/hello from Decky's template for plugins: it only prints "Hello World", and nothing starts it.
+SAMPLES = {
+    "0372cab9435a1db7bf1fd3f02cec0093a0742352e61e803a237a4bd56d70e4eb",
+    "1da8ea66611ddd35d3543139723360788c80eaf0c74a0e41a5311b1d7b42fa3d",
+}
 REPLY_MAX = 600000
 DETAIL_VERSIONS = 50
-ASSESS_TIMEOUT = DOWNLOAD_TIMEOUT = 50
+ASSESS_TIMEOUT = DOWNLOAD_TIMEOUT = package.DOWNLOAD_S + 5
 ID = re.compile(r"decky-([1-9][0-9]{0,15})\Z")
 PORT_REASON = "Built for Decky’s interface; it needs a Framey version before it can run here."
 # Limits and names the runtime's users read from this module.
@@ -68,12 +77,18 @@ __all__ = (
     "CatalogService",
     "DeckyCatalog",
     "inspect_archive",
+    "package_entries",
     "parse_decky",
 )
 
 
 def _identity(source, value):
     return hashlib.sha256(encode_json({"source": source, "value": value}).encode()).hexdigest()
+
+
+def _listing(record):
+    """What a person reviews. A new picture alone is no new listing."""
+    return {key: value for key, value in record.items() if key != "picture"}
 
 
 def _confirmed(arg):
@@ -124,6 +139,12 @@ def _native_header(data):
     return None
 
 
+def _is_sample(archive, info):
+    if info.file_size > SAMPLE_MAX:
+        return False
+    return hashlib.sha256(archive.read(info)).hexdigest() in SAMPLES
+
+
 def _metadata(archive, info, limit):
     if info.file_size > limit:
         raise CatalogError("bad_package", "Plugin metadata exceeds the inspection limit")
@@ -135,47 +156,82 @@ def _metadata(archive, info, limit):
     return value
 
 
+def _is_note(info, names):
+    """Whether this is a map for developers (index.js.map beside index.js), which nothing loads."""
+    beside, dot, ending = info.filename.rpartition(".")
+    return dot + ending == ".map" and beside.endswith((".js", ".css")) and beside in names
+
+
+def _same_contents(archive, one, other):
+    if one.file_size != other.file_size:
+        return False
+    with archive.open(one) as first, archive.open(other) as second:
+        while piece := first.read(fy_pkg.CHUNK):
+            if piece != second.read(len(piece)):
+                return False
+        return not second.read(1)  # The first copy can end before the size it claims.
+
+
+def package_entries(archive):
+    """The files of an opened package that count, by path: {"dist/index.js": its ZipInfo}.
+
+    Maps for developers are left out and never unpacked, so their size does not matter. A file
+    packed twice counts once if both copies are equal. Anything unsafe or unclear is refused,
+    with a CatalogError or fy_pkg.PkgError.
+
+    Nothing has looked inside a map that is left out, so callers must never unpack one. Open files
+    by the ZipInfo given here: by name, zipfile takes the last copy, and the first is what counts.
+    """
+    entries = archive.infolist()
+    names = {info.filename for info in entries if not info.is_dir()}
+    budget, items, seen = package.Budget(), [], {}
+    for info in entries:
+        note = _is_note(info, names)
+        budget.add(0 if note else info.file_size)
+        kind = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
+        if (
+            info.orig_filename != info.filename
+            or info.flag_bits & 1
+            or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+        ):
+            raise CatalogError(
+                "bad_archive", "The archive has encrypted, unsupported or ambiguous entries"
+            )
+        if (
+            kind not in (0, stat.S_IFREG, stat.S_IFDIR)
+            or (kind == stat.S_IFDIR and not info.is_dir())
+            or (kind == stat.S_IFREG and info.is_dir())
+        ):
+            raise CatalogError("bad_archive", "The archive contains links or special files")
+        parts = fy_pkg._parts(info.filename)
+        if note:
+            continue
+        if not info.is_dir():
+            earlier = seen.setdefault(info.filename, info)
+            if earlier is not info and _same_contents(archive, earlier, info):
+                continue  # Different contents stay in the list, and _layout refuses them.
+        items.append((parts, info.is_dir(), info.file_size, info))
+    layout = fy_pkg._layout(items, "auto", None)
+    return {"/".join(parts): info for parts, is_dir, _, info in layout if not is_dir}
+
+
 def inspect_archive(data, expected_hash, platform="linux-aarch64"):
     if not isinstance(expected_hash, str) or not HEX.fullmatch(expected_hash):
         raise CatalogError("bad_hash", "Choose a version with a valid catalog checksum")
-    if not isinstance(data, bytes) or not data or len(data) > ARCHIVE_MAX:
-        raise CatalogError(
-            "bad_archive", "The plugin archive exceeds the read-only inspection limit"
-        )
-    if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), expected_hash):
-        raise CatalogError(
-            "digest_mismatch", "The downloaded plugin does not match the selected catalog checksum"
-        )
+    with package.opened(data) as file:
+        return _inspect(file, package.verify(file, expected_hash), platform)
+
+
+def _inspect(file, size, platform):
     try:
-        fy_pkg._zip_end_ok(data)
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            budget, items = fy_pkg._Budget(), []
-            for info in archive.infolist():
-                budget.add(info.file_size)
-                kind = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
-                if (
-                    info.orig_filename != info.filename
-                    or info.flag_bits & 1
-                    or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
-                ):
-                    raise CatalogError(
-                        "bad_archive", "The archive has encrypted, unsupported or ambiguous entries"
-                    )
-                if (
-                    kind not in (0, stat.S_IFREG, stat.S_IFDIR)
-                    or (kind == stat.S_IFDIR and not info.is_dir())
-                    or (kind == stat.S_IFREG and info.is_dir())
-                ):
-                    raise CatalogError("bad_archive", "The archive contains links or special files")
-                items.append((fy_pkg._parts(info.filename), info.is_dir(), info.file_size, info))
-            layout = fy_pkg._layout(items, "auto", None)
-            files = {"/".join(parts): info for parts, is_dir, _, info in layout if not is_dir}
+        with zipfile.ZipFile(file) as archive:
+            files = package_entries(archive)
             if "plugin.json" not in files:
                 raise CatalogError(
                     "bad_package", "The archive has no plugin manifest at its package root"
                 )
             manifest = _metadata(archive, files["plugin.json"], 65536)
-            package = (
+            about = (
                 _metadata(archive, files["package.json"], 262144) if "package.json" in files else {}
             )
             flags = manifest.get("flags", [])
@@ -187,12 +243,17 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
                 raise CatalogError("bad_package", "The plugin declares invalid execution flags")
             flags = [display_text(x, 80) for x in flags]
             binaries, assumptions, architectures, binary_count = [], [], set(), 0
+            own_scripts, door = 0, False
             text_candidates = {"main.py", "dist/index.js"}
             for name, info in files.items():
                 with archive.open(info) as stream:
-                    header = stream.read(64)
+                    header = stream.read(scripts.START)
+                if steam_door.reads(name, header) and not door:
+                    with archive.open(info) as stream:
+                        door = steam_door.opens(stream)
+                own_scripts += scripts.counts(name, info, header)
                 native = _native_header(header)
-                if native:
+                if native and not _is_sample(archive, info):
                     binary_count += 1
                     architectures.add(native[1])
                     if len(binaries) < 64:
@@ -211,7 +272,7 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
                     ):
                         if marker in prefix and marker not in assumptions:
                             assumptions.append(marker)
-            dependencies = package.get("dependencies", {})
+            dependencies = about.get("dependencies", {})
             if not isinstance(dependencies, dict) or len(dependencies) > 128:
                 raise CatalogError(
                     "bad_package", "The plugin dependency list exceeds the inspection limit"
@@ -258,7 +319,7 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
                 reasons.append(
                     "Refers to Steam Deck hardware or paths; those assumptions need checking for Steam Frame."
                 )
-            if package.get("remote_binary"):
+            if about.get("remote_binary"):
                 reasons.append(
                     "Downloads additional programs; their ARM64 support has not been checked."
                 )
@@ -269,6 +330,9 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
                 "architecture": architecture,
                 "architecture_status": architecture_status,
                 "root_required": "root" in flags,
+                "own_scripts": own_scripts,
+                "unpacked_bytes": sum(info.file_size for info in files.values()),
+                "steam_door": door,
                 "native_binaries": binaries,
                 "native_binary_count": binary_count,
                 "native_binaries_truncated": binary_count > len(binaries),
@@ -284,10 +348,10 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
                 "warnings": [
                     "This is a static inspection. No plugin code was executed, and VR behavior was not tested.",
                     "The SHA-256 matches the catalog; it is not a publisher signature.",
-                    "Only selected metadata and file headers were read; complete entry contents and CRCs were not checked.",
+                    "Only selected metadata, Python files and file headers were read; complete entry contents and CRCs were not checked.",
                 ],
                 "verified_sha256": True,
-                "bytes": len(data),
+                "bytes": size,
                 "files": len(files),
                 "not_executed": True,
             }
@@ -312,6 +376,20 @@ def skipped_line(count):
     if count == 1:
         return "1 entry in the Decky list could not be read, so it is left out."
     return "%d entries in the Decky list could not be read, so they are left out." % count
+
+
+def _newer(versions, receipt):
+    """Whether the newest listed version came out after the installed one."""
+    hashes = [version["hash"] for version in versions]
+    if not hashes or hashes[0] == receipt.get("hash"):
+        return False
+    if receipt.get("hash") in hashes:
+        return True
+    # The store withdrew the installed one, so its place in the list says nothing.
+    ours, theirs = (
+        fy_pkg.parse_version(name) for name in (receipt.get("version"), versions[0]["name"])
+    )
+    return ours is not None and theirs is not None and theirs > ours
 
 
 class DeckyCatalog(CatalogFeed):
@@ -398,26 +476,26 @@ class DeckyCatalog(CatalogFeed):
             status["warning"] = " ".join(filter(None, (status["warning"], skipped_line(skipped))))
         return catalog, status
 
-    def _installed(self, pid):
+    def _installed(self, record, source):
         """Whether an imported copy is there, and which version its receipt names."""
-        dest = Path(self.host.PLUGINS) / pid
+        from .update import from_receipt, same_plugin
+
+        dest = Path(self.host.PLUGINS) / record["id"]
         linked = dest.is_symlink()
-        receipt = {} if linked else fy_store.read_json(dest / ".catalog.json", {}, 8192)
-        managed = isinstance(receipt, dict) and (receipt.get("format"), receipt.get("id")) == (
-            "decky",
-            pid,
-        )
+        receipt = {} if linked else from_receipt(dest, record["id"])
+        managed = bool(receipt) and same_plugin(receipt, source, record["name"])
         version = receipt.get("version") if managed else ""
         return {
             "installed": linked or (dest / "plugin.json").is_file(),
             "linked": linked,
             "catalog_managed": managed,
             "installed_version": version if isinstance(version, str) else "",
+            "update_available": managed and _newer(record["versions"], receipt),
         }
 
     def _row(self, record, source, details=False):
         newest = record["versions"][0] if record["versions"] else {"name": "", "hash": ""}
-        identity = _identity(source, record)
+        identity = _identity(source, _listing(record))
         compatibility = {
             "status": "incompatible",
             "label": "Needs a Framey port",
@@ -445,11 +523,12 @@ class DeckyCatalog(CatalogFeed):
             version_count=len(record["versions"]),
             kind="decky",
             read_only=True,
+            picture=bool(record["picture"]),
+            maker=record["author"],
             eligible=False,
             reason=PORT_REASON,
             identity=identity,
-            **self._installed(record["id"]),
-            update_available=False,
+            **self._installed(record, source),
             platform_declared=False,
             architecture="unknown",
             compatibility=compatibility,
@@ -502,17 +581,45 @@ class DeckyCatalog(CatalogFeed):
         record = next((x for x in catalog["plugins"] if x["id"] == pid), None)
         if record is None:
             raise CatalogError("not_found", "This plugin is not in the selected Decky catalog")
-        return {**status, "entry": self._row(record, status["source"], True)}
+        reply = {**status, "entry": self._row(record, status["source"], True)}
+        if "measure" in arg:  # Asked just before the question to import, never on opening.
+            chosen = self._version(status["source"], record, arg["measure"])
+            url = chosen and chosen["artifact"]
+            reply["download"] = {
+                "bytes": await package.size(url, self._headers()) if url else None,
+                "free": await asyncio.to_thread(package.free, self.host.PLUGINS),
+            }
+        return reply
 
-    async def _archive(self, url):
+    def _headers(self):
+        return {"User-Agent": user_agent(self.host)}
+
+    async def picture(self, arg):
+        """The address of a listed plugin's picture, or "". It never downloads the list."""
+        source = self.source(arg)
+        await self._load()
+        catalog = self.cache.get(source["id"], {}).get("catalog") or {"plugins": []}
+        return next((x["picture"] for x in catalog["plugins"] if x["id"] == arg.get("id")), "")
+
+    async def _archive(self, url, file, progress):
         if self.archive_fetcher is not None:
-            return await self.archive_fetcher(url, ARCHIVE_MAX)
-        return await fy_net.fetch_bytes(
-            "_core",
-            url,
-            headers={"User-Agent": user_agent(self.host)},
-            timeout=30,
-            max_bytes=ARCHIVE_MAX,
+            await asyncio.to_thread(file.write_bytes, await self.archive_fetcher(url, ARCHIVE_MAX))
+        else:
+            await package.download(self.host, url, file, self._headers(), progress)
+
+    @staticmethod
+    def _version(source, record, identity):
+        """The listed version with this identity, or None."""
+        return next(
+            (
+                x
+                for x in record["versions"]
+                if isinstance(identity, str)
+                and hmac.compare_digest(
+                    identity, _identity(source, {"id": record["id"], "version": x})
+                )
+            ),
+            None,
         )
 
     async def _selected_version(self, arg):
@@ -525,18 +632,9 @@ class DeckyCatalog(CatalogFeed):
         record = next((x for x in catalog["plugins"] if x["id"] == arg.get("id")), None)
         if record is None:
             raise CatalogError("not_found", "Choose a plugin from the selected Decky catalog")
-        if not hmac.compare_digest(arg["identity"], _identity(source, record)):
+        if not hmac.compare_digest(arg["identity"], _identity(source, _listing(record))):
             raise CatalogError("stale_catalog", "The Decky listing changed; review it again")
-        chosen = next(
-            (
-                x
-                for x in record["versions"]
-                if hmac.compare_digest(
-                    arg["version_identity"], _identity(source, {"id": record["id"], "version": x})
-                )
-            ),
-            None,
-        )
+        chosen = self._version(source, record, arg["version_identity"])
         if chosen is None:
             raise CatalogError(
                 "stale_catalog", "The selected Decky version changed; choose it again"
@@ -547,14 +645,16 @@ class DeckyCatalog(CatalogFeed):
             )
         return source, record, chosen, status
 
-    async def _download_version(self, source, chosen):
+    async def _download_version(self, source, chosen, folder, progress=None):
+        """Download into folder; returns the checked file."""
         record_state = self.cache[source["id"]]
         archive_access = record_state.get("archive_access", {})
         access = access_error(archive_access.get("code"), label="The Decky Store")
         if access and self.now() < archive_access.get("retry_after", 0):
             raise access
         try:
-            data = await self._archive(chosen["artifact"])
+            file = package.file_in(folder)
+            await self._archive(chosen["artifact"], file, progress)
         except fy_net.NetError as error:
             access = transport_access(error, "The Decky Store")
             if access is None:
@@ -565,26 +665,31 @@ class DeckyCatalog(CatalogFeed):
             }
             await self._save()
             raise access
-        if not isinstance(data, bytes) or len(data) > ARCHIVE_MAX:
-            raise CatalogError("bad_archive", "The plugin archive exceeds the package limit")
-        if hashlib.sha256(data).hexdigest() != chosen["hash"]:
-            raise CatalogError(
-                "digest_mismatch",
-                "The downloaded plugin does not match the selected catalog checksum",
-            )
-        return data
+        await asyncio.to_thread(package.verify, file, chosen["hash"])
+        return file
 
     async def _assess(self, arg):
+        job = current_job()
         source, record, chosen, status = await self._selected_version(arg)
-        data = await self._download_version(source, chosen)
-        assessment = await finish(
-            asyncio.to_thread(
-                inspect_archive,
-                data,
-                chosen["hash"],
-                getattr(self.host, "PLATFORM", "linux-aarch64"),
+        job.stage("download")
+        with naming_full_storage(), work_folder(self.host) as folder:
+            ask = None if arg.get("large") is True else package.ask_first(folder)
+
+            def progress(done, total=None):
+                if ask:
+                    ask(done, total)
+                job.measure(done, total)
+
+            file = await self._download_version(source, chosen, folder, progress)
+            job.stage("read")
+            assessment = await finish(
+                asyncio.to_thread(
+                    inspect_archive,
+                    file,
+                    chosen["hash"],
+                    getattr(self.host, "PLATFORM", "linux-aarch64"),
+                )
             )
-        )
         result = {
             "id": record["id"],
             "format": "decky",
@@ -623,7 +728,7 @@ class DeckyCatalog(CatalogFeed):
 
         task.add_done_callback(finished)
         try:
-            return await asyncio.wait_for(asyncio.shield(task), ASSESS_TIMEOUT)
+            return await current_job().wait(asyncio.wait_for(asyncio.shield(task), ASSESS_TIMEOUT))
         except asyncio.TimeoutError:
             task.cancel()
             raise CatalogError(
@@ -634,11 +739,14 @@ class DeckyCatalog(CatalogFeed):
             raise
         except (OSError, ValueError, fy_net.NetError) as error:
             if isinstance(error, CatalogError):
+                if error.code == "cancelled":  # Its files are gone before anybody hears of it.
+                    task.cancel()
+                    await asyncio.wait((task,))
                 raise
             if isinstance(error, fy_net.NetError) and error.code == "too_large":
                 raise CatalogError(
                     "too_large",
-                    "This package exceeds the 5 MB inspection limit; compatibility remains unverified.",
+                    "The package is over 100 MB, which is the most that Framey takes.",
                 )
             raise CatalogError(
                 "unverified", "The package could not be inspected; compatibility remains unverified"
@@ -659,9 +767,9 @@ class CatalogService(DeckyCatalog):
         self._check()
         return value
 
-    async def _archive(self, url):
+    async def _archive(self, url, file, progress):
         self._check()
-        value = await super()._archive(url)
+        value = await super()._archive(url, file, progress)
         self._check()
         return value
 
@@ -670,6 +778,35 @@ class CatalogService(DeckyCatalog):
         value = await finish(super()._save())
         self._check()
         return value
+
+    async def _import(self, source, record, chosen, arg, job, folder):
+        from .install import install_import
+        from .update import install_update
+
+        with naming_full_storage():
+            file = await job.wait(
+                asyncio.wait_for(
+                    self._download_version(source, chosen, folder, job.measure), DOWNLOAD_TIMEOUT
+                )
+            )
+        receipt = {
+            "v": 1,
+            "id": record["id"],
+            "name": record["name"],
+            "format": "decky",
+            "source": source,
+            "artifact": chosen["artifact"],
+            "identity": arg["identity"],
+            "version_identity": arg["version_identity"],
+            "version": chosen["name"],
+            "hash": chosen["hash"],
+            "profile": 1,
+            "experimental": True,
+            "runtime_verified": False,
+        }
+        put = install_update if arg.get("update") is True else install_import
+        async with job.changing():
+            return await finish(put(self.host, file, receipt, self._check, job))
 
     async def import_decky(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
@@ -684,40 +821,31 @@ class CatalogService(DeckyCatalog):
         if not isinstance(arg.get("id"), str) or not ID.fullmatch(arg["id"]):
             raise CatalogError("bad_arg", "Choose a Decky catalog plugin")
         # The importer inspects packages with inspect_archive above, so it loads after this module.
-        from .install import check_destination, install_import
+        from .install import check_destination
+        from .update import check_update
 
         self._check()
         job = current_job()
         source, record, chosen, _ = await job.wait(self._selected_version(arg))
-        check_destination(self.host, record["id"])
+        if arg.get("update") is True:
+            check_update(self.host, record["id"], source, record["name"])
+        else:
+            check_destination(self.host, record["id"])
         job.stage("download")
         try:
-            data = await job.wait(
-                asyncio.wait_for(self._download_version(source, chosen), DOWNLOAD_TIMEOUT)
-            )
-            receipt = {
-                "v": 1,
-                "id": record["id"],
-                "format": "decky",
-                "source": source,
-                "artifact": chosen["artifact"],
-                "identity": arg["identity"],
-                "version_identity": arg["version_identity"],
-                "version": chosen["name"],
-                "hash": chosen["hash"],
-                "profile": 1,
-                "experimental": True,
-                "runtime_verified": False,
-            }
-            async with job.changing():
-                return await finish(install_import(self.host, data, receipt, self._check, job))
+            with naming_full_storage():
+                work = work_folder(self.host)
+            with work as folder:
+                return await self._import(source, record, chosen, arg, job, folder)
         except asyncio.TimeoutError:
             raise CatalogError(
                 "timeout", "The package download took too long; nothing was imported"
             )
         except (OSError, fy_net.NetError) as error:
             if isinstance(error, fy_net.NetError) and error.code == "too_large":
-                raise CatalogError("too_large", "The package exceeds the 5 MB import limit")
+                raise CatalogError(
+                    "too_large", "The package is over 100 MB, which is the most that Framey takes"
+                )
             raise CatalogError(
                 "import_failed", "The package could not be imported; existing files were kept"
             )

@@ -124,9 +124,9 @@ class InstallLock(jobs.JobCase):
 
         async def starting():
             seen.append(jobs.FRAMEY.LOCK.locked())
-            seen.append(
-                (await jobs.FRAMEY.core("catalog_sources", {"source": "stable"})).get("busy")
-            )
+            with mock.patch.object(sys.modules["fy_calls"], "TURN_WAIT", 0.1):
+                reply = await jobs.FRAMEY.core("catalog_sources", {"source": "stable"})
+            seen.append(reply.get("busy"))
 
         self.host.on_reload = starting
         self.assertEqual((await (await self.start()))["ok"], "sample")
@@ -155,12 +155,53 @@ class InstallLock(jobs.JobCase):
                 self.assertFalse(self.catalog.install_lock.locked())
                 self.assertEqual(self.host.swaps, [])
 
-    async def test_nothing_changes_while_the_panel_is_switching(self):
-        self.host.panel_controller = SimpleNamespace(status=lambda: {"pending": True})
-        with mock.patch.object(jobs.FRAMEY, "panel_controller", None, create=True):
-            self.assertEqual((await (await self.start()))["code"], "busy")
-        self.assertEqual(self.host.swaps, [])
+    async def moving(self):
+        """An install that has its download while Framey's window opens or moves."""
+        self.window = {"pending": True}
+        self.host.panel_controller = SimpleNamespace(status=lambda: self.window)
+        task = await self.start()
+        await self.until(lambda: jobs.FRAMEY.LOCK and jobs.FRAMEY.LOCK.locked())
+        return task
+
+    def free(self):
         self.assertFalse(jobs.FRAMEY.LOCK.locked())
+        self.assertFalse(self.catalog.install_lock.locked())
+
+    async def test_an_install_waits_until_the_window_stands_still(self):
+        task = await self.moving()
+        await asyncio.sleep(1.5)
+        self.assertEqual((task.done(), self.host.swaps), (False, []))
+        self.window["pending"] = False
+        self.assertEqual((await asyncio.wait_for(task, 5)).get("ok"), "sample")
+        self.free()
+
+    async def test_nothing_changes_while_the_panel_is_switching(self):
+        with mock.patch.object(sys.modules["fy_calls"], "TURN_WAIT", 0.3):
+            reply = await asyncio.wait_for(await self.moving(), 5)
+        self.assertEqual(reply["code"], "busy")
+        self.assertEqual(reply["error"], "Framey's panel is changing. Try again in a moment")
+        self.assertEqual(self.host.swaps, [])
+        self.free()
+
+    async def test_cancel_works_while_the_window_moves(self):
+        before = self.files()
+        task = await self.moving()
+        self.assertTrue((await self.current())["can_cancel"])
+        await self.cancel()
+        self.assertEqual((await asyncio.wait_for(task, 2))["code"], "cancelled")
+        await asyncio.sleep(0.02)
+        self.free()
+        self.assertEqual((self.host.swaps, self.files()), ([], before))
+        self.window["pending"] = False
+        self.assertEqual((await asyncio.wait_for(await self.start(), 5)).get("ok"), "sample")
+
+    async def test_a_restart_ends_the_wait_at_once(self):
+        self.host.RESTART_AT, self.host.mono = None, jobs.FRAMEY.mono
+        task = await self.moving()
+        self.host.RESTART_AT = self.host.mono()
+        self.assertIn("Framey is restarting", (await asyncio.wait_for(task, 2))["error"])
+        self.assertEqual(self.host.swaps, [])
+        self.free()
 
     async def test_a_second_install_is_refused_instead_of_queued(self):
         self.host.on_chunk = lambda done: self.hold.wait(5)

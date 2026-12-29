@@ -13,17 +13,17 @@ import zipfile
 DESCRIPTION = "Offline validation and reproducible packaging for Framey plugins."
 
 
-def _load_rules():
-
-    path = Path(__file__).resolve().parents[1] / "fy_pkg.py"
-    spec = importlib.util.spec_from_file_location("_framey_plugin_rules", path)
+def _load(name):
+    path = Path(__file__).resolve().parents[1] / name
+    spec = importlib.util.spec_from_file_location("_framey_plugin_" + path.stem, path)
     module = importlib.util.module_from_spec(spec)
 
     exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
     return module
 
 
-pk = _load_rules()
+pk = _load("fy_pkg.py")
+pictures = _load("fy_image.py")
 METADATA = "framey-package.json"
 STAMP = (1980, 1, 1, 0, 0, 0)
 PACKAGE_MAX = min(pk.ARCHIVE_MAX, 5_000_000)
@@ -231,7 +231,7 @@ def inspect_plugin(source, *, framey_version=None, platform=None, api=pk.API_GEN
         compatibility = pk.decide(manifest, framey_version, platform, api)
         if compatibility["state"] == "incompatible":
             raise ToolError(compatibility["msg"], "incompatible")
-    warnings = []
+    warnings = _icon_warnings(manifest, files)
     if "api" not in manifest:
         warnings.append("API generation is not declared")
     if not manifest.get("platform"):
@@ -249,6 +249,21 @@ def inspect_plugin(source, *, framey_version=None, platform=None, api=pk.API_GEN
         "compatibility": compatibility,
     }
     return source, files, report
+
+
+def _icon_warnings(manifest, files):
+    """Why Framey will show its own tile instead of the icon. That never stops a plugin."""
+    name = pictures.icon_name(manifest)
+    if not name:
+        named = manifest.get("icon") is not None
+        return ["icon must name a PNG, JPEG or WebP file in the plugin's folder"] if named else []
+    if name not in files:
+        return ["icon " + name + " is not in the package; put it in assets"]
+    try:
+        pictures.check(files[name], side=pictures.ICON_SIDE)
+    except pictures.ImageError as error:
+        return ["icon " + name + " will not be shown: " + str(error)]
+    return []
 
 
 def validate(source, **target):

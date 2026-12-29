@@ -105,6 +105,61 @@ class LoaderTests(Base):
         self.assertEqual(r["loader"]["installed"], "v1.1.0")
         self.assertNotIn("notes", r["loader"])
 
+    async def both(self):
+        """What the check says that a person starts, and what the one that runs by itself keeps."""
+        shown = (await self.up.loader_check())["loader"]
+        first = self.host.state["updates"]["loader"]["state"]
+        self.host.state["updates"] = {}
+        await self.up.auto.check_all(self.host.now())
+        kept = self.host.state["updates"]["loader"]["state"]
+        self.assertEqual(first, kept, "both checks have to say the same")
+        self.assertEqual(shown["state"], "current" if kept == "current" else "update")
+        self.assertEqual(shown["downgrade"], kept == "downgrade")
+        self.assertEqual(self.up.badge()["loader"], kept == "update")
+        return kept
+
+    async def test_the_version_somebody_has_is_not_offered_again(self):
+        """The desktop app installs the newest main, which may be some commits after the release."""
+        self.host.VERSION = "1.1.0"
+        self.host.prefs(notify_loader=True)
+        self.assertEqual(await self.both(), "current")
+        self.assertEqual(self.host.notices, [])
+        r = await self.up.loader_check()
+        self.assertEqual(r["installed"], {"version": "1.1.0", "commit": LOADER_SHA[:7], "tag": "v1.1.0"})
+        self.assertNotIn("notes", r["loader"])
+
+    async def test_a_copy_that_does_not_know_its_commit_goes_by_its_version(self):
+        """Who installs by hand has no .version file."""
+        for damaged in (False, True):
+            (self.host.ROOT / ".version").unlink()
+            if damaged:
+                (self.host.ROOT / ".version").write_text("not a commit")
+            for version, state in (("1.1.0", "current"), ("1.0.1", "update"), ("1.2.0", "downgrade")):
+                with self.subTest(version=version, damaged=damaged):
+                    self.host.VERSION = version
+                    self.assertEqual(await self.both(), state)
+            (self.host.ROOT / ".version").touch()
+
+    async def test_every_older_version_is_still_offered_the_release(self):
+        for version in ("1.0.0", "1.0.1", "1.0.2", "1.1.0-rc.1"):
+            with self.subTest(version):
+                self.host.VERSION = version
+                self.assertEqual(await self.both(), "update")
+
+    async def test_the_release_itself_is_current_whatever_its_files_call_themselves(self):
+        self.host.shas[("chaosfox26", "framey", "v1.1.0")] = LOADER_SHA
+        for version in ("1.0.2", "1.1.0", "1.2.0", "unreadable"):
+            with self.subTest(version):
+                self.host.VERSION = version
+                self.assertEqual(await self.both(), "current")
+
+    async def test_versions_that_cannot_be_read_are_not_taken_for_the_same(self):
+        self.host.VERSION = "unreadable"
+        self.assertEqual(await self.both(), "update")
+        self.host.api["chaosfox26/framey/releases/latest"] = rel_json("new-year")
+        self.host.shas[("chaosfox26", "framey", "new-year")] = LOADER_NEW
+        self.assertEqual(await self.both(), "update")
+
     async def test_channel_switch_changes_offer_not_install(self):
         a = await self.up.loader_check()
         self.host.prefs(channel="prerelease", dev={"enabled": True})

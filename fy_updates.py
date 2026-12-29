@@ -25,6 +25,14 @@ class Missing:
         return unavailable
 
 
+def shared(host):
+    if host.updates is None:
+        host.updates = Updates(host)
+        host.updates.after = host.push_badge
+        host.updates.cycled = lambda: host.maint_spawn(True)
+    return host.updates
+
+
 class Updates:
     def __init__(self, host):
         self.host = host
@@ -122,6 +130,9 @@ class Updates:
 
     def loader_allowed(self, candidate, confirm=False):
         return self.loader.allowed(candidate, confirm)
+
+    async def loader_pick(self, confirm=False):
+        return await self.loader.pick(confirm)
 
     async def loader_check(self):
         return await self.loader.check()

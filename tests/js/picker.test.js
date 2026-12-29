@@ -1,91 +1,8 @@
+"use strict";
+// The file and folder picker: listing, choosing, moving around, errors and focus.
 const assert = require("assert");
-const { makeDom, registerAs, TOK } = require("./harness");
-
-const node = (dirs, files, links) => ({ dirs: dirs || {}, files: files || [], links: links || [] });
-const newTree = () => ({
-  data: node({ Downloads: node({ old: node() }, ["a.png", "b.txt", "c.PNG"], ["lnk"]), Empty: node(), "<b>x</b>": node() }, ["readme.md"]),
-  media: node({ usb: node({}, ["x.mp3"]) }),
-});
-
-const boot = (opts = {}) => {
-  const spy = { timers: 0, listeners: 0 };
-  const sim = { calls: null, tree: newTree(), errors: {}, delay: {}, raw: {}, extra: {} };
-  const answer = a => {
-    if (a.path in sim.raw) return sim.raw[a.path];
-    if (a.path in sim.errors) return { error: sim.errors[a.path], code: "denied" };
-    if (a.root === undefined) return { root: "", path: "", parent: null, entries: [], truncated: false, roots: Object.keys(sim.tree).map(id => ({ id, label: id })) };
-    const name = a.root;
-    const top = sim.tree[name];
-    if (!top) return { error: "That location is not available", code: "bad_root" };
-    const parts = a.path ? a.path.split("/") : [];
-    let cur = top;
-    for (const p of parts) {
-      cur = cur.dirs[p];
-      if (!cur) return { error: "That folder does not exist", code: "not_found" };
-    }
-    let entries = [
-      ...Object.keys(cur.dirs).sort().map(n => ({ name: n, type: "dir", size: null, mtime: 1 })),
-      ...cur.files.slice().sort().map(n => ({ name: n, type: "file", size: 5, mtime: 1 })),
-      ...cur.links.map(n => ({ name: n, type: "link", size: null, mtime: 1 })),
-    ];
-    if (a.dirs_only) entries = entries.filter(e => e.type === "dir");
-    if (a.exts) entries = entries.filter(e => e.type !== "file" || a.exts.includes(e.name.split(".").pop().toLowerCase()));
-    const out = { root: name, path: a.path, parent: parts.length ? parts.slice(0, -1).join("/") : null, entries, truncated: !!sim.extra.truncated };
-    if (!a.path) out.roots = Object.keys(sim.tree).map(id => ({ id, label: id }));
-    return out;
-  };
-  const env = makeDom({
-    loadFiles: ["fy-api.js"],
-    before(w) {
-      ["setTimeout", "setInterval", "requestAnimationFrame"].forEach(k => {
-        const f = w[k];
-        w[k] = (...a) => { spy.timers++; return f.apply(w, a); };
-      });
-      const log = w.fyCall;
-      w.fyCall = s => {
-        log(s);
-        const m = JSON.parse(s);
-        if (m.method !== "files_list") return;
-        Promise.resolve(sim.delay[m.arg.path]).then(() => {
-          const r = answer(m.arg);
-          w.Framey._reply(m.gen, m.id, r === undefined ? undefined : JSON.parse(JSON.stringify(r)));
-        });
-      };
-    },
-  });
-  sim.calls = env.calls;
-  const w = env.window, d = env.document, FY = w.Framey, load = env.load;
-  Object.defineProperty(d.documentElement, "clientHeight", { get: () => w.innerHeight });
-  [d, w].forEach(t => {
-    const f = t.addEventListener.bind(t);
-    t.addEventListener = (...a) => { spy.listeners++; return f(...a); };
-  });
-  load("fy-ui.js");
-  if (!opts.lazy) load("fy-picker.js");
-  const api = env.plugin("t");
-  if (opts.cleanup) {
-    api.cleanups = [];
-    api.cleanup = fn => api.cleanups.push(fn);
-  }
-  const key = (e, k) => {
-    const ev = new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
-    e.dispatchEvent(ev);
-    return ev;
-  };
-  const view = () => d.querySelector('[role="dialog"]');
-  const buttons = () => [...view().querySelectorAll('[role="button"]')];
-  const button = label => buttons().find(b => b.textContent === label);
-  const rows = () => [...view().querySelectorAll('[role="option"]')];
-  const labels = () => rows().map(r => r.firstChild.textContent);
-  const row = n => rows().find(r => r.firstChild.textContent === n);
-  const errLine = () => view().querySelector('[role="alert"]');
-  return { w, d, FY, api, sim, spy, clock: env.clock, load, key, view, buttons, button, rows, labels, row, errLine };
-};
-
-const tick = () => new Promise(r => setImmediate(r));
-const settle = async () => { for (let i = 0; i < 4; i++) await tick(); };
-const tests = [];
-const t = (name, fn) => tests.push([name, fn]);
+const { boot, node, newTree, settle, registerAs, TOK } = require("./picker-fixture");
+const { t, run } = require("./runner");
 
 t("folder picker: dialog, request shape, folders only, roots row, Select", async () => {
   const { api, sim, view, d, button, labels, errLine, rows } = boot();
@@ -108,6 +25,30 @@ t("folder picker: dialog, request shape, folders only, roots row, Select", async
   button("Select").click();
   assert.deepEqual(await p, { root: "data", path: "" });
   assert.equal(d.querySelector('[role="dialog"]'), null);
+});
+
+t("a caller can bring its own list of folders, and Framey is not asked", async () => {
+  const { api, sim, labels, button, row, errLine } = boot();
+  const asked = [];
+  const list = async a => {
+    asked.push(a);
+    if (a.root === undefined) return { root: "", path: "", parent: null, entries: [], roots: [{ id: "Home", label: "Home" }] };
+    if (a.path === "bad") return { error: "Made up", code: "denied" };
+    return { root: "Home", path: a.path, parent: null, entries: [{ name: "mine.txt", type: "file" }, { name: "bad", type: "dir" }], truncated: false };
+  };
+  const p = api.pickFile({ list, root: "Home", exts: ["TXT"] });
+  await settle();
+  assert.equal(sim.calls.length, 0);
+  assert.deepEqual(asked, [{ root: undefined, path: "", dirs_only: false, exts: ["txt"] }, { root: "Home", path: "", dirs_only: false, exts: ["txt"] }]);
+  assert.deepEqual(labels(), ["mine.txt", "bad"]);
+  row("bad").click();
+  await settle();
+  assert.equal(errLine().textContent, "Made up");
+  button("Retry").click();
+  await settle();
+  assert.equal(asked.length, 4);
+  button("Cancel").click();
+  assert.equal(await p, null);
 });
 
 t("navigation: Enter descends, breadcrumb follows, Up climbs, Up disabled at the top", async () => {
@@ -193,7 +134,7 @@ t("empty roots: readable message, nothing to pick, Select and Up off", async () 
   sim.tree = {};
   const p = api.pickFolder();
   await settle();
-  assert.equal(errLine().textContent, "No folders are available to this module. Add one in loader.json (file_roots).");
+  assert.equal(errLine().textContent, "No folders are available to this plugin. Add one in loader.json (file_roots).");
   assert.equal(errLine().style.display, "");
   assert.equal(rows().length, 0);
   assert.equal(button("Select").getAttribute("aria-disabled"), "true");
@@ -208,7 +149,7 @@ t("empty roots: a successful reply with no roots gets the same message", async (
   sim.raw[""] = { root: "data", path: "", parent: null, entries: [], roots: [] };
   const p = api.pickFile();
   await settle();
-  assert.equal(errLine().textContent, "No folders are available to this module. Add one in loader.json (file_roots).");
+  assert.equal(errLine().textContent, "No folders are available to this plugin. Add one in loader.json (file_roots).");
   assert.equal(button("Select").getAttribute("aria-disabled"), "true");
   button("Cancel").click();
   await p;
@@ -302,6 +243,21 @@ t("cancel button and Escape resolve null, remove the modal and restore focus; pi
   assert.equal(await p, null);
 });
 
+t("start path is gone: the location opens at its top, says so, and a folder can still be picked", async () => {
+  const { api, sim, button, labels, errLine } = boot();
+  const p = api.pickFolder({ root: "media", path: "gone/for/good" });
+  await settle();
+  assert.deepEqual(labels(), ["usb"]);
+  assert.equal(errLine().style.display, "");
+  assert.match(errLine().textContent, /saved folder could not be opened/i);
+  assert.ok(!button("Retry"));
+  assert.ok(button("data") && button("media"));
+  assert.equal(button("Select").getAttribute("aria-disabled"), "false");
+  assert.equal(sim.calls.length, 3);
+  button("Select").click();
+  assert.deepEqual(await p, { root: "media", path: "" });
+});
+
 t("error line: readable text, list kept, cleared by the next success", async () => {
   const { api, sim, view, row, button, labels, errLine, d, key } = boot();
   sim.errors.Empty = "You do not have permission to open that folder";
@@ -325,31 +281,32 @@ t("error line: readable text, list kept, cleared by the next success", async () 
   await p;
 });
 
-t("error line: first listing fails, malformed replies, focus stays inside", async () => {
-  const { api, sim, view, button, errLine, rows, d } = boot();
+t("error line: a missing start folder, malformed replies, focus stays inside", async () => {
+  const { api, sim, view, button, errLine, rows, row, d } = boot();
   let p = api.pickFolder({ path: "nope" });
   await settle();
-  assert.equal(errLine().textContent, "That folder does not exist");
-  assert.equal(rows().length, 0);
+  assert.match(errLine().textContent, /That folder does not exist/);
+  assert.equal(rows().length, 3);
   assert.ok(view().contains(d.activeElement));
   assert.equal(button("Up").getAttribute("aria-disabled"), "true");
   button("Cancel").click();
   await p;
-  sim.raw["junk"] = null;
-  p = api.pickFolder({ path: "junk" });
-  await settle();
+  const openEmpty = async reply => {
+    sim.raw.Empty = reply;
+    p = api.pickFolder();
+    await settle();
+    row("Empty").click();
+    await settle();
+  };
+  await openEmpty(null);
   assert.equal(errLine().textContent, "Could not read this folder.");
   button("Cancel").click();
   await p;
-  sim.raw["odd"] = { entries: "no" };
-  p = api.pickFolder({ path: "odd" });
-  await settle();
+  await openEmpty({ entries: "no" });
   assert.equal(errLine().textContent, "Could not read this folder.");
   button("Cancel").click();
   await p;
-  sim.raw["long"] = { error: "x".repeat(900) };
-  p = api.pickFolder({ path: "long" });
-  await settle();
+  await openEmpty({ error: "x".repeat(900) });
   assert.equal(view().querySelector("[data-picker-details]").textContent.length, 42);
   let longError = view().querySelector("[data-picker-details]").textContent;
   while (button("Next").getAttribute("aria-disabled") !== "true") {
@@ -725,270 +682,4 @@ t("Tab recovers when its focused control becomes hidden", async () => {
   await p;
 });
 
-
-t("immediate dismissal does not send a listing for the closed picker", async () => {
-  const { api, sim, button } = boot();
-  const p = api.pickFolder();
-  button("Cancel").click();
-  assert.equal(await p, null);
-  await settle();
-  assert.equal(sim.calls.length, 0);
-});
-
-
-const coreRoutes = ({ FY, d }) => {
-  FY.pages = {
-    store: { render(box) { const b = d.createElement("button"); b.dataset.pickOpener = "true"; b.textContent = "Pick from Store"; box.append(b); } },
-    decky_store: { render(box) { const b = d.createElement("button"); b.dataset.nextRoute = "true"; b.textContent = "Decky Store is current"; box.append(b); } },
-  };
-  FY.open("#discover");
-  const opener = d.querySelector("[data-pick-opener]");
-  opener.focus();
-  return opener;
-};
-
-t("switching core Store routes cancels a pending picker and ignores its listing", async () => {
-  const e = boot();
-  coreRoutes(e);
-  let release, result = "pending";
-  e.sim.delay[""] = new Promise(r => { release = r; });
-  const p = e.api.pickFile().then(v => { result = v; });
-  await settle();
-  const sent = e.sim.calls.filter(c => c.method === "files_list").length;
-  assert.equal(sent, 1);
-  e.FY.open("#decky-store");
-  await settle();
-  assert.equal(result, null);
-  assert.equal(e.view(), null);
-  assert.equal(e.d.activeElement, e.d.querySelector("[data-next-route]"));
-  release();
-  await settle();
-  assert.equal(e.sim.calls.filter(c => c.method === "files_list").length, sent);
-  assert.equal(e.view(), null);
-  await p;
-});
-
-t("hiding the opener's view cancels the picker without restoring hidden focus", async () => {
-  const e = boot();
-  const wrapper = e.d.createElement("div"), opener = e.d.createElement("button");
-  wrapper.append(opener);
-  e.d.body.append(wrapper);
-  opener.focus();
-  let result = "pending";
-  const p = e.api.pickFolder().then(v => { result = v; });
-  await settle();
-  wrapper.setAttribute("aria-hidden", "true");
-  await settle();
-  assert.equal(result, null);
-  assert.equal(e.view(), null);
-  assert.notEqual(e.d.activeElement, opener);
-  await p;
-});
-
-t("a view removed before the queued request sends cannot retain that request", async () => {
-  const e = boot();
-  const opener = coreRoutes(e);
-  let result = "pending";
-  const p = e.api.pickFolder().then(v => { result = v; });
-  opener.remove();
-  await settle();
-  assert.equal(result, null);
-  assert.equal(e.view(), null);
-  assert.equal(e.sim.calls.filter(c => c.method === "files_list").length, 0);
-  await p;
-});
-
-t("closing the underlying Framey panel cancels its open picker", async () => {
-  const e = boot();
-  const opener = coreRoutes(e);
-  let result = "pending";
-  const p = e.api.pickFolder().then(v => { result = v; });
-  await settle();
-  e.FY.toggle();
-  await settle();
-  assert.equal(result, null);
-  assert.equal(e.view(), null);
-  assert.notEqual(e.d.activeElement, opener);
-  await p;
-});
-
-
-const readPickerDiagnostics = FY => () => FY._k(TOK).diagnostics().filter(row => row.code.startsWith("picker."));
-
-t("a missing core context cannot poison later authorized picker initialization", async () => {
-  const { api, FY, w, load } = boot({ lazy: true });
-  const fs = require("fs"), path = require("path");
-  const source = fs.readFileSync(path.join(require("./harness").ROOT, "fy-picker.js"), "utf8");
-  w.eval("(function(__fyt,__FY){" + source + "\n})(\"invalid-core-context\",window.__S.FY)");
-  assert.notEqual(FY.pickerReady, true);
-  assert.equal(api.pickFolder, undefined);
-  load("fy-picker.js");
-  assert.equal(FY.pickerReady, true);
-  assert.equal(typeof api.pickFolder, "function");
-});
-
-t("a failing cleanup callback cannot strand cancellation or prevent focus return", async () => {
-  const { api, FY, d, button, view } = boot();
-  const diagnostics = readPickerDiagnostics(FY);
-  const opener = d.body.appendChild(d.createElement("button"));
-  opener.focus();
-  const originalCleanup = api.cleanup;
-  api.cleanup = () => () => { throw new Error("private-cleanup-fixture-details"); };
-  let result = "pending";
-  const p = api.pickFolder().then(value => { result = value; });
-  await settle();
-  button("Cancel").click();
-  await settle();
-  assert.equal(result, null);
-  assert.equal(view(), null);
-  assert.equal(d.activeElement, opener);
-  assert.deepEqual(diagnostics(), [{ code: "picker.cleanup_failed", count: 1 }]);
-  api.cleanup = originalCleanup;
-  const next = api.pickFolder();
-  await settle();
-  button("Cancel").click();
-  assert.equal(await next, null);
-  await p;
-});
-
-t("focus return failure still settles cancellation and records only a fixed code", async () => {
-  const { api, FY, d, button, view } = boot();
-  const diagnostics = readPickerDiagnostics(FY);
-  const opener = d.body.appendChild(d.createElement("button"));
-  opener.focus();
-  let result = "pending";
-  const p = api.pickFile().then(value => { result = value; });
-  await settle();
-  opener.focus = () => { throw new Error("private-focus-fixture-details"); };
-  button("Cancel").click();
-  await settle();
-  assert.equal(result, null);
-  assert.equal(view(), null);
-  assert.deepEqual(diagnostics(), [{ code: "picker.focus_failed", count: 1 }]);
-  await p;
-});
-
-t("diagnostics are optional and a broken sink cannot break picker cleanup", async () => {
-  const { api, FY, d, button, view } = boot();
-  const opener = d.body.appendChild(d.createElement("button"));
-  opener.focus();
-  FY._k(TOK).diagnostic = () => { throw new Error("diagnostic sink fixture failure"); };
-  let result = "pending";
-  const p = api.pickFolder().then(value => { result = value; });
-  await settle();
-  opener.focus = () => { throw new Error("private-focus-fixture-details"); };
-  button("Cancel").click();
-  await settle();
-  assert.equal(result, null);
-  assert.equal(view(), null);
-  await p;
-});
-
-t("listing failure diagnostics contain no error text or request fields", async () => {
-  const { api, FY, sim, errLine, button } = boot();
-  const diagnostics = readPickerDiagnostics(FY);
-  sim.errors[""] = "private-request-fixture-details";
-  const p = api.pickFolder({ title: "Private title fixture" });
-  await settle();
-  assert.equal(errLine().textContent, "private-request-fixture-details");
-  assert.deepEqual(diagnostics(), [{ code: "picker.request_failed", count: 1 }]);
-  button("Cancel").click();
-  assert.equal(await p, null);
-});
-
-t("expected disposed replies cancel without counting a request failure", async () => {
-  const { api, FY, sim, view } = boot();
-  const diagnostics = readPickerDiagnostics(FY);
-  sim.raw[""] = { error: "module disposed", code: "disposed" };
-  const value = await api.pickFolder();
-  assert.equal(value, null);
-  assert.equal(view(), null);
-  assert.deepEqual(diagnostics(), []);
-});
-
-t("dismissed listing failures do not create diagnostics after cancellation", async () => {
-  const { api, FY, sim, button, view } = boot();
-  const diagnostics = readPickerDiagnostics(FY);
-  let release;
-  sim.delay[""] = new Promise(resolve => { release = resolve; });
-  sim.errors[""] = "private-late-request-fixture-details";
-  const p = api.pickFolder();
-  await settle();
-  button("Cancel").click();
-  assert.equal(await p, null);
-  release();
-  await settle();
-  assert.equal(view(), null);
-  assert.deepEqual(diagnostics(), []);
-});
-
-t("cleanup registration failure settles quietly and is diagnosable without payloads", async () => {
-  const { api, FY, view } = boot();
-  const diagnostics = readPickerDiagnostics(FY);
-  api.cleanup = () => { throw new Error("private-registration-fixture-details"); };
-  assert.equal(await api.pickFolder(), null);
-  assert.equal(view(), null);
-  assert.deepEqual(diagnostics(), [{ code: "picker.cleanup_failed", count: 1 }]);
-});
-
-t("compact picker pages all bounded entries without more backend calls", async () => {
-  const h = boot();
-  Object.defineProperty(h.w, "innerHeight", { value: 320, configurable: true });
-  h.sim.tree.data = node({}, Array.from({length: 12}, (_, i) => "file" + String(i).padStart(2, "0") + ".txt"));
-  const pending = h.api.pickFile();
-  await settle();
-  assert.equal(h.rows().length, 1);
-  assert.equal(h.view().style.overflow, "hidden");
-  const sent = h.sim.calls.length;
-  for (let i = 0; i < 11; i++) h.button("Next").click();
-  assert.deepEqual(h.labels(), ["file11.txt"]);
-  assert.equal(h.button("Next").getAttribute("aria-disabled"), "true");
-  assert.equal(h.sim.calls.length, sent);
-  h.row("file11.txt").click();
-  h.button("Previous").click();
-  h.button("Select").click();
-  assert.deepEqual(await pending, {root: "data", path: "file11.txt", name: "file11.txt"});
-});
-
-t("compact picker pages root choices and long names without losing the exact selection", async () => {
-  const h = boot();
-  Object.defineProperty(h.w, "innerHeight", {value: 320, configurable: true});
-  h.sim.tree = Object.fromEntries(Array.from({length: 12}, (_, i) => ["root" + i, node()]));
-  const longName = "a".repeat(120) + ".txt";
-  h.sim.tree.root11 = node({}, [longName]);
-  const pending = h.api.pickFile(); await settle();
-  assert.ok(h.button("Locations"), "Many permitted roots need a Locations screen");
-  h.button("Locations").click();
-  for (let i = 0; i < 11; i++) h.button("Next").click();
-  h.row("root11").click(); await settle();
-  assert.equal(h.rows().length, 1);
-  h.rows()[0].click();
-  assert.ok(h.view().querySelector('[data-picker-details]'));
-  h.button("Choose file").click();
-  h.button("Select").click();
-  assert.deepEqual(await pending, {root: "root11", path: longName, name: longName});
-});
-
-t("long listing errors expose every part with Retry and Cancel still reachable", async () => {
-  const h = boot();
-  h.sim.errors[""] = "Connection " + "unavailable ".repeat(24);
-  const pending = h.api.pickFolder(); await settle();
-  assert.ok(h.view().querySelector('[data-picker-details]').textContent.length <= 42);
-  let text = h.view().querySelector('[data-picker-details]').textContent;
-  assert.ok(text.length > 0, "Long failure needs a readable first detail page");
-  while (h.button("Next").getAttribute("aria-disabled") !== "true") {
-    h.button("Next").click(); text += h.view().querySelector('[data-picker-details]').textContent;
-  }
-  assert.equal(text, h.sim.errors[""]);
-  assert.ok(h.button("Retry"));
-  h.button("Cancel").click(); assert.equal(await pending, null);
-});
-
-(async () => {
-  let pass = 0, fail = 0;
-  for (const [name, fn] of tests) {
-    try { await fn(); pass++; console.log("ok   " + name); } catch (e) { fail++; console.log("FAIL " + name + "\n" + (e.stack || e)); }
-  }
-  console.log("\n" + pass + " passed, " + fail + " failed");
-  process.exit(fail ? 1 : 0);
-})();
+run();

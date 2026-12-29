@@ -62,6 +62,7 @@ The presets and every custom mode depend on temperature only. Valve's stock cont
 These are the invariants as the code implements them. They reduce risk; they do not remove it.
 
 - **Valve's maximum-temperature branch stays.** When a sensor reaches its limit, the controller commands the maximum (PWM 98). The limit is 95 °C from Valve's config, or the sensor's hwmon critical temperature when that is between 60 and 95 °C. This project does not change the kernel's own thermal limits.
+- **Slow below 80 °C is allowed.** For a profile below 50% at 70 °C, **Make your own** then says: "Quiet, but the headset may get warmer." The list of profiles does not say it.
 - **PWM 78 or higher from 80 °C.** While any of the 13 sensors reads 80 °C or more, the patched controller commands at least PWM 78 in every custom mode (graph, ramp and constant). The page, the backend and the root-owned apply script all reject a graph that would give less than PWM 78 at 80 °C. Stock is Valve's unmodified controller, so this floor does not apply to it.
 - **Starts at maximum.** The patched controller sets the fan to its maximum before its first decision.
 - **Unreadable sensors.** A sensor that cannot be read at start-up is treated as being at its limit, so the fan runs at maximum. If one sensor fails more than 20 reads in a row (about 4 seconds at the 0.2 second sample interval), the patched controller exits, and systemd's stop step sets the fan to maximum (PWM 98).

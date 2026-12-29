@@ -1,5 +1,13 @@
-"""Read and check a Framey catalog. Nothing here downloads, saves or installs."""
+"""Read and check a Framey catalog. Nothing here downloads, saves or installs.
 
+A list may be newer than this Framey. A field it does not know is left out, and an entry it
+cannot read is left out alone. Inside source, artifact and framey nothing unknown is accepted:
+they say exactly what is installed and where it fits. An empty value there refuses the entry
+too: no limit is said by leaving the field out. What an entry names in must_know has to be known
+here and be in the entry, or it is left out.
+"""
+
+import collections
 import hashlib
 import ipaddress
 import json
@@ -15,6 +23,9 @@ import fy_store
 
 CATALOG_MAX = 524288
 PLUGIN_MAX = 200
+LIST_NAME = "Plugin catalog"
+# The codes for a whole list that this Framey cannot use: it may be meant to stop installs.
+NEWER, UNSUPPORTED = STOPS = ("newer_list", "unsupported_catalog")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,31}\Z")
 REPO = re.compile(
     r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\Z"
@@ -39,8 +50,14 @@ ENTRY_KEYS = frozenset(
         "framey",
         "source",
         "artifact",
+        "must_know",
     )
 )
+
+
+# Lists, not sets, so that any JSON value can be looked for in them.
+KNOWN = sorted(ENTRY_KEYS)
+EMPTY = [None, [], {}]
 
 
 class CatalogError(ValueError):
@@ -155,9 +172,24 @@ def _path(value):
     return value
 
 
+def _no_empty_limits(raw):
+    """fy_pkg reads an empty limit as no limit. Here it is a mistake that would remove one."""
+    limits = [raw[key] for key in ("platform", "api", "framey", "artifact") if key in raw]
+    if isinstance(raw.get("framey"), dict):
+        limits.extend(raw["framey"].values())
+    if any(value in EMPTY for value in limits):
+        raise CatalogError("bad_catalog", "Catalog entry has an empty checksum or limit")
+
+
 def _entry(raw):
-    if not isinstance(raw, dict) or set(raw) - ENTRY_KEYS:
-        raise CatalogError("bad_catalog", "Catalog entry has unknown or invalid fields")
+    if not isinstance(raw, dict):
+        raise CatalogError("bad_catalog", "Catalog entry is not an object")
+    must_know = raw.get("must_know", [])
+    if not isinstance(must_know, list) or any(x not in KNOWN for x in must_know):
+        raise CatalogError("bad_catalog", "Catalog entry needs a newer Framey to be read")
+    if any(x not in raw for x in must_know):
+        raise CatalogError("bad_catalog", "Catalog entry lacks a field that it says it needs")
+    _no_empty_limits(raw)
     pid = raw.get("id")
     if not isinstance(pid, str) or not fy_pkg.ID.fullmatch(pid) or pid in ("_core", "_loader"):
         raise CatalogError("bad_catalog", "Catalog plugin ID is not valid")
@@ -221,8 +253,8 @@ def _entry(raw):
     for key in ("platform", "api", "framey"):
         if key in raw:
             out[key] = raw[key]
-    artifact = raw.get("artifact")
-    if artifact is not None:
+    if "artifact" in raw:
+        artifact = raw["artifact"]
         if (
             kind != "plugin"
             or not isinstance(artifact, dict)
@@ -241,33 +273,54 @@ def _entry(raw):
     return out
 
 
-def parse_catalog(data):
-    return normalize_catalog(decode_json(data))
+def parse_catalog(data, skipped=lambda who, why: None):
+    return normalize_catalog(decode_json(data), skipped)
 
 
-def normalize_catalog(raw):
-    if (
-        not isinstance(raw, dict)
-        or set(raw) - {"schema", "name", "plugins"}
-        or type(raw.get("schema")) is not int
-        or raw["schema"] != 1
-    ):
-        raise CatalogError("bad_catalog", "Catalog schema is not supported")
+def _named(row, number):
+    """How to speak of an entry that may hold anything."""
+    pid = row.get("id") if isinstance(row, dict) else None
+    return pid if isinstance(pid, str) and fy_pkg.ID.fullmatch(pid) else "entry %d" % number
+
+
+def _list_name(raw, skipped):
+    """Only a label, so a wrong one is no reason to refuse the plugins."""
+    try:
+        return clean_text(raw.get("name", LIST_NAME), 80, "catalog name", False)
+    except CatalogError as error:
+        skipped("its name", error.message)
+        return LIST_NAME
+
+
+def normalize_catalog(raw, skipped=lambda who, why: None):
+    """The checked list. skipped(who, why) is told of everything that had to be left out."""
+    schema = raw.get("schema") if isinstance(raw, dict) else None
+    if type(schema) is int and schema > 1:
+        raise CatalogError(NEWER, "This list needs a newer Framey")
+    if type(schema) is not int or schema != 1:
+        raise CatalogError(UNSUPPORTED, "Catalog schema is not supported")
     plugins = raw.get("plugins")
-    if not isinstance(plugins, list) or len(plugins) > PLUGIN_MAX:
-        raise CatalogError("bad_catalog", "Catalog must contain at most %d entries" % PLUGIN_MAX)
-    out, seen = [], set()
-    for row in plugins:
-        item = _entry(row)
-        if item["id"] in seen:
-            raise CatalogError("bad_catalog", "Catalog contains duplicate plugin IDs")
-        seen.add(item["id"])
-        out.append(item)
-    return {
-        "schema": 1,
-        "name": clean_text(raw.get("name", "Plugin catalog"), 80, "catalog name", False),
-        "plugins": out,
-    }
+    if not isinstance(plugins, list):
+        raise CatalogError(UNSUPPORTED, "Catalog has no list of entries")
+    name = _list_name(raw, skipped)
+    if len(plugins) > PLUGIN_MAX:
+        rest = "entries %d to %d" % (PLUGIN_MAX + 1, len(plugins))
+        skipped(rest, "Framey reads the first %d" % PLUGIN_MAX)
+    names = [_named(row, number) for number, row in enumerate(plugins, 1)]
+    times = collections.Counter(names)
+    out, problem = [], None
+    for who, row in list(zip(names, plugins, strict=True))[:PLUGIN_MAX]:
+        try:
+            # Nobody can say which of two is the real one, so neither is offered.
+            if times[who] > 1:
+                raise CatalogError("bad_catalog", "Catalog contains duplicate plugin IDs")
+            out.append(_entry(row))
+        except CatalogError as error:
+            problem = error
+            skipped(who, error.message)
+    if problem and not out:
+        raise CatalogError(UNSUPPORTED, problem.message)
+    return {"schema": 1, "name": name, "plugins": out}
 
 
 def encode_json(value):
@@ -289,7 +342,8 @@ def fingerprint(source, entry):
     return hashlib.sha256(encode_json({"source": source, "entry": entry}).encode()).hexdigest()
 
 
-def read_receipt(path):
+def _receipt(path):
+    """What stands beside an installed plugin about where it came from, or None."""
     marker = Path(path) / ".catalog.json"
     try:
         status = marker.lstat()
@@ -299,6 +353,27 @@ def read_receipt(path):
         return None
     raw = fy_store.read_json(marker, None, 8192)
     if not isinstance(raw, dict) or raw.get("v") != 1 or not isinstance(raw.get("source"), dict):
+        return None
+    return raw
+
+
+def read_decky_receipt(path):
+    """Which of Decky's lists an imported plugin came from, and its package's checksum, or None."""
+    raw = _receipt(path) or {}
+    source, digest = raw.get("source", {}).get("id"), raw.get("hash")
+    if (
+        (raw.get("format"), raw.get("id")) != ("decky", Path(path).name)
+        or source not in ("decky_stable", "decky_testing")
+        or not isinstance(digest, str)
+    ):
+        return None
+    return {"source": source, "hash": digest}
+
+
+def read_receipt(path):
+    """Which entry of Framey's own Store a plugin came from, or None."""
+    raw = _receipt(path)
+    if raw is None:
         return None
     try:
         src = raw["source"]

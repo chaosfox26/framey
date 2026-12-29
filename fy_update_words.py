@@ -21,6 +21,9 @@ CHECKOUT = "This plugin's folder is a git checkout, so Framey never replaces it 
 LINKED_CHECKOUT = "This plugin is a link to a git checkout of yours, so Framey never replaces it and nothing was changed. Update it with git. For the released version, remove the plugin here first (your folder stays), then install it again."
 BAD_LINK = "This plugin is a link Framey cannot use. It must point to a folder inside your home folder, and not inside Framey's own folder."
 NEEDS_CHANNEL = "This is a prerelease, an early version for testing. Framey installs those only in developer mode with the prerelease channel on."
+TEST_VERSION = (
+    "This is a test version of Framey. To install it, turn on Test versions in Settings > Updates."
+)
 FROZEN = "This plugin is frozen. Unfreeze it first."
 UNKNOWN_PLUGIN = "That plugin is not installed."
 BAD_TAG = "Framey cannot read that version name. Choose a version from the list."
@@ -45,6 +48,7 @@ UNSAFE = "Framey refused the package because it is damaged or unsafe. Tell the p
 TOO_LARGE = "This download is larger than Framey allows, so nothing was installed. Tell the plugin's author."
 REMOVED = "This plugin was removed while its new version was downloading, so nothing was installed."
 CHANGED = "This plugin was changed while its new version was downloading, so nothing was installed. Try again."
+RESTARTING = "Framey is restarting, so nothing was installed. Try again in a few seconds."
 PANEL_CHANGING = "Framey's window is changing, so nothing was installed. Try again in a moment."
 DROPPED = "The connection dropped during the download. Try again."
 UNREADABLE = "GitHub sent an answer Framey could not read. Try again later."

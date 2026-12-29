@@ -44,6 +44,7 @@ class WS:
     host = None  # Framey's own copy of this class carries its host.
 
     def __init__(self, reader, writer):
+        self.most = MAX_MSG  # Only a page with a plugin made for Framey 1.0 may send more.
         self.r, self.w = reader, writer
 
     @classmethod
@@ -78,7 +79,10 @@ class WS:
             else bytes([0xFF]) + n.to_bytes(8, "big")
         )
         mask = os.urandom(4)
-        return head + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+        # As one large number: byte by byte, a long answer would hold up everything else that Framey does.
+        key = (mask * (n // 4 + 1))[:n]
+        masked = int.from_bytes(data, "little") ^ int.from_bytes(key, "little")
+        return head + mask + masked.to_bytes(n, "little")
 
     async def send(self, obj):
         self.w.write(self.frame(1, json.dumps(obj).encode()))
@@ -92,7 +96,7 @@ class WS:
                 n = b2 & 127
                 if n > 125:
                     n = int.from_bytes(await self.r.readexactly(2 if n == 126 else 8), "big")
-                if len(msg) + n > MAX_MSG:
+                if len(msg) + n > self.most:
                     return None
                 data = await self.r.readexactly(n)
                 op = b1 & 15

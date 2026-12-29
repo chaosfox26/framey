@@ -60,14 +60,19 @@ A press on the button ends in an open Framey, or in a short sentence at the butt
 |---|---|---|
 | Steam's window maker, SteamVR's file or its window interface is gone | The first click opens Framey inside Steam | Once: "Framey opened inside Steam", and why |
 | Steam's shared page is missing or does not answer; SteamVR does not answer, or does not show Framey's window; Framey's page does not load in it | The first click fails, since Steam may still be starting. The second opens Framey inside Steam | At the button: why, and "Press again." Then the same as above |
-| Framey's window opens, then closes by itself | The button goes dark. If it happens twice, Framey opens inside Steam by itself | At the button: "Framey's window closed by itself. Press again." Then the same as above |
+| Framey's window opens, then closes by itself | The button goes dark. If it happens twice, Framey opens inside Steam by itself, but not while Steam's menu is closed | At the button: "Framey's window closed by itself. Press again." Then the same as above |
 | Steam has just started and is still loading | The click fails. Press again in a moment. A second click in Steam's first minute can open Framey inside Steam | "Steam is still starting" |
 | Opening takes long, up to 12 seconds | The button pulses until Framey is open or has given up | "Opening Framey" at the button |
 | A SteamVR call hangs, SteamVR's library crashes, or SteamVR ends its programs when it quits | Only a small helper process is lost. The next click starts a new one | "SteamVR did not answer", if it was during a click |
 | SteamVR is off | The click fails. Framey never starts SteamVR | "Framey cannot connect to SteamVR" |
-| The record of the app in front is gone | The launcher works. A page cannot be placed beside Steam | A message in the panel |
+| The record of the app in front is gone | Everything except plugins that ask which app has focus | The plugin gets an error code |
+| SteamVR has no window of Steam's, or gives it no usable place | A page opens above Steam's bar instead of beside Steam. One that is already open moves there after three looks, about three seconds. Without the bar too, it does not open | Only when it does not open: "Framey cannot find Steam's window. Press again." |
+| SteamVR says that Steam's menu is closed while the button is pressed | Framey stays hidden until SteamVR says that the menu is open | "SteamVR says that Steam's menu is closed. Press again." |
+| Framey opens inside Steam while an app is in front | It is open, but the app may hide it | "Framey is in Steam's main window, which your game may hide." |
 | Steam's app list is gone | Everything except plugins that read app details | The plugin gets an error code |
 | The link opener is gone | Everything except links | A message at the link |
+| Steam no longer takes messages | Everything except messages from plugins while Framey is closed | The plugin gets the code `messages_gone` |
+| Steam no longer opens its own addresses | Everything except plugins that open a place in Steam | The plugin gets the code `place_gone` and a sentence to show |
 | Steam's bottom bar has a new name | After 60 seconds Framey opens once inside Steam (`fy_way_in.py`) | "Framey's button is missing", and why |
 | Steam's bottom bar has a new shape | After 60 seconds the button appears in a free spot of the same bar. It never covers anything of Steam's: without a free spot, Framey opens once inside Steam | "Steam's bar has changed. Framey's button is here for now." |
 | Steam's main page or its debug port is gone | Nothing on screen; the service keeps running | The log only |
@@ -83,6 +88,7 @@ If you start Framey by hand and it is killed while a SteamVR call hangs, the hel
 | Any name, address, title, file or version in the tables below | `fy_platform.py`, then every copy that `tests/test_fy_platform.py` names |
 | How Steam's window maker behaves | The page script in `fy_overlay_browser.py` |
 | SteamVR's overlay version | `OVERLAY_INTERFACE` **and** `OVERLAY_SLOTS` in `fy_platform.py`, together, from the header of that exact version. Then the types in `fy_overlay.py` |
+| Shape of one of Steam's messages | The page script in `fy_steam_messages.py` |
 | Shape of an app record or the focus record | The page scripts in `fy_steam_data.py` |
 | When Framey gives up on its own window | `fy_panel_trouble.py` |
 | Words shown to the person | `CHECKS` and `WINDOW_PROBLEMS` in `fy_platform.py` |
@@ -112,8 +118,12 @@ Status, 28 December 2026: the names were checked against SteamOS 0.5.12 and Stea
 | `window.g_PopupManager` | A `CreatePopup` function on its constructor, returning `popup` and `element` | Framey's window |
 | `strVROverlayKey` | The option that names Framey's window for SteamVR | Framey's window |
 | `popup.SteamClient.Window` | `ShowWindow`, `HideWindow`, `Close` | Framey's window |
-| `window.FocusedAppWindowStore` | Four functions: `GetFocusedAppID`, `GetFocusedWindowID`, `GetFocusedOverlayAppID`, `GetFocusedOverlayPID` | Placing a page beside Steam; plugin `focus` reads |
+| `window.FocusedAppWindowStore` | Four functions: `GetFocusedAppID`, `GetFocusedWindowID`, `GetFocusedOverlayAppID`, `GetFocusedOverlayPID` | The words when Framey opens inside Steam during a game; plugin `focus` reads |
 | `window.appStore`, `SteamClient.Apps` | `allApps` list, `GetAppOverviewByAppID` | Plugin app reads |
+| `SteamClient.URL` | `ExecuteSteamURL`, which opens a `steam://` address | Plugins that open a place in Steam |
+| Steam's own addresses | `open/library`, `open/library/details/`, `open/downloads`, `open/settings` and `store/`, all in `PLACES` | The same |
+| `window.SteamUIStore.WindowStore` | `VRGamepadUIMainWindowInstance` or `GamepadUIMainWindowInstance`, and in it `m_history` | Seeing whether the place opened. Without it Framey says it does not know |
+| `window.NotificationStore` | `ProcessNotification`, with Steam's numbers for a general message (`MESSAGE_KIND` 31 and `MESSAGE_TYPE` 10). `tools/check_steam.py` finds the names, not the numbers | Messages from plugins while Framey is closed |
 | App records | `appid` and four `*_compat_category` numbers | Plugin app reads |
 
 ### SteamVR and SteamOS

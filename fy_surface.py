@@ -47,16 +47,20 @@ async def send_main(host, target, expression):
 
 
 async def show_card(host, text):
-    """Say on the repair card what is wrong. None takes the card away."""
+    """Say on the repair card what is damaged. None takes that away; host.DOUBT is fy_doubt.py's."""
     host.CARD = text
-    await draw_card(host)
+    if not await draw_card(host) and text:
+        body = text + " Use the Framey App to repair Framey."
+        notice = {"title": "Framey needs a repair", "body": body, "duration": 0}
+        await host.notify_page("_core", "notice", notice)
 
 
 async def draw_card(host, **said):
-    """Steam's main page always has the card. Framey's own window has it too while it is open."""
+    """Steam's main page always has the card. Framey's own window has it too while it is open.
+    False without a card, also because its own file is lost."""
     script = NO_CARD
     try:
-        card = host.use("fy_rescue") if host.CARD else None
+        card = host.use("fy_rescue") if host.CARD or host.DOUBT else None
         script = card.draw(host, **said) if card else NO_CARD
     except Exception as e:  # The card's own file may be the lost one. The window still opens.
         host.log("repair card:", str(e) or type(e).__name__)
@@ -65,6 +69,7 @@ async def draw_card(host, **said):
             await send(host, name, script)
         except Exception as e:
             host.log("repair card:", str(e) or type(e).__name__)
+    return script is not NO_CARD
 
 
 async def call_core(f, fn, args):
@@ -329,9 +334,14 @@ async def panel(host, on):
         await controller.panel_changed(on)
     else:
         await ui_panel_visibility(host, on)
+    if not on and getattr(host, "GUEST", None):
+        host.spawn(host.use("fy_guest").stop(host))
     unfinished = host.use("fy_unfinished_install") if on else None
     if unfinished:
         host.spawn(unfinished.tell(host))
+    way_out = host.use("fy_way_out") if on else None
+    if way_out:
+        way_out.tell(host)
     if on and host.pref("autocheck") is True and host.upd():
         host.spawn(host.upd().on_panel_open())
 

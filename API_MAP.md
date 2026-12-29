@@ -46,7 +46,7 @@ def call(method, arg):
 
 `Framey.register({render, dispose, name, short})` returns `api`. The object also has `Framey.el`, `Framey.button`, `Framey.toast`, `Framey.fail` and `Framey.panelOpen`.
 
-`api.call` never rejects: it gives back `{error}`. `api.target` gives you an object at once; its `css`, `js` and `remove` give back `{error}` in the same way. `api.fetch`, `api.resource`, `api.openURL` and `api.steam.read` reject with an error that has a `code`.
+`api.call` never rejects: it gives back `{error}`. `api.target` gives you an object at once; its `css`, `js` and `remove` give back `{error}` in the same way. `api.fetch`, `api.resource`, `api.openURL`, `api.steam.read`, `api.steam.open` and `api.steam.notify` reject with an error that has a `code`.
 
 <!-- maps:page -->
 | `api.` | What it does |
@@ -67,6 +67,8 @@ def call(method, arg):
 | `i18n.add(lang, dict)` | Adds words for one language. |
 | `i18n.load(lang)` | Loads the words in `locales/<lang>.json`. |
 | `steam.read(operation, args?)` | Asks one of three fixed questions about Steam's games. Changes nothing. |
+| `steam.open(place, options)` | Opens a named place in Steam: a game, its store page, the library, downloads or settings. Only right after a press. |
+| `steam.notify(message)` | Shows a message through Steam, also while Framey is closed. Your plugin's name is on it. |
 | `compat.modules` | For converted Decky plugins only. |
 | `timeout(fn, ms)` | Runs a function once, later. Cancelled when your plugin stops. |
 | `interval(fn, ms)` | Runs a function again and again. Cancelled when your plugin stops. |
@@ -89,6 +91,18 @@ def call(method, arg):
 | `ui.slider(options)` | A slider. |
 | `ui.list(options)` | A list to choose from. |
 | `ui.group(...children)` | Puts controls beside each other. |
+| `ui.dropdown(options)` | One line that opens a list to choose from. |
+| `ui.tabs(options)` | Puts parts of a page behind tabs. |
+| `ui.sections(options)` | A list of names on the left, and the open one's content beside it. |
+| `ui.text(options?)` | A field to type in. |
+| `ui.ask(question)` | Asks a yes or no question on top of your page. |
+| `ui.menu(options)` | Opens a short list of things to do at the button or row that was pressed. |
+| `ui.check(options)` | A check box. |
+| `ui.order(options)` | A list the person can put in another order. |
+| `ui.color(options?)` | A colour to pick or to mix. |
+| `ui.value(options?)` | A label with a value beside it. |
+| `ui.progress(options?)` | Shows how far something is, or that it is working. |
+| `ui.spinner(options?)` | Shows that something is going on. |
 | `ui.focus(element)` | Moves the focus to a control. |
 | `pages.register(options)` | Adds an extra page, in the window or full screen. |
 | `pages.open(id)` | Opens one of your extra pages. |
@@ -100,7 +114,7 @@ def call(method, arg):
 | `pickFolder(options?)` | Lets the person choose a folder. |
 <!-- /maps -->
 
-`steam.read` takes `"visibleApps"`, `"app"` or `"focus"`. `pickFile` and `pickFolder` are missing if the chooser failed to load.
+`steam.read` takes `"visibleApps"`, `"app"` or `"focus"`. `steam.open` takes `"game"` or `"store"` with `{appId}`, or `"library"`, `"downloads"` or `"settings"`. `pickFile` and `pickFolder` are missing if the chooser failed to load.
 
 Full types: [types/framey.d.ts](types/framey.d.ts).
 
@@ -136,7 +150,7 @@ Your `backend.py` provides `call(method, arg)` and, if you want them, `startup(c
 | `log.warning(msg, *args)` | Writes a warning to your log. |
 | `log.error(msg, *args)` | Writes an error to your log. |
 | `log.close()` | Closes the log. Framey does this for you. |
-| `events.emit(name, payload?)` | Sends an event to your page. Gives `False` when it was not sent. |
+| `events.emit(name, payload?)` | Sends an event to your page. Gives `False` when it was not sent, and your log then says why. |
 | `migrate.move(src, dst, overwrite?)` | Moves a file or folder to its new place. Safe to run twice. |
 | `migrate.keys(mapping)` | Gives saved settings new names. Safe to run twice. |
 | `migrate.copy_once(src, dst, marker)` | Copies something only the first time. |
@@ -146,6 +160,7 @@ Your `backend.py` provides `call(method, arg)` and, if you want them, `startup(c
 | `await resource_url(root, path, ttl?)` | Gives a link to one of your files, for your page to show. |
 | `await resource_revoke(url)` | Ends such a link early. |
 | `await list_dir(root, path?, *, hidden?, dirs_only?, exts?)` | Lists a folder that you may read. |
+| `await steam_notify(title, body?)` | Shows a message through Steam, also while Framey is closed. |
 | `companion(name)` | Where the helper program that your plugin asked for is installed. |
 <!-- /maps -->
 
@@ -174,13 +189,13 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 - **plugins:** only a plugin that is on, and only for itself. Framey's own token is refused here.
 - **anyone:** every script in that page, even without a token. Check what it sends with extra care.
 
-`python3 tools/maps.py` asks the rule in `fy_access.py` for each call, so this column follows the code. The repair card has a token of its own, which is good for only `loader_update` and `loader_roll`.
+`python3 tools/maps.py` asks the rule in `fy_access.py` for each call, so this column follows the code. The repair card has a token of its own, which is good for only its buttons: `loader_update`, `loader_roll`, `loader_first`, which is `loader_roll` to 1.0.1, and `start_plain`, only to turn plugins off and only while Framey runs.
 
 <!-- maps:methods -->
 | Request | What it does | Answered by | Who may ask |
 |---|---|---|---|
 | `loader_done` | Keeps this version of Framey: deletes the older copy. | `framey` | Framey |
-| `loader_roll` | Goes back to the Framey you had before. | `framey` | Framey |
+| `loader_roll` | Goes back to the Framey you had before, or to 1.0.1 when asked for `first`. | `framey` | Framey |
 | `loader_update` | Updates or repairs Framey itself. | `framey` | Framey |
 | `open_url` | Opens a web link. | `fy_browser` | plugins |
 | `add` | Installs a plugin from the headset's own `store` folder. | `fy_calls` | Framey |
@@ -201,12 +216,12 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `store` | The plugins in the headset's own `store` folder. | `fy_calls` | Framey |
 | `toggle` | A press on the Framey icon, or word that Steam's bar has no place for it. | `fy_calls` | anyone |
 | `uninstall` | Removes a plugin. | `fy_calls` | Framey |
-| `catalog_assess` | Looks inside a Decky package without running it. | `fy_catalog` | Framey |
-| `catalog_cancel` | Stops a running install, while that is still safe. | `fy_catalog` | Framey |
+| `catalog_assess` | Looks inside a Decky package without running it, or gives the answer of the check that was already asked for. | `fy_catalog` | Framey |
+| `catalog_cancel` | Stops a running install, while that is still safe, or a running check. | `fy_catalog` | Framey |
 | `catalog_details` | Everything about one plugin in the Store. | `fy_catalog` | Framey |
 | `catalog_import` | Turns a Decky plugin into a Framey one and installs it. | `fy_catalog` | Framey |
 | `catalog_install` | Installs or updates a plugin from the Store. | `fy_catalog` | Framey |
-| `catalog_job` | How far the install is, or how the last one ended. | `fy_catalog` | Framey |
+| `catalog_job` | How far the install or the check is, or how the last one ended. | `fy_catalog` | Framey |
 | `catalog_list` | One page of the Store's list. | `fy_catalog` | Framey |
 | `catalog_sources` | Which Store list is used, and changing it. | `fy_catalog` | Framey |
 | `decky_code_issue` | A short permit to load a converted plugin's script files. | `fy_decky_runtime` | plugins |
@@ -221,7 +236,17 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `dev_status` | Whether developer mode is on, and what it watches. | `fy_dev` | Framey |
 | `devtools_info` | The list of Steam's pages. | `fy_dev` | Framey |
 | `diag` | A snapshot of how Framey is doing. Developer mode only. | `fy_diag` | Framey |
+| `file_install` | Installs the ZIP that file_look showed, from `{place, path, identity, confirm}`, or with `link` instead of the place and path. Refuses a file whose content changed since. Keeps the version before, and puts it back when the new one does not start. Loads the window again. | `fy_file_install` | Framey |
+| `file_look` | What is inside one chosen ZIP: name, version, maker (only its own claim), what it brings, whether it fits, `replaces` when it is another plugin with the id of an installed one, and `identity` for file_install. A Decky package answers `format: "decky"`. Changes nothing. | `fy_file_install` | Framey |
+| `file_places` | The folders and ZIP names in Downloads, on the Desktop or on a memory card, for Framey's own file picker. Plugins use files_list, which has none of these. | `fy_file_install` | Framey |
+| `link_look` | The same as file_look for `{link}`: an https address of a ZIP, or a GitHub project page. Addresses inside a home network are refused. The copy is held for 15 minutes, so file_install does not fetch it again. | `fy_file_install` | Framey |
 | `files_list` | Lists a folder for the file picker. | `fy_files` | plugins |
+| `try_alive` | The page says that it still answers, while something is being tried. | `fy_guest` | Framey |
+| `try_cards` | The cards in "Make your own", with their code. | `fy_guest` | Framey |
+| `try_start` | Runs one card beside your plugins. | `fy_guest` | Framey |
+| `try_stop` | Ends what is being tried. A card's data goes with it. | `fy_guest` | Framey |
+| `inside_look` | Whether Valve's own menus and `FrameyReact` are on in Steam's page now. Only in developer mode. | `fy_inside` | Framey |
+| `inside_set` | Turns either of them on or off, until Steam's page loads again. Only in developer mode. | `fy_inside` | Framey |
 | `check` | Looks for updates of all plugins. | `fy_jobs` | Framey |
 | `finish` | Keeps this version of a plugin: deletes the older copy. | `fy_jobs` | Framey |
 | `retry` | Tries the signed step of a protected update again. | `fy_jobs` | Framey |
@@ -232,21 +257,40 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `maint_refresh` | Looks it up again now. | `fy_maint` | Framey |
 | `resource` | A link to a plugin's file. | `fy_media` | plugins |
 | `fetch` | A download for a plugin. | `fy_net` | plugins |
+| `own_fresh` | Empties the settings of a plugin in the test room, and starts it. | `fy_own` | Framey |
+| `own_line` | One line of a plugin in the test room, to show a mistake. | `fy_own` | Framey |
+| `own_list` | The plugins in the test room. | `fy_own` | Framey |
+| `own_log` | What a plugin in the test room wrote, and its mistakes. | `fy_own` | Framey |
+| `own_make` | Makes a plugin from a card, in the test room. | `fy_own` | Framey |
+| `own_ready` | Moves a plugin from the test room to the others. | `fy_own` | Framey |
+| `own_remove` | Deletes a plugin from the test room. | `fy_own` | Framey |
+| `own_start` | Runs a plugin in the test room. | `fy_own` | Framey |
+| `own_watch` | Loads the plugin in the test room again when a file is saved, or stops that. | `fy_own` | Framey |
 | `panel_launch` | Opens a page in Framey's own window. | `fy_panel` | Framey |
 | `panel_mode` | Changes where the window is shown. | `fy_panel` | Framey |
 | `panel_status` | Where the window is now, and what is wrong with Steam or SteamVR. | `fy_panel` | Framey |
+| `picture` | The picture of an installed or listed plugin, or why there is none. The page names the plugin, never an address. | `fy_pictures` | Framey |
 | `report_draft` | Writes a draft of a problem report. | `fy_report` | Framey |
 | `report_link` | Makes the link that opens the report on GitHub. | `fy_report` | Framey |
 | `report_open` | Opens that link. You still press send yourself. | `fy_report` | Framey |
 | `mod_freeze` | Keeps a plugin at its version, or stops doing so. | `fy_state` | Framey |
 | `mod_hide` | Hides a plugin's shortcut, or shows it. | `fy_state` | Framey |
 | `mod_order` | Changes the order of the plugins. | `fy_state` | Framey |
+| `mod_quiet` | Turns a plugin's messages in Steam off or on. | `fy_state` | Framey |
 | `mod_sort` | Sorts plugins by name or in your own order. | `fy_state` | Framey |
 | `prefs_set` | Saves your choices. | `fy_state` | Framey |
 | `state_get` | Your saved choices, and which plugins are off, hidden or frozen. | `fy_state` | Framey |
 | `steam_read` | Asks one of three fixed questions about Steam's games. | `fy_steam` | plugins |
+| `steam_notify` | Shows a plugin's message through Steam, within the limits. | `fy_steam_messages` | plugins |
+| `steam_open` | Opens one of five named places in Steam. | `fy_steam_places` | plugins |
+| `dev_mode` | Turns developer mode on or off. | `fy_switches` | Framey |
+| `start_plain` | Starts Framey again, without plugins or with them. | `fy_switches` | Framey |
 | `target_add` | Adds a plugin's styles or scripts to a Steam page. | `fy_targets` | plugins |
 | `target_remove` | Takes them out again. | `fy_targets` | plugins |
+| `build_look` | Finds one open pull request of Framey and its exact commit. Only in developer mode. | `fy_try_build` | Framey |
+| `build_try` | Installs exactly that commit, after a yes, and keeps the version from before. Only in developer mode. | `fy_try_build` | Framey |
+| `update_ask` | Whether to ask now if Framey may look for updates. Yes until `{answered: true}` was sent, once ever, and only when nobody chose yet. | `fy_update_news` | Framey |
+| `update_news` | What the last look found, without looking: `{n, loader, plugins, store, decky}`. `store` names the plugins whose updates come from the Store. `decky` gives, for each plugin from the Decky Store, the list it came from. | `fy_update_news` | Framey |
 | `autocheck_status` | Whether the daily check is on, and when it last ran. | `fy_updates` | Framey |
 | `badge` | How many updates are waiting, for the dot on the icon. | `fy_updates` | Framey |
 | `batch_apply` | Updates several plugins, one after another. | `fy_updates` | Framey |

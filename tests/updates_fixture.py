@@ -69,6 +69,7 @@ class TimerLoop:
 class FakeHost:
     def __init__(self, tmp):
         self.ROOT = Path(tmp) / "loader"
+        self.TRIED = ".tried-build"
         self.PLUGINS = Path(tmp) / "plugins"
         self.HOME = Path(tmp) / "home"
         for d in (self.ROOT, self.PLUGINS, self.HOME):

@@ -1,4 +1,7 @@
-"""Put an imported Decky plugin in place as a new Framey plugin, or leave nothing behind."""
+"""Put a newly imported Decky plugin in place. If it does not start, it leaves nothing behind.
+
+update.py changes one that is there to another version.
+"""
 
 import asyncio
 import contextlib
@@ -12,6 +15,7 @@ from fy_catalog import CatalogError, naming_full_storage, settle, work_folder
 
 from .importer import ImportError as DeckyImportError
 from .importer import import_plugin
+from .package import place
 
 NOT_STARTED = "The imported plugin could not start. Framey's log has the reason"
 
@@ -66,13 +70,14 @@ def _discard_owned_import(dest, identity):
     return detached, recovery
 
 
-async def _put_in_place(host, data, receipt, check, job):
-    """Wrap and swap in a verified package; returns the new folder and its identity on disk."""
-    pid = receipt["id"]
-    with work_folder(host) as temporary:
-        package = Path(temporary) / "package"
+async def prepare(folder, data, receipt):
+    """Wrap a verified package for Framey, in a work folder; returns where it is."""
+    package = Path(folder) / "package"
+    with naming_full_storage():
         try:
-            report = await asyncio.to_thread(import_plugin, data, receipt["hash"], package, pid)
+            report = await asyncio.to_thread(
+                import_plugin, data, receipt["hash"], package, receipt["id"]
+            )
         except DeckyImportError as error:
             raise CatalogError(error.code, str(error))
         if report["version"] != receipt["version"]:
@@ -81,18 +86,32 @@ async def _put_in_place(host, data, receipt, check, job):
                 "The package version does not match the selected catalog version",
             )
         fy_store.write_json_atomic(package / ".catalog.json", receipt, 8192)
+    return package
+
+
+async def _put_in_place(host, pid, package, check, job):
+    """Swap in a prepared package; returns its folder and its identity on disk."""
+    check()
+    dest = check_destination(host, pid)
+    job.stage("install")
+
+    def fill(stage):
         check()
-        dest = check_destination(host, pid)
-        job.stage("install")
+        place(package, stage)
+        check()
+        job.commit()
 
-        def fill(stage):
-            check()
-            # new_only reserves the stage before invoking this callback.
-            shutil.copytree(package, stage, dirs_exist_ok=True)
-            check()
-            job.commit()
-
+    with naming_full_storage():
         return dest, await asyncio.to_thread(host.stage_swap, pid, fill, keep=True, new_only=True)
+
+
+async def why_not(host, pid):
+    """ "" when the plugin started. Its own words can hold private details, so only the log gets them."""
+    health = getattr(host, "backend_check", None)
+    failure = await settle(health(pid)) if health else ""
+    if failure:
+        getattr(host, "log", lambda *_: None)("import", pid, "did not start:", failure)
+    return NOT_STARTED if failure else ""
 
 
 async def _start(host, pid, dest, installed, check):
@@ -104,12 +123,9 @@ async def _start(host, pid, dest, installed, check):
             raise CatalogError("load_failed", "The imported module changed before loading")
         await settle(host.reload(pid))
         check()
-        health = getattr(host, "backend_check", None)
-        failure = await settle(health(pid)) if health else ""
+        failure = await why_not(host, pid)
         if failure:
-            # The plugin's own words can hold private details, so they go only to the log.
-            getattr(host, "log", lambda *_: None)("import", pid, "did not start:", failure)
-            raise CatalogError("load_failed", NOT_STARTED)
+            raise CatalogError("load_failed", failure)
         current = dest.lstat()
         if (current.st_dev, current.st_ino) != installed:
             raise CatalogError("load_failed", "The imported module changed while loading")
@@ -127,6 +143,18 @@ async def _start(host, pid, dest, installed, check):
         raise CatalogError("load_failed", message)
 
 
+def result(receipt, updated):
+    return {
+        "ok": receipt["id"],
+        "version": receipt["version"],
+        "hash": receipt["hash"],
+        "profile": 1,
+        "experimental": True,
+        "runtime_verified": False,
+        "updated": updated,
+    }
+
+
 async def install_import(host, data, receipt, check, job):
     """Wrap a verified package, put it in place and start it; undo all of it on any failure.
 
@@ -136,16 +164,9 @@ async def install_import(host, data, receipt, check, job):
     check()
     job.stage("verify")
     pid = receipt["id"]
-    with naming_full_storage():
-        dest, installed = await _put_in_place(host, data, receipt, check, job)
+    with work_folder(host) as temporary:
+        package = await prepare(temporary, data, receipt)
+        dest, installed = await _put_in_place(host, pid, package, check, job)
     job.stage("start")
     await _start(host, pid, dest, installed, check)
-    return {
-        "ok": pid,
-        "version": receipt["version"],
-        "hash": receipt["hash"],
-        "profile": 1,
-        "experimental": True,
-        "runtime_verified": False,
-        "updated": False,
-    }
+    return result(receipt, updated=False)

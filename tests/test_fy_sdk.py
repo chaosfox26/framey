@@ -27,7 +27,7 @@ POSIX = os.name == "posix"
 POSIX_ONLY = "POSIX only; run on Linux: python3 -I -m unittest discover -s tests -p test_fy_sdk.py"
 CONTRACT_MEMBERS = {
     "PLUGIN", "API", "runtime", "dirs", "settings", "log", "events", "fetch", "resource_url",
-    "resource_revoke", "list_dir", "migrate", "companion", "compat", "FrameyApiError",
+    "resource_revoke", "list_dir", "steam_notify", "migrate", "companion", "compat", "FrameyApiError",
 }
 
 
@@ -299,11 +299,13 @@ class EventsTest(Base):
         self.assertFalse(self.api.events.emit("x", 1))
 
     def test_name_rules(self):
-        for bad in ("", "A", "has space", "x" * 41, "a/b", "é", None, 5, "a\n"):
+        for bad in ("", "has space", "x" * 41, "a/b", "é", None, 5, "a\n"):
             self.assertFalse(self.api.events.emit(bad, 1), repr(bad))
         self.assertTrue(self.api.events.emit("a-b_c.d9", 1))
         self.assertTrue(self.api.events.emit("x" * 40, 1))
-        self.assertEqual(len(self.rpc.emitted), 2)
+        self.assertTrue(self.api.events.emit("StatusChanged", 1))
+        self.assertEqual(len(self.rpc.emitted), 3)
+        self.assertEqual(self.rpc.emitted[2][0], "StatusChanged")
 
     def test_payload_rules(self):
         limit = 16384

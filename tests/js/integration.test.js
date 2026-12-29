@@ -278,7 +278,7 @@ t("Modules and Settings delegate while missing catalog pages offer recovery", as
   assert.ok(hub.includes("Fan Control") && hub.includes("Alpha") && hub.includes("Beta"));
   m.control("Fan Control").click();
   assert.ok(pagedText(m.panel()).includes("kaput 9"));
-  assert.ok(m.control("Disable") && m.control("Reload"), "failed module keeps Disable and Reload on its pages");
+  assert.ok(m.control("Turn off") && m.control("Reload"), "failed module keeps Turn off and Reload on its pages");
   m.control("Back").click();
   m.control("Manage plugins").click();
   assert.ok(pagedText(m.panel()).includes("Check for updates") && pagedText(m.panel()).includes("Update all"));

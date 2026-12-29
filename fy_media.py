@@ -145,7 +145,8 @@ class Media:
             return self._ttl
         return min(ttl, TTL_MAX)
 
-    async def url_for(self, pid, path, *, ttl=None, data_max=None, _root=None):
+    async def url_for(self, pid, path, *, ttl=None, data_max=None, _root=None, give_way=False):
+        """With give_way, it is refused when all links are in use. Otherwise the oldest link ends."""
         generation, owner = self._generation, self._owners.get(pid, 0)
         limit = self._data_max if data_max is None else data_max
         real = os.path.realpath(path)
@@ -191,6 +192,8 @@ class Media:
             if len(mine) >= PER_PLUGIN:
                 self._drop(mine[0])
             elif len(self._tokens) >= self._max:
+                if give_way:
+                    raise MediaError("busy", "Too many links are in use")
                 self._drop(next(iter(self._tokens)))
             import secrets
 

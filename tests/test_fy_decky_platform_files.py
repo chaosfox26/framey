@@ -92,7 +92,7 @@ class HostileArchiveFiles(unittest.TestCase):
 
         with mock.patch.object(zipfile.ZipExtFile, "read", record_read):
             result = inspect(data)
-        self.assertEqual([size for name, size in reads if name == "bin/helper"], [64])
+        self.assertEqual([size for name, size in reads if name == "bin/helper"], [256])
         self.assertTrue(all(0 <= size <= 262145 for _, size in reads))
         self.assertTrue(any("CRCs were not checked" in warning for warning in result["warnings"]))
 

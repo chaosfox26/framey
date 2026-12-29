@@ -1,8 +1,9 @@
 """Updates for plugins that own a root-installed part, such as Fan Control.
 
 The loader downloads and verifies a signed release, swaps the user files and asks
-the root-owned helper to install the rest. Privileged commands, trusted paths and
-the publisher identity stay in framey.py; this module reads them from the host.
+the root-owned helper to install the rest. The privileged commands, trusted paths and
+the publisher's identity are named at the top; the code reads them as host.NAME, so that
+a test can replace them.
 
 Finishing or undoing a half-done update (settle, run_helper) needs nothing but Python,
 so it still works when the other update modules are broken. Only update() loads them.
@@ -20,6 +21,16 @@ import tempfile
 import urllib.parse
 
 HELPER_S = 180
+SUDO = ["sudo", "-n"]
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
+ETC = "/etc/"
+KEYGEN = "/usr/bin/ssh-keygen"
+PRINCIPAL = "framey-release"
+HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
+NOSETUP = (
+    "Protected updater not set up: run Install / Update in the Framey App once "
+    "(it asks for your password a single time)"
+)
 WRONG_FILE = "The download is not the file GitHub published, so nothing was installed. Try again."
 BAD_SIGNATURE = "This package is not signed by Framey's publisher, so nothing was installed."
 NO_KEY = (

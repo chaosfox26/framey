@@ -11,6 +11,9 @@ test("a switch answers the moment it is pressed, but shows only what is really o
 	assert.equal(pressed.getAttribute("aria-checked"), "true", "it is still on until the service has turned it off");
 	assert.equal(pressed.dataset.busy, "true");
 	assert.equal(env.box().getAttribute("aria-busy"), "true");
+	pressed.click();
+	assert.equal(env.sent("disable").length, 1, "a second press while it waits for its turn does nothing");
+	assert.equal(env.sent("enable").length, 0);
 	env.answer(env.sent("disable")[0], { error: "Busy: another check or update is running" });
 	await settle();
 	assert.equal(env.find("Night Clock", "switch").getAttribute("aria-checked"), "true");
@@ -242,6 +245,17 @@ test("a paused plugin leads to safe mode, and one without a page says that it wo
 	await quiet.press(/^Quiet Helper/);
 	assert.match(quiet.said(), /This plugin works in the background\./);
 	assert.deepEqual(mains(quiet), ["Turn off"]);
+	const nothing = { has_page: false, has_backend: false };
+	const addOn = await open(t, { list: [plugin("addon", "Reader", nothing)] });
+	await addOn.press(/^Reader/);
+	assert.match(addOn.said(), /has no page and runs nothing by itself\. Another plugin can use it\./);
+	const msg = 'This plugin has the same name as a part of Framey, "core", so it cannot run. Its files are kept.';
+	const taken = { compat: { state: "incompatible", badge: "name", msg, reasons: [msg] } };
+	const named = await open(t, { list: [plugin("core", "Apple", taken)] });
+	await named.press(/^Apple/);
+	assert.ok(named.said().includes(msg), named.said());
+	assert.doesNotMatch(named.said(), /broken/);
+	assert.deepEqual(mains(named), ["Turn off", "Remove"]);
 });
 
 test("a working plugin is only said to be running, and a stopped one says so once", async t => {
@@ -493,6 +507,47 @@ test("the Store never promises a plugin it cannot add", async t => {
 	assert.doesNotMatch(env.said(), /privileged/);
 });
 
+test("a saved list says what is needed before something can be installed from it", async t => {
+	const rows = [{ id: "lamp", name: "Desk Lamp Two", compat: { state: "ok" }, eligible: true, identity: "a".repeat(64) }];
+	for (const [hold, button] of [
+		[null, "Install"],
+		[{ reason: "old", message: "Made-up: too old." }, "Refresh first"],
+		[{ reason: "newer_list", message: "Made-up: update first." }, "Update Framey"],
+	]) {
+		const env = await open(t, { catalog_list: { rows, origin: "cache", stale: true, hold } });
+		await env.press("Store");
+		assert.match(env.said(), /Saved list/);
+		await env.press(/^Desk Lamp Two/);
+		assert.equal(env.box().querySelector(".fyh-go").textContent, button);
+		assert.equal(env.said().includes("Made-up"), !!hold);
+		assert.equal(!!env.box().querySelector(".fyh-card"), !hold, "the reason takes the room of the card");
+	}
+});
+
+test("a refresh without a connection says so, and what still works", async t => {
+	const rows = [{ id: "lamp", name: "Desk Lamp Two", compat: { state: "ok" }, eligible: true, identity: "a".repeat(64) }];
+	const old = { reason: "old", message: "Made-up: too old." };
+	const line = "No connection. You can look, but not install.";
+	for (const hold of [null, old]) {
+		const saved = { rows, origin: "cache", stale: true, hold };
+		const env = await open(t, { catalog_list: { ...saved, no_connection: true } });
+		await env.press("Store");
+		assert.match(env.said(), /Saved list/, "nobody asked for a refresh yet");
+		assert.doesNotMatch(env.said(), /No connection/);
+		if (hold) {
+			await env.press(/^Desk Lamp Two/);
+			await env.press("Refresh first");
+		} else await env.press("Refresh");
+		assert.ok(env.said().includes(line), env.said());
+		assert.doesNotMatch(env.said(), /Saved list/, "one line is enough");
+		assert.ok(env.find("Refresh"), "it can be tried again at once");
+		env.replies.catalog_list = saved;
+		await env.press("Refresh");
+		assert.doesNotMatch(env.said(), /No connection/);
+		assert.match(env.said(), /Saved list/);
+	}
+});
+
 test("a plugin copied in by hand says it needs starting, and Start is its main button", async t => {
 	const env = await open(t, { list: [plugin("copied", "My First Plugin")] });
 	assert.match(env.said(), /My First PluginNeeds starting/);
@@ -525,6 +580,19 @@ test("a plugin without a page of its own is not offered Start again and again", 
 	assert.doesNotMatch(env.said(), /Needs starting/);
 	const told = await open(t, { list: [plugin("quiet", "Quiet Helper", { has_page: false })] });
 	assert.doesNotMatch(told.said(), /Needs starting/);
+});
+
+const REVIEWED = JSON.parse(
+	require("node:fs").readFileSync(require("node:path").join(__dirname, "../../decky_runtime/compat/reviewed.json"), "utf8"),
+).packages;
+test("every note of Framey's own list stands on the plugin's page, whatever state it is in", async t => {
+	const states = [{}, { enabled: false }, { fail: { msg: "made-up fault" } }, { waiting: true }, { has_page: false }];
+	for (const { name, note } of Object.values(REVIEWED))
+		for (const state of states) {
+			const env = await open(t, { list: [plugin("noted", name, { decky_compat: { note }, ...state })] });
+			await env.press(new RegExp("^" + name));
+			assert.ok(env.said().includes(note), name + " " + JSON.stringify(state));
+		}
 });
 
 test("Start is not offered where it cannot help", async t => {

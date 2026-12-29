@@ -92,6 +92,7 @@ ${TRAY} .fy-launcher{display:flex}
 		if (item.kind === "plugin" && item.place !== undefined) {
 			e.textContent = letters(item, items);
 			if (e.textContent.length > 1) e.style.fontSize = "20px";
+			if (core.pictures) core.pictures.dress(e, { id: item.id, version: item.version, icon: item.picture });
 		} else e.append(launcherIcon(item.kind));
 		return e;
 	};
@@ -101,11 +102,15 @@ ${TRAY} .fy-launcher{display:flex}
 			.shown()
 			.filter(t => core.apiOf(t) || t.plugin)
 			.map((t, place) => {
-				const parent = t.plugin && framey.plugins.find(plugin => plugin.id === t.plugin);
+				const parent = t.plugin && framey.plugins.find(plugin => plugin.id === t.plugin),
+					owner = parent || t;
 				return {
 					route: shell.key(t),
 					text: parent ? shell.label(parent) + " / " + shell.label(t) : shell.label(t),
 					place,
+					id: owner.id,
+					picture: owner.meta && owner.meta.icon,
+					version: owner.meta && owner.meta.version,
 					kind: shell.key(t) === "fan" ? "fan" : "plugin",
 				};
 			}),
@@ -206,6 +211,7 @@ ${TRAY} .fy-launcher{display:flex}
 			tooltip.setAttribute("aria-hidden", "true");
 			button.append(mark(item, tiles), tooltip);
 			launcher.append(button);
+			if (item.kind === "home" && core.newsDot) core.newsDot(button, opening);
 		});
 		if (paged) launcher.append(arrow(1, launcherIndex === count - 1));
 		if (focused) {

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "packages": {
+    "9e1794477fe3a21ec7a42a47ed4145306c029f29ee1ec4ca317fd8a31ca24964": {
+      "name": "TunnelDeck",
+      "version": "1.0.6",
+      "reason": "An ordinary user may switch VPN connections on this headset. Only installing OpenVPN needs an administrator.",
+      "note": "It cannot install OpenVPN, even if its switch shows on. Use it for other kinds of VPN."
+    },
+    "4d892785ea5ebdc61e0584eb6c2a594344efd3ce657bbd1f000ba54971a080b6": {
+      "name": "WiFi Locker",
+      "version": "1.0.2",
+      "reason": "An ordinary user may change Wi-Fi connections on this headset. The package marks neither of its two scripts as runnable, and its helper marks both itself at every start.",
+      "note": "If locking fails, Wi-Fi can stay tied to one router. Then lock and unlock again, or forget the network in Steam's settings."
+    }
+  }
+}

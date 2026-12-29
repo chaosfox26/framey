@@ -4,6 +4,7 @@ import asyncio
 import random
 
 NO_PROTECTED = {"error": "fy_protected unavailable"}
+NO_UPDATES = {"error": "fy_updates unavailable"}
 
 
 def rand():
@@ -21,12 +22,12 @@ def explained(host, e):
     return words.explain(e)[0] if words else host.why(e)
 
 
-def probe(host, g, cur):
+def probe(host, m, g):
     try:
-        sha = host.latest(*g)
+        found = host.upd().releases.newest(m, g)
     except Exception as e:
         return {"state": "error", "msg": explained(host, e)}
-    return {"state": "current" if sha == cur else "update", "latest": sha[:7], "known": bool(cur)}
+    return {**found, "known": bool(host.installed(m["id"]))}
 
 
 def rel_probe(host, m, g):
@@ -51,7 +52,9 @@ def look(host, m):
     g, msg = host.source(m)
     if not g:
         return {"state": "none", "msg": msg}
-    return rel_probe(host, m, g) if host.priv(m) else probe(host, g, host.installed(m["id"]))
+    if host.priv(m):
+        return rel_probe(host, m, g)
+    return probe(host, m, g) if host.upd() else {"state": "error", "msg": NO_UPDATES["error"]}
 
 
 def update_event(method, arg, out):
@@ -136,7 +139,7 @@ async def do_update(host, pid):
     if p:
         mod = host.use("fy_protected")
         return await mod.update(host, pid, m, p, g, dest) if mod else NO_PROTECTED
-    return await host.upd().update(pid) if host.upd() else {"error": "fy_updates unavailable"}
+    return await host.upd().update(pid) if host.upd() else NO_UPDATES
 
 
 async def do_finish(host, pid):

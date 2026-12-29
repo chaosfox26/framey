@@ -13,8 +13,21 @@ const files = [
 	"fy-ui.js",
 	"fy-pages.js",
 	"fy-strings-en.js",
+	"fy-page-kit.js",
+	"fy-window-kit.js",
+	"fy-page-results.js",
+	"fy-versions.js",
+	"fy-upstream.js",
+	"fy-plugin-actions.js",
+	"fy-plugins-window.js",
 	"fy-modules.js",
+	"fy-store-data.js",
+	"fy-store-job.js",
+	"fy-store-view.js",
+	"fy-store-panel.js",
+	"fy-store-window.js",
 	"fy-catalog.js",
+	"fy-decky-store.js",
 ];
 const script =
 	"(function(__fyt){" +

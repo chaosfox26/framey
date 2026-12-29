@@ -6,12 +6,38 @@ const __trust = {
 	seen: false,
 	n: 0,
 };
-const __trusted = ev => {
-	if (__trust.mode === "off" || (__trust.mode === "auto" && !__trust.seen) || (ev && ev.isTrusted === true))
-		return true;
+/* Asked of the browser itself: an object that only says it was a real press, given to a caught listener, is no event. */
+const __real = (() => {
+	const { get } = Object.getOwnPropertyDescriptor(new Event("fy"), "isTrusted") || {},
+		{ apply } = Reflect;
+	return ev => {
+		try {
+			return apply(get, ev, []) === true;
+		} catch {
+			return false;
+		}
+	};
+})();
+/* "byHand" is for what only a person may choose: then not even the first press may be one that a script made up. */
+const __trusted = (ev, byHand = false) => {
+	const early = __trust.mode === "auto" && !__trust.seen && !byHand;
+	if (__trust.mode === "off" || early || __real(ev)) return true;
 	if (__trust.n < 100000) __trust.n++;
 	return false;
 };
+/* For a choice of the person's own. A refused press says so, once at a time, so that it never looks like a dead button. */
+const __byPerson = (() => {
+	let told = 0;
+	return (ev, tell) => {
+		if (__trusted(ev, true)) return true;
+		const now = Date.now();
+		if (now - told > 8000 || now < told) {
+			told = now;
+			tell("Nothing changed. Framey could not tell that you pressed this yourself.", 8000);
+		}
+		return false;
+	};
+})();
 const __FY = (() => {
 	if (window.Framey) {
 		console.warn("Framey: window.Framey already defined; not injecting");
@@ -20,6 +46,21 @@ const __FY = (() => {
 	const fyCall = window.fyCall;
 
 	const serializeJSON = JSON.stringify;
+	const { apply: applyFunction } = Reflect;
+	const { slice: sliceText } = String.prototype;
+	const parseJSON = JSON.parse;
+	/* Python also writes NaN and Infinity, which JSON does not have. In 1.0 they arrived as they were. */
+	const ODD = { NaN, Infinity, "-Infinity": -Infinity };
+	const parseAnswer = answer => {
+		try {
+			return parseJSON(answer);
+		} catch (error) {
+			const marked = answer.replace(/"(?:[^"\\]+|\\.)*"|-?Infinity|NaN/g, x =>
+				x[0] === '"' ? x : `"\\u0000odd ${x}"`,
+			);
+			return parseJSON(marked, (key, x) => (typeof x === "string" && x.startsWith("\0odd ") ? ODD[x.slice(5)] : x));
+		}
+	};
 	const defineProperty = Object.defineProperty;
 	const freezeObject = Object.freeze;
 	const PromiseConstructor = Promise;
@@ -47,6 +88,7 @@ const __FY = (() => {
 		"page.navigation_failed",
 		"page.focus_failed",
 		"ui.callback_failed",
+		"ui.control_failed",
 		"ui.pointer_capture_failed",
 		"ui.pointer_release_failed",
 		"picker.cleanup_failed",
@@ -92,7 +134,7 @@ const __FY = (() => {
 		diagnostic("core.binding_failed");
 	}
 	const mark = ev => {
-		if (ev && ev.isTrusted === true) __trust.seen = true;
+		if (__real(ev)) __trust.seen = true;
 	};
 	["click", "keydown", "pointerdown"].forEach(t => window.addEventListener(t, mark, true));
 	const TOK = typeof __fyt === "string" ? __fyt : "";
@@ -102,6 +144,8 @@ const __FY = (() => {
 		LONG = new Set([
 			"check",
 			"update",
+			"file_install",
+			"link_look",
 			"finish",
 			"retry",
 			"rollback",
@@ -123,6 +167,8 @@ const __FY = (() => {
 			"batch_apply",
 			"loader_check",
 			"companion_fetch",
+			"build_look",
+			"build_try",
 			"maint_refresh",
 			"settings_repair",
 			"fetch",
@@ -137,8 +183,15 @@ const __FY = (() => {
 		"catalog_list",
 		"catalog_details",
 		"catalog_assess",
+		"file_look",
 		"panel_mode",
 		"panel_launch",
+		/* These wait for their turn first, up to TURN_WAIT in fy_calls.py. */
+		"start_plain",
+		"dev_mode",
+		"own_make",
+		"own_ready",
+		"own_remove",
 	]);
 	const limit = (plugin, method, to) =>
 		plugin !== "_core" ? (to || 50000) + 10000 : LONG.has(method) ? 600000 : READ.has(method) ? 55000 : 15000;
@@ -174,7 +227,12 @@ const __FY = (() => {
 	};
 	const lock = (o, ...ks) =>
 		ks.forEach(k => defineProperty(o, k, { value: o[k], writable: false, configurable: false }));
-	const wire = (o, t) => (t === undefined ? serializeJSON(o) : '{"t":"' + t + '",' + serializeJSON(o).slice(1));
+	/* Without a prototype, no toJSON in the page can turn the call into another one. The token is put in by hand:
+	   whoever replaced JSON.stringify before Framey came must not see it. */
+	const wire = (o, t) => {
+		const text = serializeJSON({ __proto__: null, ...o });
+		return t === undefined ? text : '{"t":"' + t + '",' + applyFunction(sliceText, text, [1]);
+	};
 	const disposed = who => ({
 		error: who === "_core" ? "Framey panel disposed" : "module disposed",
 		code: "disposed",
@@ -227,23 +285,26 @@ const __FY = (() => {
 						if (plugin === "_core" && method === "decky_code_issue")
 							codeIssues.set(id, { g, p: who, auth: t, abandoned: false });
 						calls[id] = c;
-						c.t = scheduleTimeout(
-							() => {
-								if (calls[id] === c) {
-									delete calls[id];
-									if (codeIssues.has(id)) codeIssues.get(id).abandoned = true;
-									r({
-										error:
-											"Framey " +
-											(plugin === "_core" ? "core" : "module") +
-											" did not reply in " +
-											limit(plugin, method, to) / 1000 +
-											" s",
-									});
-								}
-							},
-							limit(plugin, method, to),
-						);
+						c.t =
+							to === NEVER
+								? 0
+								: scheduleTimeout(
+										() => {
+											if (calls[id] === c) {
+												delete calls[id];
+												if (codeIssues.has(id)) codeIssues.get(id).abandoned = true;
+												r({
+													error:
+														"Framey " +
+														(plugin === "_core" ? "core" : "module") +
+														" did not reply in " +
+														limit(plugin, method, to) / 1000 +
+														" s",
+												});
+											}
+										},
+										limit(plugin, method, to),
+									);
 						try {
 							fyCall(wire({ gen: g, id, plugin, method, arg }, t));
 						} catch (e) {
@@ -283,6 +344,8 @@ const __FY = (() => {
 		back: "m15 5-7 7 7 7",
 		next: "m9 5 7 7-7 7",
 		close: "M6 6l12 12M18 6L6 18",
+		plus: "M12 5v14M5 12h14",
+		link: "M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1",
 		more: "M5 12v.1M12 12v.1M19 12v.1",
 		good: "M5 13l4 4 10-10",
 		bad: "M7 7l10 10M17 7L7 17",
@@ -341,15 +404,24 @@ const __FY = (() => {
 			}
 		}
 	};
+	const NEVER = {};
 	const FY = {
 		ext: [],
 		dispose(only, tok) {
 			if (TOK && tok === TOK) dispose(only);
 		},
-		call: (plugin, method, arg) =>
-			plugin === "_core"
-				? PromiseConstructor.resolve({ error: "not authorized" })
-				: send(plugin, method, arg, undefined, plugin),
+		/* Backends of plugins made for 1.0 can be called from here, for as long as it takes. No other one can. */
+		call(plugin, method, arg) {
+			if (plugin === "_core")
+				return K.tells(method) ? K.call(method) : PromiseConstructor.resolve({ error: "not authorized" });
+			const key = K.keyOf(plugin);
+			return send(plugin, method, arg, key, plugin, key && NEVER);
+		},
+		/* A long answer comes in parts of its text, before the reply to it. */
+		_part(g, id, text) {
+			const c = calls[id];
+			if (c && g === c.g && g === stamp(c.p)) (c.parts = c.parts || []).push(text);
+		},
 		_reply(g, id, v) {
 			if (!Number.isSafeInteger(id) || id <= 0) return;
 			const c = calls[id];
@@ -366,7 +438,8 @@ const __FY = (() => {
 			delete calls[id];
 			codeIssues.delete(id);
 			if (c.p === "_core" && K.adopt) safe(() => K.adopt(v), "core.panel_failed");
-			c.r(v);
+			const whole = c.parts && !(v && v.error);
+			c.r(whole ? parseAnswer(c.parts.join("")) : v);
 		},
 		toast(text, ms) {
 			if (ended()) return;
@@ -402,12 +475,15 @@ const __FY = (() => {
 		/* The registry and the panel replace these. Until then they fail in a way a person can read. */
 		tab: () => "",
 		apiOf: () => undefined,
+		keyOf: () => undefined,
+		tells: () => false,
 		bind() {
 			throw new Error("Framey's plugin loader did not start");
 		},
 		untrusted: () => __trust.n,
 		dispose,
 		reply: FY._reply,
+		part: FY._part,
 		ended,
 		onEnd: fn => endings.push(fn),
 		/* The service sends each file so that one which is missing, empty or fails while it starts is noted here by name. */
@@ -459,9 +535,9 @@ const __FY = (() => {
 		const buttons = el("display:flex;gap:8px;margin-top:8px");
 		const add = (name, run) =>
 			buttons.append(FY.button(name, "flex:1;height:64px;border-radius:22px;background:#1d1d2b", run));
-		const ask = (words, method) => {
+		const ask = (words, method, arg) => {
 			said.textContent = words;
-			K.call(method).then(reply => {
+			K.call(method, arg).then(reply => {
 				if (reply && reply.error) said.textContent = String(reply.error).slice(0, 200);
 			});
 		};
@@ -470,7 +546,19 @@ const __FY = (() => {
 		box.append(said, buttons);
 		document.body.append(box);
 		K.call("loader").then(reply => {
-			if (rescue === box && reply && reply.kept === true)
+			if (rescue !== box || !reply) return;
+			if (typeof reply.first === "string")
+				add("Use " + reply.first, () => {
+					said.style.cssText = "padding:0 8px";
+					said.textContent =
+						"Framey " +
+						reply.first +
+						" has no safe mode, and plugins for the new Framey do not work, nor does the page of the new Fan Control. Your plugins and settings stay. Only the Framey App brings the new Framey back.";
+					buttons.textContent = "";
+					add("Go back", () => ask("Going back to Framey " + reply.first + "\u2026", "loader_roll", "first"));
+					add("Close", () => showRescue(false));
+				});
+			else if (reply.kept === true)
 				add("Undo update", () => ask("Going back to the Framey you had\u2026", "loader_roll"));
 		});
 	};
@@ -481,7 +569,7 @@ const __FY = (() => {
 	K.closePanel = () => showRescue(false);
 	K.openLauncher = FY.open;
 	defineProperty(FY, "plugins", { get: () => freezeObject(K.plugins ? K.plugins() : []), enumerable: true });
-	lock(FY, "dispose", "call", "_reply", "_k", "toast", "fail", "el", "button", "ext");
+	lock(FY, "dispose", "call", "_reply", "_part", "_k", "toast", "fail", "el", "button", "ext");
 	defineProperty(window, "Framey", { value: FY, writable: false, configurable: true });
 	return FY;
 })();

@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import importlib
 import io
 import json
 import shutil
@@ -51,6 +52,25 @@ class Host:
         self.payload = archive()
         self.health = ""
         self.on_archive = None
+        self.logged = []
+
+    def use(self, name):
+        return importlib.import_module(name)
+
+    def log(self, *words):
+        self.logged.append(words)
+
+    def own_work(self, path):
+        return (path / ".git").exists()
+
+    def _link(self, path):
+        return path.is_symlink()
+
+    def entries(self, path):
+        return sorted(path.iterdir()) if path.is_dir() else []
+
+    def rmtree(self, path):
+        shutil.rmtree(path, ignore_errors=True)
 
     def now(self):
         return 1_750_000_000
@@ -195,6 +215,7 @@ class CatalogInstall(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mode, 0o755)
 
     async def test_failed_refresh_remains_stale_after_restart(self):
+        """The list still says that it is an old one, but no longer stands in the way: nobody can refresh offline."""
         page = await self.catalog.list()
 
         async def offline(url, max_bytes):
@@ -208,9 +229,9 @@ class CatalogInstall(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(restored["stale"])
         self.assertTrue(restored["fetch_error"])
         row = page["rows"][0]
+        self.assertIsNone(restored["hold"])
         result = await restarted.install({"id": row["id"], "identity": row["identity"], "confirm": True})
-        self.assertEqual(result["code"], "stale_catalog")
-        self.assertFalse(self.host.downloads)
+        self.assertEqual(result["ok"], "sample")
 
     async def test_cancellation_drains_the_swap_before_releasing_install_lock(self):
         original = self.host.stage_swap

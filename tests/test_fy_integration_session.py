@@ -280,6 +280,8 @@ class HotPathTests(Base):
         main, _ = await self.attach(loader, "main")
         bar, _ = await self.attach(loader, "bar")
         await asyncio.sleep(0.2)
+        # Once after its window has loaded, Framey reads its own parts. Rest begins when that ends.
+        self.assertTrue(await H.settle(lambda: not fy.BG, 20), fy.BG)
         loop = asyncio.get_running_loop()
         tasks = set(asyncio.all_tasks())
         timers = sorted(round(h.when(), 1) for h in loop._scheduled if not h.cancelled())
@@ -308,6 +310,9 @@ class HotPathTests(Base):
         loader = await self.start(manifest={"backend": {"idle": 30}})
         fy = loader.fy
         main, _ = await self.attach(loader, "main")
+        # Once per start Framey reads all its parts. On a busy headset that takes a while.
+        self.assertTrue(await H.settle(lambda: "parts read" in fy.NOTED and not fy.BG, 20))
+        main.probe = "object"  # It keeps Framey, as a real page does. Else Framey loads again every 5 s.
         await asyncio.sleep(0.2)
         loop = asyncio.get_running_loop()
         before_timers = len([h for h in loop._scheduled if not h.cancelled()])

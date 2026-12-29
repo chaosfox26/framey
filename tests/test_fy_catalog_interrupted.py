@@ -175,7 +175,7 @@ class FailedStartOfARealProgram(jobs.JobCase):
         program = harness.FakeHost(self.root / "service")
         program.ROOT.mkdir()
         program.HOME = self.host.HOME
-        for name in ("fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_store.py", "fy_decky_runtime.py"):
+        for name in ("fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_store.py", "fy_decky_rules.py"):
             shutil.copy(ROOT / name, program.ROOT / name)
         service = self.host.supervisor = fy_supervisor.Supervisor(program)
         self.addAsyncCleanup(service.shutdown)

@@ -280,6 +280,25 @@ class NativeOverlayTests(unittest.TestCase):
         self.assertTrue(self.native.position_above_bar(0.75)["ok"])
         self.assertIn(("coordinates", 401, 1, (0.75, 1.0)), self.runtime.calls)
 
+    def test_a_page_above_the_bar_keeps_its_shape_and_the_same_gap(self):
+        self.runtime.handles[b"valve.steam.gamepadui.bar"] = 401
+        self.runtime.keys[401] = b"valve.steam.gamepadui.bar"
+        del self.runtime.handles[fo.STEAM_KEY]
+        self.assertFalse(self.native.position_right()["ok"])
+        self.assertEqual(self.native.problem, "steam_window_unavailable")
+        self.assertTrue(self.native.window_above_bar()["ok"])
+        self.assertIn(("coordinates", 401, 1, (0.5, 1.0)), self.runtime.calls)
+        width, transform = self.runtime.writes
+        self.assertAlmostEqual(width[2], 0.8, places=6)
+        # Half of its height, 0.72, and the gap of 0.01 above the bar's top edge at 3.
+        self.assertAlmostEqual(transform[3][1][3], 3.37, places=6)
+
+    def test_a_steam_window_without_a_usable_place_counts_as_missing(self):
+        self.runtime.pose = matrix(((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0)))
+        self.assertFalse(self.native.position_right()["ok"])
+        self.assertEqual(self.native.problem, "steam_window_unavailable")
+        self.assertEqual(self.runtime.writes, [])
+
     def test_expanded_launcher_keeps_its_height_and_bar_gap(self):
         width, positioned = fo._above_pose(matrix(), 1.28, 662)
         self.assertAlmostEqual(width, 0.662, places=6)

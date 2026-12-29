@@ -298,7 +298,7 @@ const check = async (name, fn) => {
     details.click();
     await sleep(50);
     assert.ok(body(w).includes("By Example maintainer"), "upstream author attribution missing");
-    assert.ok(body(w).includes("Partial compatibility profile") && body(w).includes("New imports only; upgrades are not supported"), "experimental import limits missing");
+    assert.ok(body(w).includes("Partial compatibility profile") && body(w).includes("Only a plugin that was imported here can be updated here"), "experimental import limits missing");
     const importReview = control(w, "Review experimental import");
     assert.ok(importReview && importReview.getAttribute("aria-disabled") === "false", "generated capability did not expose experimental import review");
     assert.ok(!sent.some(m => m.method === "catalog_import"), "browsing or opening details automatically imported a package");

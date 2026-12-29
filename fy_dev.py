@@ -408,7 +408,7 @@ class HotReload:
         if dev_prefs(self.host).get("enabled") is not True:
             self.disable_all()
             return
-        if pid in self._busy:
+        if pid in self._busy or self._changing_plugins().locked():
             w["bounce"] = loop.call_later(self.debounce, self._fire, pid)
             return
         w["bounce"] = None
@@ -416,13 +416,18 @@ class HotReload:
         self._busy.add(pid)
         w["task"] = loop.create_task(self._reload(pid, w))
 
+    def _changing_plugins(self):
+        self.host.LOCK = getattr(self.host, "LOCK", None) or asyncio.Lock()
+        return self.host.LOCK
+
     async def _reload(self, pid, w):
         try:
-            if self._w.get(pid) is w:
-                result = await asyncio.wait_for(self.reload_one(pid), RELOAD_TIMEOUT)
-                if isinstance(result, dict) and result.get("error"):
-                    raise DevError("reload_failed", str(result["error"]))
-                w["reload_error"] = None
+            async with self._changing_plugins():
+                if self._w.get(pid) is w:
+                    result = await asyncio.wait_for(self.reload_one(pid), RELOAD_TIMEOUT)
+                    if isinstance(result, dict) and result.get("error"):
+                        raise DevError("reload_failed", str(result["error"]))
+                    w["reload_error"] = None
         except asyncio.TimeoutError:
             w["reload_error"] = "Reload took too long. Check the module status before trying again."
             self.host.log("hot reload", pid, "timed out after", RELOAD_TIMEOUT, "seconds")

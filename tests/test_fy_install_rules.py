@@ -110,6 +110,8 @@ class UpdateQuestionTests(unittest.IsolatedAsyncioTestCase):
         self.fy.MODS["fy_updates"] = None
         reply = await self.loader.core("update", "sample")
         self.assertEqual(reply, {"error": "fy_updates unavailable"})
+        found = (await self.loader.core("check"))["checked"]["sample"]
+        self.assertEqual(found, {"state": "error", "msg": "fy_updates unavailable"})
 
     async def test_a_check_explains_a_problem_in_the_same_words_as_an_update(self):
         self.loader.plugin("sample", {"source": "https://github.com/o/a"})

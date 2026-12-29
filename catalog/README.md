@@ -34,6 +34,40 @@ Keep existing license notices and the [thanks](../README.md#thanks)
 when redistributing source. Catalog inclusion does not change those terms or
 claim affiliation or endorsement.
 
+## Adding a field later
+
+Framey reads lists that are newer than itself:
+
+- **A field it does not know** is left out, in an entry or at the top of the list.
+- **An entry it cannot read** is left out alone, and Framey's log says which and why. An
+  `id` that appears twice leaves out both.
+- **Only the first 200 entries** are read, and a wrong `name` of the list becomes
+  "Plugin catalog". The log says so.
+- **A broken file** is refused: over 512 KB, a field written twice, a number that is none, or
+  more than 32 levels. The last good copy stays, and people can go on installing from it for
+  30 days after it was downloaded. The same holds when no list arrives.
+- **A whole list that Framey cannot use** is refused too: another `schema`, or not one entry
+  that can be read. That may be meant to stop something, so the last good copy is only shown.
+  Nothing can be installed from it until a list arrives that can be read. For a `schema`
+  above 1, the page says that Framey needs an update first.
+- Somebody who never had a good copy can only look at the list that came with Framey.
+- **Inside `source`, `artifact` and `framey` nothing unknown is accepted.** They say
+  exactly what is installed and where it fits, so the entry is left out.
+- **An empty value is not "no limit".** `null`, `[]` or `{}` in `platform`, `api`, `framey`
+  or `artifact` leaves the entry out. For no limit, leave the field out.
+- **A new field that protects people** is named in the entry's `must_know`, for example
+  `"must_know": ["withdrawn"]`. A Framey that does not know that field leaves the entry out.
+- **A field named in `must_know` has to be in the entry.** So `"must_know": ["artifact"]`
+  says: never take this one without its checksum, also when the name is misspelt.
+- **For something the whole list needs,** use a new `schema` number: that stops every install.
+  `must_know` at the top of the list does nothing.
+
+**Every released Framey with an online Store reads this one file,** from the branch
+`main`, also after a newer version is out. `LATER` in
+`tests/test_fy_catalog_released.py` is where a new field is announced. That test reads
+the list with the rules of the first released reader, and names spelling mistakes, which
+Framey itself passes over in silence.
+
 ## Recorded Steam Frame tests
 
 `frame-notes.json` holds what someone really saw when they ran a plugin on a Steam
@@ -41,8 +75,8 @@ Frame. Framey adds it to each Store row, and shows "Not tested on Steam Frame ye
 when there is no record. The file ships empty. Add a record only after running that
 exact version on a headset; never fill one in from a description or a guess.
 
-The records are kept apart from `index.json` because older Framey versions refuse a
-catalog with fields they do not know. Each entry in `tests` looks like this made-up one:
+The records are kept apart from `index.json` because they are about the headset, not
+about the plugin. Each entry in `tests` looks like this made-up one:
 
 ```json
 {

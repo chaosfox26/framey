@@ -23,7 +23,6 @@ CDP = ("127.0.0.1", 8080)
 ENTRIES, ENTRY_MAX, TOTAL_MAX, DEPTH = 2000, 5_000_000, 20_000_000, 8
 ARCHIVE_MAX = 20_000_000  # The same as in fy_pkg: what the Store installs, an update must accept.
 
-PAYLOAD_IN = 256 << 10
 FETCH_S = 45
 CORE_TOK = os.urandom(16).hex()
 TOKS = {}
@@ -34,21 +33,13 @@ STEAM_SURFACE_TARGETS = set()
 LOADER = "https://github.com/chaosfox26/framey"
 LOADER_REPO = tuple(LOADER.split("/")[3:5])
 SHA = re.compile(r"[0-9a-f]{40}")
-SUDO = ["sudo", "-n"]
-ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
-ETC = "/etc/"
-KEYGEN = "/usr/bin/ssh-keygen"
-PRINCIPAL = "framey-release"
-# Without these the window cannot open, so fy_rescue shows its card instead.
+# Without these the window cannot open or nothing is started, so fy_rescue shows its card instead.
 # fmt: off
 ESSENTIAL = (
-    "fy_names", "fy_cdp", "fy_config", "fy_plugins", "fy_access", "fy_calls", "fy_frontend", "fy_surface", "fy_session",
+    "fy_names", "fy_cdp", "fy_config", "fy_plugins", "fy_access", "fy_calls", "fy_frontend", "fy_surface", "fy_session", "fy_startup",
 )
 # fmt: on
-# Without these the window opens, but its own Update button cannot be reached.
-UPDATE_PAGE = ("fy_state", "fy_updates")
 GITHUB = ("api.github.com", "github.com", "codeload.github.com")
-HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 NOT_FRAMEY = "There is something called %s here, and Framey did not make it or cannot tell that it did. Nothing was changed. Move or rename it, then try again."
 STILL_THERE = "Plugins or store files are still in the folder of the previous version, so nothing was changed. Restart Framey, then try again."
 GO_BACK = "The previous version is still here and it works. Choose Use previous version instead."
@@ -56,31 +47,50 @@ BAD_BACKUP = "The previous version is incomplete or does not start, so nothing w
 APP_BUSY = "The Framey App is installing Framey right now. Wait until it is done, then try again."
 APP_WAIT = 2  # Seconds, and only when damaged: the App watches a start while it holds the lock.
 HELD = ("plugins", "store")
-NOSETUP = "Protected updater not set up: run Install / Update in the Framey App once (it asks for your password a single time)"
+TRIED = ".tried-build"  # Beside .version while Framey is a build that nobody accepted yet.
+FIRST = ".aside-first"  # The released Framey App deletes .bak and .new at any time, but never this.
 # fmt: off
 MANIFEST = (
     "framey.py", "inject.js", "bar.js", "icon.svg",
-    "core-files.txt", "fy_core_layout.py", "fy_names.py", "fy_startup.py", "fy_way_in.py", "fy_rescue.py", "fy-rescue.js",
+    "core-files.txt", "fy_core_layout.py", "fy_names.py", "fy_startup.py", "fy_setup.py", "fy_way_in.py", "fy_way_out.py", "fy_rescue.py", "fy-rescue.js", "fy_doubt.py",
     "fy_cdp.py", "fy_session.py", "fy_surface.py", "fy_frontend.py", "fy_access.py", "fy_calls.py",
-    "fy_config.py", "fy_state.py", "fy_plugins.py", "fy_install.py", "fy_jobs.py", "fy_store.py", "fy_files.py",
-    "fy_backend_events.py", "fy_backend_memory.py", "fy_backend_process.py", "fy_backend_requests.py", "fy_backend_room.py",
+    "fy_config.py", "fy_state.py", "fy_plugins.py", "fy_old_plugins.py", "fy_old_backends.py", "fy_old_worker.py", "fy_install.py", "fy_jobs.py", "fy_store.py", "fy_files.py",
+    "fy_backend_events.py", "fy_backend_memory.py", "fy_backend_process.py", "fy_backend_record.py", "fy_backend_requests.py", "fy_backend_room.py",
     "fy_backend_rules.py", "fy_backend_start.py",
     "fy_backends.py", "fy_supervisor.py", "fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_iso.py",
     "fy_net.py", "fy_fetch.py", "fy_github.py", "fy_pkg.py", "fy_updates.py", "fy_protected.py", "fy_maint.py", "fy_catalog.py",
-    "fy_catalog_compat.py", "fy_catalog_feed.py", "fy_catalog_format.py", "fy_catalog_install.py", "fy_catalog_job.py", "fy_catalog_notes.py",
-    "fy_unfinished_install.py", "fy_update_words.py", "fy_update_base.py", "fy_update_check.py",
+    "fy_catalog_compat.py", "fy_catalog_feed.py", "fy_catalog_format.py", "fy_catalog_install.py", "fy_catalog_job.py", "fy_catalog_notes.py", "fy_file_install.py", "fy_link_file.py", "fy_update_news.py",
+    "fy_from_first.py", "first/framey.py.txt", "first/inject.js.txt", "first/bar.js.txt", "first/icon.svg.txt",
+    "fy_unfinished_install.py", "fy_app_lock.py", "fy_old_service.py", "fy_first_minute.py", "fy_update_words.py", "fy_update_base.py", "fy_update_check.py",
     "fy_update_record.py", "fy_update_apply.py", "fy_update_keep.py", "fy_update_batch.py",
-    "fy_update_auto.py", "fy_update_companion.py",
-    "fy_media.py", "fy_targets.py", "fy_browser.py", "fy_decky_manager.py", "fy_decky_package.py", "fy_decky_runtime.py", "fy_decky_update.py",
-    "fy_steam.py", "fy_steam_data.py", "fy_steam_transport.py",
+    "fy_update_auto.py", "fy_update_companion.py", "fy_try_build.py", "fy_inside.py",
+    "fy_media.py", "fy_image.py", "fy_pictures.py", "fy_targets.py", "fy_browser.py", "fy_decky_manager.py", "fy_decky_package.py", "fy_decky_rules.py", "fy_decky_runtime.py", "fy_decky_update.py",
+    "fy_steam.py", "fy_steam_data.py", "fy_steam_transport.py", "fy_steam_page.py", "fy_steam_places.py", "fy_steam_messages.py",
     "fy_panel.py", "fy_panel_trouble.py", "fy_overlay.py", "fy_overlay_helper.py", "fy_overlay_browser.py", "fy_platform.py",
     "fy_dev.py", "fy_redact.py", "fy_redact_words.py", "fy_diag.py", "fy_report.py",
-    "fy-registry.js", "fy-shell.js", "fy-launcher.js",
+    "fy-registry.js", "fy-old-plugins.js", "fy-shell.js", "fy-launcher.js",
     "fy-fit.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-home-settings.js",
-    "fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-optional.js", "fy-badge.js",
-    "fy-home.js", "fy-modules.js", "fy-catalog.js", "fy-settings.js", "fy-report.js", "fy-picker.js", "fy-dev.js",
+    "fy-api.js", "fy-steam-asks.js", "fy-ui.js", "fy-ui-base.js", "fy-ui-layer.js", "fy-ui-choose.js", "fy-ui-text.js", "fy-ui-show.js", "fy-ui-ask.js", "fy-ui-order.js", "fy-ui-color.js", "fy-ui-menu.js", "fy-ui-sections.js", "fy-pictures.js", "fy-pages.js", "fy-strings-en.js", "fy-optional.js", "fy-badge.js",
+    "fy-home.js", "fy-home-file.js", "fy-news.js", "fy-modules.js", "fy-catalog.js", "fy-settings.js", "fy-report.js", "fy-picker.js", "fy-dev.js",
+    "fy-page-kit.js", "fy-window-kit.js", "fy-page-results.js", "fy-versions.js",
+    "fy-upstream.js", "fy-plugin-actions.js", "fy-plugins-window.js",
+    "fy-settings-updates.js", "fy-settings-decky.js", "fy-settings-panel.js",
+    "fy-settings-window.js", "fy-dev-window.js", "fy-try-build.js", "fy-inside.js",
+    "fy-store-data.js", "fy-store-job.js", "fy-store-view.js", "fy-store-panel.js", "fy-store-window.js", "fy-decky-store.js",
+    "fy_starters.py", "fy_guest.py", "fy_own.py", "fy_place.py", "fy_switches.py",
+    "fy-guest.js", "fy-home-own.js", "fy-home-dev.js",
     "catalog/index.json",
     "catalog/frame-notes.json",
+    "starters/index.json",
+    "starters/ask.js", "starters/battery.js", "starters/battery.py", "starters/button.js", "starters/check.js",
+    "starters/clock.js", "starters/color.js", "starters/corner.js", "starters/download.js", "starters/dropdown.js",
+    "starters/facts.js", "starters/file.js", "starters/folder.js", "starters/folder.py", "starters/games.js",
+    "starters/later.js", "starters/link.js", "starters/list.js", "starters/log.js", "starters/log.py",
+    "starters/menu.js", "starters/message.js", "starters/moving.js", "starters/news.js", "starters/news.py",
+    "starters/order.js", "starters/page.js", "starters/pair.js", "starters/picture.js", "starters/picture.py",
+    "starters/progress.js", "starters/sections.js", "starters/slider.js", "starters/slider.py", "starters/spinner.js",
+    "starters/steam.js", "starters/switch.js", "starters/tabs.js", "starters/text.js", "starters/value.js",
+    "starters/words.js",
 )
 # fmt: on
 LEGACY = MANIFEST[:4]
@@ -94,42 +104,16 @@ bad = [n for n in m.MANIFEST if n.startswith("fy_") and n.endswith(".py") and no
 ok = callable(getattr(m, "main", None)) and isinstance(getattr(m, "VERSION", None), str)
 print("framey-smoke-ok" if ok and not bad else "")
 """
-PANEL_JS = (
-    "inject.js",
-    "fy-registry.js",
-    "fy-shell.js",
-    "fy-launcher.js",
-    "fy-optional.js",
-    "fy-api.js",
-    "fy-ui.js",
-    "fy-pages.js",
-    "fy-strings-en.js",
-    "fy-report.js",
-    "fy-modules.js",
-    "fy-catalog.js",
-    "fy-fit.js",
-    "fy-home-kit.js",
-    "fy-home-plugins.js",
-    "fy-home-store.js",
-    "fy-home-settings.js",
-    "fy-home.js",
-    "fy-settings.js",
-    "fy-picker.js",
-)
-LOCK = UPDATING = None
+LOCK = UPDATING = RESTART_AT = None
 LIVE = {}
-TASKS = set()
-BG = set()
-WATCH = {}
-MODS = {}
-NOTED = set()
+TASKS, BG, NOTED = set(), set(), set()
+WATCH, MODS = {}, {}
 TAIL = collections.deque(maxlen=40)
 SKIPPED = {}
-CARD = CARD_TOKEN = UNREPAIRED = None
+CARD = CARD_TOKEN = DOUBT = UNREPAIRED = None
 TOGGLES = collections.deque(maxlen=5)
 CLICKS = {"untrusted": 0}
-FAILS = {}
-LOGS = {}
+FAILS, LOGS = {}, {}
 FLUSH = None
 supervisor = updates = None
 stopping = False
@@ -137,6 +121,7 @@ PANEL = False
 UI_SURFACE = "main"
 UI_RESTORE = None
 SURFACES = {}
+KEPT = {}
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 started_at = time.time()
@@ -300,7 +285,7 @@ def unmark(path):
 def clear_stage(path):
     """Delete a folder of ours, but never plugins or a store, also if they arrive meanwhile.
     Its marks go last, so a cut leaves one Framey still knows."""
-    marks = (".framey-stage", ".version")
+    marks = (".framey-stage", ".version", TRIED)
     if any(os.path.lexists(path / name) for name in HELD):
         return log(path.name, "holds plugins or a store, so it was kept")
     for p in entries(path):
@@ -311,7 +296,8 @@ def clear_stage(path):
         else:
             p.unlink(missing_ok=True)
     if all(p.name in marks for p in entries(path)):
-        (path / ".version").unlink(missing_ok=True)
+        for name in marks[1:]:  # So that ours is the very last, in whatever order rmtree works.
+            (path / name).unlink(missing_ok=True)
         rmtree(path)
 
 
@@ -329,36 +315,12 @@ def damaged():
     return [name for name in ESSENTIAL if use(name) is None]
 
 
-@contextlib.contextmanager
 def app_kept_out(wait=0):
-    """Hold the lock that the Framey App holds while it changes files here.
-
-    Yields True; False if the App still has it after WAIT seconds; None if it cannot be checked.
-    On None copies may be moved, or a missing folder would stop every repair, but never deleted.
+    """The Framey App's lock, as fy_app_lock.held gives it. Without that part it cannot be checked:
+    then a copy may be moved, or a missing folder would stop every repair, but never deleted.
     """
-    fd = held = None
-    try:
-        import fcntl
-
-        folder = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
-        flags, end = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, mono() + wait
-        fd = os.open(os.path.join(folder, "framey-app.lock"), flags, 0o600)
-        while held is None:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                held = True
-            except BlockingIOError:
-                if mono() >= end:
-                    held = False
-                else:
-                    time.sleep(0.1)
-    except (ImportError, OSError) as e:
-        log("could not check whether the Framey App is installing:", e)
-    try:
-        yield held
-    finally:
-        if fd is not None:
-            os.close(fd)
+    part = use("fy_app_lock")
+    return part.held(host, wait) if part else contextlib.nullcontext()
 
 
 def leftovers(held=True):
@@ -399,10 +361,16 @@ def heal_loader():
 
 
 def heal(L, bak, held, unfinished):
-    new, note = sib(".new"), L / ".framey-traded"
+    new, note, first = sib(".new"), L / ".framey-traded", sib(FIRST)
     if note.is_file() and new.is_dir() and note.read_bytes() == b"%d" % new.lstat().st_ino:
         carry(new, L)  # The power went while an update was put in place.
-        keep_replaced(new, held)
+        # Remains, or a damaged Framey that was repaired, never take the place of a copy that works.
+        (put_away if loader_ok(bak) and not loader_ok(new) else keep_replaced)(new, held)
+    if (first / ".framey-stage").is_file():
+        carry(first, L)  # The power went on the way back to 1.0.1.
+        if unfinished:  # The App may have put a plugin in place before this start.
+            unfinished.part_ways(L, first, made, functools.partial(put_away, first, held), log)
+            clash(first, L)  # Drops a folder that has become empty.
     unmark(L)
     whole, both, restored = loader_ok(L), clash(L, bak), False
     if bak.is_dir() and (not whole or damaged()):
@@ -417,7 +385,7 @@ def heal(L, bak, held, unfinished):
         # Also into a damaged Framey: while the backup holds them, nothing can replace it.
         if not fetched:
             carry(bak, L)
-        (L / "plugins").mkdir(exist_ok=True)
+        _link(L / "plugins") or (L / "plugins").mkdir(exist_ok=True)
     if unfinished and held:
         unfinished.part_ways(L, bak, made_backup, functools.partial(drop_bad_backup, held), log)
     clear(leftovers() if whole and held else ())
@@ -457,13 +425,8 @@ def spawn(coro):
 
 
 def upd():
-    global updates
-    m = use("fy_updates")
-    if m and updates is None:
-        updates = m.Updates(host)
-        updates.after = host.push_badge
-        updates.cycled = lambda: host.maint_spawn(True)
-    return updates
+    part = use("fy_updates")
+    return part.shared(host) if part else None
 
 
 PINS = {}
@@ -609,7 +572,7 @@ def emptied(folder):
 
 def clash(L, bak):
     """True when both hold plugins or a store. An empty folder on either side gives way."""
-    both = [k for k in HELD if (L / k).exists() and (bak / k).exists()]
+    both = [k for k in HELD if os.path.lexists(L / k) and os.path.lexists(bak / k)]
     if own_work(bak):
         return bool(both)
     return any([not (emptied(bak / k) or emptied(L / k)) for k in both])
@@ -618,16 +581,23 @@ def clash(L, bak):
 def carry(source, target):
     """Plugins and store move along in one rename each, unless the target has its own."""
     for k in HELD:
-        if (source / k).exists() and (emptied(target / k) or not os.path.lexists(target / k)):
+        if os.path.lexists(source / k) and (emptied(target / k) or not os.path.lexists(target / k)):
             (source / k).rename(target / k)
+
+
+def inside_itself():
+    """Why nothing may replace this folder, if plugins are in it behind a link. None: cannot tell."""
+    part = use("fy_setup")
+    return part.refusal(ROOT.resolve()) if part else None
 
 
 def back(L, bak, held=None):
     """Put the backup in Framey's place, with the plugins. The caller holds the App's lock."""
     if clash(L, bak):
         raise OSError("loader and backup both hold plugins or store; not rolling back")
+    kind = ".aside" if inside_itself() == {} else ".before-framey"
     carry(L, bak)
-    aside = put_away(L, made(L), ".aside") if L.exists() else None
+    aside = put_away(L, kind == ".aside" and made(L), kind) if L.exists() else None
     try:
         bak.rename(L)
     except OSError:
@@ -683,8 +653,10 @@ def drop_bad_backup(held=None):
 
 
 def keep_replaced(old, held):
-    """The copy just replaced becomes the backup. Returns where the older backup went, if any."""
+    """The copy just replaced becomes the backup, unless it was only tried. Returns where an older one went."""
     bak, gone = sib(".bak"), None
+    if old == sib(".new") and (old / TRIED).is_file() and loader_ok(bak):
+        return put_away(old, held) and None
     if os.path.lexists(bak):
         gone = put_away(bak, held and ((bak / ".version").is_file() or not entries(bak)))
     try:
@@ -724,6 +696,7 @@ def bak_busy():
         return {"error": NOT_FRAMEY % bak.name}
     if any(os.path.lexists(bak / name) for name in HELD):
         return {"error": STILL_THERE}
+    return inside_itself() or None
 
 
 async def loader_step(job, stage, state, error=None, measured=None):
@@ -731,7 +704,7 @@ async def loader_step(job, stage, state, error=None, measured=None):
         await job.emit(stage, state, error, measured)
 
 
-async def install_loader(tag, sha, repair=False):
+async def install_loader(tag, sha, repair=False, tried=False):
     L, new, bak, was = ROOT.resolve(), sib(".new"), sib(".bak"), loader_sha()
     if no_room():
         return no_room()
@@ -759,7 +732,7 @@ async def install_loader(tag, sha, repair=False):
         if base + ".framey-stage" in infos:
             raise ValueError("package uses a reserved staging marker")
         if base + "core-files.txt" not in infos:
-            raise ValueError("the package has no native core file list")
+            raise ValueError("it is too old for this. Versions and notes has the way back")
         source = z.read(infos[base + "framey.py"])
         for name in core_names(source, z.read(infos[base + "core-files.txt"])):
             info = infos.get(base + name)
@@ -771,6 +744,8 @@ async def install_loader(tag, sha, repair=False):
             if name.endswith(".py"):
                 compile(z.read(info), name, "exec")
         (stage / ".version").write_text(sha)
+        if tried:
+            (stage / TRIED).write_text(tag)
         if not starts(stage):
             raise ValueError("the new loader does not start")
 
@@ -795,13 +770,15 @@ async def install_loader(tag, sha, repair=False):
             await loader_step(job, "swap", "running")
             part = use("fy_unfinished_install")
             old = new if part and part.trade_places(L, new) else bak
+            if old == bak and tried and (L / TRIED).is_file():
+                raise ValueError("Roll back first, then try this one")
             # Only without that trade can a power cut leave no Framey, until the App tidies up.
             gone = keep_replaced(L, held) if old == bak else None
             try:
                 if old == bak:
                     new.rename(L)
                 carry(old, L)
-                (L / "plugins").mkdir(exist_ok=True)
+                _link(L / "plugins") or (L / "plugins").mkdir(exist_ok=True)
                 if old == new:
                     await sync_disk()
                     keep_replaced(new, held)
@@ -830,7 +807,7 @@ async def loader_update(arg):
     ):
         return {"error": "Invalid Framey release selection; check for updates again"}
     repair = isinstance(arg, dict) and arg.get("repair") is True
-    if repair:
+    if repair and not inside_itself():
         with app_kept_out() as held:
             if held is False:
                 return {"error": APP_BUSY}
@@ -841,13 +818,10 @@ async def loader_update(arg):
         return bak_busy()
     try:
         if u:
-            c = await u.loader_candidate()
-            if c.get("error"):
-                return {"error": c["error"]}
-            bad = u.loader_allowed(c, isinstance(arg, dict) and arg.get("confirm") is True)
-            if bad:
-                return bad
-            tag, sha = c["tag"], c["commit"]
+            found = await u.loader_pick(isinstance(arg, dict) and arg.get("confirm") is True)
+            if "commit" not in found:
+                return found
+            tag, sha = found["tag"], found["commit"]
         else:
             tag, sha = await asyncio.to_thread(newest)
     except Exception as e:
@@ -858,6 +832,7 @@ async def loader_update(arg):
 
 
 async def loader_done(_):
+    """Must stay in this file: after a repair, the running Framey still has the damaged parts."""
     bak = sib(".bak")
     if not bak.is_dir():
         return {"error": "nothing to finish"}
@@ -871,18 +846,43 @@ async def loader_done(_):
     return {"ok": True}
 
 
-async def loader_roll(_):
+def kept_works():
+    """If framey.bak is whole. Reading it takes 0.1 s, so the answer is kept until that copy changes."""
     bak = sib(".bak")
-    if not bak.is_dir():
+    try:
+        looks = [(p.stat().st_ino, p.stat().st_ctime_ns) for p in (bak, bak / "framey.py")]
+    except OSError:
+        return False
+    if KEPT.get("looks") != looks:
+        KEPT.update(looks=looks, works=loader_ok(bak))
+    return KEPT["works"]
+
+
+def first():
+    """The part that brings 1.0.1 back, if it can. A working copy of a newer Framey comes before it."""
+    part = use("fy_from_first")
+    return part if part and part.whole(ROOT) and not kept_works() else None
+
+
+async def loader_roll(which):
+    """Go back to the copy in framey.bak, or to 1.0.1 if WHICH is "first"."""
+    bak = sib(".bak")
+    old = first() if which == "first" and not loader_ok(bak) else None
+    if not old and (which == "first" or not bak.is_dir()):
         return {"error": "nothing to roll back"}
     with app_kept_out() as held:
-        if held is False:
-            return {"error": APP_BUSY}
-        if not loader_ok(bak) or not await asyncio.to_thread(starts, bak):
+        if held is False or inside_itself():
+            return inside_itself() or {"error": APP_BUSY}
+        if not old and not (loader_ok(bak) and await asyncio.to_thread(starts, bak)):
             return {"error": BAD_BACKUP}
         try:
+            if old:
+                bak = sib(FIRST)
+                await asyncio.to_thread(old.lay_beside, host, bak, held)
+                await sync_disk()
             back(ROOT.resolve(), bak, held)
         except OSError as e:
+            clear([bak] if old and os.path.lexists(bak) else ())
             return {"error": "roll back failed: " + (str(e) or "error")}
     return {"ok": "framey", "restart": True}
 
@@ -898,13 +898,8 @@ def restart():
 async def rescue(broken, stop):
     """Without its window Framey still runs: it says why in Steam and offers a repair there."""
     log("Framey's window cannot open; damaged:", ", ".join(broken))
-    waits = [asyncio.ensure_future(stop.wait())]
     card = use("fy_rescue")
-    if card:
-        waits.append(asyncio.ensure_future(card.run(host, broken)))
-    await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-    for wait in waits:
-        wait.cancel()
+    await (card.run_until(host, broken, stop) if card else stop.wait())
 
 
 async def start_rest(stop):
@@ -913,6 +908,7 @@ async def start_rest(stop):
         await host.start_parts()
     except Exception as e:
         log("startup failed:", e)
+        host.UNREPAIRED = UNREPAIRED or "Framey could not start completely: %s." % e
     try:
         host.start_surface_watches()
     except Exception as e:
@@ -931,9 +927,14 @@ async def main():
         return
     stop = asyncio.Event()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
-    broken = damaged()
-    if broken:
-        return await rescue(broken, stop)
+    lost = damaged()
+    # The window opens without fy_startup too. That is better than waiting for a card that cannot come.
+    if lost and (lost != ["fy_startup"] or ((card := use("fy_rescue")) and card.readable(host))):
+        return await rescue(lost, stop)
+    # Without fy_startup a normal stop could not clear the count of failed starts, so nothing is counted.
+    minute = None if lost else use("fy_first_minute")
+    if minute and await minute.went_back(host):
+        return  # 1.0.1 starts next.
     # The button comes first. Whatever else is slow to start, or fails, cannot hold it back.
     button = asyncio.ensure_future(
         host.watch(

@@ -75,6 +75,19 @@ test("the older Framey is offered only when the service kept one", async t => {
 	assert.equal(env.sent("loader_roll").length, 1);
 });
 
+test("Framey 1.0.1 is offered with what it means, and only a second press goes back", async t => {
+	const env = start(t, { "fy-shell.js": "" });
+	env.FY.open("#home");
+	env.answer(env.sent("loader")[0], { kept: true, first: "1.0.1" });
+	await settle();
+	assert.equal(env.button("Undo update"), undefined);
+	env.button("Use 1.0.1").click();
+	assert.match(env.said(), /no safe mode.*plugins for the new Framey do not work.*Only the Framey App brings the new Framey back/);
+	assert.equal(env.sent("loader_roll").length, 0);
+	env.button("Go back").click();
+	assert.equal(env.sent("loader_roll")[0].arg, "first");
+});
+
 test("with fy-launcher.js broken the bar icon goes straight to the window, which names it", async t => {
 	const compact = start(t, { "fy-launcher.js": "throw 1" }, { panel_layout: "compact" });
 	compact.FY.open("#launcher");
@@ -149,6 +162,46 @@ for (const [kind, text] of [
 			close.click();
 			assert.equal(panelSaid(env).at(-1), false);
 			env.core.dispose();
+		});
+
+/* The pages for makers stand behind a line at the bottom. Without one of their files that line works as far as it can, or
+   is not there; and a window that was left on one of them opens on the first screen. */
+const MAKERS = {
+	try_cards: {
+		cards: [{ id: "one", title: "A lamp", make: "My lamp", says: "Turns on.", icon: "plugin", code: { "main.js": "x" } }],
+	},
+	own_list: { plugins: [{ id: "my-lamp", name: "My lamp", path: "~/framey/plugins/TEST/my-lamp" }] },
+};
+for (const [file, line, own] of [
+	["fy-guest.js", false, false],
+	["fy-home-own.js", true, false],
+	["fy-home-dev.js", false, false],
+	["nothing", true, true],
+])
+	for (const text of ["throw new Error('made-up fault')", ""])
+		test("with " + file + (text ? " broken" : " left out") + " the pages for makers never lead nowhere", async t => {
+			const env = start(t, { [file]: text });
+			const press = async name => {
+				seen(env, name).click();
+				await answerAll(env, MAKERS);
+			};
+			env.window.localStorage.setItem("fyHome", JSON.stringify({ tab: "dev", own: "my-lamp", at: Date.now() }));
+			env.FY.restore();
+			env.FY.open("#home");
+			await answerAll(env, MAKERS);
+			if (own) {
+				assert.ok(seen(env, "Try it"), env.said());
+				await press("Back");
+			}
+			if (line) {
+				assert.match(env.said(), /A lamp/);
+				assert.equal(/My lamp/.test(env.said()), own);
+				await press("Back");
+			}
+			assert.match(env.said(), /Night Clock/);
+			assert.equal(!!seen(env, "Add-on dev? Check here"), line);
+			assert.deepEqual([...env.core.lostFiles()], file === "nothing" ? [] : [file]);
+			assert.equal(env.sent("own_start").length, 0);
 		});
 
 /* What the real service sends, with a made-up file added to its list. Nobody has to tell the window about a new file. */

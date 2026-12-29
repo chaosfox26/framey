@@ -1,11 +1,12 @@
 /* The Plugins page: the list, and everything that can be done to one plugin.
-   Front door: open(page, message), find(id, message, tone), added(id) and leftBehind(left). */
+   Front door: open(page, message), find(id, message, tone), added(id), arrived(id, message) and leftBehind(left). */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
 	const { BESIDE, PER_PAGE, UNCHANGED, add, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
 	const LEFT = " is gone, but something was left behind",
+		READY = "Ready to use",
 		KEPT = " some of its settings could not be deleted";
 	const settingsStayed = reply => Array.isArray(reply.purge_failed) && reply.purge_failed.length > 0;
 	core.homePages = core.homePages || {};
@@ -24,6 +25,7 @@
 			loading,
 			pager,
 			problem,
+			reader,
 			release,
 			remember,
 			report: reportProblem,
@@ -55,11 +57,21 @@
 			!pageOf(x.id);
 		const pageOf = id => framey.plugins.find(p => p.id === id && !p.dead);
 		let data = {},
+			news = {},
 			checked = ui.checked;
+		const deckyList = x => obj(news.decky)[x.id];
+		const fromStore = x => !!deckyList(x) || (Array.isArray(news.store) && news.store.includes(x.id));
+		/* What the daily look found. What was found by hand in this window is newer, so that comes first. */
+		const isReady = x =>
+			checked[x.id]
+				? obj(checked[x.id]).state === "update"
+				: Array.isArray(news.plugins) && news.plugins.includes(x.id);
 		const refresh = (at, message, tone) => {
 			if (message) carry(message, tone, checked);
-			return Promise.all([call("list"), call("state_get"), call("status")]).then(([found, state, status]) => {
+			const asked = ["list", "state_get", "status", "update_news"].map(method => call(method));
+			return Promise.all(asked).then(([found, state, status, latest]) => {
 				if (!alive(at)) return false;
+				news = latest;
 				release();
 				if (!Array.isArray(found)) {
 					unavailable("plugins", found.error ? failure(found) : "The plugin list did not load.");
@@ -70,6 +82,7 @@
 				data = {
 					state,
 					settings: status.settings_state,
+					setup: list(status.setup).filter(one => text(obj(one).text)),
 					plugins: list(found)
 						.filter(x => typeof x.id === "string")
 						.map(x => ({ ...x, paused: state.safe === true }))
@@ -81,21 +94,29 @@
 		};
 		const openPlugins = (page = 0, message, tone) =>
 			refresh(loading("plugins"), message, tone).then(ready => ready && plugins(page, message, tone));
-		const due = () => data.plugins.filter(x => obj(checked[x.id]).state === "update" && !obj(data.state.frozen)[x.id]);
+		const due = () => data.plugins.filter(x => isReady(x) && !obj(data.state.frozen)[x.id]);
 		/* A plugin is only said to be turned on or off once the list says the same. */
 		const stuck = (id, on) => (data.plugins.some(x => x.id === id && x.enabled !== on) ? UNCHANGED : "");
+		const hidden = id => Array.isArray(data.state.hidden) && data.state.hidden.includes(id);
 		const unfinished = id =>
 			data.plugins.some(x => x.id === id && x.pending) ? "The update is still waiting. Try again." : "";
 		const describe = x => {
 			const sure = fit(x, true);
-			const item = { name: text(x.name, 80) || x.id, icon: x.id === "fan" ? "fan" : "", off: !x.enabled };
+			const item = {
+				id: x.id,
+				name: text(x.name, 80) || x.id,
+				icon: x.id === "fan" ? "fan" : "",
+				picture: x.icon,
+				version: x.version,
+				off: !x.enabled,
+			};
 			if (!x.enabled) return { ...item, sub: "Off" };
 			if (x.pending) return { ...item, sub: "Update needs finishing", tone: "ask" };
 			if (x.fail) return { ...item, sub: "Stopped working", tone: "bad" };
 			if (sure.status === "bad")
 				return { ...item, sub: x.decky_runtime_available === false ? sure.lines.at(-1)[1] : sure.label, tone: "bad" };
 			if (x.waiting) return { ...item, sub: "Needs starting", tone: "ask" };
-			if (obj(checked[x.id]).state === "update") return { ...item, sub: "Update ready" };
+			if (isReady(x)) return { ...item, sub: "Update ready" };
 			return { ...item, sub: x.version ? "Version " + text(x.version, 40) : "On" };
 		};
 		const plugins = (page = 0, message, tone) => {
@@ -109,8 +130,13 @@
 					ready => ready && (wrong() ? plugins(page, wrong(), "bad") : plugins(page, value, kind)),
 				);
 			const waiting = due();
+			const others = waiting.filter(x => !fromStore(x));
 			let main = waiting.length
-				? act("Update " + waiting.length, () => updateAll(waiting), "fyh-go")
+				? act(
+						"Update " + (others.length || waiting.length),
+						() => (others.length ? updateAll(others) : inStore(waiting[0])),
+						"fyh-go",
+					)
 				: act("Check for updates", () => {
 						note.textContent = "Checking…";
 						wait(
@@ -143,8 +169,30 @@
 					);
 				main = act("Fix it", repair, "fyh-go");
 			} else if (data.state.safe === true && !message) {
-				message = "Safe mode is on";
+				message = "No plugin runs now";
 				tone = "ask";
+				const startAll = () => {
+					note.textContent = "Framey is starting again…";
+					wait(
+						call("start_plain", false),
+						reply => reply.restart || again("Plugins are on"),
+						error => problem("Plugins", error, () => again(), startAll),
+						"The plugins were not started",
+					);
+				};
+				main = act("Start plugins", startAll, "fyh-go fyh-hand");
+			}
+			const lost = data.setup.some(one => one.key === "folder");
+			if (data.setup.length && !message && data.state.safe !== true) {
+				const inside = data.setup.some(one => one.key === "inside");
+				message = lost
+					? "Framey cannot use your plugins folder"
+					: inside
+						? "Your plugins need another place"
+						: "A setting in loader.json is wrong";
+				tone = "ask";
+				const all = data.setup.map(one => text(one.text, 600)).join("\n\n");
+				main = act("What is wrong", () => reader("Unusual settings", all, () => openPlugins(page)));
 			}
 			const note = said(message || " ", tone);
 			show([
@@ -174,14 +222,24 @@
 								);
 							}),
 						)
-					: node("fyh-none", "No plugins yet. Find some in the Store."),
+					: node(
+							"fyh-none",
+							lost ? "Your plugins come back with their folder." : "No plugins yet. Find some in the Store.",
+						),
 				foot(
-					all.length ? main : act("Open Store", () => tab("store"), "fyh-go"),
+					all.length || data.setup.length ? main : act("Open Store", () => tab("store"), "fyh-go"),
 					note,
 					pager(page, count, to => plugins(to), !!message),
 				),
 			]);
 		};
+		/* The Store shows what is new in it, and its own button updates it. */
+		const inStore = x =>
+			deckyList(x)
+				? core.openInDeckyStore
+					? core.openInDeckyStore(x.id, deckyList(x))
+					: framey.open("#decky-store")
+				: ui.pages.store.open(0, "", false, x.id);
 		const updateAll = targets => {
 			const { at } = working(
 				"Plugins",
@@ -261,7 +319,13 @@
 				);
 			const drop = () => act("Remove", () => remove(x, index, () => manage(x, index))),
 				unfit = obj(x.compat).state === "incompatible",
-				quiet = x.enabled && !x.pending && !x.fail && !unfit && !x.paused && !x.waiting && !pageOf(x.id);
+				fine = x.enabled && !x.pending && !x.fail && !unfit && !x.paused,
+				quiet = fine && !x.waiting && !pageOf(x.id),
+				/* What Framey's own list says about a Decky plugin whose code was read. It is why somebody comes here first. */
+				noted = text(obj(x.decky_compat).note, 300),
+				/* It stays hidden over a reinstall. Without a word, the install looks as if it had failed. */
+				concealed =
+					fine && hidden(x.id) && x.decky_runtime_available !== false && x.has_page !== false && !pageless.has(x.id);
 			let main, second;
 			/* "retry" does the step that waits. "finish" would only throw the older copy away. */
 			if (x.pending)
@@ -291,6 +355,10 @@
 			else if (x.waiting) main = act("Start", start, "fyh-go");
 			else if (pageOf(x.id)) main = act("Open", () => framey.open(x.id), "fyh-go");
 			else main = turn(false);
+			if (concealed)
+				second = act("Show it", () =>
+					go("mod_hide", { id: x.id, hidden: false }, "It is no longer hidden", item.name + " is still hidden"),
+				);
 			show(
 				[
 					top(
@@ -306,8 +374,19 @@
 						message && node("fyh-text fyh-" + (tone || "soft"), message),
 						/* A plugin that stopped has said so above. The rest is only worth reading if it holds a reason. */
 						(!x.fail || unfit) && card(sure),
-						quiet && !message && node("fyh-text", "This plugin works in the background."),
-						x.waiting && !message && node("fyh-text", "Press Start to load it."),
+						obj(x.compat).badge === "name" && !message && node("fyh-text", text(x.compat.msg, 200)),
+						noted && node("fyh-text fyh-why fyh-ask", noted),
+						quiet &&
+							!message &&
+							!noted &&
+							node(
+								"fyh-text",
+								x.has_backend === false
+									? "This plugin has no page and runs nothing by itself. Another plugin can use it."
+									: "This plugin works in the background.",
+							),
+						x.waiting && !message && !noted && node("fyh-text", "Press Start to load it."),
+						concealed && node("fyh-text", "It is hidden from the launcher, as you chose."),
 						x.fail && node("fyh-text fyh-soft", "Try again, or send a report."),
 					),
 					foot(main, second, x.fail && act("Report", () => reportProblem(text(x.fail.msg, 600), "plugin_failed", x))),
@@ -315,6 +394,16 @@
 				back,
 			);
 		};
+		/* After an install: the list, or the plugin itself when it is hidden and that has to be said. */
+		const arrived = (id, message) =>
+			refresh(loading("plugins"), message).then(ready => {
+				if (!ready) return;
+				const index = data.plugins.findIndex(x => x.id === id);
+				if (index < 0 || !hidden(id)) return plugins(0, message);
+				/* The name is above it, and a long one would take the room. A window that comes next says the same. */
+				carry(READY, "", checked);
+				manage(data.plugins[index], index, READY);
+			});
 		/* Fetch the plugin again so a screen never shows what was true before an action. */
 		const find = (id, message, tone, gone = message || "That plugin is no longer installed", wrong = () => "") =>
 			refresh(hold(), message, tone).then(ready => {
@@ -325,8 +414,13 @@
 			});
 		/* Where an install leads. It may still be running, or have failed, so only a plugin in the list is called ready. */
 		const added = id =>
-			find(id, "Ready to use", "soft", "").then(() => {
-				if (data.plugins && !data.plugins.some(x => x.id === id) && ui.pages.store) ui.pages.store.resume(id, ui.now());
+			refresh(hold()).then(there => {
+				if (!there) return;
+				const x = data.plugins.find(one => one.id === id),
+					go = () => find(id, READY, "soft");
+				if (x) return core.homeNews ? core.homeNews(ui, text(x.name, 80) || id, go) : go();
+				plugins();
+				if (ui.pages.store) ui.pages.store.resume(id, ui.now());
 			});
 		const options = (x, index) => {
 			const name = text(x.name, 80) || x.id,
@@ -337,8 +431,21 @@
 					() => find(x.id),
 					x,
 				),
-				ready = obj(checked[x.id]).state === "update";
+				ready = isReady(x),
+				quiet = (data.state.quiet || []).includes(x.id);
+			/* Only there once the plugin has sent a message through Steam, so most plugins keep four choices. */
+			const hush = () =>
+				wait(
+					call("mod_quiet", { id: x.id, quiet: !quiet }),
+					reply => {
+						data.state = reply;
+						options(x, index);
+					},
+					failed,
+					"Messages of " + name + " were not changed",
+				);
 			const update = () => {
+				if (fromStore(x) && ui.pages.store) return inStore(x);
 				const { at } = working("Plugins", { name }, index, "Updating", back);
 				return call("update", x.id).then(reply => {
 					if (!reply.error) delete checked[x.id];
@@ -389,6 +496,17 @@
 						row({ name: "Remove", sub: "Take it off Framey", icon: "bin", plain: true, tone: "" }, 3, () =>
 							remove(x, index),
 						),
+						(x.messages || quiet) &&
+							row(
+								{
+									name: "Messages in Steam",
+									sub: quiet ? "Off for this plugin" : "Shown while Framey is closed",
+									plain: true,
+								},
+								4,
+								hush,
+								toggle(name + ", messages in Steam", !quiet, hush),
+							),
 					),
 				],
 				back,
@@ -475,6 +593,6 @@
 			);
 		};
 
-		return { open: openPlugins, find, added, leftBehind };
+		return { open: openPlugins, find, added, arrived, leftBehind };
 	};
 })();

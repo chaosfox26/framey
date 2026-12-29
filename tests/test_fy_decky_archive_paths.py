@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from decky_runtime import catalog as decky
+from decky_runtime import package as decky_package
 import fy_pkg
 
 
@@ -60,9 +61,10 @@ class DeckyArchivePaths(unittest.TestCase):
 
     def test_inspection_delegates_guard_failures_before_opening_any_entry(self):
         data = zipped(package("example/"))
-        for guard in ("_zip_end_ok", "_Budget", "_parts", "_layout"):
+        # The budget is Decky's own, because its packages may be larger than Framey's.
+        for place, guard in ((fy_pkg, "_zip_end_ok"), (decky_package, "Budget"), (fy_pkg, "_parts"), (fy_pkg, "_layout")):
             with self.subTest(guard=guard):
-                with mock.patch.object(fy_pkg, guard, side_effect=fy_pkg.PkgError("shared guard rejected", "unsafe_path")) as shared:
+                with mock.patch.object(place, guard, side_effect=fy_pkg.PkgError("shared guard rejected", "unsafe_path")) as shared:
                     with mock.patch.object(zipfile.ZipFile, "open", side_effect=AssertionError("entry read before shared validation")):
                         result = self.reject(data)
                 self.assertEqual(result.code, "bad_archive")

@@ -39,9 +39,9 @@ def _identity(host, pid):
     try:
         if not isinstance(pid, str) or not PID.fullmatch(pid) or host.enabled(pid) is not True:
             return None
-        found = [m for m in host.manifests() if isinstance(m, dict) and m.get("id") == pid]
-        if len(found) == 1:
-            return json.dumps(found[0], sort_keys=True, separators=(",", ":"))
+        found = host.manifest(host.plugin_dir(pid))
+        if isinstance(found, dict):
+            return json.dumps(found, sort_keys=True, separators=(",", ":"))
     except Exception:
         pass
     return None

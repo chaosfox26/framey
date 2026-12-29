@@ -381,11 +381,17 @@ class LinuxOnlyTests(WorkerCase):
 
     @LINUX
     def test_rlimits_and_nice(self):
+        import resource
+
         self.boot("ok")
         limits = self.call("limits")["result"]
         self.assertEqual(limits["RLIMIT_CORE"], [0, 0])
-        self.assertEqual(limits["RLIMIT_NOFILE"], [256, 256])
-        self.assertEqual(limits["RLIMIT_FSIZE"], [64 << 20, 64 << 20])
+        # As in 1.0.1: 1024 open files, more if the plugin asks for them, and files of any size.
+        most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+        self.assertEqual(
+            limits["RLIMIT_NOFILE"], [1024 if most == -1 else min(1024, most), most]
+        )
+        self.assertEqual(limits["RLIMIT_FSIZE"], list(resource.getrlimit(resource.RLIMIT_FSIZE)))
         self.assertEqual(self.call("nice")["result"], 19)
 
     @LINUX

@@ -2,7 +2,9 @@
 
 import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -26,6 +28,24 @@ class HarnessCleanupTests(unittest.IsolatedAsyncioTestCase):
         await loader.close()
         self.assertFalse(loader.base.exists())
         self.assertEqual(outside.stat().st_mode & 0o777, 0o500)
+
+
+class GuardTests(unittest.TestCase):
+    def test_a_guarded_test_can_import_a_module_python_has_not_cached(self):
+        """Also with `python -m unittest`, which does not turn Python's cache off as run.py does."""
+        with tempfile.TemporaryDirectory() as box:
+            code, own = pathlib.Path(box, "code"), pathlib.Path(box, "own")
+            code.mkdir()
+            own.mkdir()
+            (code / "fresh.py").write_text("")
+            script = "import sys; sys.path[:0] = sys.argv[1:3]; import guard; guard.install(sys.argv[3]); import fresh"
+            run = subprocess.run(
+                [sys.executable, "-I", "-c", script, str(HERE), str(code), str(own)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual([path.name for path in code.iterdir()], ["fresh.py"])
 
 
 if __name__ == "__main__":

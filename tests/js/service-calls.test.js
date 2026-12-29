@@ -13,6 +13,8 @@ const block = name => {
 	/* Not the function that does a job, which stands after the colon. */
 	return [...found[1].matchAll(/(?<!: )"([a-z_]+)"/g)].map(match => match[1]);
 };
+/* The changes to plugins, which stand on one line. */
+const EDIT = [...calls.match(/\nEDIT = \(([^)]*)\)/)[1].matchAll(/"([a-z_]+)"/g)].map(match => match[1]);
 /* These change plugins one at a time, or go to the network, so a slow one is still working. */
 const NETWORK = [
 	"batch_plan",
@@ -44,7 +46,8 @@ const waits = (t, method) => {
 };
 
 test("a job that downloads, installs or switches windows is not called failed after 15 seconds", async t => {
-	const jobs = [...new Set([...block("JOBS"), ...block("LOCKED"), ...block("WAITING"), ...NETWORK])];
+	const jobs = [...new Set([...block("JOBS"), ...block("LOCKED"), ...block("WAITING"), ...EDIT, ...NETWORK])];
+	assert.ok(["add", "enable", "disable", "uninstall", "reload"].every(method => jobs.includes(method)));
 	assert.ok(jobs.includes("ver_install") && jobs.includes("update") && jobs.includes("panel_launch"));
 	const early = [];
 	for (const method of jobs) if (await waits(t, method)(50000)) early.push(method);

@@ -29,7 +29,8 @@
 			needsNew = said("needs Framey ") || said("needs API generation "),
 			needsOld = said("supports Framey up to ");
 		const platforms = Array.isArray(item.platform) ? item.platform.length : item.platform;
-		if (chip) lines.push(["bad", "Made for a different kind of device"]);
+		if (compat.badge === "name") lines.push(["bad", "Has the same name as a part of Framey"]);
+		else if (chip) lines.push(["bad", "Made for a different kind of device"]);
 		else if (compat.state === "ok" && platforms) lines.push(["good", "Made for this headset's chip"]);
 		else lines.push(["ask", "Doesn't say if it fits this headset"]);
 		const version = (/Framey (?:up to )?([\w.+-]+)/.exec(needsNew || needsOld || "") || [])[1];
@@ -63,7 +64,13 @@
 		/* When only Framey's version is in the way, that is what to say. The headset is fine. */
 		const framey = chip ? "" : needsNew ? "Needs a newer Framey" : needsOld ? "Made for an older Framey" : "";
 		const label = {
-			bad: framey || (compat.state === "incompatible" ? "Won't work on this headset" : "Not working right now"),
+			bad:
+				framey ||
+				(compat.badge === "name"
+					? "Cannot run"
+					: compat.state === "incompatible"
+						? "Won't work on this headset"
+						: "Not working right now"),
 			good: "Running on this headset",
 			likely: "Should work on this headset",
 			ask: "Not checked on Frame",

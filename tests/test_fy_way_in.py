@@ -212,6 +212,23 @@ class OwnWindowTests(WayInCase):
     def told(self):
         return [text for page in self.sent_to for text in self.said(page)]
 
+    async def test_a_change_to_plugins_waits_for_the_window_and_never_holds_it_up(self):
+        fy, panel, began = self.fy, self.fy.panel_controller, asyncio.Event()
+        fy.use("fy_updates")
+
+        async def change():
+            async with sys.modules["fy_update_base"].changing(fy):
+                began.set()
+
+        self.assertTrue((await panel.request("window"))["pending"])
+        update = asyncio.create_task(change())
+        await asyncio.sleep(0.2)
+        self.assertEqual((began.is_set(), fy.LOCK.locked()), (False, True))
+        await asyncio.wait_for(panel.apply_pending(), 10)
+        self.assertEqual(panel.mode, "window")
+        await asyncio.wait_for(update, 2)
+        self.assertTrue(began.is_set())
+
     async def test_it_opens_once_inside_steam_and_leaves_no_empty_window_behind(self):
         self.look_for("bar")
         await asyncio.sleep(0.05)

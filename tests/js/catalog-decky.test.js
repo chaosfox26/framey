@@ -419,10 +419,10 @@ test("older-version architecture evidence is labeled with that selected version 
 	);
 	assert.ok(finding, "the x86 archive finding must remain visible");
 	assert.ok(
-		c.text().includes("Selected version 1.3.0"),
+		c.text().includes("Version 1.3.0 · SHA-256"),
 		"the prominent architecture finding must identify the inspected version",
 	);
-	assert.ok(!c.text().includes("Selected version 1.4.0"));
+	assert.ok(!c.text().includes("Version 1.4.0 · SHA-256"));
 	assert.equal(c.find("Version").value, VERSIONS[1].identity);
 	await c.click("Back");
 	assert.ok(c.has("Details: Palette helper"));

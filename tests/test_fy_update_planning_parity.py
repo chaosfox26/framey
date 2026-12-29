@@ -48,6 +48,13 @@ class UpdatePlanningParityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(row["eligible"])
         self.assertEqual(row["reason"], "")
 
+    async def test_the_version_somebody_put_in_by_hand_is_not_planned_again(self):
+        (self.host.PLUGINS / "demo" / ".version").unlink()
+        row = await self.plan_version("2.0.0")
+        self.assertFalse(row["eligible"])
+        self.assertEqual((row["reason"], row["from"], row["to"]), ("current", "2.0.0", "2.0.0"))
+        self.assertTrue((await self.plan_version("2.1.0"))["eligible"])
+
     async def test_newer_version_remains_eligible(self):
         row = await self.plan_version("2.1.0")
         self.assertTrue(row["eligible"])

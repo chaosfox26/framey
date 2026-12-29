@@ -432,6 +432,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
 class OverloadTests(unittest.IsolatedAsyncioTestCase):
     async def test_eight_stalled_plus_forty_overflow_has_only_eight_live_handlers(self):
         server = m.ModuleServer("https://steam.framey.test:9443")
+        server.read_timeout = 60  # A slow computer must not expire the stalled eight.
         await server.start()
         clients = []
         try:
@@ -444,7 +445,9 @@ class OverloadTests(unittest.IsolatedAsyncioTestCase):
                     *[asyncio.open_connection("127.0.0.1", server.port) for _ in range(40)]
                 )
             )
-            await asyncio.sleep(0.01)
+            async with asyncio.timeout(10):
+                while server.snapshot()["connections"] < 8:
+                    await asyncio.sleep(0.01)
             live = [
                 task
                 for task in asyncio.all_tasks()

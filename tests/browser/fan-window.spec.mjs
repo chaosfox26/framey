@@ -173,6 +173,84 @@ test("a warning says what is wrong and what to do, and the worst comes first", a
 	await expect(content.getByRole("status")).toContainText("Nothing is controlling the fan");
 });
 
+test("with a warning, every profile can still be reached, and the page does not jump", async ({ page }) => {
+	await page.clock.install();
+	const { content } = await openFan(page);
+	const shown = () => content.getByRole("button", { name: /^(Stock|Cool|Cooler|100%|Custom \d),/ });
+	const names = async () =>
+		(await shown().evaluateAll(all => all.map(e => e.getAttribute("aria-label")))).map(n => n.split(",")[0]);
+	const next = content.getByRole("button", { name: "Next page", exact: true });
+	const tell = async notices => {
+		await page.evaluate(n => (window.fan.state = { ...window.fan.state, notices: n }), notices);
+		await page.clock.runFor(2100);
+	};
+	expect(await names()).toEqual(["Stock", "Cool", "Cooler", "100%"]);
+	await next.click();
+	expect(await names()).toEqual(["Custom 1", "Custom 2"]);
+	await tell(["hot"]);
+	expect(await names()).toEqual(["100%", "Custom 1", "Custom 2"]);
+	await fits(content);
+	for (let i = 0; i < 3; i++) {
+		await tell([]);
+		expect(await names()).toEqual(["Custom 1", "Custom 2"]);
+		await tell(["hot"]);
+		expect(await names()).toEqual(["100%", "Custom 1", "Custom 2"]);
+	}
+	await content.getByRole("button", { name: "Previous page", exact: true }).click();
+	expect(await names()).toEqual(["Stock", "Cool", "Cooler"]);
+	await tell([]);
+	expect(await names()).toEqual(["Stock", "Cool", "Cooler", "100%"]);
+});
+
+test("a warning that comes or goes keeps the selected button", async ({ page }) => {
+	await page.clock.install();
+	const { content } = await openFan(page);
+	const profile = name => content.getByRole("button", { name: new RegExp("^" + name + ",") });
+	const tell = async change => {
+		await page.evaluate(c => (window.fan.state = { ...window.fan.state, ...c }), change);
+		await page.clock.runFor(2100);
+	};
+	await content.getByRole("button", { name: "Next page", exact: true }).click();
+	await profile("Custom 1").focus();
+	/* The words on the button change at the same moment. */
+	await tell({ notices: ["hot"], applied: custom(1) });
+	await expect(profile("Custom 1")).toBeFocused();
+	await tell({ notices: [], applied: { stock: true } });
+	await expect(profile("Custom 1")).toBeFocused();
+	await content.getByRole("button", { name: "Remove Custom 2", exact: true }).focus();
+	await tell({ notices: ["hot"] });
+	await expect(content.getByRole("button", { name: "Remove Custom 2", exact: true })).toBeFocused();
+	await tell({ notices: [] });
+	/* A profile that moved to the next page leaves the selection on a button that cannot change the fan. */
+	await content.getByRole("button", { name: "Previous page", exact: true }).click();
+	await profile("100%").focus();
+	await tell({ notices: ["hot"] });
+	await expect(content.getByRole("button", { name: "Make your own", exact: true })).toBeFocused();
+	expect(await sent(page)).toEqual([]);
+});
+
+test("a slow custom profile says that the headset may get warmer, and a faster one does not", async ({ page }) => {
+	const { content } = await openFan(page, { applied: { points: COOL } });
+	await content.getByRole("button", { name: "Make your own", exact: true }).click();
+	const said = content.getByRole("status");
+	const warmer = "Quiet, but the headset may get warmer.";
+	await expect(said).not.toContainText(warmer);
+	for (let i = 0; i < 3; i++) await content.getByRole("button", { name: "Next point", exact: true }).click();
+	for (let i = 0; i < 10; i++) await content.getByRole("button", { name: "Point speed, less", exact: true }).click();
+	await expect(said).toContainText(warmer);
+	await expect(said).toContainText("From 80 °C the fan always runs at 80% or more.");
+	await fits(content);
+	await content.getByRole("button", { name: "One speed", exact: true }).click();
+	await expect(said).not.toContainText(warmer);
+	const slider = content.getByRole("slider", { name: "Speed", exact: true });
+	await slider.fill("40");
+	await expect(said).toContainText(warmer);
+	await fits(content);
+	await content.getByRole("button", { name: "Use this", exact: true }).click();
+	await expect(said).toContainText(warmer);
+	await fits(content);
+});
+
 test("every warning from the backend has words that fit", async ({ page }) => {
 	const backend = readFileSync(resolve(root, "modules/fan/backend.py"), "utf8");
 	const block = backend.slice(backend.indexOf("    found = {"), backend.indexOf("return [name for name"));

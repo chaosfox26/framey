@@ -17,6 +17,7 @@ import tracemalloc
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -134,7 +135,7 @@ class CheckoutTests(Base):
                 self.assertFalse(self.waiting.is_set())
 
 
-class OthersNeedNotWaitTests(Base):
+class Updating(Base):
     async def updating(self, method="update", arg="a"):
         """An update that is waiting for a slow server."""
         await self.start()
@@ -144,6 +145,8 @@ class OthersNeedNotWaitTests(Base):
         self.assertTrue(await asyncio.to_thread(self.waiting.wait, 10))
         return task
 
+
+class OthersNeedNotWaitTests(Updating):
     async def test_switches_and_removals_work_while_an_update_waits_for_the_server(self):
         for method, arg in {"update": "a", "ver_install": {"id": "a", "tag": NEW}, "batch_apply": {"ids": ["a"]}}.items():
             with self.subTest(method):
@@ -181,7 +184,8 @@ class OthersNeedNotWaitTests(Base):
             go.wait(20)
             return swap(*a, **k)
 
-        with mock.patch.object(self.fy, "stage_swap", slow):
+        short = mock.patch.object(sys.modules["fy_calls"], "TURN_WAIT", 0.2)  # A press waits for its turn, then says busy.
+        with mock.patch.object(self.fy, "stage_swap", slow), short:
             task = asyncio.create_task(self.fy.core("update", "a"))
             self.assertTrue(await asyncio.to_thread(inside.wait, 10))
             for method, arg in {"uninstall": "a", "disable": "b", "rollback": "a", "update": "b"}.items():
@@ -227,6 +231,71 @@ class OthersNeedNotWaitTests(Base):
             self.assertEqual((await self.fy.core("disable", "b")).get("ok"), True)
             held.set()
             await task
+
+
+class MovingWindowTests(Updating):
+    """Framey's window opens or moves at the very moment the download is done."""
+
+    async def moving(self, seconds=None, method="update", arg="a"):
+        """An update that has its download while the window moves, for this long or until told to stop."""
+        task = await self.updating(method, arg)
+        self.window = {"pending": True}
+        self.fy.panel_controller = SimpleNamespace(status=lambda: self.window)
+        if seconds:
+            asyncio.get_running_loop().call_later(seconds, self.window.update, {"pending": False})
+        self.go.set()
+        return task
+
+    async def in_line(self):
+        self.assertTrue(await H.settle(lambda: self.fy.LOCK and self.fy.LOCK.locked(), 10), "it did not wait")
+
+    def free(self):
+        self.assertFalse(self.fy.LOCK.locked() or self.fy.UPDATING.locked())
+        self.assertEqual([p.name for p in self.loader.plugins.iterdir() if p.name.startswith(".stage")], [])
+
+    async def test_an_update_waits_until_the_window_stands_still(self):
+        for method, arg in {"update": "a", "ver_install": {"id": "a", "tag": NEW}, "batch_apply": {"ids": ["a"]}}.items():
+            with self.subTest(method):
+                reply = await asyncio.wait_for(await self.moving(1.5, method, arg), 15)
+                self.assertIn("ok", reply)
+                self.assertEqual(self.version(), "1.1.0", reply)
+                self.free()
+
+    async def test_a_window_that_never_settles_ends_the_update_in_plain_words(self):
+        with mock.patch.object(sys.modules["fy_calls"], "TURN_WAIT", 0.3):
+            reply = await asyncio.wait_for(await self.moving(), 10)
+        self.assertEqual(reply["code"], "busy")
+        self.assertEqual(
+            reply["error"], "Framey's window is changing, so nothing was installed. Try again in a moment."
+        )
+        self.assertEqual(self.version(), "1.0.0")
+        self.free()
+
+    async def test_a_restart_ends_the_wait_at_once(self):
+        task = await self.moving()
+        await self.in_line()
+        self.fy.RESTART_AT = self.fy.mono()
+        reply = await asyncio.wait_for(task, 2)
+        self.assertIn("Framey is restarting, so nothing was installed", reply["error"])
+        self.assertEqual(self.version(), "1.0.0")
+        self.free()
+
+    async def test_a_stop_of_the_service_leaves_nothing_behind(self):
+        task = await self.moving()
+        await self.in_line()
+        task.cancel()
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 2)
+        self.assertEqual(self.version(), "1.0.0")
+        self.free()
+
+    async def test_a_press_and_an_update_that_wait_together_both_get_their_turn(self):
+        task = await self.moving(1)
+        await self.in_line()
+        press = asyncio.create_task(self.fy.core("disable", "b"))
+        self.assertEqual((await self.fy.core("update", "b")), self.fy.BUSY)
+        self.assertEqual((await asyncio.wait_for(task, 10)).get("version"), "1.1.0")
+        self.assertEqual(await asyncio.wait_for(press, 10), {"ok": True})
+        self.free()
 
 
 class Stall(http.server.BaseHTTPRequestHandler):

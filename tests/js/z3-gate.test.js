@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("assert");
-const { makeDom, TOK } = require("./harness");
+const { byPerson, makeDom, TOK } = require("./harness");
 
 const tests = [];
 const t = (name, fn) => tests.push([name, fn]);
@@ -24,7 +24,7 @@ const boot = (mode, files) => {
   return env;
 };
 
-const fireTrustedCapture = (e, type) => e.trustListeners[type]({ type, isTrusted: true });
+const fireTrustedCapture = (e, type) => e.trustListeners[type](byPerson(new e.window.Event(type)));
 const clickSynthetic = el => el.click();
 const keySynthetic = (w, el) => el.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 const button = (e, fn) => {
@@ -235,15 +235,15 @@ t("core reply: a backend call with no declared timeout gives up after 60 s", asy
   assert.strictEqual(K.pending(), 0);
 });
 
-t("notify: plugin toasts carry the plugin id in brackets, core notices do not", () => {
+t("notify: plugin toasts say which plugin sent them, core notices do not", () => {
   const e = boot();
   const F = e.window.Framey;
   bind(e, "a").register({ render() {} }).notify({ title: "Update available", duration: 0 });
   F.notify({ title: "Update available", duration: 0 });
   const boxes = [...e.document.querySelectorAll('[role="status"]')];
   const texts = boxes.map(b => b.textContent);
-  assert.ok(texts.some(x => x.includes("[a] Update available")), texts.join("|"));
-  assert.ok(boxes.some(b => b.dataset.fy === "_core" && b.textContent.includes("Update available") && !b.textContent.includes("[")));
+  assert.ok(texts.some(x => /^From your plugin: .+Update available/.test(x)), texts.join("|"));
+  assert.ok(boxes.some(b => b.dataset.fy === "_core" && b.textContent.includes("Update available") && !b.textContent.includes("From your plugin")));
 });
 
 const main = async () => {

@@ -115,7 +115,7 @@ class PanelPartTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(kind=kind):
                 await self.restart()
                 self.spoil(first, kind)
-                with mock.patch.object(self.fy, "loader_ok", return_value=True):
+                with mock.patch.object(self.fy, "kept_works", return_value=True):
                     page = await self.attach()
                     self.assertTrue(
                         await H.settle(

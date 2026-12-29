@@ -152,6 +152,7 @@ class AuthorizationTests(Base):
         loader = await self.start()
         fy = loader.fy
         net, files, store, targets, browser, steam, manager = (fy.use(m) for m in ("fy_net", "fy_files", "fy_store", "fy_targets", "fy_browser", "fy_steam", "fy_decky_runtime"))
+        places, messages = fy.use("fy_steam_places"), fy.use("fy_steam_messages")
         from test_fy_decky_runtime import payload
 
         from optional_backend_fixture import package_files
@@ -171,7 +172,7 @@ class AuthorizationTests(Base):
 
         def spy(name, result=None):
             async def run(*a, **k):
-                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "decky_code_issue", "decky_code_touch", "decky_code_revoke") else a[0] if name == "fetch" else a[1])
+                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "steam_open", "steam_notify", "decky_code_issue", "decky_code_touch", "decky_code_revoke") else a[0] if name == "fetch" else a[1])
                 return result
 
             return run
@@ -187,6 +188,8 @@ class AuthorizationTests(Base):
             ("fetch", {"url": "https://example.com/"}, mock.patch.object(net, "fetch_plugin", spy("fetch", {"status": 200}))),
             ("open_url", {"url": "https://example.com/"}, mock.patch.dict(browser.METHODS, {"open_url": spy("open_url", {"requested": True})})),
             ("steam_read", {"operation": "focus"}, mock.patch.dict(steam.METHODS, {"steam_read": spy("steam_read", {"ok": False, "available": False, "code": "target_unavailable"})})),
+            ("steam_open", {"place": "library"}, mock.patch.dict(places.METHODS, {"steam_open": spy("steam_open", {"requested": True})})),
+            ("steam_notify", {"title": "hello"}, mock.patch.dict(messages.METHODS, {"steam_notify": spy("steam_notify", {"requested": True})})),
             ("decky_code_issue", {}, mock.patch.object(code, "decky_code_issue", spy("decky_code_issue", {"error": "unavailable", "code": "code_unavailable"}))),
             ("decky_code_touch", {"token": "a" * 64}, mock.patch.object(code, "decky_code_touch", spy("decky_code_touch", {"renewed": True, "ttl": 600}))),
             ("decky_code_revoke", {"token": "a" * 64}, mock.patch.object(code, "decky_code_revoke", spy("decky_code_revoke", {"revoked": True}))),
@@ -621,10 +624,13 @@ class LockTests(Base):
         first = asyncio.create_task(fy.core("disable", "a"))
         await inside.wait()
         self.assertTrue(fy.LOCK.locked())
-        self.assertEqual(await fy.core("disable", "b"), fy.BUSY)
-        self.assertEqual(await fy.core("update", "a"), fy.BUSY)
+        second = asyncio.create_task(fy.core("disable", "b"))
+        await asyncio.sleep(0.2)
+        self.assertFalse(second.done())
+        self.assertNotIn("b", fy.settings()["disabled"])
         gate.set()
         self.assertEqual(await first, {"ok": True})
+        self.assertEqual(await second, {"ok": True})
         self.assertFalse(fy.LOCK.locked())
 
 

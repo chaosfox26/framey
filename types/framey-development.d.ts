@@ -3,6 +3,8 @@ interface FrameyBarControls {
   set(on: unknown): void;
   dispose(): void;
   badge?: (count: unknown) => void;
+  say?: (words: string) => void;
+  news?: (words: unknown) => void;
 }
 
 interface Window {

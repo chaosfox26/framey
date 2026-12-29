@@ -634,6 +634,8 @@ def _zip_end_ok(data):
     i = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
     if i < 0 or len(data) < i + 22:
         raise PkgError("not a zip archive", "bad_archive")
+    if data[max(0, i - 20) : i].startswith(b"PK\x06\x07"):
+        raise PkgError("zip archive uses the long form (ZIP64)", "bad_archive")
     if (
         int.from_bytes(data[i + 10 : i + 12], "little") > ENTRIES
         or int.from_bytes(data[i + 12 : i + 16], "little") > 1_500_000

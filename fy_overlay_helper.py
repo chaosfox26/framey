@@ -29,6 +29,7 @@ FAILED = {  # What each call returns when there is no answer. The reason is in `
     "dashboard_visible": False,
     "position_right": {"ok": False, "error": fy_overlay.SILENT},
     "position_above_bar": {"ok": False, "error": fy_overlay.SILENT},
+    "window_above_bar": {"ok": False, "error": fy_overlay.SILENT},
     "show_own": {"ok": False, "error": fy_overlay.SILENT},
     "hide_own": {"ok": False, "error": fy_overlay.SILENT},
     "interactive": {"ok": False, "error": fy_overlay.SILENT},

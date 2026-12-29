@@ -15,6 +15,12 @@ import urllib.error
 import zipfile
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "tests"))
+import guard
+
+guard.install()
+REAL_HOME = pathlib.Path.__dict__["home"]
+OPEN = []  # Loaders in use, newest last; Path.home() names the home of the newest.
 COUNT = itertools.count(1)
 SHA = "a" * 40
 
@@ -54,6 +60,18 @@ def mktar(files, top="relpkg"):
             i.mode = 0o755 if k.endswith(".sh") else 0o644
             t.addfile(i, io.BytesIO(data))
     return b.getvalue()
+
+
+def use_newest_home():
+    home = OPEN[-1].home if OPEN else None
+    pathlib.Path.home = classmethod(lambda cls: home) if home else REAL_HOME
+
+
+def remove_tree(root):
+    """Delete a folder, including read-only ones such as an installed Decky runtime."""
+    for folder, _, _ in os.walk(root):
+        os.chmod(folder, 0o700)
+    shutil.rmtree(root)
 
 
 def http_error(url, code, **headers):
@@ -121,10 +139,11 @@ class Loader:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(f, target)
         (self.root / ".version").write_text(SHA)
+        os.utime(self.root / ".version", (1, 1))  # Installed long ago, so no start flushes the real disk.
         self.env = {k: os.environ.get(k) for k in ("XDG_RUNTIME_DIR",)}
         os.environ["XDG_RUNTIME_DIR"] = str(self.base / "run")
-        self.old_home = pathlib.Path.__dict__["home"]
-        pathlib.Path.home = classmethod(lambda cls: self.home)
+        OPEN.append(self)
+        use_newest_home()
         self.net = Net()
         self.errors = io.StringIO()
         if prepare:
@@ -139,6 +158,12 @@ class Loader:
         self.fy.log = lambda *a: self.errors.write(" ".join(map(str, a)) + "\n")
         if prefs:
             self.prefs(**prefs)
+        # The real one restarts the service of whoever runs the tests.
+        self.restarts = 0
+        self.fy.restart = self.count_restart
+
+    def count_restart(self):
+        self.restarts += 1
 
     @property
     def plugins(self):
@@ -199,6 +224,8 @@ class Loader:
         return await self.fy.core(method, arg)
 
     async def close(self):
+        if self not in OPEN:
+            return  # Already closed.
         fy = self.fy
         fy.stopping = True
         for t in list(fy.WATCH.values()) + list(fy.BG):
@@ -207,7 +234,8 @@ class Loader:
             await asyncio.wait_for(fy.down(), 8)
         except Exception:
             pass
-        pathlib.Path.home = self.old_home
+        OPEN.remove(self)
+        use_newest_home()
         for k, v in self.env.items():
             if v is None:
                 os.environ.pop(k, None)

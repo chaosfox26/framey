@@ -2,15 +2,12 @@
 """Offline, opt-in importer for Framey's experimental Decky compatibility profile."""
 
 import argparse
-import base64
 import hashlib
-import io
 import json
 import os
 import re
 from pathlib import Path
 import shutil
-import struct
 import tempfile
 import zipfile
 import zlib
@@ -18,10 +15,14 @@ from collections.abc import Mapping
 
 import fy_pkg
 from fy_catalog import CatalogError
-from .catalog import ARCHIVE_MAX, inspect_archive
+from .catalog import inspect_archive, package_entries
+from . import scripts, wrapper
+from .package import Saved, need_room, opened, pieces
+from .compat import decky_flags, steam_door
 
 ROOT = Path(__file__).resolve().parent
 PIECE = 65536
+PAGE_MAX = 5_000_000  # The page is read whole, unlike the other files.
 
 
 class ImportError(ValueError):
@@ -31,28 +32,36 @@ class ImportError(ValueError):
 
 
 class _Files(Mapping):
-    """The package's files by path, read only when asked for, so they are never all in memory."""
+    """The package's files by path, read only when asked for, so they are never all in memory.
 
-    def __init__(self, data):
-        self._archive = zipfile.ZipFile(io.BytesIO(data))
-        items = []
-        for info in self._archive.infolist():
+    Only what `package_entries` counts is here. `left_out` says how many files are not: nothing
+    has checked those, so they are never opened.
+    """
+
+    def __init__(self, file):
+        """file: the package, open and already verified. It has to stay open."""
+        self._file = file
+        self._archive = zipfile.ZipFile(self._file)
+        self._entries = package_entries(self._archive)
+        packed = sum(not info.is_dir() for info in self._archive.infolist())
+        self.left_out = packed - len(self._entries)
+        for info in self._entries.values():
             for _ in self._pieces(info):
                 pass  # Reading to the end checks the file; a damaged one raises.
-            items.append((fy_pkg._parts(info.filename), info.is_dir(), info.file_size, info))
-        self._entries = {
-            "/".join(parts): info
-            for parts, directory, _, info in fy_pkg._layout(items, "auto", None)
-            if not directory
-        }
 
     def _pieces(self, info):
         with self._archive.open(info) as source:
-            while piece := source.read(PIECE):
-                yield piece
+            yield from pieces(source, self._file)
 
     def __getitem__(self, name):
         return self._archive.read(self._entries[name])
+
+    def start(self, name, size):
+        with self._archive.open(self._entries[name]) as source:
+            return source.read(size)
+
+    def size(self, name):
+        return self._entries[name].file_size
 
     def __iter__(self):
         return iter(self._entries)
@@ -63,20 +72,26 @@ class _Files(Mapping):
     def __contains__(self, name):
         return name in self._entries
 
+    def runnable(self, name):
+        info = self._entries[name]
+        with self._archive.open(info) as source:
+            return scripts.may_run(info, source.read(scripts.START))
+
     def copy(self, name, output):
         """Write one file to disk in pieces; returns its SHA-256."""
         digest = hashlib.sha256()
-        with open(output, "wb") as target:
+        with Saved(output) as target:
             for piece in self._pieces(self._entries[name]):
                 digest.update(piece)
                 target.write(piece)
         return digest.hexdigest()
 
 
-def _contents(data, digest):
+def _contents(file, digest):
+    """file stays open until all is copied, so what was checked is what gets installed."""
     try:
-        assessment = inspect_archive(data, digest)
-        files = _Files(data)
+        assessment = inspect_archive(file, digest)
+        files = _Files(file)
         manifest = fy_pkg._loads(files["plugin.json"])
         package = fy_pkg._loads(files.get("package.json", b"{}"))
     except (
@@ -97,11 +112,13 @@ def _contents(data, digest):
 
 def inspect_package(data, expected_hash):
     """Read complete verified archive entries without importing or evaluating code."""
-    return _report(_contents(data, expected_hash), expected_hash)
+    with opened(data) as file:
+        return _report(_contents(file, expected_hash), expected_hash)
 
 
 def _report(contents, expected_hash):
     assessment, files, manifest, package = contents
+    decision = decky_flags.decide(manifest.get("flags", []), expected_hash, manifest.get("name"))
     reasons = []
     name, version = manifest.get("name"), package.get("version")
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
@@ -111,14 +128,18 @@ def _report(contents, expected_hash):
     api = manifest.get("api_version", 0)
     if type(api) is not int or api not in (0, 1, 2):
         reasons.append("This backend API version is not supported by the initial profile")
-    if set(assessment["flags"]) - {"debug"}:  # "debug" only reloads a plugin its author edits.
-        reasons.append("Privilege flags are not supported by the initial profile")
+    if not decision["allowed"]:
+        reasons.append(decision["note"])
+    if assessment["steam_door"]:
+        reasons.append(steam_door.NOTE)
     if assessment["native_binary_count"]:
         reasons.append("Native binaries need a separately verified compatibility profile")
     if package.get("remote_binary"):
         reasons.append("Remote binary downloads are not supported by the initial profile")
     if not assessment["has_frontend"]:
         reasons.append("An original dist/index.js frontend is required")
+    elif files.size("dist/index.js") > PAGE_MAX:
+        reasons.append("Its page is over 5 MB, which is the most that Framey opens")
     frontend_format = "esm" if package.get("type") == "module" else "iife"
     module_graph = build_module_graph_profile(files, frontend_format)
     if module_graph["state"] == "unsupported":
@@ -136,6 +157,7 @@ def _report(contents, expected_hash):
         "eligible": not reasons,
         "state": "experimental" if not reasons else "unsupported",
         "reasons": reasons,
+        "note": decision["note"] if decision["allowed"] else "",
         "runtime_verified": False,
         "native_binary_count": assessment["native_binary_count"],
         "architecture": assessment["architecture"],
@@ -178,7 +200,7 @@ def build_module_graph_profile(files, frontend_format):
         ):
             profile["unsupported_paths"].append(path)
             continue
-        value = files[path]
+        value = wrapper.start_of(files, path, limits["file_bytes"] + 1)
         profile["files"][path] = hashlib.sha256(value).hexdigest()
         profile["total_bytes"] += len(value)
         if len(value) > limits["file_bytes"] and "module_bytes_limit" not in profile["reasons"]:
@@ -196,153 +218,12 @@ def build_module_graph_profile(files, frontend_format):
     return profile
 
 
-def build_png_asset_map(files, package_name=None):
-    """Map a bounded PNG subset from verified original package entries, without decoding images."""
-    limits = {
-        "images": 64,
-        "image_bytes": 262144,
-        "total_bytes": 524288,
-        "max_dimension": 4096,
-        "max_pixels": 4000000,
-    }
-    assets = {}
-    profile = {
-        "profile": 1,
-        "media_type": "image/png",
-        "verification": "png_signature_ihdr",
-        "limits": limits,
-        "included": [],
-        "omitted": [],
-        "total_bytes": 0,
-    }
-    depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
-    binding_supported = package_name is None or (
-        isinstance(package_name, str)
-        and 0 < len(package_name) <= 100
-        and package_name not in (".", "..")
-        and not any(character in package_name for character in "\\/%?#")
-        and not any(ord(character) < 32 or ord(character) == 127 for character in package_name)
-    )
-    for path in sorted(files):
-        in_assets = path.startswith(("assets/", "dist/assets/"))
-        if not in_assets and not path.lower().endswith(".png"):
-            continue
-        value, parts = files[path], path.split("/")
-        reason = ""
-        if (
-            any(part in ("", ".", "..") for part in parts)
-            or any(character in path for character in "\\%?#:")
-            or not all(character.isprintable() for character in path)
-        ):
-            reason = "invalid_path"
-        elif not in_assets:
-            reason = "unsupported_path"
-        elif not path.lower().endswith(".png"):
-            reason = "unsupported_format"
-        elif not isinstance(value, bytes):
-            reason = "invalid_png_header"
-        elif len(value) > limits["image_bytes"]:
-            reason = "image_bytes_limit"
-        elif (
-            len(value) < 33
-            or value[:8] != b"\x89PNG\r\n\x1a\n"
-            or value[8:16] != b"\x00\x00\x00\rIHDR"
-            or value[29:33] != struct.pack(">I", zlib.crc32(value[12:29]))
-        ):
-            reason = "invalid_png_header"
-        else:
-            width, height, depth, color, compression, filtering, interlace = struct.unpack(
-                ">IIBBBBB", value[16:29]
-            )
-            if (
-                depth not in depths.get(color, ())
-                or compression != 0
-                or filtering != 0
-                or interlace not in (0, 1)
-            ):
-                reason = "invalid_png_header"
-            elif (
-                not 1 <= width <= limits["max_dimension"]
-                or not 1 <= height <= limits["max_dimension"]
-                or width * height > limits["max_pixels"]
-            ):
-                reason = "dimensions_limit"
-            elif not binding_supported:
-                reason = "unsupported_package_name"
-            elif len(assets) >= limits["images"]:
-                reason = "image_count_limit"
-            elif profile["total_bytes"] + len(value) > limits["total_bytes"]:
-                reason = "total_bytes_limit"
-            else:
-                assets[path] = "data:image/png;base64," + base64.b64encode(value).decode("ascii")
-                profile["total_bytes"] += len(value)
-                profile["included"].append(
-                    {"path": path, "bytes": len(value), "width": width, "height": height}
-                )
-        if reason:
-            profile["omitted"].append({"path": path, "reason": reason})
-    return assets, profile
-
-
-def _main_source(files, report, assets):
-    try:
-        source = files["dist/index.js"].decode("utf-8")
-    except UnicodeError as error:
-        raise ImportError("The original frontend must be UTF-8", "bad_frontend") from error
-    descriptor = {
-        "v": 1,
-        "name": report["name"],
-        "apiVersion": 2,
-        "source": source,
-        "format": report["frontend_format"],
-        "moduleGraph": report["module_graph"],
-        "assets": assets,
-    }
-    if report["has_backend"]:
-        descriptor["rpcResultVersion"] = 1
-    encoded = json.dumps(descriptor, ensure_ascii=True)
-    return """// Framey optional runtime wrapper ABI 1, generation 2.
-let mounted;
-let renderEpoch = 0;
-const frameyApi = Framey.register({
-    async render(container) {
-        const epoch = ++renderEpoch;
-        mounted?.dispose();
-        mounted = undefined;
-        const handle = await frameyApi.compat.mount(container, __DESCRIPTOR__);
-        if (epoch !== renderEpoch) handle?.dispose();
-        else mounted = handle;
-    },
-    leave: close
-});
-function close() {  // The page is taken away next, so the plugin has to hear of it now.
-    ++renderEpoch;
-    mounted?.dispose();
-    mounted = undefined;
-}
-frameyApi.cleanup(close);
-""".replace("__DESCRIPTOR__", encoded)
-
-
-def _backend_source():
-    return """# Framey optional runtime wrapper ABI 1, generation 2.
-from pathlib import Path
-import framey_api as fy
-
-_framey_bridge = fy.compat.backend(
-    original_root=Path(__file__).parent / "vendor" / "decky",
-    profile=1, rpc_result_version=1,
-)
-
-async def startup(ctx):
-    await _framey_bridge.start()
-
-async def call(method, arg):
-    return await _framey_bridge.call(method, arg)
-
-async def unload(reason):
-    await _framey_bridge.stop()
-"""
+def let_run(root, name):
+    """Let the owner run one copied file. The right goes to a file of the package, never a link's."""
+    path = root.joinpath(*name.split("/"))
+    if path.resolve() != root.resolve().joinpath(*name.split("/")) or not path.is_file():
+        raise ImportError("A program in this package is a link, not a file", "linked_program")
+    path.chmod(0o755)
 
 
 def import_plugin(data, expected_hash, destination, pid):
@@ -360,63 +241,32 @@ def import_plugin(data, expected_hash, destination, pid):
         raise ImportError(
             "The destination must be new and its parent must exist", "existing_output"
         )
-    contents = _contents(data, expected_hash)
+    with opened(data) as file:
+        contents = _contents(file, expected_hash)
+        need_room(dest.parent, contents[0]["unpacked_bytes"], "unpack")
+        return _put(contents, expected_hash, dest, pid)
+
+
+def _put(contents, expected_hash, dest, pid):
     report, files = _report(contents, expected_hash), contents[1]
     if not report["eligible"]:
         raise ImportError("; ".join(report["reasons"]), "unsupported_profile")
-    assets, asset_profile = build_png_asset_map(files, report["name"])
-    # Build wrappers before allocating the destination, so unsupported source leaves no output.
-    main = _main_source(files, report, assets)
-    backend = _backend_source() if report["has_backend"] else None
-    provenance = {
-        **report,
-        "asset_profile": asset_profile,
-        "original_files": {},
-        "implementation": "Framey independently authored compatibility profile 1",
-        "react_dependency": False,
-        "decky_loader_installed": False,
-    }
-    provenance["runtime"] = {"abi": 1, "wrapper_version": 2, "profile": 1}
-    if report["has_backend"]:
-        provenance["framey_features"] = {"rpc_envelope": "framey-rpc-value-v1"}
-    manifest = {
-        "id": pid,
-        "name": report["name"],
-        "short": report["name"][:24],
-        "version": report["version"],
-        "api": 1,
-        "platform": ["linux-aarch64", "linux-x86_64"],
-        "decky_compat": {
-            "profile": 1,
-            "sha256": expected_hash,
-            "experimental": True,
-            "runtime_abi": 1,
-            "wrapper_version": 2,
-        },
-        "backend": {
-            # The most it may ever grow by. fy_backend_memory.py shares out what is really free.
-            "memory_mb": 64,
-            "startup_timeout": 10,
-            "timeout": 60,
-            "concurrency": 8,
-            "keepalive": report["has_backend"],
-        },
-    }
+    try:
+        files["dist/index.js"].decode("utf-8")
+    except UnicodeError as error:
+        raise ImportError("The original frontend must be UTF-8", "bad_frontend") from error
     with tempfile.TemporaryDirectory(prefix=".framey-decky-stage-", dir=dest.parent) as temporary:
         stage = Path(temporary)
         original = stage / "vendor" / "decky"
         original.mkdir(parents=True)
+        copied = {"original_files": {}, "left_out": files.left_out}
         for name in files:
             output = original.joinpath(*name.split("/"))
             output.parent.mkdir(parents=True, exist_ok=True)
-            provenance["original_files"][name] = files.copy(name, output)
-        (stage / "main.js").write_text(main, encoding="utf-8")
-        if backend is not None:
-            (stage / "backend.py").write_text(backend, encoding="utf-8")
-        for name, value in (("plugin.json", manifest), ("decky-provenance.json", provenance)):
-            (stage / name).write_text(
-                json.dumps(value, indent=2, ensure_ascii=True) + "\n", encoding="utf-8"
-            )
+            copied["original_files"][name] = files.copy(name, output)
+            if files.runnable(name):
+                let_run(original, name)
+        wrapper.write(stage, report, files, pid, copied)
         # Reserve rather than replacing any preexisting destination, including empty directories.
         try:
             dest.mkdir()
@@ -440,8 +290,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     try:
-        with args.archive.open("rb") as stream:
-            data = stream.read(ARCHIVE_MAX + 1)
+        data = args.archive
         if args.command == "inspect":
             result = inspect_package(data, args.sha256)
         elif not args.id or args.output is None:

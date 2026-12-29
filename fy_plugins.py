@@ -9,12 +9,24 @@ NAME = re.compile(r"[a-z0-9_-]{1,32}")
 RESERVED_IDS = frozenset(
     ("_core", "core", "modules", "settings", "store", "discover", "developer", "dev", "decky-store")
 )
+NAME_TAKEN = (
+    'This plugin has the same name as a part of Framey, "%s", so it cannot run. Its files are kept.'
+)
 ZERO = (0, 0, 0, 0)
 MACHINE = {"amd64": "x86_64", "arm64": "aarch64"}
 
 
 def ok_id(x):
-    return isinstance(x, str) and bool(NAME.fullmatch(x)) and x not in RESERVED_IDS
+    """Whether a folder of this name can be a plugin. Whether it may run is up to `manifest`, see `name_taken`."""
+    return isinstance(x, str) and bool(NAME.fullmatch(x)) and x != "_core"
+
+
+def name_taken(host, name, meta):
+    """Why a plugin cannot run under this name, or an empty text. `meta` is plugin.json as its maker wrote it."""
+    old = host.use("fy_old_plugins")
+    if name not in RESERVED_IDS or old and old.may_keep(name, meta):
+        return ""
+    return NAME_TAKEN % name
 
 
 def gh(src):
@@ -51,6 +63,12 @@ def valid(m):
     )
 
 
+def guest(host, pid):
+    """The plugin that is only being tried, if it has this id. See fy_guest."""
+    found = getattr(host, "GUEST", None)
+    return found if found and found.pid == pid else None
+
+
 def manifest(host, d):
     if not host.ok_id(d.name):
         return None
@@ -61,7 +79,12 @@ def manifest(host, d):
     except Exception as e:
         host.log("skipping plugin", d.name, e)
         return None
-    m["id"] = d.name
+    trying = getattr(host, "GUEST", None)
+    trying = trying if trying and trying.folder == d else None
+    old = host.use("fy_old_plugins")
+    m["_framey_name_taken"] = name_taken(host, d.name, m)
+    m["_framey_1_0"] = bool(old and not trying and old.made_for_1_0(m))
+    m["id"] = trying.pid if trying else d.name
     for record_name in (".catalog.json", "decky-provenance.json"):
         record_path = d / record_name
         try:
@@ -74,12 +97,19 @@ def manifest(host, d):
                     and isinstance(record.get("sha256"), str)
                 ):
                     m["_framey_decky_managed"] = True
+                    m["_framey_1_0"] = False
+                    m["_framey_name_taken"] = NAME_TAKEN % d.name if d.name in RESERVED_IDS else ""
         except (OSError, ValueError):
             pass
     m.setdefault("name", d.name)
     dv = m.get("data_version")
     m["data_version"] = dv if type(dv) is int and dv >= 0 else 0
     return m
+
+
+def for_1_0(host, meta):
+    """Whether this plugin was made for Framey 1.0. `manifest` has asked fy_old_plugins, which owns the rule."""
+    return bool(meta) and meta.get("_framey_1_0") is True
 
 
 def manifests(host):
@@ -101,7 +131,8 @@ def catalog(host):
 
 
 def plugin_dir(host, pid):
-    return host.PLUGINS / pid
+    trying = guest(host, pid)
+    return trying.folder if trying else host.PLUGINS / pid
 
 
 def dirs(host, pid):
@@ -153,6 +184,9 @@ def source(host, m):
 
 
 def compat(host, m):
+    taken = m.get("_framey_name_taken") if isinstance(m, dict) else None
+    if taken:
+        return {"state": "incompatible", "badge": "name", "msg": taken, "reasons": [taken]}
     p = host.use("fy_pkg")
     return p.decide(m, host.VERSION, host.PLATFORM) if p and isinstance(m, dict) else None
 

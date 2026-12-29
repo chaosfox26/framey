@@ -19,7 +19,7 @@ It then appears under **Plugins** like any other. Turning Decky support off stop
 
 If a plugin takes more than a second to start or to answer, its page says so. If the start then fails, the page says why.
 
-**To get a newer version**, remove the plugin and import it again. Leave **Delete its settings too** off to keep its settings. Do the same with a plugin you imported with an older Framey: it keeps the old limits until you import it again.
+**To get another version**, open the plugin in the Decky Store again. The page offers **Update** when a newer one is out, and any older one under **Version**. Your settings stay, and Framey keeps the version you had, so that you can go back under **Plugins**. If the new one does not start, the former version and its settings come back by themselves. Other files that the plugin changed do not. A plugin you imported with an older Framey gets the newer Framey's own files by itself; the plugin's files stay as they are.
 
 Please report problems to [Framey](https://github.com/chaosfox26/framey/issues), not to Decky or the plugin's author.
 
@@ -28,19 +28,30 @@ Please report problems to [Framey](https://github.com/chaosfox26/framey/issues),
 Framey refuses a package before running anything if it:
 
 - asks to run as administrator,
-- contains programs built for a particular processor,
-- downloads more programs later, or
-- is over 5 MB, or has unusual paths, links or file sizes.
+- contains programs built for a particular processor, as far as Framey can see,
+- downloads more programs later,
+- seems to change Steam's own pages from its Python part, because Framey cannot ask you about that yet, or
+- is over 100 MB, over 150 MB when unpacked, has more than 2,000 files or a page of over 5 MB, or has unusual paths or links.
 
-On 28 December 2026 the Decky Store had 121 plugins. We read all of them and ran none, so this is a judgement, not a test:
+Before an import, and before a check that downloads more than 5 MB, the page says how large the download is and how much space is free. A running check shows how far it is and can be stopped, also after you left the page and came back. Framey stops if the headset would be left with less than 200 MB, and keeps nothing of a download that failed.
 
-| Plugins | Our judgement |
+For some plugins there is something you should know first, for example a part that cannot work here. Then the plugin's page in the Decky Store says it before you import it, and its page under Plugins keeps saying it.
+
+Framey finds programs and changes to Steam's pages by reading the package's files. A plugin that hides them is not found, so import only what you trust.
+
+A plugin may run scripts of its own, and the page before an import says so. That means files its package marks as programs, and scripts for an interpreter of the system, such as `/bin/sh`. They run as you, never as administrator. Framey gives this right only during the import, to the files it has just checked. A script that arrives later does not get it. If the plugin changes one of the checked scripts afterwards, that script keeps the right: the plugin runs as you too and could give it the right itself.
+
+On 28 December 2026 the Decky Store had 121 plugins. We tried each one once, in a closed test room with a stand-in for Steam and without internet, sound or Bluetooth:
+
+| Plugins | What happened |
 |---|---|
-| 11 | Should work in Framey now |
-| 98 | Need something Framey does not have yet |
-| 12 | Made for hardware or programs the Steam Frame does not have |
+| 7 | Every step passed |
+| 14 | Its page opens, but something it asks for is missing |
+| 14 | Needs internet, sound, Bluetooth or a program that the test room does not have |
+| 34 | Stops, or cannot do its work, without Steam's own pages |
+| 52 | Not let in: asks for administrator rights, brings or fetches a program, or is held back because it could do harm |
 
-Nobody has yet confirmed one working fully on a Steam Frame.
+This says how far they get, not that they are useful. Nobody has yet confirmed one working fully on a Steam Frame.
 
 These things do not work in any converted plugin today:
 
@@ -49,7 +60,7 @@ These things do not work in any converted plugin today:
 - Working before you first open the plugin. Its page starts when you open it.
 - Steam Deck hardware, such as its fan, power limits and screen settings.
 
-**What is contacted.** Opening the Decky Store reads [its public list](https://plugins.deckbrew.xyz/plugins). Inspecting or importing downloads that one version, and checks it against the list's SHA-256. Framey says it is Framey, does not send download counts, and waits when the server asks it to slow down.
+**What is contacted.** Opening the Decky Store reads [its public list](https://plugins.deckbrew.xyz/plugins). The pictures of the plugins you are looking at come from Decky's file server, `cdn.tzatzikiweeb.moe`, and from nowhere else. Inspecting or importing downloads that one version, and checks it against the list's SHA-256. Framey says it is Framey, does not send download counts, and waits when the server asks it to slow down.
 
 ## What works in a converted plugin
 
@@ -58,7 +69,7 @@ For plugin makers. Framey does not include Decky, React or Decky's controls. It 
 | Area | Works | Does not |
 |---|---|---|
 | Drawing | Function and class components, common hooks, context, refs | `lazy`, `Suspense`, error boundaries |
-| Controls | Panel sections, buttons, fields, toggles, sliders, dropdowns, text fields, dialogs, simple menus, pages with a side menu | Tabs, progress bars, reorderable lists, carousels |
+| Controls | Panel sections, buttons, fields, toggles, sliders, dropdowns, text fields, dialogs, simple menus, pages with a side menu, tabs, progress bars, reorderable lists, a title bar of its own | Carousels |
 | Calls | `call` and `callable`, for as long as they take; the older `serverAPI` calls | More than 64 unfinished at once |
 | Events | Any name, capitals included, with several values | More than 50 a second, or over 16 KiB each |
 | Pages | Your own routes, in a Framey dialog | Steam's routes and page patches |
@@ -66,7 +77,8 @@ For plugin makers. Framey does not include Decky, React or Decky's controls. It 
 | Downloads | `fetchNoCors` to public `https` addresses, up to 512 KiB | Home-network addresses. A larger reply is an error, never a cut-off file |
 | Pictures | PNG files packed in the plugin: 64 of them, 256 KiB each, 512 KiB in all | Packed CSS, fonts and SVG files |
 | Several script files | `.js` files under `dist/`: 64 of them, 2 MiB each, 8 MiB in all | Packages loaded by name, or from the web |
-| Python | `decky` paths, logger, events, settings; `_main`, `_unload` and the other hooks | Moving old settings, administrator rights |
+| Files | `openFilePicker`, with Framey's own picker: your home folder and other drives | Folders of the system |
+| Python | `decky` paths, logger, events, settings; `_main`, `_unload`, `_uninstall` and the other hooks; moving old settings | Administrator rights |
 
 A plugin that uses something missing says which feature it needed.
 
@@ -97,7 +109,8 @@ A real port works better than a converted package, and it does not need Decky su
 | `decky.emit`, `addEventListener` | `fy.events.emit`, `api.events.on` |
 | `SettingsManager`, `DECKY_PLUGIN_*_DIR` | `fy.settings`, `fy.dirs` |
 | `_main`, `_unload`, `_uninstall`, `_migration` | `startup`, `unload`, `uninstall`, `migrate` |
-| `toaster` | `api.notify` |
+| `toaster` | `api.notify` inside Framey, [`api.steam.notify`](plugins.md#messages-in-steam) while Framey is closed |
+| `Navigation` to a game, the library, downloads or settings | [`api.steam.open`](plugins.md#places-in-steam), after a press |
 | `openFilePicker` | `api.pickFile`, `api.pickFolder` |
 | `useQuickAccessVisible` | `api.visible`, `api.onVisible` |
 | `plugin.json` flags, `package.json` | Framey's [`plugin.json`](plugins.md#pluginjson) |

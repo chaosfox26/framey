@@ -253,6 +253,15 @@ class Settings:
         self._edit(lambda d: d.clear())
 
 
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+
+def lowest_level():
+    """The least important lines that are kept. An odd value leaves out nothing."""
+    level = os.environ.get("FRAMEY_LOG_LEVEL", "").upper()
+    return LEVELS.index(level) if level in LEVELS else 0
+
+
 class Log:
     def __init__(self, pid, logs_dir, stream=None, max_bytes=LOG_MAX, keep=3, per_second=20):
         if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 1:
@@ -264,6 +273,7 @@ class Log:
         self.keep = max(1, keep)
         self.per_second = per_second
         self.dropped = 0
+        self.lowest = lowest_level()
         self._lock = threading.Lock()
         self._clock = time.monotonic
         self._start = None
@@ -287,6 +297,8 @@ class Log:
             self._closed = True
 
     def _emit(self, level, msg, args):
+        if LEVELS.index(level) < self.lowest:
+            return
         try:
             text = str(msg) % args if args else str(msg)
         except Exception:

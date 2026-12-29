@@ -13,9 +13,10 @@ Read these first:
 
 - **One job each.** A module owns its data. Others ask it, through its published functions.
 - **It fails alone.** Framey must start, recover and update itself with any one `fy_*.py` or `fy-*.js` missing or broken.
-- **No code file over 1000 lines**, tests included. Split by job, not to reach a number. A few older files are still longer.
+- **No code file over 1000 lines**, tests included. Split by job, not to reach a number.
 - **Python's standard library only** on the headset. Everything in `package.json` and `requirements-dev.txt` is for your computer.
 - **Existing plugins keep working.** Anything marked stable in the API map is a promise.
+- **What people download stays under 500 files and folders.** Older versions of Framey refuse a bigger update. Tests and most tools are left out of the download, in `.gitattributes`.
 - **A SteamOS update needs nothing from the person.** No reinstalling and no command. A warning is a stopgap, not the fix.
 - **Never claim a test nobody ran**, in the window or in these pages. A test in a pretend browser says nothing about the headset.
 - **Made-up data in tests.** No real names, addresses, serial numbers or home folders.
@@ -26,7 +27,7 @@ A comment should say why, when the code cannot. Do not repeat what the code says
 
 ## Set up
 
-You need Linux, Python 3.12 or newer, and Node.js.
+You need Linux, Python 3.12 or newer, and Node.js. **Clone the repository.** The ZIP from GitHub has no tests.
 
 ```sh
 python3 -m venv .venv
@@ -36,31 +37,39 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run browser:install
 ```
 
-The script tests also need `jsdom`, a pretend browser, in a folder of its own:
-
-```sh
-export FRAMEY_JSDOM="$(mktemp -d)"
-cp .github/ci/package.json .github/ci/package-lock.json "$FRAMEY_JSDOM/"
-npm ci --prefix "$FRAMEY_JSDOM" --ignore-scripts --no-audit --no-fund
-```
-
 ## Checks
 
-Use a computer that does not run Framey. The tests use throwaway folders and made-up replies, and they never need a headset, an administrator password or the live stores. But they are not sealed off from the computer they run on. **Never point them at a running Framey.**
+One command runs everything:
+
+```sh
+python3 tools/check.py
+```
+
+It says what failed, and keeps the full logs in `test-results/check`. A missing tool is an error, never a quiet skip. While you work, run a part:
 
 | What | Command |
 |---|---|
-| Style and types, everything | `npm run check` |
-| Python tests | `python3 -I -m unittest discover -s tests -p 'test_*.py'` |
-| One group of Python tests | `python3 -I -m unittest discover -s tests -p 'test_fy_pkg*.py'` |
-| Fan Control's tests | `python3 -I -m unittest discover -s modules/fan/tests -p 'test_*.py'` |
-| One script test | `node tests/js/api.test.js` |
-| All script tests | `for f in tests/js/*.test.js; do node "$f" \|\| echo "FAILED $f"; done` |
-| Window tests in Chromium | `npm run browser:test` |
-| Decky checks with the network blocked | `python3 -I .github/ci/offline_assessment.py` |
-| The two maps | `python3 tools/maps.py` |
+| Some groups | `python3 tools/check.py python js` |
+| Checks whose name matches | `python3 tools/check.py -k 'updates\|store'` |
+| The names of all checks | `python3 tools/check.py --list` |
+| One Python test file | `python3 -I tests/run.py tests/test_fy_net.py` |
+| How heavy Framey is, next to another commit | `python3 tools/baseline.py --against HEAD` |
 
-GitHub runs most of these on x64 and ARM64 (`.github/workflows/fixture-tests.yml`), but not Fan Control's tests or the maps. It pins its tool versions there. When you raise one, change the version and the lockfile together.
+The groups are:
+
+| Group | It checks |
+|---|---|
+| `structure` | File lengths, the list of Framey's files, stray tests, and the two maps |
+| `style` | Format, common mistakes and types |
+| `python`, `js` | Every `test_*.py` and `*.test.js`, wherever it is |
+| `browser` | The window in Chromium: every `*.spec.mjs` |
+| `weight` | Memory and processor time: at rest at most 40 MB and 0.3% of one core, with the example plugins at most 120 MB, and at most 10% more than the released version. Plugins are compared by what each running one adds |
+
+`TIMED OUT` is not the same as `FAILED`: the check waited too long, often because the computer was busy. Run it again alone, with `-j 1 -k NAME`.
+
+Each check runs in a room of its own: a throwaway home, no network, and stand-ins for `sudo` and `systemctl`. A test that looks for the real Steam or leaves files behind fails. If your Linux does not allow such rooms, the check says so, and on Ubuntu which setting to change. Do not run test files without the room, and **never point them at a running Framey.**
+
+GitHub runs these tests on x64 and ARM64. When you raise a tool's version, change it in the workflow or the lockfile too.
 
 Some limits are checked on purpose, for example that `inject.js` stays under 52 KiB. If a change hits a limit, look for something to remove before you raise it.
 
@@ -90,9 +99,9 @@ python3 tools/maps.py --write
 
 The first sentence of your file becomes its description in `CODE_MAP.md`. Move the row to its section. A new call gets a row in `API_MAP.md`: write one sentence there. `python3 tools/maps.py` names what is still missing.
 
-For a page script `fy-lamp.js`, add it to `MANIFEST` and `PANEL_JS` in `framey.py`. The order in `PANEL_JS` matters, because later scripts use earlier ones. Each script gets `__FY` (Framey), `__fyt` (Framey's own token) and `__trusted` (whether a press was real). Never give the token to a plugin.
+For a page script `fy-lamp.js`, add it to `MANIFEST` in `framey.py` and to `PANEL_JS` in `fy_frontend.py`. The order in `PANEL_JS` matters, because later scripts use earlier ones. Each script gets `__FY` (Framey), `__fyt` (Framey's own token) and `__trusted` (whether a press was real). Never give the token to a plugin.
 
-`MANIFEST` and `PANEL_JS` must stay plain written-out lists. Framey reads them from a new version without running it.
+`MANIFEST` and `PANEL_JS` must stay plain written-out lists. Framey reads `MANIFEST` from a new version without running it, and the tools read both.
 
 ## The window
 

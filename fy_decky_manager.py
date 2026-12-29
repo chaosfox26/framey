@@ -1,12 +1,13 @@
 """Switches the installed Decky runtime on and off, and keeps its saved state.
 
-fy_decky_runtime is the front door and holds the rules both sides share. Plugin workers
-load only that file, so nothing here costs memory in a plugin.
+fy_decky_runtime is the front door, and fy_decky_rules holds the checks both sides share.
+A plugin's helper loads only the rules, so nothing here costs memory in a plugin.
 """
 
 import asyncio
 import contextlib
 import importlib.util
+import inspect
 import os
 from pathlib import Path
 import shutil
@@ -16,7 +17,12 @@ import tempfile
 import threading
 import weakref
 
-import fy_decky_runtime as rules
+import fy_decky_rules as rules
+import fy_decky_runtime
+
+
+async def _await(value):
+    return await value if inspect.isawaitable(value) else value
 
 
 def _in_words(problem):
@@ -59,20 +65,20 @@ class Manager:
         self.calls = set()
         self.enabled, self.error, self.blocked = False, None, False
         try:
-            rules._directory(Path(host.HOME))
+            rules.owned_folder(Path(host.HOME))
             for parent in reversed((self.path.parent, *self.path.parent.parents)):
                 if os.path.lexists(parent):
-                    rules._need(stat.S_ISDIR(parent.lstat().st_mode), "state_parent_alias")
-            self.data = rules._state_file(self.path)
+                    rules.need(stat.S_ISDIR(parent.lstat().st_mode), "state_parent_alias")
+            self.data = rules.read_state(self.path)
         except (OSError, rules.RuntimeError) as error:
-            self.data, self.blocked = rules._default(), True
+            self.data, self.blocked = rules.empty_state(), True
             self.error = self.detail(error)
         self.persisted_enabled = self.data["enabled"]
         self.phase = "error" if self.error else ("disabled" if self.present() else "absent")
 
     def host(self):
         host = self._host()
-        rules._need(host is not None, "host_closed")
+        rules.need(host is not None, "host_closed")
         return host
 
     @staticmethod
@@ -122,12 +128,14 @@ class Manager:
         )
 
     def save(self):
-        rules._need(not self.blocked, "state_unreadable")
-        rules._directory(self.path.parent, create=True)
+        rules.need(not self.blocked, "state_unreadable")
+        rules.owned_folder(self.path.parent, create=True)
         if os.path.lexists(self.path):
-            rules._read(self.path, rules.STATE_MAX)  # Never replace an alias/nonregular state file.
-        raw = rules._encoded(self.data)
-        rules._need(len(raw) <= rules.STATE_MAX, "state_size")
+            rules.read_file(
+                self.path, rules.STATE_MAX
+            )  # Never replace an alias/nonregular state file.
+        raw = rules.to_json(self.data)
+        rules.need(len(raw) <= rules.STATE_MAX, "state_size")
         fd, temporary = tempfile.mkstemp(prefix=".decky-runtime-", dir=self.path.parent)
         try:
             with os.fdopen(fd, "wb") as stream:
@@ -152,19 +160,19 @@ class Manager:
             if not answer.done():
                 answer.set_exception(rules.RuntimeError("stale_generation"))
         self.data["generation"] += 1
-        rules._need(self.data["generation"] < 2**53 - 1, "generation_exhausted")
+        rules.need(self.data["generation"] < 2**53 - 1, "generation_exhausted")
         if persist_off:
             self.data["enabled"] = False
         self.save()
 
     def check(self, generation):
-        rules._need(generation == self.data["generation"], "stale_generation")
+        rules.need(generation == self.data["generation"], "stale_generation")
 
     async def fetch(self, url, limit):
         """Download in a thread of its own. fence() ends the wait; the request ends by itself."""
         host, loop = self.host(), asyncio.get_running_loop()
         self.requests = [thread for thread in self.requests if thread.is_alive()]
-        rules._need(len(self.requests) < 2, "download_busy")
+        rules.need(len(self.requests) < 2, "download_busy")
         answer = loop.create_future()
 
         def settle(raw, error):
@@ -193,21 +201,21 @@ class Manager:
             raw = await answer
         finally:
             self.answers.discard(answer)
-        rules._need(type(raw) is bytes and len(raw) <= limit, "download_size")
+        rules.need(type(raw) is bytes and len(raw) <= limit, "download_size")
         return raw
 
     def erase(self, path):
-        rules._need(
+        rules.need(
             path.parent == self.base / "versions" or path.parent == self.base, "owned_removal_path"
         )
         if not os.path.lexists(path):
             return
-        rules._need(not path.is_symlink() and path.is_dir(), "removal_alias")
+        rules.need(not path.is_symlink() and path.is_dir(), "removal_alias")
         for folder, names, leaves in os.walk(path, followlinks=False):
             os.chmod(folder, 0o700)
             for name in names + leaves:
                 child = Path(folder) / name
-                rules._need(not child.is_symlink(), "removal_alias")
+                rules.need(not child.is_symlink(), "removal_alias")
         shutil.rmtree(path)
 
     def clear_stages(self):
@@ -217,13 +225,13 @@ class Manager:
 
     async def latest(self):
         raw = await self.fetch(rules.METADATA_URL, rules.MANIFEST_MAX)
-        return rules._package().release(raw, self.host().API_GENERATION)
+        return fy_decky_runtime.download_part().release(raw, self.host().API_GENERATION)
 
     async def obtain(self, release, record, generation):
         self.check(generation)
         raw = await self.fetch(release["archive"]["url"], rules.ARCHIVE_MAX)
         self.check(generation)
-        rules._package().install(self, raw, release, record)
+        fy_decky_runtime.download_part().install(self, raw, release, record)
 
     def load(self, record):
         root = self.revision(record)
@@ -242,7 +250,7 @@ class Manager:
             entry = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = entry
             spec.loader.exec_module(entry)
-            rules._need(
+            rules.need(
                 type(getattr(entry, "ABI", None)) is int
                 and entry.ABI == 1
                 and callable(getattr(entry, "frontend_bundle", None))
@@ -269,12 +277,12 @@ class Manager:
         hook = getattr(self.host(), "decky_runtime_stop", None)
         if hook:
             try:
-                await rules._await(hook())
+                await _await(hook())
             except Exception as error:
                 errors.append(error)
         if handle:
             try:
-                await rules._await(handle.entry.shutdown(self.host()))
+                await _await(handle.entry.shutdown(self.host()))
             except Exception as error:
                 errors.append(error)
         if pending:
@@ -291,14 +299,14 @@ class Manager:
         self.handle = self.load(record)
         startup = getattr(self.handle.entry, "startup", None)
         if startup:
-            await rules._await(startup(self.host()))
+            await _await(startup(self.host()))
         self.check(generation)
         self.data["enabled"] = True
         self.save()
         self.enabled, self.phase = True, "enabled"
         hook = getattr(self.host(), "decky_runtime_start", None)
         if hook:
-            await rules._await(hook())
+            await _await(hook())
         self.check(generation)
 
     async def abandon(self):
@@ -315,7 +323,7 @@ class Manager:
             if self.enabled:
                 return self.snapshot()
             try:
-                rules._need(not self.blocked, "state_unreadable")
+                rules.need(not self.blocked, "state_unreadable")
                 async with self.lock:
                     self.check(ticket)
                     generation = ticket + 1
@@ -323,7 +331,7 @@ class Manager:
                     self.phase, self.error = "enabling", None
                 record = self.data["installed"]
                 if record is None or not (self.usable(record) if download else self.present()):
-                    rules._need(download, "runtime_missing")
+                    rules.need(download, "runtime_missing")
                     self.phase = "installing"
                     release, record = await self.latest()
                     await self.obtain(release, record, generation)
@@ -387,10 +395,10 @@ class Manager:
                     raise persistence_error
                 if remove:
                     if self.base.exists():
-                        rules._directory(self.base)
+                        rules.owned_folder(self.base)
                         versions = self.base / "versions"
                         if versions.exists():
-                            rules._directory(versions)
+                            rules.owned_folder(versions)
                             for path in versions.iterdir():
                                 self.erase(path)
                         self.clear_stages()

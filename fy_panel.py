@@ -19,10 +19,11 @@ LAUNCHER_WIDTH = 462  # What inject.js reports; another size rebuilds the window
 NATIVE_TIMEOUT = 4.0  # The helper gives up sooner; this only guards against a fault in it.
 SWITCH_TIMEOUT = 15.0
 CLOSE_TIMEOUT = 1.0
+MISSES_BEFORE_MOVE = 3  # Looks in a row without Steam's window before an open page moves.
 VISIBILITY_ATTEMPTS = 5
 VISIBILITY_INTERVAL = 0.05
 ERROR = fy_panel_trouble.ERROR
-TARGET_ERROR = "Framey cannot place a page beside this app yet. Return to the launcher and retry with Steam open."
+BEHIND_APP = "Framey is in Steam's main window, which your game may hide."
 STARTING = "Framey is still starting. Press again in a moment."
 CLOSING = fy_platform.WINDOW_PROBLEMS["popup_closing"]
 INPUT_NOTICE = (
@@ -39,10 +40,6 @@ class _Failure(Exception):
 
 
 class _Superseded(Exception):
-    pass
-
-
-class _TargetUnavailable(_Failure):
     pass
 
 
@@ -93,6 +90,8 @@ class Controller:
         self._busy = self._applying = self._recovering = self._closed = False
         self._wake = asyncio.Event()
         self._shown = self._interactive = self._ui_visible = None
+        self._menu_open = True  # What SteamVR said last.
+        self._misses = 0
         self._last_align = 0.0
         self._last_poll = 0.0
         self._anchor_x = 0.5
@@ -239,7 +238,6 @@ class Controller:
         if self._closed:
             raise _Failure()
         self._browser = self._browser_factory(self.host)
-        target = await self._resolve_target() if mode == "window" else None
         if mode == "compact":
             await self._browser_call("ensure", "compact", self._launcher_width)
             self._prepared_width = self._launcher_width
@@ -254,36 +252,40 @@ class Controller:
                     await asyncio.sleep(0.1)
         except TimeoutError:
             raise _Failure("window_not_listed") from None
-        if target is not None:
-            await self._native_call("position_right", target)
-        else:
-            await self._position(mode)
+        await self._position(mode, self._native_call)
         self._last_align = asyncio.get_running_loop().time()
         self.available = True
         fy_platform.get(self.host).worked(*WINDOW_CHECKS)
 
-    async def _position(self, mode):
+    async def _position(self, mode, native):
+        """A page stands beside Steam's window, whichever app is in front. Framey cannot find an
+        app's own window, so it never says that it stands beside the app. Steam can hide its window
+        for a moment while others open, so only a missing one sends the page above the bar, and an
+        open page waits for some more looks: it must not jump away from under a press."""
         if mode == "compact":
-            await self._native_call("position_above_bar", self._anchor_x, self._launcher_width)
-        elif mode == "window":
-            await self._native_call("position_right", await self._resolve_target())
+            await native("position_above_bar", self._anchor_x, self._launcher_width)
+        elif mode != "window":
+            await native("position_right")
         else:
-            await self._native_call("position_right")
+            try:
+                await native("position_right", fy_overlay.STEAM_KEY)
+            except _Failure as failure:
+                if failure.code != "steam_window_unavailable":
+                    raise
+                self._misses += 1
+                if self._shown is not True or self._misses >= MISSES_BEFORE_MOVE:
+                    await native("window_above_bar")
+            else:
+                self._misses = 0
 
-    async def _resolve_target(self):
-        if self._browser is None or not callable(getattr(self._browser, "active_target", None)):
-            raise _TargetUnavailable()
-        target = await self._browser.active_target()
-        if (
-            not isinstance(target, dict)
-            or target.get("ok") is not True
-            or target.get("target") != "steam"
-        ):
-            raise _TargetUnavailable(target.get("code") if isinstance(target, dict) else None)
-        # Steam can hide this overlay while its popup windows change. App focus
-        # identifies the target; positioning validates its geometry, and the
-        # dashboard visibility check controls when Framey's window is shown.
-        return fy_overlay.STEAM_KEY
+    async def _app_in_front(self):
+        """Whether Steam names an app in front. A VR game may be running when it names none."""
+        try:
+            async with asyncio.timeout(CLOSE_TIMEOUT):
+                target = await self._browser_factory(self.host).active_target()
+        except Exception:
+            return False
+        return target.get("code") == "app_target_unavailable"
 
     async def toggle_launcher(self, anchor_x=0.5):
         if (
@@ -308,13 +310,20 @@ class Controller:
             self._launcher_task = None
         if result.get("error") and not self._open:
             await self._say_why(result["error"])
+        elif self.mode == "compact" and self._open and not self.visible and not self._closed:
+            # Framey appears together with Steam's menu, which SteamVR reports as closed.
+            self._trouble.record("menu_closed")
+            await self._say_why(fy_platform.WINDOW_PROBLEMS["menu_closed"].words)
         return dict(result, pending=self.status()["pending"])
 
     async def _say_why(self, reason):
         """Nothing is open, so the button is the only place where the person can read it."""
-        words = json.dumps(fy_panel_trouble.at_button(reason))
+        await self._say(fy_panel_trouble.at_button(reason))
+
+    async def _say(self, words):
+        script = "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(words)
         try:
-            await self._call("send", "bar", "window.FYBar&&FYBar.say&&FYBar.say(%s)" % words)
+            await self._call("send", "bar", script)
         except Exception:
             pass
 
@@ -358,6 +367,9 @@ class Controller:
                 await self._call("notify_page", "_core", "notice", notice)
             except Exception:
                 pass
+        if await self._app_in_front():
+            await self._show_opening(False)  # Ending it later would take the words away.
+            await self._say(BEHIND_APP)
         return self.status()
 
     async def _toggle_inside(self):
@@ -406,6 +418,9 @@ class Controller:
         self._launcher_flow = True
         self._anchor_x = anchor_x
         if self.mode == "compact" and self._open:
+            if not self.visible:
+                # Nothing to see, so nothing to close: look again.
+                return await self.panel_changed(True)
             await self._call("ui_panel_route", None)
             await self._call("panel", False)
             return self._closed_reply()
@@ -520,8 +535,6 @@ class Controller:
             state = dict(state) if isinstance(state, dict) else {}
             self._open = getattr(self.host, "PANEL", False) is True
             state["open"] = self._open
-            if mode == "window" and self.mode != "embedded":
-                await self._resolve_target()
             if mode != "embedded" and self.mode == "embedded":
                 await self._prepare_native(mode)
             if self._closed:
@@ -535,12 +548,7 @@ class Controller:
                 await self._close_browser()
             raise
         except Exception as error:
-            target_failed = isinstance(error, _TargetUnavailable)
-            if target_failed:
-                self._trouble.record(error.code)
-                self.error = TARGET_ERROR
-            else:
-                self.error = self._trouble.failed(_code(error), self._now())
+            self.error = self._trouble.failed(_code(error), self._now())
             self.available = False
             if self.mode == "embedded":
                 self._retire()
@@ -549,7 +557,7 @@ class Controller:
                 self.status(),
                 pending=False,
                 requested_mode=None,
-                code="target_unavailable" if target_failed else "unavailable",
+                code="unavailable",
             )
         finally:
             self._busy = False
@@ -594,28 +602,30 @@ class Controller:
 
         try:
             dashboard = await native("dashboard_visible") if opened else False
+            if opened:
+                self._menu_open = dashboard
             wanted = opened and (mode == "floating" or dashboard)
+            if dashboard:
+                fy_platform.get(self.host).worked("menu")
             now = asyncio.get_running_loop().time()
             if (
                 wanted
                 and dashboard
                 and (self._shown is not True or now - self._last_align >= ALIGN_INTERVAL)
             ):
-                if mode == "compact":
-                    await native("position_above_bar", self._anchor_x, self._launcher_width)
-                elif mode == "window":
-                    target = await self._resolve_target()
-                    check()
-                    await native("position_right", target)
-                else:
-                    await native("position_right")
+                await self._position(mode, native)
                 self._last_align = now
             if not wanted and self._interactive is not False:
                 await native("interactive", False)
                 self._interactive = False
             if self._shown != wanted:
-                await browser("show" if wanted else "hide")
-                await native("show_own" if wanted else "hide_own")
+                if wanted:
+                    await browser("show")
+                    await native("show_own")
+                else:
+                    # SteamVR first: Steam's page can be slow, and the window would cover the game.
+                    await native("hide_own")
+                    await browser("hide")
                 self._shown = wanted
             visible = await native("own_visible")
             if visible != wanted:
@@ -658,12 +668,7 @@ class Controller:
             self._recovering = False
 
     async def _recover(self, state, error):
-        if isinstance(error, _TargetUnavailable):
-            # A game in front, or no record of it: the window itself is fine.
-            self._trouble.record(error.code)
-            self.error = TARGET_ERROR
-        else:
-            self.error = self._trouble.failed(_code(error), self._now())
+        self.error = self._trouble.failed(_code(error), self._now())
         self.available = False
         self.mode = "embedded"
         if self._launcher_flow:
@@ -693,12 +698,13 @@ class Controller:
     async def _lost(self, error, was_open):
         """A window that was in place has failed. Nobody is waiting for a click's answer here.
 
-        It may speak or open Framey inside Steam, so never say `was_open` after the person closed it."""
+        It may speak or open Framey inside Steam, so never say `was_open` after the person closed it.
+        With Steam's menu closed nobody asked for anything, so then it does not open there."""
         self._explaining = was_open
         try:
             await self._fallback({"open": was_open}, error)
             if was_open and self._launcher_task is None and not self._closed:
-                if self._launcher_flow and self._trouble.give_up():
+                if self._launcher_flow and self._menu_open and self._trouble.give_up():
                     self._recovering = True
                     try:
                         await self._open_inside(self.error)
@@ -782,7 +788,10 @@ class Controller:
             await self._fallback(state)
             raise
         except Exception as error:
-            await self._fallback(state, error)
+            if self._launcher_flow and self._launcher_task is None:
+                await self._lost(error, self._open)  # The launcher has gone, so the button says it.
+            else:
+                await self._fallback(state, error)
         finally:
             self._pending = None
             self._applying = False

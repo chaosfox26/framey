@@ -11,6 +11,12 @@ ROW_MAX = 512
 VERSION_MAX = 100
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 CDN = "https://cdn.tzatzikiweeb.moe/file/steam-deck-homebrew/versions/"
+# The only place a picture may come from. The page never sees the address.
+PICTURE = re.compile(
+    r"https://cdn\.tzatzikiweeb\.moe/file/steam-deck-homebrew/artifact_images/"
+    r"(?:[\w.()!',+-]|%[0-9A-Fa-f]{2}){1,400}\Z",
+    re.ASCII,
+)
 SOURCES = {
     "decky_stable": {
         "id": "decky_stable",
@@ -46,6 +52,10 @@ def _tag(value):
         raise CatalogError("bad_catalog", "Decky catalog tags are not valid")
     value = display_text(value, 80).casefold()
     return re.sub(r"[^a-z0-9]+", "-", value).strip("-")[:32]
+
+
+def _picture(value):
+    return value if isinstance(value, str) and PICTURE.match(value) else ""
 
 
 def _version(raw):
@@ -104,6 +114,7 @@ def _plugin(item):
         "category": tags[0] if tags else "other",
         "versions": clean_versions,
         "updated": display_text(item.get("updated", ""), 40),
+        "picture": _picture(item.get("image_url")),
         "format": "decky",
     }
 
@@ -154,6 +165,8 @@ def cache_bytes(catalog):
         for key in ("author", "description", "tags", "updated"):
             if row[key]:
                 item[key] = row[key]
+        if row["picture"]:
+            item["image_url"] = row["picture"]
         rows.append(item)
     return json.dumps(rows, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
         "utf-8"

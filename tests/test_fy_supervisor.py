@@ -357,11 +357,11 @@ class FixTests(SupCase):
     async def test_crash_wakes_slot_waiters(self):
         fut = asyncio.get_running_loop().create_future()
         self.sup._freed.append(fut)
-        self.sup._crashed(fy_supervisor._W("a"), "could not start backend")
+        self.sup._crashed(fy_supervisor.Record("a"), "could not start backend")
         self.assertTrue(fut.done())
 
     async def test_forgotten_live_worker_counts_toward_memory(self):
-        w = fy_supervisor._W("a")
+        w = fy_supervisor.Record("a")
         w.state, w.lim = "ready", {"memory_mb": 32}
         self.sup._old.add(w)
         self.assertEqual(self.sup._memory(), 32)

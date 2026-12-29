@@ -78,7 +78,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(packet["payload"], {"v": 1, "name": NAME, "args": ["synthetic stdout\n"]})
 
     def test_raw_sdk_and_protocol_admission_remain_strict(self):
-        for name in [NAME, "a" * 41, "stateUpdate", "bad#id", "line\n", "x\x00y", "é", False, None]:
+        for name in [NAME, "a" * 41, "state update", "bad#id", "line\n", "x\x00y", "é", False, None]:
             self.assertFalse(self.api.events.emit(name, "text"))
             self.assertFalse(fy_proto.event_ok(name, "text"))
         self.assertEqual(len(self.transport.packets), 0)

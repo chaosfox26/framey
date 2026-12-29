@@ -2,9 +2,33 @@
 
 These pages are for the version in development, on the branch `experimental`; the Framey App installs the released one, where the Store and some buttons below are missing. To follow along, [install this version by hand](using.md#install-by-hand).
 
-In a few minutes you will have your own plugin running in the headset. You need a computer with Git and Python 3, and a headset with Framey installed. You do not need Node.js or a build step.
+You can have a plugin of your own running in a minute, in the headset, without a computer. The second part shows how to work on it from a computer.
 
-## 1. Copy the example
+## In the headset
+
+1. Press the Framey icon. At the bottom of the window, press **Add-on dev? Check here**.
+2. Pick a card, such as **A slider that remembers**, and press **Try it**. It runs for real, and Framey forgets it when you leave. **Show the code** shows the very lines that ran.
+3. Press **Make a plugin**, keep the name or type your own, and press **Make it**.
+
+That is your plugin, and it runs. It is in the **test room**: beside your other plugins, with settings of its own.
+
+**Coming back later.** Your plugin is the first line under **Add-on dev? Check here**. It never starts by itself: press **Try it**. So one that gets stuck can still be changed or removed.
+
+**Change it.** Its files are in `~/framey/plugins/TEST/` and the plugin's name, for example `~/framey/plugins/TEST/my-slider`. On the headset's desktop, open `main.js` with any text editor, change a word and save. With **Change it > Reload when I save** turned on, the open page shows the change at once. That switch goes off when Framey starts again.
+
+**When something is wrong,** the page names the file and shows the line, and **Show the log** has all of it. Correct the line, save, and press **Try again**. Your other plugins carry on.
+
+**Start fresh** empties the plugin's settings and keeps its files.
+
+**It's ready** moves it to your other plugins. You choose whether it keeps its settings from the test room.
+
+What the test room is not: a wall. A plugin there runs with the same rights as every plugin, and can read and change your files. Only put code there that you wrote or have read.
+
+## From a computer
+
+You need a computer with Git and Python 3, and a headset with Framey installed. You do not need Node.js or a build step.
+
+### 1. Copy the example
 
 On your computer:
 
@@ -16,7 +40,7 @@ cp -r examples/hello-plugin lamp
 
 `lamp` is your plugin's id. Pick your own: up to 32 lowercase letters, digits, `-` or `_`.
 
-## 2. Name it
+### 2. Name it
 
 Open `lamp/plugin.json` and change these three lines. The `id` must match the folder name.
 
@@ -34,7 +58,7 @@ python3 tools/framey_plugin.py validate lamp
 
 A good plugin prints its details with `"warnings": []`. Otherwise the message says what to fix.
 
-## 3. Put it on the headset
+### 3. Put it on the headset
 
 `frame` is the headset's usual address on your network. Use its IP address if that does not work. The password is the one you set in the headset's Developer settings.
 
@@ -47,7 +71,7 @@ In the headset, press the Framey icon. **Lamp** is now in **Plugins** (close and
 1. Pick **Lamp**, then press **Start**.
 2. Press **Open** and move the slider.
 
-## 4. Change something
+### 4. Change something
 
 In `lamp/backend.py`, change `"Hello, "` to `"Good evening, "`. Then:
 
@@ -67,7 +91,7 @@ Already working on the headset itself? Link your folder once and skip the copyin
 | There is no **Open** button | Press **Start**. A plugin copied in by hand waits for that. |
 | It stopped with an error in `backend.py` | The message is short. The full error is in `~/.local/state/framey/lamp/worker.err` on the headset. |
 | Nothing changed | Did you copy **and** press **Restart**? |
-| Framey itself will not open | Create the empty file `~/.config/framey/safe` on the headset and restart Framey. It starts without plugins. Delete the file when you are done. |
+| A plugin gets in the way | **Settings > Advanced > Start without plugins**. If the window does not open or react, press Framey's icon five times within ten seconds: a card in Steam offers the same. The empty file `~/.config/framey/safe` does it too, from the next start of Framey until you delete it. |
 
 Your plugin's own log is on the headset at `~/.local/state/framey/lamp/plugin.log`. Framey's is:
 
@@ -75,7 +99,7 @@ Your plugin's own log is on the headset at `~/.local/state/framey/lamp/plugin.lo
 journalctl --user -u framey.service -n 100 --no-pager
 ```
 
-**Reload by itself.** Create the empty file `~/.config/framey/developer` on the headset, then open **Settings > Advanced > More settings > Developer tools** and turn on hot reload for your plugin. If it asks for a restart of Framey first, do that. Hot reload switches off after an hour without changes.
+**Reload by itself.** For a plugin in the test room, use **Change it > Reload when I save**. For one among your other plugins, turn on **Settings > Advanced > Developer mode**, then open **More settings > Developer tools** there and turn on hot reload for your plugin. Hot reload switches off after an hour without changes.
 
 ## What the example shows
 
@@ -108,6 +132,6 @@ To let people install it and get updates:
 2. Add `"source": "https://github.com/YOU/YOUR-PLUGIN"` to `plugin.json`.
 3. Raise `version` for each release, and attach the ZIP to a GitHub release.
 
-People can install it with the Framey App's **Add plugin**, or from an `https` link under **Settings > Advanced > Plugin tools**.
+People can install it with the Framey App's **Add plugin**, or from its `https` link: in Framey, open **Settings > Advanced > Add a plugin**, or **Store > File or link**.
 
 Before you say it works on the Steam Frame, try it there. The headset uses an ARM64 processor, so any program you ship needs an ARM64 build. Controls should be at least 48 pixels high.

@@ -1,176 +1,15 @@
-/* The real Framey window, talking to the real service in a throwaway home. */
+/* Framey's first screens: plugins, Store and Settings, in the real window with the real service. */
 import { test, expect } from "@playwright/test";
-import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { createInterface } from "node:readline";
+import { backend, build, calls, close, fits, instead, open, press, shot } from "./home-room.mjs";
 
-const root = resolve(import.meta.dirname, "../..");
-const loader = readFileSync(resolve(root, "framey.py"), "utf8");
-const files = [...loader.match(/\nPANEL_JS = \(([^)]*)\)/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
-const source =
-	"(function(__fyt){" + files.map(f => readFileSync(resolve(root, f), "utf8")).join("\n") + "\n})('test-token')";
-const icon = "data:image/svg+xml," + encodeURIComponent(readFileSync(resolve(root, "icon.svg"), "utf8"));
-
-const service = async () => {
-	const child = spawn(process.env.FRAMEY_PYTHON || "python3", [resolve(root, "tests/fixtures/home_service.py")], {
-		stdio: ["pipe", "pipe", "ignore"],
-		env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-	});
-	const waiting = new Map();
-	let id = 0,
-		ready;
-	const started = new Promise((yes, no) => {
-		ready = yes;
-		child.once("exit", code => no(new Error("the service stopped: " + code)));
-	});
-	createInterface({ input: child.stdout }).on("line", line => {
-		const message = JSON.parse(line);
-		if (message.ready) return ready();
-		waiting.get(message.id)(message.reply);
-		waiting.delete(message.id);
-	});
-	await started;
-	return {
-		call: (method, arg) =>
-			new Promise(done => {
-				waiting.set(++id, done);
-				child.stdin.write(JSON.stringify({ id, method, arg }) + "\n");
-			}),
-		stop: () =>
-			new Promise(done => {
-				child.removeAllListeners("exit");
-				child.once("exit", done);
-				child.stdin.end();
-			}),
-	};
+test.afterEach(close);
+/* Advanced has two pages, the others one. While a page loads, neither its buttons nor the ones for turning are there. */
+const turnTo = async (page, name) => {
+	const wanted = page.getByRole("button", { name });
+	await expect(wanted.or(page.getByRole("button", { name: /^(Next|Previous) page$/ })).first()).toBeVisible();
+	if (!(await wanted.count())) await press(page, "Next page");
 };
-
-/* As in framey.py: after these the service takes the whole window away and loads it again. */
-const RELOAD = ["enable", "disable", "uninstall", "settings_repair", "catalog_install"];
-const build = async page => {
-	const pages = { clock: "Night Clock", notes: "Battery Notes" };
-	const on = (await backend.call("list")).filter(x => x.enabled && pages[x.id]).map(x => [x.id, pages[x.id]]);
-	await page.evaluate(() => {
-		if (window.Framey) window.Framey._k("test-token").dispose();
-		document.querySelectorAll("[data-fy]").forEach(e => e.remove());
-		delete window.Framey;
-	});
-	await page.addScriptTag({ content: source });
-	await page.evaluate(plugins => {
-		const core = window.Framey._k("test-token");
-		window.loadPage = (id, name) =>
-			core
-				.bind(id, id + "-token", { name })
-				.register({ render: box => (box.textContent = id === "clock" ? "The clock's own page" : "Its own page") });
-		plugins.forEach(([id, name]) => window.loadPage(id, name));
-		window.Framey.restore();
-	}, on);
-};
-/* rebuilt: when the last request that can load the window again is over, and the new window is there. */
-let backend, calls, instead, rebuilt;
-const open = async page => {
-	backend = await service();
-	calls = [];
-	instead = {};
-	rebuilt = Promise.resolve();
-	page.on("pageerror", error => calls.push("PAGE ERROR " + error.message));
-	await page.setViewportSize({ width: 800, height: 720 });
-	await page.route("**/*", route =>
-		route.request().url() === "https://framey.test/"
-			? route.fulfill({
-					contentType: "text/html",
-					body: "<!doctype html><html><body style='margin:0;background:#000'></body></html>",
-				})
-			: route.abort(),
-	);
-	await page.exposeFunction("toService", async raw => {
-		const request = JSON.parse(raw);
-		if (request.method !== "panel") calls.push(request.method);
-		if (!request.id) return;
-		let over = () => {};
-		if (RELOAD.includes(request.method)) rebuilt = new Promise(done => (over = done));
-		const reply = await (instead[request.method] || (arg => backend.call(request.method, arg)))(request.arg);
-		/* Framey loads the plugin's page into the window before it answers. */
-		if (request.method === "reload_one" && reply.ok) await page.evaluate(id => window.loadPage(id, id), request.arg);
-		await page
-			.evaluate(([gen, id, value]) => window.Framey._reply(gen, id, value), [request.gen, request.id, reply])
-			.catch(() => {});
-		if (RELOAD.includes(request.method) && !reply.error) await build(page);
-		over();
-	});
-	await page.goto("https://framey.test/");
-	await page.evaluate(iconUrl => {
-		window.FY_ICON_URL = iconUrl;
-		window.FY_RUNTIME = {
-			version: "1.1.0",
-			api: 1,
-			lang: "en",
-			platform: "linux-aarch64",
-			trusted_input: "require",
-			panel_navigation: "launcher",
-			panel_layout: "window",
-		};
-		window.fyCall = function (raw) {
-			window.toService(raw);
-		}.bind(null);
-	}, icon);
-	await build(page);
-	await page.evaluate(() => window.Framey.open("#home"));
-	await expect(page.getByRole("button", { name: /^Night Clock/ })).toBeVisible();
-};
-test.afterEach(async () => {
-	if (backend) await backend.stop();
-	backend = null;
-	expect(calls.filter(x => x.startsWith("PAGE ERROR"))).toEqual([]);
-});
-
-/* Nothing cut off, nothing overlapping, and every target big enough for a shaky pointer. */
-const fits = async page => {
-	const wrong = await page.evaluate(() => {
-		const panel = document.querySelector(".fy-panel"),
-			box = panel.querySelector(".fyh"),
-			frame = panel.getBoundingClientRect(),
-			found = [];
-		if (frame.width !== 560 || frame.height !== 520) found.push("window is " + frame.width + "x" + frame.height);
-		if (box.scrollHeight > box.clientHeight + 1) found.push("content is taller than the window");
-		const visible = [...box.querySelectorAll(".fyh-b")].filter(e => !e.hidden);
-		visible.forEach(e => {
-			const r = e.getBoundingClientRect();
-			const name = e.getAttribute("aria-label");
-			if (Math.min(r.width, r.height) < 63.5) found.push("small: " + name);
-			if (r.left < frame.left || r.right > frame.right || r.top < frame.top || r.bottom > frame.bottom)
-				found.push("outside: " + name);
-			visible.forEach(o => {
-				const s = o.getBoundingClientRect();
-				if (o !== e && r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1)
-					found.push("overlap: " + name + " / " + o.getAttribute("aria-label"));
-			});
-		});
-		const about = box.querySelector(".fyh-about"),
-			last = about && about.lastElementChild;
-		if (last && last.getBoundingClientRect().bottom > about.getBoundingClientRect().bottom + 1)
-			found.push("text cut off: " + last.textContent.slice(0, 40));
-		box.querySelectorAll(".fyh-act,.fyh-tab,.fyh-tag,.fyh-pages").forEach(e => {
-			if (e.scrollWidth > e.clientWidth + 1) found.push("label cut: " + e.textContent);
-		});
-		box.querySelectorAll(".fyh-said").forEach(e => {
-			if (e.scrollHeight > e.clientHeight + 1) found.push("message cut: " + e.textContent);
-		});
-		return found;
-	});
-	expect(wrong).toEqual([]);
-};
-const press = async (page, name, role = "button") => {
-	await page.getByRole(role, { name, exact: typeof name === "string" }).click();
-	/* Some presses make the service load the whole window again, so wait until the pressed control has finished. */
-	await expect(page.locator(".fyh [data-busy]")).toHaveCount(0);
-	await rebuilt;
-	await expect(page.locator(".fyh")).not.toContainText("Loading…");
-	await fits(page);
-};
-const shot = (page, name, part = page.locator(".fy-panel")) =>
-	process.env.FRAMEY_SHOTS ? part.screenshot({ path: resolve(process.env.FRAMEY_SHOTS, name + ".png") }) : null;
 
 test("plugins can be opened, turned off, repaired and removed", async ({ page }) => {
 	await open(page);
@@ -218,6 +57,32 @@ test("plugins can be opened, turned off, repaired and removed", async ({ page })
 	await press(page, "Check for updates");
 	await expect(page.getByText("All up to date")).toBeVisible();
 });
+
+const NOTES = Object.values(JSON.parse(readFileSync("decky_runtime/compat/reviewed.json", "utf8")).packages);
+for (const height of [720, 600])
+	test(`what a person must know about a reviewed plugin is read whole, ${height} high`, async ({ page }) => {
+		await open(page);
+		await page.setViewportSize({ width: 800, height });
+		const { note } = NOTES.toSorted((a, b) => b.note.length - a.note.length)[0];
+		const [row] = (await backend.call("list")).filter(x => x.id === "map");
+		for (const state of [
+			{},
+			{ enabled: false },
+			{ has_page: false },
+			{ fail: { msg: "TypeError: made-up problem" } },
+		]) {
+			instead.list = async () => [{ ...row, decky_compat: { note }, ...state }];
+			await press(page, "Settings");
+			await press(page, "Plugins");
+			await press(page, /^Wrist Map/);
+			const words = page.getByText(note, { exact: true });
+			await shot(page, "noted-" + height + "-" + Object.keys(state).join());
+			await expect(words).toBeVisible();
+			expect(await words.evaluate(e => e.scrollHeight <= e.clientHeight + 1), "no line of it is cut").toBe(true);
+			await fits(page);
+			await press(page, "Back");
+		}
+	});
 
 test("a plugin copied in by hand can be started and opened", async ({ page }) => {
 	await open(page);
@@ -353,6 +218,7 @@ test("Back and Close never move, and only a plugin that does not fit gets a wide
 	const back = await where(page, "Back"),
 		close = await where(page, "Close");
 	for (const name of [/^Plugin tools/, /^Memory/, /^Upkeep checks/, /^More settings/]) {
+		await turnTo(page, name);
 		await page.getByRole("button", { name }).click();
 		await expect(page.locator(".fyh")).toHaveCount(0);
 		expect([await where(page, "Back"), await where(page, "Close")]).toEqual([back, close]);
@@ -397,7 +263,13 @@ test("Back and Close never move, and only a plugin that does not fit gets a wide
 	expect(await size(page)).toEqual([778, 520]);
 });
 
-test("the Store says what fits this headset and installs a plugin", async ({ page }) => {
+const findStarter = async page => {
+	await press(page, "Search");
+	await page.getByLabel("Search the Store").fill("starter");
+	await press(page, /^Starter/);
+};
+
+test("the Store says what fits this headset", async ({ page }) => {
 	await open(page);
 	await press(page, "Store");
 	await shot(page, "store");
@@ -408,7 +280,9 @@ test("the Store says what fits this headset and installs a plugin", async ({ pag
 	await page.getByRole("button", { name: "More filters" }).click();
 	await expect(page.locator(".fyh")).toHaveCount(0);
 	await shot(page, "older-store");
-	await page.locator(".fy-panel-header").getByRole("button", { name: "Back" }).click();
+	/* The full Store has its own bar, and there is only one way back on the screen. */
+	await expect(page.getByRole("button", { name: "Back", exact: true }).filter({ visible: true })).toHaveCount(1);
+	await page.locator("[data-catalog-window]").getByRole("button", { name: "Back" }).click();
 	await press(page, "Search");
 	for (const [word, name, verdict] of [
 		["desk", /^Desk Only/, "Won't work on this headset"],
@@ -422,9 +296,16 @@ test("the Store says what fits this headset and installs a plugin", async ({ pag
 		await shot(page, "store-" + word);
 		const install = page.getByRole("button", { name: "Install", exact: true });
 		if (verdict.startsWith("Won't")) await expect(install).toHaveCount(0);
-		if (word !== "starter") await press(page, "Back");
-		if (word !== "starter") await expect(page.getByLabel("Search the Store")).toHaveValue(word);
+		if (verdict.startsWith("Should")) await expect(install).toBeVisible();
+		await press(page, "Back");
+		await expect(page.getByLabel("Search the Store")).toHaveValue(word);
 	}
+});
+
+test("the Store installs a plugin after one question", async ({ page }) => {
+	await open(page);
+	await press(page, "Store");
+	await findStarter(page);
 	await press(page, "Install");
 	await expect(page.getByText("Plugins can do anything you can do on this headset.")).toBeVisible();
 	await shot(page, "review");
@@ -433,11 +314,30 @@ test("the Store says what fits this headset and installs a plugin", async ({ pag
 	expect((await backend.call("list")).some(x => x.id === "starter")).toBe(true);
 });
 
-const findStarter = async page => {
-	await press(page, "Search");
-	await page.getByLabel("Search the Store").fill("starter");
-	await press(page, /^Starter/);
-};
+test("a hidden plugin that is installed again says so, and one press shows it", async ({ page }) => {
+	await open(page);
+	await backend.call("update_ask", { answered: true });
+	const install = async said => {
+		await press(page, "Store");
+		await findStarter(page);
+		await press(page, "Install");
+		await press(page, "Install");
+		await expect(page.getByText(said)).toBeVisible();
+	};
+	const hidden = async () => (await backend.call("state_get")).hidden;
+	await install("Starter is ready");
+	await backend.call("mod_hide", { id: "starter", hidden: true });
+	await backend.call("uninstall", { id: "starter", purge: false });
+	await install("Ready to use");
+	expect(await hidden()).toEqual(["starter"]);
+	await expect(page.getByText("It is hidden from the launcher, as you chose.")).toBeVisible();
+	await shot(page, "still-hidden");
+	await press(page, "Show it");
+	await expect(page.getByText("It is no longer hidden")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Show it" })).toHaveCount(0);
+	await shot(page, "shown-again");
+	expect(await hidden()).toEqual([]);
+});
 
 test("an install says how far it is, and offers Cancel only while that can work", async ({ page }) => {
 	await open(page);
@@ -541,6 +441,7 @@ test("with the keys alone: Cancel keeps the focus, Escape goes back, and a failu
 	await press(page, "Settings");
 	await press(page, /^Advanced/);
 	for (const name of [/^Plugin tools/, /^Upkeep checks/]) {
+		await turnTo(page, name);
 		await page.getByRole("button", { name }).press("Enter");
 		await expect(page.locator(".fyh")).toHaveCount(0);
 		await page.keyboard.press("Escape");
@@ -576,6 +477,52 @@ test("the question before an update that replaces the older Framey fits, also wi
 	await fits(page);
 	await shot(page, "update-question");
 });
+
+/* Two presses on one spot, as a shaky hand makes them. */
+const twice = async (page, name, part) => {
+	const box = await page.getByRole("button", { name }).first().boundingBox(),
+		spot = [box.x + box.width * part, box.y + box.height / 2];
+	await page.mouse.click(...spot);
+	await page.waitForTimeout(150);
+	await page.mouse.click(...spot, { clickCount: 2 });
+	await page.waitForTimeout(150);
+};
+for (const [name, method] of [
+	[/^Remove/, "uninstall"],
+	[/^Go back a version/, "rollback"],
+	["Update Framey", "loader_update"],
+])
+	test("a double press does not answer the question it opens: " + method, async ({ page }) => {
+		await open(page);
+		const sent = [];
+		for (const x of ["uninstall", "rollback"])
+			instead[x] = async arg => {
+				sent.push([x, arg]);
+				return { error: "Made-up fault" };
+			};
+		instead.list = async arg => (await backend.call("list", arg)).map(x => ({ ...x, held: x.id === "clock" }));
+		const candidate = { tag: "v0.9.0", commit: "abc" };
+		instead.loader_check = async () => ({ loader: { state: "update", latest: "0.9.0", downgrade: true, candidate } });
+		instead.loader_update = async arg => {
+			if (arg.confirm) sent.push(["loader_update", arg]);
+			return { confirm: "Version 0.9.0 is older than yours." };
+		};
+		for (const part of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+			await page.evaluate(() => window.localStorage.clear());
+			await build(page);
+			await page.evaluate(() => window.Framey.open("#home"));
+			if (method === "loader_update") {
+				await press(page, "Settings");
+				await press(page, "Check for updates");
+			} else {
+				await page.getByRole("button", { name: /^Night Clock/ }).click();
+				await page.getByRole("button", { name: "More for Night Clock" }).click();
+				await press(page, "More for Night Clock");
+			}
+			await twice(page, name, part);
+		}
+		expect(sent).toEqual([]);
+	});
 
 /* The words are all there, and none of them is hidden behind "…". */
 const whole = async (page, words) => {
@@ -644,13 +591,92 @@ test("an offline Store offers a refresh and never installs from the saved list",
 	await press(page, "Store");
 	await expect(page.getByText("Saved list")).toBeVisible();
 	await press(page, /^Starter/);
+	await expect(page.getByText(/^This list came with Framey/)).toBeVisible();
+	await shot(page, "store-offline");
 	await expect(page.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
 	await press(page, "Refresh first");
+	/* The refresh is over when the list is back, and not before. */
+	await expect(page.getByText("No connection. You can look, but not install.")).toBeVisible();
+	await shot(page, "refresh-offline");
 	expect(calls).not.toContain("catalog_install");
+});
+
+test("without a connection the line under the list is whole on every page, and the first offers Refresh again", async ({
+	page,
+}) => {
+	await open(page);
+	const list = await backend.call("catalog_list", { source: "stable" });
+	const more = [...list.rows, ...list.rows.map(x => ({ ...x, id: x.id + "-2", name: x.name + " Two" }))];
+	const line = "No connection. You can look, but not install.";
+	const old = Object.assign({ reason: "old" }, { message: (await backend.call("fixture_holds")).old });
+	for (const [name, rows] of [
+		["one-page", list.rows.slice(0, 3)],
+		["pages", more],
+	])
+		for (const hold of [null, old]) {
+			instead.catalog_list = async () => ({ ...list, rows, stale: true, hold, no_connection: true });
+			await press(page, "Store");
+			for (const button of ["Search", "File or link"])
+				await expect(page.getByRole("button", { name: button })).toBeVisible();
+			await shot(page, "saved-" + name + (hold ? "-old" : ""));
+			await press(page, "Refresh");
+			await expect(page.getByText(line)).toBeVisible();
+			await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+			await shot(page, "offline-" + name + (hold ? "-old" : ""));
+			if (name === "pages") {
+				await press(page, "Next page");
+				await expect(page.getByText("Saved list")).toBeVisible();
+				await expect(page.getByRole("button", { name: "Previous page" })).toBeVisible();
+				await expect(page.getByRole("button", { name: "Next page" })).toBeVisible();
+				await shot(page, "saved-page-2" + (hold ? "-old" : ""));
+				await press(page, "Refresh");
+				await expect(page.getByText(line)).toBeVisible();
+				await shot(page, "offline-page-2" + (hold ? "-old" : ""));
+				await press(page, "Next page");
+				await expect(page.getByRole("button", { name: "Next page" })).toHaveCount(0);
+				await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+				await shot(page, "saved-last-page" + (hold ? "-old" : ""));
+			}
+			await press(page, "Plugins");
+		}
+});
+
+test("each reason why a list cannot be installed from is whole, also beside a long name and maker", async ({
+	page,
+}) => {
+	await open(page);
+	const holds = Object.entries(await backend.call("fixture_holds"));
+	expect(holds.length).toBeGreaterThan(3);
+	const list = await backend.call("catalog_list", { source: "stable" });
+	const long = list.rows.find(x => x.id === "starter");
+	Object.assign(long, {
+		name: "Starter With A Very Long Name That Goes On",
+		maker: "Somebody With A Rather Long Name Too",
+	});
+	list.rows = [long];
+	for (const [width, height] of [
+		[800, 720],
+		[582, 542],
+	]) {
+		await page.setViewportSize({ width, height });
+		for (const [reason, message] of holds) {
+			instead.catalog_list = async () => ({ ...list, stale: true, hold: { reason, message } });
+			await press(page, "Store");
+			await press(page, /^Starter/);
+			await expect(page.getByText(message)).toBeVisible();
+			await shot(page, "held-" + reason + "-" + width);
+			await expect(
+				page.getByRole("button", { name: reason === "newer_list" ? "Update Framey" : "Refresh first" }),
+			).toBeVisible();
+			await press(page, "Back");
+			await press(page, "Plugins");
+		}
+	}
 });
 
 /* Opens an older page and comes back to the very screen it was opened from. */
 const visit = async (page, name, picture) => {
+	await turnTo(page, name);
 	await page.getByRole("button", { name }).click();
 	await expect(page.locator(".fyh")).toHaveCount(0);
 	await expect(page.locator(".fy-panel")).not.toContainText("did not load");
@@ -671,7 +697,15 @@ test("settings save, explain failures and reach every older page and back", asyn
 	expect((await backend.call("state_get")).prefs.notify_loader).toBe(true);
 	await press(page, "Check for updates");
 	await expect(page.getByText(/Could not check/)).toBeVisible();
+	await fits(page);
 	await shot(page, "updates");
+	await press(page, "Next page");
+	await press(page, "Test versions", "switch");
+	await expect(page.getByText("Now check for updates")).toBeVisible();
+	expect((await backend.call("state_get")).prefs.test_versions).toBe(true);
+	await fits(page);
+	await shot(page, "test-versions");
+	await press(page, "Back");
 	await visit(page, /^Versions and notes/, "older-updates");
 	await press(page, "Back");
 	await press(page, /^Decky plugins/);
@@ -684,7 +718,56 @@ test("settings save, explain failures and reach every older page and back", asyn
 	await press(page, "Back");
 	await press(page, /^Advanced/);
 	await shot(page, "advanced");
+	await press(page, /^Add a plugin/);
+	await expect(page.getByRole("button", { name: /^From a link/ })).toBeVisible();
+	await press(page, "Back");
 	for (const name of [/^Plugin tools/, /^Memory/, /^Upkeep checks/, /^More settings/]) await visit(page, name);
+});
+
+test("a plugin that shows messages in Steam has a switch for them, and all five choices fit", async ({ page }) => {
+	await open(page);
+	instead.list = async () => (await backend.call("list")).map(x => ({ ...x, messages: x.id === "timer" }));
+	await press(page, "Store");
+	await press(page, "Plugins");
+	await press(page, /^Pocket Timer/);
+	await press(page, "More for Pocket Timer");
+	await shot(page, "messages");
+	const toggle = page.getByRole("switch", { name: "Pocket Timer, messages in Steam" });
+	await expect(toggle).toHaveAttribute("aria-checked", "true");
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-checked", "false");
+	expect((await backend.call("state_get")).quiet).toEqual(["timer"]);
+	await shot(page, "messages-off");
+});
+
+test("a real press on a plugin's page opens a place in Steam, and a script's click does not", async ({ page }) => {
+	await open(page);
+	const asked = [];
+	instead.steam_open = async arg => (asked.push(arg), { opened: true });
+	await page.evaluate(() => {
+		const said = (window.said = []);
+		window.Framey._k("test-token")
+			.bind("lamp", "lamp-token", { name: "Lamp" })
+			.register({
+				render(box, api) {
+					const go = document.createElement("button");
+					go.textContent = "Show in library";
+					go.onclick = () =>
+						api.steam.open("game", { appId: 42 }).then(
+							reply => said.push(reply.opened),
+							error => said.push(error.code),
+						);
+					box.append(go);
+				},
+			});
+		window.Framey.open("lamp");
+	});
+	const go = page.getByText("Show in library");
+	await go.evaluate(e => e.click());
+	await expect.poll(() => page.evaluate(() => window.said)).toEqual(["not_pressed"]);
+	await go.click();
+	await expect.poll(() => page.evaluate(() => window.said)).toEqual(["not_pressed", true]);
+	expect(asked).toEqual([{ place: "game", appId: 42, pid: "lamp" }]);
 });
 
 test("everything can be reached with arrow keys", async ({ page }) => {

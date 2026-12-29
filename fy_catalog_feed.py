@@ -15,7 +15,7 @@ from pathlib import Path
 import fy_net
 import fy_pkg
 import fy_store
-from fy_catalog_format import CATALOG_MAX, REPO, SLUG, CatalogError, clean_text
+from fy_catalog_format import CATALOG_MAX, REPO, SLUG, STOPS, CatalogError, clean_text
 
 CACHE_MAX = 1_572_864
 TTL, RETRY = 86400, 900
@@ -183,7 +183,11 @@ class CatalogFeed:
     # Each catalog supplies these four.
 
     def _records(self):
-        """The saved copies by key: catalog, times, last error and retry time."""
+        """The saved copies by key: catalog, times, last error and retry time.
+
+        stopped holds one of STOPS once a whole list came that cannot be used. It may withdraw
+        something, so whatever goes wrong afterwards, it stays until a list can be read again.
+        """
         raise NotImplementedError
 
     def _parse(self, data):
@@ -241,6 +245,7 @@ class CatalogFeed:
             "checked_at": checked,
             "error": access.message if access else failed,
             "retry_after": retry,
+            "stopped": next((code for code in STOPS if code == value.get("stopped")), ""),
         }
         if catalog is not None:
             record["catalog"] = catalog
@@ -279,10 +284,12 @@ class CatalogFeed:
         access = response_access(reply, self.now(), self.server)
         if access:
             raise access
-        if not isinstance(reply, dict) or reply.get("status") != 200 or reply.get("truncated"):
+        if not isinstance(reply, dict) or reply.get("status") != 200:
             raise CatalogError(
                 "download_failed", "%s did not return a complete catalog" % self.server
             )
+        if reply.get("truncated"):
+            raise CatalogError("too_large", "%s sent a catalog that is too large" % self.server)
         if isinstance(reply.get("text"), str):
             return reply["text"]
         try:
@@ -300,6 +307,7 @@ class CatalogFeed:
                 "checked_at": now,
                 "error": "",
                 "retry_after": 0,
+                "stopped": "",
             }
             waiting = self._records().get(key, {}).get("archive_access")
             if waiting:
@@ -317,7 +325,11 @@ class CatalogFeed:
                 checked_at=now,
                 error=message,
                 retry_after=now + (access.retry_after if access else RETRY),
+                no_connection=isinstance(error, fy_net.NetError)
+                and error.code in ("network", "timeout"),
             )
+            if isinstance(error, CatalogError) and error.code in STOPS:
+                record["stopped"] = error.code
             record.pop("access_code", None)
             if access:
                 record["access_code"] = access.code

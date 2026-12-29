@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import errno
+import functools
 import hashlib
 import http.client
 import inspect
@@ -16,6 +17,8 @@ import fy_pkg
 import fy_store
 from fy_catalog_feed import finish, settle
 from fy_catalog_format import REPO, CatalogError, decode_json, encode_json, read_receipt
+from fy_update_keep import KeptCopy
+from fy_update_words import UpdateError
 
 FAN_REPOSITORY = "https://github.com/chaosfox26/frame-fan"
 NOTICES = (
@@ -45,6 +48,8 @@ ROLLED_BACK = (
     "The update did not start, so the version and settings you had are back. "
     "Other files it changed were not put back. Reason: "
 )
+CHECKOUT = "This plugin's folder is your own Git project. Framey never replaces one."
+ASIDE = "The version you had is kept aside. Restart Framey to bring it back."
 STORAGE_FULL = (
     "The headset's storage is full. Nothing was changed. Free some space, then try again."
 )
@@ -81,7 +86,11 @@ def work_folder(host):
     Every start of Framey deletes the .stage- folders among its plugins, and only Framey
     makes those, so one left by a power cut goes too.
     """
-    Path(host.PLUGINS).mkdir(parents=True, exist_ok=True)
+    folder = Path(host.PLUGINS)
+    if folder.is_symlink() and not folder.is_dir():
+        text = "Your plugins folder is a link to a place that is not there now. Bring it back, then try again."
+        raise CatalogError("plugins_away", text)
+    folder.mkdir(parents=True, exist_ok=True)
     return tempfile.TemporaryDirectory(prefix=".stage-work.", dir=host.PLUGINS)
 
 
@@ -89,7 +98,13 @@ def _pending(host, pid):
     return getattr(host, "pending", lambda _: None)(pid)
 
 
-def _frozen(host, pid):
+def only_aside(host, pid):
+    """Undoing an update failed, so the working version is still .old-NAME. The next start puts it back."""
+    dest = Path(host.PLUGINS) / pid
+    return not os.path.lexists(dest) and os.path.lexists(dest.with_name(".old-" + pid))
+
+
+def frozen(host, pid):
     state = host.settings() if hasattr(host, "settings") else {}
     modules = state.get("modules", {}) if isinstance(state, dict) else {}
     frozen = modules.get("frozen", {}) if isinstance(modules, dict) else {}
@@ -126,11 +141,15 @@ def installed_state(host, entry, decision):
         reason = "This module is linked; manage it from Modules"
     elif installed and (not isinstance(existing, dict) or "privileged" in existing):
         reason = "Use the module's protected update action"
-    elif installed and _frozen(host, pid):
+    elif installed and frozen(host, pid):
         reason = "Unfreeze this module from Modules before updating"
     elif installed and current is not None and candidate is not None and candidate < current:
         reason = "A newer version is installed"
-    elif installed and (os.path.lexists(dest.with_name(".old-" + pid)) or _pending(host, pid)):
+    elif only_aside(host, pid):
+        reason = ASIDE
+    elif installed and getattr(host, "own_work", lambda _: False)(dest):
+        reason = CHECKOUT
+    elif installed and _pending(host, pid):
         reason = "Keep or restore the previous version from Modules first"
     elif installed and not newer:
         reason = "Already installed; manage it from Modules"
@@ -227,15 +246,6 @@ def _check_destination(host, row, update):
     now = installed_state(host, row, fy_catalog_compat.decide(row, host))
     if not now["eligible"]:
         raise CatalogError("not_eligible", now["reason"])
-    if os.path.lexists(dest.with_name(".old-" + pid)) or _pending(host, pid):
-        raise CatalogError(
-            "pending", "Keep or restore the previous version before installing another"
-        )
-    if dest.exists():
-        existing = fy_store.read_json(dest / "plugin.json", {}, 65536)
-        if not isinstance(existing, dict) or "privileged" in existing:
-            raise CatalogError("protected", "Use the module's protected update action")
-    return dest
 
 
 def _record_origin(row, package, manifest):
@@ -327,7 +337,7 @@ async def _undo(host, pid, dest, updated, settings):
         await settle(host.reload(pid))
 
 
-async def _start(host, pid, dest, updated):
+async def _start_or_undo(host, pid, dest, updated):
     """Load the new files; if they do not start, bring back what was there before."""
     settings = _Settings(host, pid)
     try:
@@ -347,29 +357,54 @@ async def _start(host, pid, dest, updated):
         raise CatalogError(error.code if known else "load_failed", ROLLED_BACK + reason) from error
 
 
+def swap_in(host, pid, fill, job):
+    """Put what fill writes in the plugin's place. The version from before stays beside it, so one can go back."""
+    dest = Path(host.PLUGINS) / pid
+    updated = dest.exists()
+    kept = KeptCopy(host, dest)
+
+    def whole(stage):
+        fill(stage)
+        job.commit()
+        kept.release()
+
+    try:
+        kept.set_aside()
+        host.stage_swap(pid, whole, keep=True)
+    except BaseException as error:
+        kept.settle()
+        if isinstance(error, UpdateError):
+            raise CatalogError(error.code, error.message) from error
+        raise
+    return dest, updated, kept
+
+
+async def start_swapped(host, pid, swapped, job):
+    """Start what swap_in put in place. If it fails, both versions from before are back."""
+    dest, updated, kept = swapped
+    try:
+        job.stage("start")
+        await _start_or_undo(host, pid, dest, updated)
+    finally:
+        await asyncio.to_thread(kept.settle)
+    return updated
+
+
 async def _put_in_place(host, row, data, job, update):
-    """Unpack, check and swap in a download; returns its folder and whether one was replaced."""
+    """Unpack, check and swap in a download."""
     with work_folder(host) as temporary:
         package, manifest = await _unpack(host, row, data, Path(temporary) / "tree")
-        dest = _check_destination(host, row, update)
-        updated = dest.exists()
+        _check_destination(host, row, update)
         _record_origin(row, package, manifest)
         job.stage("install")
-
-        def fill(stage):
-            shutil.copytree(package, stage)
-            job.commit()
-
-        await asyncio.to_thread(host.stage_swap, row["id"], fill, keep=True)
-    return dest, updated
+        copy = functools.partial(shutil.copytree, package)
+        return await asyncio.to_thread(swap_in, host, row["id"], copy, job)
 
 
 async def _change(host, row, data, job, update):
     with naming_full_storage():
-        dest, updated = await _put_in_place(host, row, data, job, update)
-    job.stage("start")
-    await _start(host, row["id"], dest, updated)
-    return updated
+        swapped = await _put_in_place(host, row, data, job, update)
+    return await start_swapped(host, row["id"], swapped, job)
 
 
 async def install_package(host, row, job, update):

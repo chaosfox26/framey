@@ -1,16 +1,13 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { makeDom } = require("./harness");
-const files = ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-settings.js"];
-const settle = async () => {
-	for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r));
-};
+const { boot: bootWindow, settle } = require("./window-fixture");
+const plain = value => JSON.parse(JSON.stringify(value));
 const candidate = { tag: "v2.0.0", commit: "a".repeat(40), published: "2026-10-01" };
 function boot(over = {}) {
-	const requests = [];
 	const replies = {
 		loader: { commit: "1234567", kept: true },
+		loader_done: { ok: true },
 		state_get: {
 			prefs: {
 				autocheck: false,
@@ -35,44 +32,12 @@ function boot(over = {}) {
 		loader_check: { loader: { state: "update", notes: "fixture notes" }, candidate, installed: { version: "1.0.0" } },
 		...over,
 	};
-	const env = makeDom({
-		before(w) {
-			w.FY_RUNTIME = {
-				version: "1.0.0",
-				api: 1,
-				lang: "en",
-				platform: "linux",
-				panel_navigation: "launcher",
-				panel_layout: "window",
-			};
-			w.fyCall = function (payload) {
-				const request = JSON.parse(payload);
-				requests.push(request);
-				if (!request.id) return;
-				const value = replies[request.method] ?? { error: "unhandled " + request.method };
-				Promise.resolve(typeof value === "function" ? value(request.arg) : value).then(reply =>
-					w.Framey._reply(request.gen, request.id, reply),
-				);
-			}.bind(null);
-		},
-		loadFiles: files,
-	});
-	const K = env.window.__S.K;
-	const box = env.document.querySelector("[role=tabpanel]");
-	const control = name =>
-		[...box.querySelectorAll("[aria-label]")].find(node => node.getAttribute("aria-label") === name);
-	const click = async name => {
-		assert.ok(control(name), "control " + name);
-		control(name).click();
-		await settle();
+	const c = bootWindow(replies);
+	return {
+		...c,
+		requests: c.calls,
+		open: (name = "preferences") => c.open("#settings:" + name),
 	};
-	const open = async (name = "preferences") => {
-		const route = K.windowPages?.find(page => page.id === "#settings:" + name);
-		assert.ok(route, "private settings window route " + name);
-		route.render(box);
-		await settle();
-	};
-	return { env, box, K, open, control, click, requests, replies, text: () => box.textContent };
 }
 test("private window routes open focused screens and #settings defaults to Preferences", async () => {
 	const c = boot();
@@ -88,32 +53,40 @@ test("private window routes open focused screens and #settings defaults to Prefe
 		],
 	);
 	await c.open();
-	for (const label of ["Check automatically", "Tell me about Framey updates", "Tell me about module updates"])
+	for (const label of ["Check automatically", "Tell me about Framey updates", "Tell me about plugin updates"])
 		assert.ok(c.control(label), label);
-	assert.ok(c.text().includes("Safe mode is on"));
+	assert.equal(c.title(), "More settings");
+	await c.click("About safe mode");
+	assert.ok((await c.all()).includes("Safe mode is on"));
+	await c.click("Back");
 	assert.equal(c.control("Updates"), undefined);
 	assert.equal(c.K.pageNavigation?.()?.count > 1, false);
-	c.env.window.Framey.pages.settings.render(c.box);
+	c.FY.open("#settings");
 	await settle();
 	assert.ok(c.control("Check automatically"));
-	c.env.window.close();
+	c.close();
 });
-test("Updates shows all actions together and confirms exact candidate before writing", async () => {
+test("Updates has one filled button that follows what is known, and confirms the exact version first", async () => {
 	const c = boot({ loader_update: { ok: true } });
 	await c.open("updates");
-	for (const label of ["Check for updates", "Update", "Release notes", "History", "Done", "Roll back"])
-		assert.ok(c.control(label), label);
+	assert.equal(c.title(), "Versions and notes");
+	assert.deepEqual(c.filled().map(e => e.textContent), ["Check for updates"]);
+	assert.equal(c.text().match(/Not checked yet/g).length, 1);
+	for (const label of ["History", "Keep this version", "Go back a version"]) assert.ok(c.control(label), label);
+	await c.click("Check for updates");
+	assert.deepEqual(c.filled().map(e => e.textContent), ["Update"]);
+	assert.ok(await c.find("Release notes"));
 	await c.click("Update");
 	assert.ok(c.text().includes("Available: v2.0.0"));
-	assert.equal(c.requests.filter(request => request.method === "loader_update").length, 0);
+	assert.equal(c.sent("loader_update").length, 0);
 	await c.click("Update now");
-	assert.deepEqual(c.requests.find(request => request.method === "loader_update").arg, {
+	assert.deepEqual(plain(c.sent("loader_update")[0].arg), {
 		confirm: false,
 		candidate: { tag: candidate.tag, commit: candidate.commit },
 	});
 	assert.ok(c.text().includes("Updated, Framey is restarting"));
 	assert.ok(c.control("Back"));
-	c.env.window.close();
+	c.close();
 });
 test("leaving a window route ignores its pending loader check", async () => {
 	let release;
@@ -124,16 +97,17 @@ test("leaving a window route ignores its pending loader check", async () => {
 			}),
 	});
 	await c.open("updates");
-	await c.click("Update");
+	await c.click("Check for updates");
+	assert.match(c.text(), /Checking\.\.\./);
 	await c.open("preferences");
 	const text = c.text();
 	release({ loader: { state: "update" }, candidate });
 	await settle();
 	assert.equal(c.text(), text);
 	assert.equal(c.control("Update now"), undefined);
-	c.env.window.close();
+	c.close();
 });
-test("window history keeps later server pages and filters every loaded version without carousel", async () => {
+test("the version list keeps later server pages and reaches every version", async () => {
 	const versions = Array.from({ length: 20 }, (_, i) => ({
 		tag: "v" + i,
 		version: "build " + i,
@@ -145,18 +119,12 @@ test("window history keeps later server pages and filters every loaded version w
 	});
 	await c.open("updates");
 	await c.click("History");
-	assert.ok(c.control("Find a version"));
+	assert.equal(c.box().querySelectorAll(".fyp-row").length, 6);
 	await c.click("Show more versions");
-	const input = c.control("Find a version");
-	input.value = "build 19";
-	input.dispatchEvent(new c.env.window.Event("input", { bubbles: true }));
-	assert.ok(c.control("build 19"));
 	await c.click("build 19");
 	assert.ok(c.text().includes("2026-10-01"));
 	assert.ok(c.control("Install this version"));
-	assert.equal(c.control("Previous"), undefined);
-	assert.equal(c.control("Next"), undefined);
-	c.env.window.close();
+	c.close();
 });
 test("Panel diagnostics are contextual and stale replies never replace Support", async () => {
 	let release;
@@ -175,7 +143,7 @@ test("Panel diagnostics are contextual and stale replies never replace Support",
 	await settle();
 	assert.equal(c.text(), text);
 	assert.ok(c.control("Panel status"));
-	c.env.window.close();
+	c.close();
 });
 test("window switches retain pending saves and unrelated preference values", async () => {
 	let release;
@@ -195,8 +163,8 @@ test("window switches retain pending saves and unrelated preference values", asy
 	release({ prefs: { notify_loader: false } });
 	await settle();
 	assert.equal(toggle.value, false);
-	assert.equal(c.control("Tell me about module updates").value, false);
-	c.env.window.close();
+	assert.equal(c.control("Tell me about plugin updates").value, false);
+	c.close();
 });
 test("contextual notes retain every character, including newline-heavy text and long tails", async () => {
 	const notes = "Header\n" + "\n".repeat(80) + "W".repeat(1000) + " FINAL NOTE";
@@ -204,18 +172,10 @@ test("contextual notes retain every character, including newline-heavy text and 
 	await c.open("updates");
 	await c.click("Check for updates");
 	await c.click("Release notes");
-	const position = c.control("Text position");
-	const excerpt = () => [...c.box.querySelectorAll("*")].find(node => node.style.whiteSpace === "pre-wrap").textContent;
-	let complete = "";
-	for (let index = 1; index <= Number(position.max); index++) {
-		position.value = String(index);
-		position.dispatchEvent(new c.env.window.Event("input"));
-		complete += excerpt();
-	}
-	assert.equal(complete, notes);
+	assert.equal(await c.all(), notes);
 	await c.click("Back");
 	assert.ok(c.control("History"));
-	c.env.window.close();
+	c.close();
 });
 test("a failed loader transport releases busy state and leaves check/report actions available", async () => {
 	const c = boot({
@@ -230,7 +190,7 @@ test("a failed loader transport releases busy state and leaves check/report acti
 	c.replies.loader_check = { loader: { state: "current" } };
 	await c.click("Check for updates");
 	assert.ok(c.text().includes("Up to date"));
-	c.env.window.close();
+	c.close();
 });
 test("version history downgrade confirmation pins the selected tag before installation", async () => {
 	const c = boot({
@@ -243,12 +203,14 @@ test("version history downgrade confirmation pins the selected tag before instal
 	await c.click("Go back to this version");
 	assert.equal(c.requests.filter(request => request.method === "ver_install").length, 0);
 	await c.click("Go back to this version");
-	assert.deepEqual(c.requests.find(request => request.method === "ver_install").arg, {
+	assert.equal(c.requests.filter(request => request.method === "ver_install").length, 0);
+	await c.click("Continue");
+	assert.deepEqual(plain(c.requests.find(request => request.method === "ver_install").arg), {
 		id: "_loader",
 		tag: "v0.9",
 		confirm: true,
 	});
-	c.env.window.close();
+	c.close();
 });
 test("operation completion survives opening contextual progress details", async () => {
 	let release;
@@ -259,13 +221,14 @@ test("operation completion survives opening contextual progress details", async 
 			}),
 	});
 	await c.open("updates");
+	await c.click("Check for updates");
 	await c.click("Update");
 	await c.click("Update now");
 	await c.click("Progress details");
 	release({ ok: true });
 	await settle();
 	assert.ok(c.text().includes("Updated, Framey is restarting"));
-	c.env.window.close();
+	c.close();
 });
 
 test("Decky support remains off until the explicit download and enable succeeds", async () => {
@@ -288,12 +251,12 @@ test("Decky support remains off until the explicit download and enable succeeds"
 			}),
 	});
 	await c.open("decky");
-	assert.equal(c.control("Enable Decky compatibility").value, false);
+	assert.equal(c.control("Use Decky plugins").value, false);
 	assert.match(c.text(), /download/i);
 	assert.equal(c.requests.filter(r => r.method === "decky_runtime_enable").length, 0);
-	await c.click("Enable Decky compatibility");
-	assert.deepEqual(c.requests.find(r => r.method === "decky_runtime_enable").arg, { enabled: true });
-	const pending = c.control("Enable Decky compatibility");
+	await c.click("Use Decky plugins");
+	assert.deepEqual(plain(c.requests.find(r => r.method === "decky_runtime_enable").arg), { enabled: true });
+	const pending = c.control("Use Decky plugins");
 	assert.equal(pending.value, false);
 	assert.equal(pending.getAttribute("aria-busy"), "true");
 	pending.click();
@@ -309,10 +272,10 @@ test("Decky support remains off until the explicit download and enable succeeds"
 		phase: "enabled",
 	});
 	await settle();
-	assert.equal(c.control("Enable Decky compatibility").value, true);
+	assert.equal(c.control("Use Decky plugins").value, true);
 	assert.ok(c.text().includes("1.0.0"));
 	assert.equal(c.requests.filter(r => r.method === "prefs_set").length, 0);
-	c.env.window.close();
+	c.close();
 });
 test("unpublished Decky download is an honest failure with the switch still off", async () => {
 	const off = {
@@ -330,11 +293,11 @@ test("unpublished Decky download is an honest failure with the switch still off"
 		decky_runtime_enable: { ...off, phase: "error", error: "No runtime release has been published" },
 	});
 	await c.open("decky");
-	await c.click("Enable Decky compatibility");
-	assert.equal(c.control("Enable Decky compatibility").value, false);
+	await c.click("Use Decky plugins");
+	assert.equal(c.control("Use Decky plugins").value, false);
 	assert.match(c.text(), /No runtime release has been published/);
 	assert.ok(c.control("Refresh status"));
-	c.env.window.close();
+	c.close();
 });
 test("Decky disable and removal use manager RPCs while retained plugin preferences are untouched", async () => {
 	const on = {
@@ -354,17 +317,19 @@ test("Decky disable and removal use manager RPCs while retained plugin preferenc
 		decky_runtime_remove: { ...off, installed: false, version: null, generation: 4 },
 	});
 	await c.open("decky");
-	await c.click("Enable Decky compatibility");
-	assert.deepEqual(c.requests.find(r => r.method === "decky_runtime_enable").arg, { enabled: false });
-	assert.equal(c.control("Enable Decky compatibility").value, false);
-	await c.click("Remove compatibility package");
-	assert.deepEqual(c.requests.find(r => r.method === "decky_runtime_remove").arg, {});
-	assert.equal(c.control("Remove compatibility package"), undefined);
+	await c.click("Use Decky plugins");
+	assert.deepEqual(plain(c.requests.find(r => r.method === "decky_runtime_enable").arg), { enabled: false });
+	assert.equal(c.control("Use Decky plugins").value, false);
+	await c.click("Remove support package");
+	assert.equal(c.requests.some(r => r.method === "decky_runtime_remove"), false);
+	await c.click("Remove support package");
+	assert.deepEqual(plain(c.requests.find(r => r.method === "decky_runtime_remove").arg), {});
+	assert.equal(c.control("Remove support package"), undefined);
 	assert.equal(
 		c.requests.some(r => ["prefs_set", "enable", "disable", "remove", "purge"].includes(r.method)),
 		false,
 	);
-	c.env.window.close();
+	c.close();
 });
 test("a late Decky enable reply cannot replace a different Settings window", async () => {
 	let release;
@@ -386,14 +351,14 @@ test("a late Decky enable reply cannot replace a different Settings window", asy
 			}),
 	});
 	await c.open("decky");
-	await c.click("Enable Decky compatibility");
+	await c.click("Use Decky plugins");
 	await c.open("preferences");
 	const text = c.text();
 	release({ ...off, installed: true, enabled: true, requested_enabled: true, generation: 1, phase: "enabled" });
 	await settle();
 	assert.equal(c.text(), text);
 	assert.ok(c.control("Check automatically"));
-	c.env.window.close();
+	c.close();
 });
 
 test("refreshing the same enabled runtime status never tears down its provider", async () => {
@@ -418,7 +383,7 @@ test("refreshing the same enabled runtime status never tears down its provider",
 	await c.open("decky");
 	await c.click("Refresh status");
 	assert.equal(invalidations, 0);
-	c.env.window.close();
+	c.close();
 });
 test("cancelling an in-flight download stays off when the old enable response arrives", async () => {
 	let finishEnable;
@@ -442,13 +407,13 @@ test("cancelling an in-flight download stays off when the old enable response ar
 				: { ...off, generation: 2 },
 	});
 	await c.open("decky");
-	await c.click("Enable Decky compatibility");
+	await c.click("Use Decky plugins");
 	await c.click("Cancel download");
 	assert.deepEqual(
 		c.requests.filter(r => r.method === "decky_runtime_enable").map(r => r.arg),
 		[{ enabled: true }, { enabled: false }],
 	);
-	assert.equal(c.control("Enable Decky compatibility").value, false);
+	assert.equal(c.control("Use Decky plugins").value, false);
 	finishEnable({
 		...off,
 		installed: true,
@@ -459,9 +424,9 @@ test("cancelling an in-flight download stays off when the old enable response ar
 		phase: "enabled",
 	});
 	await settle();
-	assert.equal(c.control("Enable Decky compatibility").value, false);
+	assert.equal(c.control("Use Decky plugins").value, false);
 	assert.equal(c.text().includes("late"), false);
-	c.env.window.close();
+	c.close();
 });
 test("unknown refresh results preserve last known runtime state and report uncertainty", async () => {
 	const on = {
@@ -478,9 +443,9 @@ test("unknown refresh results preserve last known runtime state and report uncer
 	await c.open("decky");
 	c.replies.decky_runtime_status = { error: "Status could not be read" };
 	await c.click("Refresh status");
-	assert.equal(c.control("Enable Decky compatibility").value, true);
+	assert.equal(c.control("Use Decky plugins").value, true);
 	assert.match(c.text(), /Status could not be read/);
-	c.env.window.close();
+	c.close();
 });
 test("the direct Decky Settings route also opens the bounded compact controls", async () => {
 	const off = {
@@ -497,7 +462,95 @@ test("the direct Decky Settings route also opens the bounded compact controls", 
 	c.K.singleWindow = () => false;
 	c.K.panelLayout = () => "compact";
 	await c.open("decky");
-	assert.ok(c.control("Enable Decky compatibility"));
+	assert.ok(c.control("Use Decky plugins"));
 	assert.equal(c.requests.filter(r => r.method === "decky_runtime_status").length, 1);
-	c.env.window.close();
+	c.close();
+});
+
+test("leaving the version list while more are loading does not lock it", async () => {
+	let release;
+	const c = boot({
+		ver_list: arg =>
+			arg.page === 1
+				? { versions: [{ tag: "v1", version: "build 1", eligible: true }], more: true }
+				: new Promise(resolve => {
+						release = resolve;
+					}),
+	});
+	await c.open("updates");
+	await c.click("History");
+	await c.click("Show more versions");
+	assert.match(c.text(), /Working\.\.\./);
+	await c.click("Back");
+	release({ versions: [], more: true });
+	await settle();
+	await c.click("History");
+	assert.notEqual(c.control("Show more versions").getAttribute("aria-disabled"), "true");
+	await c.click("Show more versions");
+	release({ versions: [{ tag: "v2", version: "build 2", eligible: true }], more: false });
+	await settle();
+	await c.click("build 2");
+	assert.ok(c.control("Install this version"));
+	c.close();
+});
+test("an update that was just installed is not offered again", async () => {
+	const c = boot({ loader_update: { ok: true } });
+	await c.open("updates");
+	await c.click("Check for updates");
+	await c.click("Update");
+	await c.click("Update now");
+	await c.click("Back");
+	assert.ok(c.control("Check for updates"));
+	assert.equal(c.control("Update"), undefined);
+	c.close();
+});
+test("each page's title is the name of the row that opens it", async () => {
+	const c = boot();
+	for (const [route, title] of [
+		["#settings:updates", "Versions and notes"],
+		["#settings:decky", "Decky support package"],
+		["#settings:support", "Status"],
+		["#settings:preferences", "More settings"],
+		["#settings:maintenance", "Upkeep checks"],
+		["#settings:worker", "Memory"],
+	]) {
+		await c.FY.open(route);
+		await settle();
+		assert.equal(c.title(), title, route);
+	}
+	c.close();
+});
+test("Panel status lists what Framey could not find in Steam, and that it opened inside Steam", async () => {
+	const status = { mode: "embedded", layout: "compact", active: true, available: false };
+	const problems = [
+		{ check: "main_page", state: "missing", message: "Framey cannot add its button to Steam." },
+		{ check: "menu", state: "changed", message: "Plugins cannot open Steam's menus." },
+		{ check: "broken", state: "missing", message: { text: "not words" } },
+		null,
+	];
+	const c = boot({ panel_status: { ...status, inside_steam: true, problems } });
+	await c.open("support");
+	await c.click("Panel status");
+	const shown = await c.all();
+	assert.match(shown, /Framey opened inside Steam because its own window did not work/);
+	assert.match(shown, /Framey cannot add its button to Steam\./);
+	assert.match(shown, /Plugins cannot open Steam's menus\./);
+	assert.doesNotMatch(shown, /not words|object|Everything Framey looks for/);
+	c.close();
+});
+test("Panel status says when nothing is missing, and claims nothing when the service does not say", async () => {
+	const status = { mode: "window", layout: "window", active: true, available: true };
+	for (const [reply, said] of [
+		[{ ...status, problems: [] }, true],
+		[status, false],
+		[{ ...status, problems: "none" }, false],
+	]) {
+		const c = boot({ panel_status: reply });
+		await c.open("support");
+		await c.click("Panel status");
+		const shown = await c.all();
+		assert.equal(/No problems found with Steam/.test(shown), said);
+		assert.doesNotMatch(shown, /opened inside Steam/);
+		c.close();
+	}
 });

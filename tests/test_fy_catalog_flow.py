@@ -215,7 +215,7 @@ class CatalogFlow(unittest.IsolatedAsyncioTestCase):
         page = await self.catalog.list({"offset": 100, "limit": 100})
         details = await self.catalog.details({"id": "module-119", "query": "absent", "offset": -1})
         self.assertEqual(details["entry"], page["rows"][-1])
-        self.assertEqual(set(details), {"entry", "source", "origin", "stale", "checked_at", "downloaded_at", "error", "fetch_error", "warning"})
+        self.assertEqual(set(details), {"entry", "source", "origin", "stale", "hold", "checked_at", "downloaded_at", "error", "fetch_error", "warning"})
         self.assertEqual(details["source"], page["source"])
         self.assertEqual(len(self.fetcher.calls), 1)
 
@@ -385,22 +385,23 @@ class CatalogFlow(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(row["eligible"])
         self.assertTrue(row["reason"])
 
+    async def alpha(self):
+        return next(row for row in (await self.catalog.list())["rows"] if row["id"] == "alpha")
+
     async def test_pending_recovery_prevents_another_catalog_update(self):
         self.host.add_managed("alpha")
-        backup = self.host.PLUGINS / ".old-alpha"
-        for pending_type in ("backup", "record"):
-            with self.subTest(pending_type=pending_type):
-                if pending_type == "backup":
-                    backup.mkdir()
-                else:
-                    self.host.pending_updates["alpha"] = {"version": "0.9.0"}
-                page = await self.catalog.list()
-                row = next(row for row in page["rows"] if row["id"] == "alpha")
-                self.assertTrue(row["catalog_managed"])
-                self.assertFalse(row["eligible"])
-                self.assertTrue(row["reason"])
-                if backup.exists():
-                    backup.rmdir()
+        self.host.pending_updates["alpha"] = {"version": "0.9.0"}
+        row = await self.alpha()
+        self.assertTrue(row["catalog_managed"])
+        self.assertFalse(row["eligible"])
+        self.assertTrue(row["reason"])
+
+    async def test_a_kept_earlier_version_does_not_prevent_a_catalog_update(self):
+        self.host.add_managed("alpha")
+        (self.host.PLUGINS / ".old-alpha").mkdir()
+        row = await self.alpha()
+        self.assertTrue(row["catalog_managed"])
+        self.assertEqual((row["eligible"], row["reason"]), (True, ""))
 
     @unittest.skipUnless(os.name == "posix", "directory symlink fixture needs POSIX")
     async def test_linked_installed_module_is_visible_but_not_installable(self):

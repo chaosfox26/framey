@@ -77,9 +77,9 @@ class ErrorTests(unittest.TestCase):
 
 class EventTests(unittest.TestCase):
     def test_names(self):
-        for good in ("a", "progress", "a.b-c_d", "x" * 40, "0"):
+        for good in ("a", "progress", "a.b-c_d", "x" * 40, "0", "Upper", "fanSpeed"):
             self.assertTrue(fy_proto.event_ok(good, None), good)
-        for bad in ("", "x" * 41, "Upper", "a b", "a\n", "a/b", "caf\u00e9", None, 5, b"a"):
+        for bad in ("", "x" * 41, "a b", "a\n", "a/b", "caf\u00e9", None, 5, b"a"):
             self.assertFalse(fy_proto.event_ok(bad, None), repr(bad))
 
     def test_name_regex_is_anchored(self):
@@ -106,7 +106,6 @@ class SourceTests(unittest.TestCase):
             self.assertNotIn("while True: await", text, name)
             for line in text.splitlines():
                 self.assertFalse(line.lstrip().startswith("#"), (name, line))
-            self.assertNotIn('"""', text, name)
 
 
 class StrictJsonTests(unittest.TestCase):

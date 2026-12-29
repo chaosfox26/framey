@@ -557,6 +557,7 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         """)
         backend = self.backend(root)
         await backend.start()
+        before = sorted(root.parent.rglob("*"))
         sources = [str(self.base / "missing-one"), str(self.base / "missing-two")]
         for kind in ["migrate_settings", "migrate_runtime", "migrate_logs"]:
             with self.subTest(kind=kind):
@@ -565,8 +566,7 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(await backend.call("migrate", [kind, []]), {})
         self.assertFalse(any(Path(source).exists() for source in sources))
-        for directory in ["config", "data", "logs"]:
-            self.assertEqual(list((root.parent / directory).iterdir()), [])
+        self.assertEqual(sorted(root.parent.rglob("*")), before)
 
     async def test_migration_validates_each_source_and_does_not_hide_path_errors(self):
         # Ignored later arguments or lexists swallowing errors falsely mark inaccessible state absent.
