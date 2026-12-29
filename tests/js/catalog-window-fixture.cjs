@@ -22,13 +22,13 @@ const entry = (id, extra = {}) => ({
 });
 const FILES = ["fy-api.js", "fy-ui.js", "fy-pictures.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-catalog.js"];
 /* saved: what an earlier window left in localStorage, for a window that is opened later. */
-const boot = (decky = false, replies = {}, saved = {}) => {
+const boot = (decky = false, replies = {}, saved = {}, trusted = "off", layout = "window") => {
 	const calls = [],
 		reports = [];
 	const env = makeDom({
 		before(w) {
 			Object.entries(saved).forEach(([key, value]) => w.localStorage.setItem(key, value));
-			w.FY_RUNTIME = { panel_navigation: "launcher", panel_layout: "window", trusted_input: "off" };
+			w.FY_RUNTIME = { panel_navigation: "launcher", panel_layout: layout, trusted_input: trusted };
 			w.fyCall = encoded => {
 				const c = JSON.parse(encoded);
 				calls.push(c);
@@ -79,7 +79,9 @@ const boot = (decky = false, replies = {}, saved = {}) => {
 		reports.push(r);
 		return replies.report ? replies.report(r) : Promise.resolve();
 	};
-	const find = label => [...box.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === label);
+	/* The old panel shows a page in several steps; its driver looks through all of them. */
+	const steps = layout !== "window" && require("./catalog-fixture-driver.test")(env, () => box);
+	const find = label => (steps ? steps.label(label) : [...box.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === label));
 	const press = async key => {
 		w.document.activeElement.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 		await settle();

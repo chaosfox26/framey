@@ -257,7 +257,6 @@ LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 
 def lowest_level():
-    """The least important lines that are kept. An odd value leaves out nothing."""
     level = os.environ.get("FRAMEY_LOG_LEVEL", "").upper()
     return LEVELS.index(level) if level in LEVELS else 0
 

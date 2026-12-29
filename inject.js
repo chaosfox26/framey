@@ -46,7 +46,7 @@ const __FY = (() => {
 	const fyCall = window.fyCall;
 
 	const serializeJSON = JSON.stringify;
-	const { apply: applyFunction } = Reflect;
+	const { apply: applyTo } = Reflect;
 	const { slice: sliceText } = String.prototype;
 	const parseJSON = JSON.parse;
 	/* Python also writes NaN and Infinity, which JSON does not have. In 1.0 they arrived as they were. */
@@ -231,7 +231,7 @@ const __FY = (() => {
 	   whoever replaced JSON.stringify before Framey came must not see it. */
 	const wire = (o, t) => {
 		const text = serializeJSON({ __proto__: null, ...o });
-		return t === undefined ? text : '{"t":"' + t + '",' + applyFunction(sliceText, text, [1]);
+		return t === undefined ? text : '{"t":"' + t + '",' + applyTo(sliceText, text, [1]);
 	};
 	const disposed = who => ({
 		error: who === "_core" ? "Framey panel disposed" : "module disposed",

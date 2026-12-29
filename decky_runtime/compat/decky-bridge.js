@@ -224,6 +224,7 @@ const createFrameyDeckyBridge = function ({
 		fetchNoCors,
 		legacyFetchNoCors,
 		askFiles: question => reach("framey_files", { files: question }), // decky_files.py answers.
+		askStreams: () => reach("framey_streams", { streams: true }), // decky_streams.py answers.
 		dispose,
 	});
 };

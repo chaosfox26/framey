@@ -1,6 +1,6 @@
-/* Framey-owned context menus for the explicit Menu/MenuItem compatibility profile.
+/* Framey-owned context menus: Menu, MenuGroup, MenuItem, MenuSeparator, and whatever else a plugin puts between them.
  * This helper never discovers or closes Steam UI. Native menu ownership is local
- * to this factory. Unsupported component shapes and creation options fail openly.
+ * to this factory. What is no menu, and creation options, are refused openly.
  */
 const createFrameyDeckyMenus = function (options) {
 	"use strict";
@@ -48,32 +48,20 @@ const createFrameyDeckyMenus = function (options) {
 			report(error);
 		}
 	};
-	function validateProps(props, allowed, name) {
-		for (const key of Object.keys(props)) if (!allowed.includes(key)) unsupported(name + "." + key);
-	}
-	function validate(element) {
-		if (!R.isValidElement(element) || element.type !== Menu || element.ref != null) unsupported("element");
-		const props = element.props;
-		validateProps(props, ["label", "cancelText", "onCancel", "children"], "Menu");
-		if (typeof props.label !== "string" || !props.label.trim()) unsupported("Menu.label");
-		if (props.cancelText !== undefined && typeof props.cancelText !== "string") unsupported("Menu.cancelText");
-		if (props.onCancel !== undefined && typeof props.onCancel !== "function") unsupported("Menu.onCancel");
-		validateItems(props.children);
-	}
-	function validateItems(children) {
-		for (const item of R.Children.toArray(children)) {
-			if (R.isValidElement(item) && item.type === MenuGroup) {
-				validateProps(item.props, ["label", "disabled", "className", "children"], "MenuGroup");
-				validateItems(item.props.children);
-				continue;
-			}
-			if (!R.isValidElement(item) || item.type !== MenuItem || item.ref != null) unsupported("Menu.children");
-			validateProps(item.props, ["onSelected", "disabled", "children"], "MenuItem");
-			if (item.props.onSelected !== undefined && typeof item.props.onSelected !== "function")
-				unsupported("MenuItem.onSelected");
-			if (item.props.disabled !== undefined && typeof item.props.disabled !== "boolean")
-				unsupported("MenuItem.disabled");
+	/* Handlers that Framey never calls. They are listed for the plugin's author, and the menu opens all the same. */
+	function noteHandlers(name, props, called) {
+		for (const key of Object.keys(props)) {
+			const capability = "menus." + name + "." + key;
+			if (typeof props[key] !== "function" || called.includes(key) || unavailable.has(capability)) continue;
+			unavailable.add(capability);
+			if (typeof onUnsupported === "function") onUnsupported(capability);
 		}
+	}
+	/* A menu, or a part of the plugin's own that draws one. */
+	function validate(element) {
+		if (!R.isValidElement(element) || typeof element.type === "string" || element.type === R.Fragment)
+			unsupported("element");
+		if (element.ref != null) unsupported("element");
 	}
 	function anchorNode(parent) {
 		if (parent == null || parent === realm) return null;
@@ -130,15 +118,18 @@ const createFrameyDeckyMenus = function (options) {
 		return true;
 	}
 	function cancel(record, event, restore = true) {
-		if (usable(record) && close(record, restore)) invoke(record.element.props.onCancel, event);
+		if (usable(record) && close(record, restore)) invoke(record.menu.onCancel, event);
 	}
 	function Menu(props) {
 		const record = R.useContext(Context);
 		if (!record) return unsupported("Menu.outsideContext");
+		record.menu = props;
+		noteHandlers("Menu", props, ["onCancel"]);
+		const name = typeof props.label === "string" ? props.label.trim() : "";
 		return h(
 			"div",
-			{ role: "menu", id: record.id, "aria-label": props.label, tabIndex: -1, className: "fy-decky-menu" },
-			h("div", { className: "fy-decky-menu-label" }, props.label),
+			{ role: "menu", id: record.id, "aria-label": name || "Menu", tabIndex: -1, className: "fy-decky-menu" },
+			props.label ? h("div", { className: "fy-decky-menu-label" }, props.label) : null,
 			props.children,
 			h(
 				"button",
@@ -163,19 +154,28 @@ const createFrameyDeckyMenus = function (options) {
 			h(GroupOff.Provider, { value: off }, props.children),
 		);
 	}
+	function MenuSeparator() {
+		return h("div", { role: "separator", className: "fy-decky-ContextMenuSeparator" });
+	}
 	function MenuItem(props) {
 		const record = R.useContext(Context),
 			disabled = R.useContext(GroupOff) || props.disabled;
 		if (!record) return unsupported("MenuItem.outsideContext");
+		noteHandlers("MenuItem", props, ["onClick", "onSelected", "onMouseEnter"]);
 		return h(
 			"button",
 			{
 				type: "button",
 				role: "menuitem",
-				disabled,
+				disabled: !!disabled,
 				"aria-disabled": !!disabled,
+				"aria-current": props.selected ? "true" : undefined,
+				className: props.tone === "destructive" ? "fy-decky-menu-destructive" : undefined,
+				onMouseEnter: props.onMouseEnter,
 				onClick: event => {
-					if (!disabled && usable(record) && close(record)) invoke(props.onSelected, event);
+					if (disabled || !usable(record) || !close(record)) return;
+					invoke(props.onClick, event);
+					invoke(props.onSelected, event);
 				},
 			},
 			props.children,
@@ -193,6 +193,9 @@ const createFrameyDeckyMenus = function (options) {
 .fy-decky-menu [role=menuitem]:hover:enabled{background:#2a3d4f}
 .fy-decky-menu [role=menuitem]:focus-visible{outline:2px solid #89caff;outline-offset:-2px;background:#2a3d4f}
 .fy-decky-menu [role=menuitem]:disabled{color:#90a5b7;cursor:default}
+.fy-decky-menu [aria-current]{font-weight:600;box-shadow:inset 3px 0 #89caff}
+.fy-decky-menu .fy-decky-menu-destructive{color:#ffb3a8}
+.fy-decky-menu .fy-decky-ContextMenuSeparator{height:1px;margin:6px 10px;background:#52687b}
 .fy-decky-menu .fy-decky-menu-cancel{margin-top:6px;color:#b8c9d7}
 .fy-decky-menu ::selection{background:#376a91;color:#fff}
 `;
@@ -252,6 +255,7 @@ const createFrameyDeckyMenus = function (options) {
 			}
 			record.root = ReactDOM.createRoot(container);
 			record.root.render(h(Context.Provider, { value: record }, record.element));
+			if (!record.menu) unsupported("element");
 			position(record);
 			const listen = (target, name, callback, capture = false) => {
 				target.addEventListener(name, callback, capture);
@@ -337,6 +341,7 @@ const createFrameyDeckyMenus = function (options) {
 		close(current, false);
 		const record = {
 			element,
+			menu: null,
 			anchor,
 			returnFocus,
 			owner,
@@ -363,6 +368,7 @@ const createFrameyDeckyMenus = function (options) {
 		Menu,
 		MenuGroup,
 		MenuItem,
+		MenuSeparator,
 		showContextMenu,
 		status,
 		closeAll() {

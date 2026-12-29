@@ -233,6 +233,8 @@ const createFrameyDeckyControls = function ({
 					Menu: menus.Menu,
 					MenuGroup: menus.MenuGroup,
 					MenuItem: menus.MenuItem,
+					MenuSeparator: menus.MenuSeparator,
+					gamepadContextMenuClasses: classes,
 					showContextMenu: openContextMenu,
 				}
 			: {}),
@@ -355,6 +357,7 @@ const createFrameyDeckyControls = function ({
 		menus?.MenuItem,
 		sidebar?.SidebarNavigation,
 		parts?.useQuickAccessVisible,
+		parts?.ErrorBoundary,
 	];
 	return provider("DFL", dfl, false, asTheyAre, absentControl);
 };

@@ -31,6 +31,7 @@ def page(title="SharedJSContext", path="/routes/", identifier="PAGE1"):
 # Files that keep their own copy, because they must work without fy_platform. The loader is
 # one group: its parts move between files, and one missing part must not stop it.
 LOADER = ("framey.py", "fy_access.py", "fy_cdp.py", "fy_rescue.py", "fy_surface.py", "fy_way_in.py")
+DECKY_PORT = "1337"  # Decky's own address, where its plugins look for their files. Not Steam's.
 COPIES = {
     LOADER: {
         platform.DEBUG_HOST,
@@ -56,7 +57,7 @@ SHAPES = {
     r"\w*(?:vr|VR)OverlayKey\w*": {platform.OVERLAY_KEY},
     r"/usr/bin/xdg\S*": {platform.LINK_OPENER},
     r"/opt/steamvr/\S*": {platform.OVERLAY_LIBRARY},
-    r"127\.0\.0\.1:(\d+)": {str(platform.DEBUG_PORT)},
+    r"127\.0\.0\.1:(\d+)": {str(platform.DEBUG_PORT), DECKY_PORT},
 }
 
 

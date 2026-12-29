@@ -12,6 +12,7 @@ import ssl
 import tempfile
 import threading
 import time
+import weakref
 from concurrent.futures import TimeoutError as FutureTimeout
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -66,12 +67,14 @@ RETRY_AFTER_MAX = 7 * 86400
 ADDRESSES_MAX = 64
 TEXT_JSON_MAX = 700000
 HOPS_MAX = 5
+STREAM_SILENT = 30.0
+STREAM_KEEP = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified")
 PER_PLUGIN = 2
 TOTAL = 4
 
 _lock = threading.Lock()
 _live = {}
-_pool = _dns = None
+_pool = _dns = _trusted = None
 _dns_slots = threading.BoundedSemaphore(TOTAL)
 _saving = set()
 _save_condition = threading.Condition()
@@ -194,6 +197,26 @@ def _resolver():
     return _dns
 
 
+def rest():
+    """End the threads that wait for the next name to look up. Only while no download is running."""
+    global _dns
+    with _lock:
+        waiting, _dns = _dns, None
+    if waiting is not None:
+        waiting.shutdown(wait=False)
+
+
+def _certificates():
+    """One set for all connections of a moment, because each takes most of a MB. It goes with the last of them."""
+    global _trusted
+    with _lock:
+        shared = _trusted and _trusted()
+        if shared is None:
+            shared = ssl.create_default_context()
+            _trusted = weakref.ref(shared)
+        return shared
+
+
 def _acquire(pid):
     with _lock:
         if _live.get(pid, 0) >= PER_PLUGIN or sum(_live.values()) >= TOTAL:
@@ -311,9 +334,7 @@ def _open(scheme, host, ip, port, timeout, track=None):
         track(s)
     if scheme == "https":
         try:
-            s = ssl.create_default_context().wrap_socket(
-                s, server_hostname=host, do_handshake_on_connect=False
-            )
+            s = _certificates().wrap_socket(s, server_hostname=host, do_handshake_on_connect=False)
             if track:
                 track(s)
             s.do_handshake()
@@ -542,6 +563,7 @@ def _run(
     socks,
     binary=False,
     stay=False,
+    pour=None,
 ):
     import http.client
 
@@ -592,6 +614,8 @@ def _run(
                     raise NetError("redirect_blocked", "The redirect was not allowed")
                 url = nxt
                 continue
+            if pour:
+                return pour(r, sock)
             if dest:
                 n = _save(r, sock, method, deadline, dest, socks)
                 return _shape(r, b"", n, False, str(dest))
@@ -726,6 +750,24 @@ async def fetch_plugin(
         resolver,
         opener_factory,
     )
+
+
+def stream(url, take, *, headers=None, timeout=15, resolver=None, opener=None):
+    """Hand over an answer of any size in pieces, without keeping it. Runs in the caller's thread.
+
+    `take(status, headers, pieces)` is called once, and the connection ends when it returns. Only
+    getting there has a time limit; after that, STREAM_SILENT seconds without a byte end it.
+    """
+
+    def pour(r, sock):
+        sock.settimeout(STREAM_SILENT)
+        found = {name: r.getheader(name) for name in STREAM_KEEP}
+        kept = {name: value for name, value in found.items() if value and len(value) <= 256}
+        take(r.status, kept, iter(lambda: r.read1(65536), b""))
+
+    deadline = time.monotonic() + timeout
+    arguments = (url, "GET", _headers(headers), None, deadline, 0, None, False, resolver, opener)
+    _run(*arguments, _Transfer(), pour=pour)
 
 
 async def fetch_bytes(pid, url, *, headers=None, timeout=30, max_bytes=5_000_000, stay=False):

@@ -123,7 +123,7 @@ test("somebody who turned the check off in loader.json needs no real press", asy
 
 test("developer mode says what it opens before it is turned on", async t => {
 	const env = await advanced(t, { dev_mode: { ok: true, on: true } });
-	assert.match(env.said(), /For makers: test tools, web links/);
+	assert.match(env.said(), /For makers: tools and web links/);
 	await env.press(/^Developer mode,/);
 	assert.match(env.said(), /Plugins may use simple web links \(http\)/);
 	assert.match(env.said(), /Others can read or change what comes over a simple link\./);

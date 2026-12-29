@@ -10,6 +10,7 @@ ABI = 1
 _SERVICES = weakref.WeakKeyDictionary()
 _JOBS = weakref.WeakKeyDictionary()
 _CLOSING = weakref.WeakSet()
+_ROOMS = weakref.WeakKeyDictionary()
 _LEASE = ContextVar("framey_optional_runtime_catalog_lease", default=None)
 _CODE = None
 
@@ -29,12 +30,15 @@ def frontend_bundle():
         "compat/decky-bridge.js",
         "compat/decky-toasts.js",
         "compat/decky-files.js",
+        "compat/decky-streams.js",
         "compat/decky-routes.js",
         "compat/decky-dialogs.js",
         "compat/decky-names.js",
         "compat/decky-tabs.js",
         "compat/decky-fields.js",
         "compat/decky-reorder.js",
+        "compat/decky-looks.js",
+        "compat/decky-icon.js",
         "compat/decky-controls.js",
         "compat/decky-frame.js",
         "compat/decky-host.js",
@@ -106,14 +110,6 @@ def _give_back_memory():
         pass  # Not every C library has it; the plugin works the same without.
 
 
-async def startup(host):
-    """Before Decky goes on, and before any of its plugins starts."""
-    from . import renewal
-
-    if await renewal.renew_all(host):
-        _give_back_memory()
-
-
 def before_start(sha256):
     """The words that go before the command of this package's helper, or ()."""
     from . import stand_ins
@@ -136,8 +132,25 @@ class _BackendAdapter:
             flag_rules=decky_flags,
         )
         # Private to Framey. Long calls also work under a core that does not have it.
-        self._calls = decky_calls.DeckyCalls(self._invoke, getattr(framey_api, "_busy", None))
+        self._work = decky_calls.Work(getattr(framey_api, "_busy", None))
+        self._calls = decky_calls.DeckyCalls(self._invoke, self._work.part("calls"))
         self._jobs = decky_calls.OwnJobs(self._bridge.own_jobs, getattr(framey_api, "_jobs", None))
+        self._folders = vendor_root, framey_api.dirs.data
+        self._streams = None
+
+    def _stream_address(self):
+        """Where this plugin's page gets its large files. Most plugins never ask."""
+        if self._streams is None:
+            from .compat import decky_streams
+
+            package, data = self._folders
+            name = json.loads((package / "plugin.json").read_bytes())["name"]
+            self._streams = decky_streams.Streams(name, package, data, self._work.part("streams"))
+        return {"address": self._streams.address()}
+
+    def _end_streams(self):
+        if self._streams is not None:
+            self._streams.close()
 
     async def start(self):
         result = await self._bridge.start()
@@ -156,6 +169,8 @@ class _BackendAdapter:
             from .compat import decky_files
 
             return await asyncio.to_thread(decky_files.answer, envelope["files"], Path.home())
+        if envelope == {"streams": True}:
+            return self._stream_address()
         if type(envelope) is dict and set(envelope) == {"ticket"}:
             return await self._calls.collect(envelope["ticket"])
         if (
@@ -167,10 +182,12 @@ class _BackendAdapter:
         return await self._calls.start(method, envelope["args"], envelope["legacy"])
 
     async def stop(self):
+        self._end_streams()
         await self._calls.stop()
         await self._bridge.stop()
 
     async def uninstall(self):
+        self._end_streams()
         await self._calls.stop()
         await self._bridge.stop(removed=True)
 
@@ -212,8 +229,164 @@ def invalidate(host, pid=None):
         _CODE.invalidate(host, pid)
 
 
+def rooms(host):
+    """The front door for plugins inside Steam's page. Nothing of it is loaded before somebody asks for it."""
+    from .steam.rooms import Rooms
+
+    if host not in _ROOMS:
+        _ROOMS[host] = Rooms(host)
+    return _ROOMS[host]
+
+
+def waits(host, pid):
+    """Must this plugin stay off because nobody has said yes to the code that lies there now? The loader asks this before
+    it loads anything of a Decky plugin. Unknown means yes: see steam/answers.py and steam/shown.py."""
+    from .steam import ready
+
+    if not ready.READY:
+        return False
+    from .steam import shown
+
+    return rooms(host).answers.waits(pid, shown.mark(host.plugin_dir(pid)))
+
+
+async def _in_steam(host, pid, name, folder):
+    """The plugin as the rooms know it, if its code asks for Steam. Otherwise None, and it need not wait any more."""
+    from .steam import home
+    from .steam.rooms import Plugin
+
+    found = await asyncio.to_thread(home.look, folder)
+    if found.uses:
+        return Plugin(pid, name, found.uses, found.helper, None, found.code)
+    rooms(host).answers.needs_no_question(pid, found.code)
+    return None
+
+
+async def question(host, pid, name, folder, answer=None):
+    """What a person must be asked before this plugin is turned on, or None. `answer` is their yes."""
+    from .steam import ready
+
+    if not ready.READY:
+        return None
+    plugin = await _in_steam(host, pid, name, folder)
+    return rooms(host).ask(plugin, answer) if plugin else None
+
+
+def may_have_left(host, pid):
+    """For the card of a plugin that is off: how to clear Steam of what it changed there, or ""."""
+    from .steam import ready
+
+    return rooms(host).may_have_left(pid) if ready.READY else ""
+
+
+def still_allowed(host, pid):
+    """For the page of an update: what the person said yes to for the version that is there, or None."""
+    from .steam import ready
+
+    if not ready.READY:
+        return None
+    from .steam import shown, words
+
+    uses, helper = rooms(host).answers.allowed(pid, shown.mark(host.plugin_dir(pid)))
+    return words.still_allowed(uses, helper) if uses else None
+
+
+def forget_yes(host, pid):
+    """Something else comes in this plugin's place, or it is removed. Raises OSError when that cannot be kept."""
+    from .steam import ready
+
+    if ready.READY:
+        rooms(host).answers.forget(pid)
+
+
+async def before_install(host, pid, folder, update=False):
+    """Before a new plugin's files are put in place. A yes to an older one does not count, so from here on it waits,
+    unless its code asks for nothing of Steam. For an `update` of the same plugin the yes stays while the new version
+    asks for no more. Raises OSError when that cannot be kept; then do not install."""
+    from .steam import ready
+
+    if ready.READY and update:
+        from .steam import home, shown
+
+        # Read anew: the kept mark can miss a change by hand.
+        now = await asyncio.to_thread(shown.read, host.plugin_dir(pid))
+        found = await asyncio.to_thread(home.look, folder)
+        rooms(host).answers.carry_over(pid, now.mark, found)
+    elif ready.READY:
+        forget_yes(host, pid)
+        await _in_steam(host, pid, "", folder)
+
+
+async def look_again(host, pid=None):
+    """Before this plugin, or all of them, are loaded: their files may be new. Those that need nothing of Steam go on by
+    themselves. The others wait for an answer."""
+    from .steam import ready
+
+    if not ready.READY:
+        return
+    from .steam import shown
+
+    shown.again()
+    for meta in host.manifests():
+        if pid in (None, meta["id"]) and host.decky_managed(meta) and waits(host, meta["id"]):
+            try:
+                await _in_steam(host, meta["id"], "", host.plugin_dir(meta["id"]))
+            except OSError as problem:
+                host.log("decky plugin", meta["id"], "could not be read:", type(problem).__name__)
+
+
+async def _renew(host):
+    """Today's files around plugins from an earlier version. Framey itself writes main.js and backend.py anew there, and
+    the plugin stays the same, so a yes to it stays too. Each is kept before the next plugin is written, because Framey
+    may end at any moment."""
+    from . import renewal
+    from .steam import ready
+
+    async def keeping_the_yes(path):
+        if not (path / "vendor" / "decky").is_dir():
+            return await asyncio.to_thread(renewal.renew, path)
+        mark = await asyncio.to_thread(shown.mark, path)
+        outcome = await asyncio.to_thread(renewal.renew, path)
+        try:
+            if outcome == "renewed" and await asyncio.to_thread(shown.mark, path) != mark:
+                found = await asyncio.to_thread(home.look, path)
+                rooms(host).answers.carry_over(path.name, mark, found)
+        except OSError as problem:
+            host.log(
+                "decky plugin", path.name, "the answer could not be kept:", type(problem).__name__
+            )
+        return outcome
+
+    if ready.READY:
+        from .steam import home, shown
+
+        shown.again()
+    if await renewal.renew_all(host, keeping_the_yes if ready.READY else None):
+        _give_back_memory()
+
+
+async def startup(host):
+    """Before Decky goes on, and before any of its plugins starts: today's files around plugins from an earlier version,
+    then which of them must wait for an answer. If a Framey before this one ended without a goodbye, what it left in
+    Steam's page is taken out too; nothing waits for that."""
+    await _renew(host)
+    if (Path(host.CONF).parent / "decky-rooms.json").is_file():
+        jobs = _JOBS.setdefault(host, set())
+        job = asyncio.ensure_future(rooms(host).clear_left())
+        jobs.add(job)
+        job.add_done_callback(jobs.discard)
+    await look_again(host)
+
+
 async def shutdown(host):
     _CLOSING.add(host)
+    if (
+        host in _ROOMS
+    ):  # First, and for itself: Steam's page must come back clean, whatever fails after it.
+        try:
+            await _ROOMS.pop(host).close()
+        except Exception as problem:
+            host.log("Decky rooms: closing failed:", type(problem).__name__)
     jobs = tuple(task for task in _JOBS.pop(host, ()) if task is not asyncio.current_task())
     for task in jobs:
         task.cancel()

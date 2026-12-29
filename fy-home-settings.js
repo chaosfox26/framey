@@ -448,7 +448,7 @@
 					0,
 					"undo",
 				),
-				change("Developer mode", devNow() ? "On" : "For makers: test tools, web links", devNow(), 1, "code"),
+				change("Developer mode", devNow() ? "On" : "For makers: tools and web links", devNow(), 1, "code"),
 				/* Makers tell people to paste their link in Settings, so the way there starts here too. */
 				own &&
 					row({ name: "Add a plugin", sub: "From a file or a link", icon: "link", plain: true }, 2, () =>

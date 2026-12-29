@@ -1,0 +1,446 @@
+"""Puts plugins into Steam's page and takes them out again. The front door of everything in this folder.
+
+A room is never open without its watcher (health.py). Nothing here runs, and no line to Steam is open, while no
+plugin wants a room. While `ready.READY` is False, no room opens for anybody.
+"""
+
+import asyncio
+import contextlib
+import dataclasses
+import json
+import os
+import time
+from pathlib import Path
+
+import fy_cdp
+import fy_platform
+
+from . import health, whose, words
+from . import ready as switch
+from .answers import Answers
+from .home import PAGES
+from .line import Closed, Line
+
+HERE = Path(__file__).parent
+PARTS = ("layout.js", "room-guards.js", "room.js", "room-host.js")
+INSTALL = 20  # Seconds: an old host may need four to leave.
+OPEN = 30
+GOODBYE = 4  # A plugin has two of them.
+STEP_BACK = 1
+QUICKLY = {"halt": 0.5, "step": 0.4, "look": 1.2}  # When Framey ends, five seconds must do for all.
+BACK = (2, 4, 8, 16, 30)  # Seconds between looks while Steam's page is away.
+FAILED = (Closed, OSError, ValueError, LookupError, asyncio.TimeoutError)
+
+
+@dataclasses.dataclass(frozen=True)
+class Plugin:
+    id: str
+    name: str
+    uses: tuple  # In words, for example "Your games"
+    helper: bool  # Has it a program of its own, which can open files?
+    address: object  # An async function that gives the address of its file, new for each opening
+    code: str = ""  # The mark of its code, which a yes belongs to: see shown.py
+
+
+class Rooms:
+    def __init__(self, host, path=None, *, ready=None, times=None, page=fy_platform.shared_page):
+        self.host = host
+        self.answers = Answers(path or Path(host.CONF).parent / "decky-rooms.json", host.log)
+        self.service = json.dumps(os.urandom(8).hex())
+        self.ready = switch.READY if ready is None else ready
+        self.times, self._page = times or health.Times(), page
+        self.steam = None  # A key of words.STEAM, when Steam itself needs something
+        self._wanted, self._stops, self._open = {}, {}, set()
+        self._line = self._watcher = self._watching = self._returning = None
+        self._lock, self._closing, self._hurt = asyncio.Lock(), False, 0
+
+    # ---------- for the rest of Framey ----------
+
+    async def turn_on(self, plugin, person=True):
+        """{"on": True}, or {"on": False} with "ask" (the question) or "why" (the reason, in words)."""
+        refused = self._refused(plugin, person)
+        if refused:
+            return refused
+        if person:
+            self.answers.turned_on(plugin.id)
+        async with self._lock:
+            if self._closing:
+                return self._no("not ready")
+            if self.host.safe():  # Perhaps since a moment ago: a third bad start turns plugins off.
+                return self._no("without plugins")
+            self._wanted[plugin.id] = plugin
+            code = "" if self._line else await self._connect()
+            if not code and self.steam == "restart":
+                code = "restart"  # The page is still watched, but it cannot recover.
+            said = self._no(code) if code else await self._enter(plugin)
+            if not said["on"]:
+                self._wanted.pop(plugin.id, None)
+                await self._leave_if_empty()
+            return said
+
+    def agree(self, plugin):
+        """The person said yes to the question about this plugin."""
+        self.answers.agree(plugin)
+
+    def ask(self, plugin, answer=None):
+        """The question a person has to answer before this plugin may be on, or None. `answer` is their yes to it."""
+        if self.answers.agreed(plugin):
+            return None
+        question = words.question(plugin)
+        if answer != question["answer"]:
+            # If there was a yes, it was for less than this. So it waits again.
+            self.answers.forget(plugin.id)
+            return question
+        self.agree(plugin)
+        return None
+
+    async def turn_off(self, pid):
+        self._wanted.pop(pid, None)
+        if pid in self._stops:
+            self._stops[pid].set()
+        async with self._lock:
+            if pid in self._open and self._line and pid not in self._wanted:
+                await self._shut(pid)
+            await self._leave_if_empty()
+
+    def allow_again(self):
+        self.answers.allow_again()
+
+    def state(self):
+        """What the cards show. Asks nobody."""
+        return {
+            "open": sorted(self._open),
+            "waiting": sorted(set(self._wanted) - self._open),
+            "steam": words.STEAM.get(
+                self.steam or ("changes off" if self.answers.changes_off else ""), ""
+            ),
+        }
+
+    def why_off(self, plugin):
+        code = self.answers.why_off(plugin.id)
+        return words.why(code, plugin.name) if code else ""
+
+    def may_have_left(self, pid):
+        """What clears Steam of a plugin that is off, or "" if there is nothing to say."""
+        return "" if pid in self._open or not self.answers.may_have_left(pid) else words.LEFT
+
+    async def clear_left(self):
+        """After a crash of Framey: take out what it left in Steam's page."""
+        async with self._lock:
+            if self.answers.in_page is None or self._line:
+                return
+            with contextlib.suppress(*FAILED):
+                self._line = await self._dial(sees=False)
+                await self._line.run(health.HOST + "?.close()", INSTALL)
+                self.answers.set_in_page(None)
+            await self._hang_up()
+
+    async def close(self):
+        """Take everything out, also when Steam's page is stuck. For "Start without plugins" and for every end of
+        Framey; at most about five seconds."""
+        self._closing = True
+        for stop in self._stops.values():
+            stop.set()
+        # Whoever is opening a line or a room right now sees that and takes it back.
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._lock.acquire(), STEP_BACK)
+            self._lock.release()
+        for task in (self._watching, self._returning):
+            if task and task is not asyncio.current_task():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        if self._line:
+            await self._empty_page()
+        await self._hang_up()
+        self._wanted.clear()
+
+    # ---------- refusing ----------
+
+    @staticmethod
+    def _no(code, plugin=None, part=""):
+        return {
+            "on": False,
+            "code": code,
+            "why": words.why(code, plugin.name if plugin else "This plugin", part),
+        }
+
+    def _refused(self, plugin, person):
+        if not self.ready or self._closing:
+            return self._no("not ready")
+        if self.host.safe():
+            return self._no("without plugins")
+        if not self.answers.agreed(plugin):
+            return {"on": False, "ask": words.question(plugin)}
+        if self.answers.rooms_off:
+            return self._no("rooms off")
+        off = self.answers.why_off(plugin.id)
+        return self._no(off, plugin) if off and not person else None
+
+    # ---------- the line and the host ----------
+
+    async def _dial(self, sees=True):
+        page = self._page(await self.host.tabs())
+        if page is None:
+            raise LookupError("no page")
+        return await Line.open(self.host, page, fy_cdp.close_writer, sees)
+
+    async def _connect(self):
+        """Open the line and put the host in. Returns "" or the reason why not."""
+        try:
+            self._line = line = await self._dial()
+            if self._closing or not line.sees:
+                # Who cannot see whose code is stuck cannot end it either, and no room opens without a watcher.
+                await self._hang_up()
+                return "not ready" if self._closing else "unwatched"
+            age, there = await line.run("[performance.now() / 1000, !!%s]" % health.HOST)
+            if self.steam == "restart" and age > time.monotonic() - self._hurt:
+                await self._hang_up()
+                return "restart"  # Still the page that cannot recover.
+            if self.answers.in_page is not None and not there:
+                self.answers.lost_page(self._breaks, time.time())
+                if self.answers.rooms_off:
+                    self.answers.set_in_page(None)
+                    await self._hang_up()
+                    return "rooms off"
+            if self.answers.in_page is None:
+                # Before it is true, so that a crash in between is not missed.
+                self.answers.set_in_page(time.time())
+            said = await line.run(await asyncio.to_thread(self._host_code), INSTALL)
+        except LookupError:
+            return "no page"
+        except FAILED:
+            await self._hang_up()
+            return "no answer"
+        if said["answer"] != "found":
+            self.answers.set_in_page(None)
+            await self._hang_up()
+            return "steam changed" if said["answer"] in ("not found", "not sure") else "no page"
+        if self._closing:
+            with contextlib.suppress(*FAILED):
+                await line.run(health.HOST + "?.close()", GOODBYE)
+                self.answers.set_in_page(None)
+            await self._hang_up()
+            return "not ready"
+        self.steam = None
+        self._watcher = health.Watcher(
+            line,
+            self.service,
+            self._told,
+            empty=lambda: not self._wanted,
+            times=self.times,
+            page_age=age,
+        )
+        self._watching = asyncio.ensure_future(self._watch(self._watcher))
+        return ""
+
+    def _breaks(self, since):
+        """How often Steam's page broke since then. fy_way_out counts; nobody else keeps a second count. None when
+        it cannot be asked."""
+        count = self._way_out("breaks", since)
+        return count if type(count) is int else None
+
+    def _way_out(self, call, about):
+        try:
+            return getattr(self.host.MODS["fy_way_out"], call)(self.host, about)
+        except Exception:
+            return None
+
+    def _host_code(self):
+        code = "\n".join((HERE / name).read_text(encoding="utf-8") for name in PARTS)
+        table = (HERE / "layout-table.json").read_text(encoding="utf-8")
+        return "(() => {\n%s\nreturn installFrameyRooms(%s, %s);\n})()" % (
+            code,
+            self.service,
+            table,
+        )
+
+    async def _hang_up(self):
+        line, self._line, self._watcher = self._line, None, None
+        self._open.clear()
+        if line:
+            await line.close()
+
+    async def _leave_if_empty(self):
+        """The last plugin is gone, and so is the time to watch what it may have left: no host, no line, no timer."""
+        if self._wanted or not self._line or self._closing:
+            return
+        if self._watcher.busy or self._watcher.staying():
+            return
+        try:
+            await self._line.run(health.HOST + "?.close()", GOODBYE)
+        except FAILED:
+            return self._watcher and self._watcher.soon()
+        self.answers.set_in_page(None)
+        if self._watching and self._watching is not asyncio.current_task():
+            self._watching.cancel()
+        await self._hang_up()
+
+    async def _empty_page(self):
+        """Everything out, at most in about four seconds. A plugin's code that is stuck is ended. Steam's own work
+        is not: then the rooms go at once, and the host by itself when Steam has finished."""
+        line, quick = self._line, dataclasses.replace(self.times, **QUICKLY)
+        try:
+            leaving = await line.start(health.HOST + "?.close()")
+            if line.halted:
+                await line.go_on()
+            if not await health.answered(leaving, 2.5):
+                found = await whose.look(line, leaving, quick)
+                if found.what != "answers":
+                    await health.take_out(line, quick, cut=found.what == "plugin", leave=True)
+            gone = await line.start("!" + health.HOST)
+            if await health.answered(gone, 0.5) and not gone.exception() and gone.result():
+                self.answers.set_in_page(None)
+        except FAILED:
+            pass  # The mark on disk stays, and the next start clears up.
+
+    # ---------- one plugin ----------
+
+    async def _enter(self, plugin):
+        """Open its room. The watcher asks at once, so a plugin that freezes as it starts is found too."""
+        stop = self._stops[plugin.id] = asyncio.Event()
+        stopped = asyncio.ensure_future(stop.wait())
+        self._open.add(plugin.id)
+        said = None
+        self._way_out(
+            "starting", [plugin.id]
+        )  # Or it would not count a break with only rooms open.
+        try:
+            more = {
+                "id": plugin.id,
+                "url": await plugin.address(),
+                "changes": self.answers.may_change_pages(plugin.id),
+            }
+            if more["changes"] and PAGES in plugin.uses:
+                self.answers.may_leave(plugin.id)
+            opening = await self._line.start("%s.open(%s)" % (health.HOST, json.dumps(more)))
+            self._watcher.soon()
+            await asyncio.wait(
+                [opening, stopped], timeout=OPEN, return_when=asyncio.FIRST_COMPLETED
+            )
+            if opening.done():
+                said = opening.result()
+        except FAILED:
+            pass
+        finally:
+            stopped.cancel()
+            del self._stops[plugin.id]
+        if said and said["ok"] and plugin.id in self._wanted and not self._closing:
+            return {"on": True}
+        # Turned off meanwhile, or it waits for something that never comes. Not when Framey ends or the watcher took it
+        # out: then all of it is gone already, or goes now.
+        if plugin.id in self._open and self._line and not self._closing:
+            await self._shut(plugin.id)
+        self._open.discard(plugin.id)
+        off = self.answers.why_off(plugin.id)
+        if off:
+            return self._no(off, plugin)
+        absent = (said or {}).get("absent")
+        return self._no("lacks", plugin, absent[0]) if absent else self._no("did not start", plugin)
+
+    async def _shut(self, pid):
+        """Close one room in the page, politely."""
+        self._watcher.keep_watch()
+        try:
+            await self._line.run("%s.close(%s)" % (health.HOST, json.dumps(pid)), GOODBYE)
+        except FAILED:
+            if self._watcher:  # It finds out whose code is stuck, and ends it.
+                self._watcher.soon()
+        self._open.discard(pid)
+
+    # ---------- what the watcher says ----------
+
+    async def _told(self, what, pid):
+        if what == "stopped" or what == "all":
+            if self.steam == "silent":
+                self.steam = None  # Something was stopped after all. How Steam is now, the watcher says next.
+            gone = [pid] if what == "stopped" else list(self._wanted)
+            self.answers.turned_off(gone, "froze" if what == "stopped" else "stuck")
+            for it in gone:
+                self._wanted.pop(it, None)
+                self._open.discard(it)
+                if it in self._stops:
+                    self._stops[it].set()
+            # A freeze that was ended is a break of the page too. It also ends the count's watch over this page, so
+            # the rooms that stay are announced again.
+            self._way_out("ended", "frozen")
+            if self._open:
+                self._way_out("starting", sorted(self._open))
+        elif what in ("no drawing", "stuck"):
+            self.steam, self._hurt = "restart", time.monotonic()
+        elif what in ("silent", "answers"):
+            self.steam = "silent" if what == "silent" else None
+        elif what == "news":
+            with contextlib.suppress(ValueError, asyncio.TimeoutError):
+                for room in (await self._line.run(health.HOST + ".state()"))["rooms"]:
+                    if room["why"] == "kept failing":
+                        self.answers.no_changes(room["id"])
+                    if room["id"] not in self._open:  # Steam was too busy when it was to go.
+                        await self._line.start(
+                            "%s.close(%s)" % (health.HOST, json.dumps(room["id"]))
+                        )
+
+    async def _watch(self, watcher):
+        try:
+            ended = await watcher.watch()
+        except Exception as problem:  # Then nobody watches, so no room may stay.
+            self.host.log("Decky rooms: the watcher failed:", type(problem).__name__)
+            self.answers.turned_off(list(self._wanted), "unwatched")
+            self._wanted.clear()
+            ended = "failed"
+        async with self._lock:
+            if watcher is not self._watcher or self._closing:
+                return
+            if ended != "gone":
+                await self._empty_page()
+            await self._hang_up()
+        if self._wanted and not self._returning:
+            self._returning = asyncio.ensure_future(self._return())
+
+    async def _return(self):
+        """Steam's page went away. Wait until it is back and has been quiet, then open the rooms one after another."""
+        try:
+            looks = 0
+            while self._wanted and not self._closing:
+                await asyncio.sleep(BACK[min(looks, len(BACK) - 1)])
+                looks += 1
+                if await self._quiet() and await self._reopen():
+                    return
+        finally:
+            self._returning = None
+
+    async def _quiet(self):
+        with contextlib.suppress(*FAILED):
+            line = await self._dial(sees=False)
+            try:
+                age, there = await line.run("[performance.now() / 1000, !!%s]" % health.HOST)
+            finally:
+                await line.close()
+            if there:
+                return True  # Only the line had broken; the rooms are still open.
+            await asyncio.sleep(max(0, self.times.quiet - age))
+            return True
+        return False
+
+    async def _reopen(self):
+        """True when there is nothing more to wait for."""
+        for plugin in list(self._wanted.values()):
+            async with self._lock:
+                if self._closing or self.host.safe():
+                    self._wanted.clear()
+                    break
+                code = "" if self._line else await self._connect()
+                if code in ("no page", "no answer"):
+                    return False
+                if code:
+                    self.answers.turned_off(list(self._wanted), code)
+                    self._wanted.clear()
+                    return True
+                if plugin.id not in self._wanted:
+                    continue
+                said = await self._enter(plugin)
+                if not said["on"] and self._line:
+                    self._wanted.pop(plugin.id, None)
+        async with self._lock:
+            await self._leave_if_empty()
+        return True

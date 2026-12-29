@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import check_steam as tool
 
 NAMES = "Names inside Steam's pages"
+ROOMS = "Names that rooms for Decky plugins need"
 INDEX = '<link href="/chunk~aa.js?contenthash=x"><script type="module" src="/library.js?contenthash=y"></script>'
 
 
@@ -32,7 +33,10 @@ class CheckSteamTests(unittest.TestCase):
         self.write(self.root / "usr/bin/xdg-open", "")
 
     def script(self):
-        return ";".join(tool.PAGE_NAMES) + ';jsx("img",{className:U("x","avatar"),src:1})'
+        return (
+            ";".join({*tool.PAGE_NAMES, *tool.layout_names()})
+            + ';jsx("img",{className:U("x","avatar"),src:1})'
+        )
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -51,9 +55,13 @@ class CheckSteamTests(unittest.TestCase):
             for new in (name + "2", name + "s", "x" + name, "Other"):
                 with self.subTest(name=name, new=new):
                     self.write(self.pages / "library.js", 'import("./chunk~bb.js")')
-                    names = [new if other == name else other for other in tool.PAGE_NAMES]
+                    names = [
+                        new if other == name else other
+                        for other in sorted({*tool.PAGE_NAMES, *tool.layout_names()})
+                    ]
                     self.write(self.pages / "chunk~bb.js", ";".join(names) + ';className:"avatar"')
-                    self.assertEqual(self.failed(), {NAMES: name})
+                    both = {ROOMS: name} if name in tool.layout_names() else {}
+                    self.assertEqual(self.failed(), {NAMES: name, **both})
 
     def test_the_names_the_review_found_unchecked_are_checked(self):
         for name in ("vrOverlayKey", "SteamClient", "Window.Close"):
@@ -64,6 +72,16 @@ class CheckSteamTests(unittest.TestCase):
         text = self.script().replace('"avatar"', '"portrait"') + ";this.avatar=1;avatar_url"
         self.write(self.pages / "chunk~bb.js", text)
         self.assertEqual(self.failed(), {NAMES: "avatar"})
+
+    def test_the_table_for_rooms_is_checked_from_the_same_file(self):
+        for name in ("createRoot", "onUncaughtError", "isValidElement", ":appid"):
+            self.assertIn(name, tool.layout_names())
+            self.assertNotIn(name, tool.PAGE_NAMES)
+            with self.subTest(name=name):
+                names = {*tool.PAGE_NAMES, *tool.layout_names()} - {name}
+                self.write(self.pages / "library.js", 'import("./chunk~bb.js")')
+                self.write(self.pages / "chunk~bb.js", ";".join(names) + ';className:"avatar"')
+                self.assertEqual(self.failed(), {ROOMS: name})
 
     def test_dates_do_not_matter(self):
         os.utime(self.pages / "chunk~bb.js", (1, 1))

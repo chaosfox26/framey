@@ -100,6 +100,22 @@ class LongCalls(unittest.IsolatedAsyncioTestCase):
             await calls.stop()
 
 
+class Work(unittest.TestCase):
+    def test_framey_hears_the_sum_of_all_parts(self):
+        told = []
+        work = decky_calls.Work(told.append)
+        calls, streams = work.part("calls"), work.part("streams")
+        calls(1)
+        streams(2)
+        calls(0)
+        streams(0)
+        self.assertEqual(told, [1, 3, 2, 0])
+
+    def test_a_core_that_cannot_hear_it_changes_nothing(self):
+        decky_calls.Work().part("calls")(1)
+        decky_calls.Work(mock.Mock(side_effect=OSError("gone"))).part("calls")(1)
+
+
 class OwnJobs(unittest.IsolatedAsyncioTestCase):
     """Jobs a plugin starts by itself, as Decky's own template does with its timer."""
 

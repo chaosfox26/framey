@@ -4,6 +4,10 @@ The page asks for "the picture of this plugin" and never names an address. A plu
 is read from its folder. A Store picture is looked up in the list that is already here, fetched
 from the servers of those lists alone, checked, and kept in a small folder. Whatever goes wrong,
 the page gets no picture and draws its tile instead.
+
+A Decky plugin draws its icon with its own code. Once somebody has opened its page, that page sends
+a still picture of the icon, once for each package. Only that picture is kept here, outside the
+plugin's folder: a change in there would end the page that is open.
 """
 
 import asyncio
@@ -37,6 +41,10 @@ WITHOUT = {".none": "none", ".gone": "none", ".bad": "bad"}
 # The files this module writes. The folder may be a link to a place with other things in it.
 OWN = re.compile(r"[0-9a-f]{64}\.[a-z]+|\.new-\w+")
 NOT_THERE = "it is not in the plugin's folder"
+# The drawn icons of Decky plugins: the name the page sees, and the one shape in which they are taken.
+DRAWN, DRAWN_SIDE, DRAWN_BYTES = "decky-icon.png", 152, 64 * 1024
+DRAWN_START = "data:image/png;base64,"
+PACKAGE = re.compile(r"[0-9a-f]{64}\Z")
 
 
 class Later(Exception):
@@ -100,6 +108,75 @@ def icon_problem(folder, manifest):
     return ""
 
 
+def _drawn_path(host, meta):
+    """Where the drawn icon of this package belongs, or None when it is no Decky package."""
+    about = meta.get("decky_compat") if isinstance(meta, dict) else None
+    package = about.get("sha256") if isinstance(about, dict) else None
+    if not isinstance(package, str) or not PACKAGE.match(package):
+        return None
+    folder = Path(host.HOME) / ".local/state/framey/.decky-icons"
+    return folder.resolve() / ("%s.%s.png" % (meta["id"], package))
+
+
+def _is_kept(path):
+    return bool(path) and path.is_file() and not path.is_symlink()
+
+
+def drawn(host, meta):
+    """The name of the icon that the plugin's page drew, for the list, or ""."""
+    return DRAWN if _is_kept(_drawn_path(host, meta)) else ""
+
+
+def forget(host, pid):
+    """The plugin was removed, so its drawn icon goes too."""
+    # The folder may be a link to a place with other things in it.
+    own = re.compile(re.escape(pid) + r"\.[0-9a-f]{64}\.png")
+    for path in (Path(host.HOME) / ".local/state/framey/.decky-icons").glob("*.png"):
+        if own.fullmatch(path.name):
+            path.unlink(missing_ok=True)
+
+
+def _read_drawn(text):
+    if not isinstance(text, str) or not text.startswith(DRAWN_START):
+        raise fy_image.ImageError("it is not a PNG picture")
+    if len(text) > 2 * DRAWN_BYTES:
+        raise fy_image.ImageError("it is too large")
+    try:
+        data = base64.b64decode(text[len(DRAWN_START) :], validate=True)
+    except ValueError:
+        raise fy_image.ImageError(fy_image.DAMAGED) from None
+    if fy_image.check(data, DRAWN_BYTES) != ("png", DRAWN_SIDE, DRAWN_SIDE):
+        raise fy_image.ImageError("it must be a PNG of %d by %d points" % (DRAWN_SIDE, DRAWN_SIDE))
+    return data
+
+
+def _keep_drawn(host, pid, path, data):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=".new-")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        forget(host, pid)  # The one of an older package, or a link that somebody put there.
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+async def decky_icon(host, arg):
+    """For the open page of a Decky plugin. Without a picture it asks whether one is wanted."""
+    pid = arg["pid"]
+    path = _drawn_path(host, host.manifest(host.PLUGINS / pid))
+    if path is None:
+        return {"error": "Only plugins from Decky draw their icon", "code": "not_allowed"}
+    if "picture" in arg and not _is_kept(path):
+        try:
+            await asyncio.to_thread(_keep_drawn, host, pid, path, _read_drawn(arg["picture"]))
+        except fy_image.ImageError as error:
+            return {"error": "The icon was not kept: " + str(error), "code": "bad_picture"}
+    return {"wanted": not _is_kept(path)}
+
+
 class Pictures:
     def __init__(self, host, fetcher=None):
         self.host, self.fetcher = host, fetcher
@@ -131,9 +208,13 @@ class Pictures:
 
     async def _own(self, pid):
         folder = self.host.PLUGINS / pid if self.host.ok_id(pid) else None
-        name = fy_image.icon_name(self.host.manifest(folder)) if folder else ""
+        meta = self.host.manifest(folder) if folder else None
+        name = fy_image.icon_name(meta)
         if not name:
-            raise Without(".none")
+            path = _drawn_path(self.host, meta)
+            if not _is_kept(path):
+                raise Without(".none")
+            folder, name = path.parent, path.name
         try:
             kind, data = await asyncio.to_thread(read_icon, folder, name)
         except fy_image.ImageError as error:
@@ -317,4 +398,4 @@ async def picture(host, arg):
     return await service.picture(arg)
 
 
-METHODS = {"picture": picture}
+METHODS = {"picture": picture, "decky_icon": decky_icon}

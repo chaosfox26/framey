@@ -52,14 +52,28 @@ export default [
 				createFrameyDeckyFields: "readonly",
 				createFrameyDeckyFiles: "readonly",
 				createFrameyDeckyFrame: "readonly",
+				createFrameyDeckyIcon: "readonly",
+				createFrameyDeckyLooks: "readonly",
 				createFrameyDeckyNames: "readonly",
 				createFrameyDeckyReorder: "readonly",
 				createFrameyDeckyRoutes: "readonly",
+				createFrameyDeckyStreams: "readonly",
 				createFrameyDeckyTabs: "readonly",
 				createFrameyDeckyToasts: "readonly",
 				frameyDeckySteamWords: "readonly",
 			},
 		},
+	},
+	{
+		files: ["decky_runtime/steam/*.js"],
+		languageOptions: {
+			globals: {
+				createFrameyGuards: "readonly",
+				createFrameyLayout: "readonly",
+				createFrameyRoom: "readonly",
+			},
+		},
+		rules: { "no-redeclare": ["error", { builtinGlobals: false }] },
 	},
 	{
 		files: ["decky_runtime/client.js"],

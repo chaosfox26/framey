@@ -87,7 +87,7 @@ t("a different package of the same plugin is not judged", async () => {
 });
 
 /* Framey's package check lets in these packages and no others: tried with all 121 on 28 December 2026
- * (tools/decky_run in the notes). CSS Loader and Web Browser wait for a question (steam_door.py). */
+ * (tools/decky_run in the notes), the last three on 29 December. CSS Loader and Web Browser wait for a question (steam_door.py). */
 const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner, Junk-Store, HLTB for Deck,
 	IsThereAnyDeal for Deck, PlayCount, Volume Mixer, Discord Status, Volume Boost, MangoPeel, Reshadeck,
 	Picture in Picture, MusicControl, Brightness Bar, RadiYo!, BT Wake Control, KDE Connect, Notebook, AutoSuspend,
@@ -96,7 +96,8 @@ const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner
 	Decky Notifications, Steam Status, SuggestMe, ScreenSaver, DeckySpy, Desktop Apps, Pause Games, DeckPass, MagicBlack,
 	Mixer, Audio Output Switcher, Deckamine, WiFi Locker, TunnelDeck, Network Sentinel, Audio Loader, Battery Tracker,
 	MuteOnSleep, EmuDecky, Bluetooth, Steamback, SteamGridDB, Free Loader, Launch Options, Decky Ludusavi, DeckSP,
-	Virtual Surround Sound, Game Sync, PlayTime, CheatDeck, Deck Settings, TabMaster, Shotty, AlarMe`.split(/,\s+/);
+	Virtual Surround Sound, Game Sync, PlayTime, CheatDeck, Deck Settings, TabMaster, Shotty, AlarMe,
+	Quick Launch, AutoFlatpaks, Better Keyboard`.split(/,\s+/);
 
 t("Import is left out for exactly the plugins that the importer does not let in", () => {
 	const left = held => {
@@ -105,7 +106,7 @@ t("Import is left out for exactly the plugins that the importer does not let in"
 	};
 	const all = table.map(each => each.name);
 	assert.deepEqual(left(HELD).sort(), all.filter(name => !LET_IN.includes(name)).sort());
-	assert.equal(left(HELD).length, 52);
+	assert.equal(left(HELD).length, 49);
 	assert.deepEqual(left(undefined), left(HELD), "also when the importer's list is missing");
 });
 
@@ -232,8 +233,8 @@ t("whoever has the plugin reads the note on its page in the Store too, and anoth
 
 t("the packages this page calls fine without administrator rights are those of Framey's own list", () => {
 	const here = table.filter(each => each.own.some(line => /runs it without them/.test(line)));
-	assert.deepEqual(here.map(each => each.name).sort(), ["TunnelDeck", "WiFi Locker"]);
-	assert.ok(here.every(each => each.needs === "ok"));
+	assert.deepEqual(here.map(each => each.name).sort(), ["AutoFlatpaks", "Better Keyboard", "Quick Launch", "TunnelDeck", "WiFi Locker"]);
+	assert.ok(here.every(each => ["ok", "later"].includes(each.needs)));
 	/* The list arrives when round1/decky-easy is joined; until then there is nothing to compare with. */
 	if (!fs.existsSync(reviewedFile)) return;
 	const listed = Object.keys(JSON.parse(fs.readFileSync(reviewedFile, "utf8")).packages);

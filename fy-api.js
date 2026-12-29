@@ -544,7 +544,7 @@
 				if (compatibilityClient && compatibilityGeneration === provider.generation) return compatibilityClient;
 				if (compatibilityClient) compatibilityDispose();
 				const generation = provider.generation;
-				const allowed = new Set(["decky_code_issue", "decky_code_touch", "decky_code_revoke"]);
+				const allowed = new Set(["decky_code_issue", "decky_code_touch", "decky_code_revoke", "decky_icon"]);
 				const request = (method, arg) =>
 					allowed.has(method) ? rpc(method, { ...(arg || {}), pid: key }) : NativePromise.reject(compatibilityError());
 				const client = provider.attach({

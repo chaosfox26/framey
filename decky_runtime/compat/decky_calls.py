@@ -45,6 +45,24 @@ class OwnJobs:
                 pass  # Framey not hearing this must not end the plugin's work.
 
 
+class Work:
+    """Adds up what each part of a helper is doing: Framey hears one number."""
+
+    def __init__(self, tell=None):
+        self._tell, self._counts = tell, {}
+
+    def part(self, name):
+        def busy(count):
+            self._counts[name] = count
+            if self._tell is not None:
+                try:
+                    self._tell(sum(self._counts.values()))
+                except Exception:
+                    pass  # Framey not hearing this must not end the plugin's work.
+
+        return busy
+
+
 class DeckyCalls:
     def __init__(self, invoke, busy=None):
         self._invoke = invoke

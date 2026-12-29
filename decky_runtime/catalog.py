@@ -541,6 +541,11 @@ class DeckyCatalog(CatalogFeed):
             },
         )
         if details:
+            from .runtime import still_allowed
+
+            row["still_allowed"] = (
+                still_allowed(self.host, record["id"]) if row["catalog_managed"] else None
+            )
             row["versions"] = [
                 {k: value[k] for k in ("name", "hash", "created", "downloads", "updates")}
                 | {
@@ -603,7 +608,7 @@ class DeckyCatalog(CatalogFeed):
 
     async def _archive(self, url, file, progress):
         if self.archive_fetcher is not None:
-            await asyncio.to_thread(file.write_bytes, await self.archive_fetcher(url, ARCHIVE_MAX))
+            file.write_bytes(await self.archive_fetcher(url, ARCHIVE_MAX))
         else:
             await package.download(self.host, url, file, self._headers(), progress)
 

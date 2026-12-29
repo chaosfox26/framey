@@ -55,7 +55,7 @@ f7ad2a0103c8 25 Junk-Store
 bd54a23b0b8e 267 HLTB for Deck
 cbbea485a2cf 2567 TabMaster
 7e077b933c23 1258 Wine Cellar
-344fce82cfb4 2456 AutoFlatpaks
+344fce82cfb4 later AutoFlatpaks | Needs Steam to name your drives, and must keep running while Framey is closed | Asks for administrator rights. Framey runs it without them | May not repair or hold back apps of the whole system
 6dfe1f821b0c 257 CheatDeck
 d06db1056c38 125678 MagicPods
 1192864fddc5 257D Web Browser
@@ -73,7 +73,7 @@ e43ad27e0ecb 12567 MoonDeck
 91c388d3c1b5 later Battery Tracker | Reads a Steam Deck's battery file, which this headset does not have
 00a45dd919ab 56 Discord Status
 2cc576a7f607 ok Volume Boost
-709746bfe2a7 245 Quick Launch
+709746bfe2a7 later Quick Launch | Needs Steam to add its shortcuts | Asks for administrator rights. Framey runs it without them
 71dc21ce5f9f later MangoPeel | Waits for Steam's own performance settings, which Framey cannot give it yet
 96f8400be987 l1 HueSync
 9e1794477fe3 ok TunnelDeck | Asks for administrator rights. Framey runs it without them | A change to IPv6 may only take effect at the next connection
@@ -100,7 +100,7 @@ ae9cf06bb59a 135 LetMeReShade
 321426191c12 g1 steamdeck-input-disabler
 27e47379c280 128 Syncthing
 d6cbedcd6443 2356 DeckSP
-8e065d37b5c9 457 Better Keyboard
+8e065d37b5c9 later Better Keyboard | Changes Steam's own keyboard | Asks for administrator rights. Framey runs it without them
 8b1ee429aece ok Speed Test
 06411711b271 later Tailscale Control | Needs the Tailscale program, which this headset does not have | The setup code for a phone cannot be shown
 ab7f6618b264 56 Shotty
@@ -117,7 +117,7 @@ cb4d9091e0e2 5 Dimmer Deck
 19544af36962 ok Crosshair
 3def99993c41 12578 Decky Translator
 784c59e7e2a3 3567 Deck Progress Tracker
-8a69f45aadce 56 Decky Ludusavi
+8a69f45aadce later Decky Ludusavi | Do not restore saves with it yet: Framey may stop it halfway | A backup can fail without a word | Needs Steam to tell it about your games, and must keep running while Framey is closed
 7957de906e9b 1 MuraDeck
 d3e07f40a0c8 ok Network Sentinel | Forgets its settings at every start
 d0eba28f4b09 25678 Game Sync

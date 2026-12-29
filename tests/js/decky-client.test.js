@@ -49,3 +49,65 @@ test("the line above a plugin says it is starting, why it was refused, and then 
 	old.onBackend("starting", "");
 	assert.match(line(), /^Experimental compatibility/);
 });
+
+/* The part of the runtime that asks for a picture of the icon, with stand-ins for the service and the page. */
+const opened = async (t, answer, icon) => {
+	const asked = [];
+	for (const name of ["ViewRuntime", "DeckyNavigation", "DeckyMenus", "DeckySidebar"])
+		globalThis["createFramey" + name] = () => {};
+	let drawn = 0;
+	globalThis.createFrameyDeckyHost = () => ({
+		load: async () => {},
+		status() {},
+		dispose() {},
+		icon: async () => {
+			drawn++;
+			return icon();
+		},
+	});
+	t.after(() => Object.keys(globalThis).forEach(key => key.startsWith("createFramey") && delete globalThis[key]));
+	let alive = true;
+	const client = createFrameyDeckyProvider().attach({
+		api: { id: "example" },
+		alive: () => alive,
+		current: () => true,
+		request: async (method, arg) => {
+			asked.push([method, arg]);
+			return answer(arg);
+		},
+		cleanupRequest() {},
+		lost() {},
+	});
+	const container = new JSDOM("<main></main>").window.document.querySelector("main");
+	await client.mount(container, { v: 1, apiVersion: 2, name: "Example", source: "", format: "esm" });
+	const settle = () => new Promise(done => setImmediate(done));
+	return { asked, drawn: () => drawn, settle, end: () => (alive = false) };
+};
+
+test("the icon is drawn once, when Framey has none yet", async t => {
+	const e = await opened(t, () => ({ wanted: true }), () => "data:made-up");
+	await e.settle();
+	assert.deepEqual(e.asked, [
+		["decky_icon", {}],
+		["decky_icon", { picture: "data:made-up" }],
+	]);
+	const again = await opened(t, () => ({ wanted: false }), () => "data:made-up");
+	await again.settle();
+	assert.deepEqual(again.asked, [["decky_icon", {}]]);
+	assert.equal(again.drawn(), 0);
+});
+
+test("without a picture, without an answer, or with the page gone, nothing is sent and nothing breaks", async t => {
+	const none = await opened(t, () => ({ wanted: true }), () => "");
+	await none.settle();
+	assert.equal(none.asked.length, 1);
+	const older = await opened(t, () => Promise.reject(new Error("An older Framey")), () => "data:made-up");
+	await older.settle();
+	assert.equal(older.drawn(), 0);
+	const gone = await opened(t, () => ({ wanted: true }), () => {
+		gone.end();
+		return "data:made-up";
+	});
+	await gone.settle();
+	assert.equal(gone.asked.length, 1);
+});

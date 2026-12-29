@@ -87,7 +87,11 @@
 			});
 		};
 		const button = piece => {
-			const options = { primary: piece.primary, disabled: piece.report ? view.reportPending : piece.disabled };
+			const options = {
+				primary: piece.primary,
+				byHand: !!piece.hand,
+				disabled: piece.report ? view.reportPending : piece.disabled,
+			};
 			const e = k.btn(piece.button, piece.run, Object.assign({ nav: piece.button === "Cancel" }, options));
 			if (piece.button === "Cancel") e.dataset.fyEsc = "1";
 			if (piece.report) e.dataset.catalogReport = "true";

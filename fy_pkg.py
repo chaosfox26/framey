@@ -630,10 +630,13 @@ def safe_extract_tar(data, dest, *, top=None, strip=0, exec_names=()):
     return sorted(written)
 
 
-def _zip_end_ok(data):
+def zip_list_ok(archive):
+    file = archive if hasattr(archive, "seek") else io.BytesIO(archive)
+    file.seek(max(0, file.seek(0, 2) - 65577))
+    data = file.read()
     i = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
     if i < 0 or len(data) < i + 22:
-        raise PkgError("not a zip archive", "bad_archive")
+        raise PkgError("not a zip", "bad_archive")
     if data[max(0, i - 20) : i].startswith(b"PK\x06\x07"):
         raise PkgError("zip archive uses the long form (ZIP64)", "bad_archive")
     if (
@@ -643,11 +646,14 @@ def _zip_end_ok(data):
         raise PkgError("archive has more than %d entries" % ENTRIES, "too_many")
 
 
+_zip_end_ok = zip_list_ok
+
+
 def safe_extract_zip(data, dest, *, strip="auto", exec_names=(), preserve_exec=False):
     import zipfile
 
     _need_bytes(data)
-    _zip_end_ok(bytes(data))
+    zip_list_ok(data)
     run_names = {x for x in exec_names if isinstance(x, str)}
     try:
         with zipfile.ZipFile(io.BytesIO(bytes(data))) as z:

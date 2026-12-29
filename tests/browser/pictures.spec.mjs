@@ -138,6 +138,7 @@ const open = async (page, { decky = false, refused = "" } = {}) => {
 	);
 	/* The Decky Store comes with the optional support package. */
 	const store = `const FRAMEY_DECKY_HELD = {};
+${read("decky_runtime/frontend/known.js")}
 ${read("decky_runtime/frontend/store.js")}
 __FY._k(__fyt).optionalRuntime = { store: context => Promise.resolve(createFrameyDeckyStore({
 	...context, generation: 1, current: () => true, alive: context.alive, importEnabled: false })) };`;

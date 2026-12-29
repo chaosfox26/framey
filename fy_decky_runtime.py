@@ -190,6 +190,62 @@ def before_start(host, manifest):
     return tuple(ask(sha256)) if ask else ()
 
 
+def handle_of(host):
+    """The Decky part that is loaded now, or None."""
+    state = _STATES.get(host)
+    return state.handle if state else None
+
+
+def waits(host, meta):
+    """Is this Decky plugin still waiting for the person's yes? Then nothing of it may be loaded. Only the Decky part
+    knows. One that fails to answer counts as yes, and one from before the question never made anybody wait."""
+    handle = handle_of(host)
+    ask = getattr(handle.entry, "waits", None) if handle else None
+    try:
+        return bool(ask and ask(host, meta["id"]))
+    except Exception:
+        return True
+
+
+def may_have_left(host, pid):
+    """For a plugin that is off: what clears Steam of the changes it may have left there, in words, or ""."""
+    handle = handle_of(host)
+    try:
+        return handle.entry.may_have_left(host, pid) if handle else ""
+    except Exception:
+        return ""
+
+
+def forget_yes(host, pid):
+    """Something else comes in this plugin's place, or it is removed. Raises OSError when an old yes would stay. While
+    Decky support is off nobody can be told; then the yes still counts for no other code."""
+    handle = handle_of(host)
+    tell = getattr(handle.entry, "forget_yes", None) if handle else None
+    if tell:
+        tell(host, pid)
+
+
+async def look_again(host, pid=None):
+    """Before Decky plugins are loaded: which of them must wait for an answer? If this fails, whatever is new waits."""
+    handle = handle_of(host)
+    look = getattr(handle.entry, "look_again", None) if handle else None
+    if look:
+        try:
+            await look(host, pid)
+        except Exception as problem:
+            host.log("decky plugins could not be looked at:", type(problem).__name__)
+
+
+async def question(host, meta, answer=None):
+    """What a person must be asked before this Decky plugin is turned on, or None. `answer` is their yes."""
+    handle = handle_of(host)
+    ask = getattr(handle.entry, "question", None) if handle else None
+    if ask is None:
+        return None
+    pid = meta["id"]
+    return await ask(host, pid, meta["name"], host.plugin_dir(pid), answer)
+
+
 def invalidate(host, pid=None):
     state = _STATES.get(host)
     if state is None or state.handle is None:

@@ -335,6 +335,7 @@ async def _change(host, package, job):
         raise CatalogError(*blocked)
     job.stage("install")
     with naming_full_storage():
+        host.use("fy_install").forget_yes(host, pid)
         swapped = await asyncio.to_thread(_swap, host, package, job)
     updated = await start_swapped(host, pid, swapped, job)
     if host.upd():

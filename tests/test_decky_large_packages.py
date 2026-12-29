@@ -6,6 +6,7 @@ import errno
 import hashlib
 import http.server
 import json
+import os
 import random
 import signal
 import subprocess
@@ -154,6 +155,63 @@ class Large(flow.DeckyImportFlow):
             result = await self.invoke(chosen)
         self.assertEqual((result["code"], len(jobs)), ("cancelled", 1))
         self.assertEqual(self.left(), [])
+
+    @contextlib.contextmanager
+    def file_made_while_its_folder_goes(self, stop):
+        """Stop is pressed as the download makes its file. The file appears after the work folder was
+        looked through and before it is removed. Each side waits for the other, so nothing is left to luck."""
+        loop, waiting, looked, made = asyncio.get_running_loop(), *(threading.Event() for _ in range(3))
+        rmdir = os.rmdir
+
+        def late(make):
+            def create(*args):
+                if threading.current_thread() is threading.main_thread():
+                    loop.call_soon(stop)  # Here the folder cannot go at the same time.
+                    return make(*args)
+                waiting.set()
+                loop.call_soon_threadsafe(stop)
+                self.assertTrue(looked.wait(10))
+                try:
+                    return make(*args)
+                finally:
+                    made.set()
+
+            return create
+
+        def removed(path, *args, **more):
+            if ".stage-work." in str(path) and waiting.is_set():
+                looked.set()
+                made.wait(10)
+            return rmdir(path, *args, **more)
+
+        with (
+            mock.patch.object(package.Saved, "__init__", late(package.Saved.__init__)),
+            mock.patch.object(Path, "write_bytes", late(Path.write_bytes)),
+            mock.patch.object(os, "rmdir", removed),
+        ):
+            yield
+
+    async def test_stop_is_never_called_a_failure_while_the_download_makes_its_file(self):
+        chosen = await self.offer()
+        check = {k: v for k, v in chosen.items() if k != "profile"}
+
+        async def given(url, limit):
+            return self.file.read_bytes()
+
+        for fetcher in (None, given):
+            self.catalog.archive_fetcher = fetcher
+            for run, arg, stop in (
+                (self.invoke, chosen, lambda: self.catalog.jobs.job.cancel()),
+                (
+                    self.catalog.assess,
+                    check,
+                    lambda: self.catalog.checks.cancel(self.catalog.checks.last["job"]),
+                ),
+            ):
+                with self.subTest(run.__name__, fetcher=fetcher), self.file_made_while_its_folder_goes(stop):
+                    result = await run(arg)
+                    self.assertEqual(result.get("code"), "cancelled", result)
+                    self.assertEqual(self.left(), [])
 
     async def test_a_download_that_breaks_off_half_way_leaves_nothing(self):
         chosen = await self.offer(large=(9,))

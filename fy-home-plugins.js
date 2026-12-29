@@ -119,6 +119,43 @@
 			if (isReady(x)) return { ...item, sub: "Update ready" };
 			return { ...item, sub: x.version ? "Version " + text(x.version, 40) : "On" };
 		};
+		/* Turns a plugin on or off. Framey may have a question first, and until the answer is yes nothing of it runs. */
+		const power = (x, index, on, back, done, failed, yes) => {
+			const name = text(x.name, 80) || x.id;
+			return wait(
+				call(on ? "enable" : "disable", yes === undefined ? x.id : { id: x.id, yes }).then(reply =>
+					reply.ask ? { ask: obj(reply.ask) } : reply,
+				),
+				reply =>
+					reply.ask
+						? question(reply.ask, index, back, () => power(x, index, on, back, done, failed, reply.ask.answer))
+						: done(),
+				failed,
+				name + (on ? " was not turned on" : " was not turned off"),
+				reply => reply.ask && [name + " is still off", "Framey has a question about it first."],
+			);
+		};
+		/* "Not now" comes first, under the button that led here, so a double press cannot say yes. */
+		const question = (ask, index, back, yes) => {
+			const bare = card({ status: "soft", label: "If something goes wrong", lines: ask.out });
+			bare.classList.add("fyh-bare");
+			return show(
+				[
+					top(back, "Turn on"),
+					about(
+						{ name: text(ask.title, 80) },
+						index,
+						text(ask.trust),
+						"soft",
+						node("fyh-text", text(ask.may)),
+						node("fyh-text fyh-soft", text(ask.more)),
+						bare,
+					),
+					foot(act(text(ask.no), back), act(text(ask.yes), yes, "fyh-go fyh-slow fyh-hand")),
+				],
+				back,
+			);
+		};
 		const plugins = (page = 0, message, tone) => {
 			const all = data.plugins,
 				count = Math.max(1, Math.ceil(all.length / PER_PAGE));
@@ -212,11 +249,13 @@
 									place,
 									enter,
 									toggle(item.name, x.enabled, on =>
-										wait(
-											call(on ? "enable" : "disable", x.id),
+										power(
+											x,
+											place,
+											on,
+											() => again(),
 											() => again(on ? "Turned on" : "Turned off", "soft", () => stuck(x.id, on)),
 											failedOn("Plugins", error => again(error, "bad"), again),
-											item.name + (on ? " was not turned on" : " was not turned off"),
 										),
 									),
 								);
@@ -299,11 +338,13 @@
 				act(
 					on ? "Turn on" : "Turn off",
 					() =>
-						wait(
-							call(on ? "enable" : "disable", x.id),
+						power(
+							x,
+							index,
+							on,
+							() => again(),
 							() => find(x.id, on ? "Turned on" : "Turned off", "soft", undefined, () => stuck(x.id, on)),
 							failed,
-							item.name + (on ? " was not turned on" : " was not turned off"),
 						),
 					kind,
 				);
@@ -386,6 +427,7 @@
 									: "This plugin works in the background.",
 							),
 						x.waiting && !message && !noted && node("fyh-text", "Press Start to load it."),
+						x.left && !message && node("fyh-text fyh-soft", text(x.left, 120)),
 						concealed && node("fyh-text", "It is hidden from the launcher, as you chose."),
 						x.fail && node("fyh-text fyh-soft", "Try again, or send a report."),
 					),

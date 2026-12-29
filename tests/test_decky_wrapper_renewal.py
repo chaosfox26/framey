@@ -51,7 +51,9 @@ class Case(unittest.IsolatedAsyncioTestCase):
         self.plugins.mkdir()
         self.lines = []
         self.host = types.SimpleNamespace(
-            PLUGINS=self.plugins, log=lambda *words: self.lines.append(" ".join(map(str, words)))
+            PLUGINS=self.plugins,
+            CONF=self.plugins.parent / "loader.json",
+            log=lambda *words: self.lines.append(" ".join(map(str, words))),
         )
         self.generation = 5
         status = mock.patch.object(
@@ -363,7 +365,7 @@ class ManyPlugins(Case):
         self.made_by(TODAY)
         shutil.rmtree(self.plugins)
         await runtime.startup(self.host)
-        await runtime.startup(types.SimpleNamespace(log=self.host.log))
+        await runtime.startup(types.SimpleNamespace(log=self.host.log, CONF=self.host.CONF))
 
 
 class WithFramey(unittest.IsolatedAsyncioTestCase):

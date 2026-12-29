@@ -268,7 +268,13 @@ class OwnListTests(unittest.TestCase):
         packages = json.loads(decky_flags.LIST.read_text(encoding="utf-8"))["packages"]
         self.assertEqual(
             {(entry["name"], entry["version"]) for entry in packages.values()},
-            {("TunnelDeck", "1.0.6"), ("WiFi Locker", "1.0.2")},
+            {
+                ("TunnelDeck", "1.0.6"),
+                ("WiFi Locker", "1.0.2"),
+                ("Quick Launch", "1.2.1"),
+                ("AutoFlatpaks", "1.6.8"),
+                ("Better Keyboard", "0.3.4"),
+            },
         )
         for sha, entry in packages.items():
             with self.subTest(name=entry["name"]):

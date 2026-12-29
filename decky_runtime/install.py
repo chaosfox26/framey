@@ -13,6 +13,7 @@ from pathlib import Path
 import fy_store
 from fy_catalog import CatalogError, naming_full_storage, settle, work_folder
 
+from . import runtime
 from .importer import ImportError as DeckyImportError
 from .importer import import_plugin
 from .package import place
@@ -93,6 +94,9 @@ async def _put_in_place(host, pid, package, check, job):
     """Swap in a prepared package; returns its folder and its identity on disk."""
     check()
     dest = check_destination(host, pid)
+    with naming_full_storage():
+        await runtime.before_install(host, pid, package)
+    check()
     job.stage("install")
 
     def fill(stage):

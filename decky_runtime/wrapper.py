@@ -11,6 +11,7 @@ from pathlib import Path
 import struct
 import zlib
 
+DECKY = "http://127.0.0.1:1337/plugins/"  # Where plugins look for their own files.
 MANIFEST = Path(__file__).with_name("manifest.json")
 
 
@@ -116,7 +117,25 @@ def build_png_asset_map(files, package_name=None):
     return assets, profile
 
 
-def main_source(files, report, assets):
+def needs_streams(source, report, profile):
+    """Whether the plugin's helper has to serve files that are not in the wrapper itself.
+
+    Its page then waits for its helper before it opens, so this is only for plugins that need it.
+    """
+    if not report["has_backend"]:
+        return False
+    if "getExternalResourceURL" in source:
+        return True
+    address = DECKY + report["name"] + "/"
+    left_out = {
+        file["path"].removeprefix("dist/")
+        for file in profile["omitted"]
+        if file["reason"] not in ("invalid_path", "unsupported_path")
+    }
+    return address + "data/" in source or any(address + path in source for path in left_out)
+
+
+def main_source(files, report, assets, streams=False):
     source = files["dist/index.js"].decode("utf-8")
     descriptor = {
         "v": 1,
@@ -129,6 +148,8 @@ def main_source(files, report, assets):
     }
     if report["has_backend"]:
         descriptor["rpcResultVersion"] = 1
+    if streams:
+        descriptor["streams"] = True
     encoded = json.dumps(descriptor, ensure_ascii=True)
     return """// Framey optional runtime wrapper ABI 1, generation 2.
 let mounted;
@@ -219,7 +240,9 @@ def texts(report, files, pid, copied):
             "keepalive": report["has_backend"],
         },
     }
-    found = {"main.js": main_source(files, report, assets)}
+    source = files["dist/index.js"].decode("utf-8")
+    streams = needs_streams(source, report, asset_profile)
+    found = {"main.js": main_source(files, report, assets, streams)}
     if report["has_backend"]:
         found["backend.py"] = backend_source()
     # So that a later Framey can tell whether somebody has changed one of these by hand.

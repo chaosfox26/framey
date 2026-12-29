@@ -20,6 +20,7 @@ SCOPED = frozenset(
         "decky_code_issue",
         "decky_code_touch",
         "decky_code_revoke",
+        "decky_icon",
     )
 )
 
@@ -32,13 +33,20 @@ def decky_managed(meta):
     return "decky_compat" in meta or meta.get("_framey_decky_managed") is True
 
 
+def waits(host, meta):
+    """Has nobody said yes to this Decky plugin yet, although it needs a yes?"""
+    service = host.use("fy_decky_runtime") if decky_managed(meta) else None
+    return bool(service and service.waits(host, meta))
+
+
 def runtime_allows(host, meta):
+    """May anything of this plugin run, as far as Decky support is concerned? Every path that loads one asks here."""
     if meta.get("_framey_name_taken"):
         return False
     if not decky_managed(meta):
         return True
     service = host.use("fy_decky_runtime")
-    return bool(service and service.allowed(host, meta))
+    return bool(service and service.allowed(host, meta) and not waits(host, meta))
 
 
 def may_load(host, meta):

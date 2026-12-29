@@ -387,6 +387,7 @@ class LinuxOnlyTests(WorkerCase):
         limits = self.call("limits")["result"]
         self.assertEqual(limits["RLIMIT_CORE"], [0, 0])
         # As in 1.0.1: 1024 open files, more if the plugin asks for them, and files of any size.
+        # A limit on the size would cut a large file off in the middle.
         most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
         self.assertEqual(
             limits["RLIMIT_NOFILE"], [1024 if most == -1 else min(1024, most), most]

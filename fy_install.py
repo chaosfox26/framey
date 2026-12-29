@@ -392,6 +392,12 @@ def restore(host, dest):
 
 
 def vet(host, data, loader=False):
+    p = host.use("fy_pkg")
+    if p:
+        try:
+            p.zip_list_ok(data)  # Before Python reads the list: a long one takes all memory.
+        except p.PkgError as e:
+            return {"error": str(e)}
     package = host.open_package(data, "framey.py" if loader else "plugin.json")
     if isinstance(package, dict):
         return package
@@ -469,8 +475,16 @@ def refusal(host, pid, meta):
     return ""
 
 
+def forget_yes(host, pid):
+    """A yes was for the plugin that was there, not for its name."""
+    service = host.use("fy_decky_runtime")
+    if service:
+        service.forget_yes(host, pid)
+
+
 async def swap_in(host, pid, fill):
     try:
+        forget_yes(host, pid)
         await asyncio.to_thread(host.stage_swap, pid, fill)
     except Exception as e:
         return {"error": str(e) or "install failed"}
@@ -626,10 +640,16 @@ async def uninstall(host, arg):
     if untidied := _untidied(pid, said, cleans_up, why):
         warnings.append(untidied)
         host.log(untidied)
-    for step in ("data", "settings"):
+    pictures = host.use("fy_pictures")
+    for step in ("answer", "data", "settings", "icon"):
         try:
-            if step == "settings":
+            if step == "answer":
+                forget_yes(host, pid)
+            elif step == "settings":
                 host.forget(pid, not wipe)
+            elif step == "icon":
+                if pictures:
+                    pictures.forget(host, pid)
             elif wipe:
                 left = host.purge(pid)["failed"]
         except Exception as e:

@@ -236,7 +236,7 @@ def panel_route_allowed(host, route):
         return False
     pid = match[1]
     return pid not in host.settings()["disabled"] and any(
-        item["id"] == pid for item in host.manifests()
+        item["id"] == pid and not host.waits(item) for item in host.manifests()
     )
 
 

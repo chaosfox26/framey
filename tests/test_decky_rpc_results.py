@@ -85,9 +85,13 @@ class OwnedPair:
         self.workers = []
         self.home = self.folder / "home"
         package = ROOT / "decky_runtime"
-        payload = {path.relative_to(package).as_posix(): path.read_bytes()
-                   for path in package.rglob("*") if path.is_file()
-                   and "__pycache__" not in path.parts and path.name != "runtime-version.json"}
+        payload = {
+            path.relative_to(package).as_posix(): path.read_bytes()
+            for path in package.rglob("*")
+            if path.is_file()
+            and "__pycache__" not in path.parts
+            and path.name != "runtime-version.json"
+        }
         self.runtime_descriptor = install_runtime(self.home, payload)
         self.home_context = patch.object(Path, "home", return_value=self.home)
         self.home_context.start()
@@ -134,8 +138,13 @@ class OwnedPair:
                     "plugin": "owned_rpc",
                     "file": str(destination / "backend.py"),
                     "dirs": roots,
-                    "meta": {"name": "Owned RPC", "version": "1.0.0",
-                             "decky_compat": json.loads((destination / "plugin.json").read_text())["decky_compat"]},
+                    "meta": {
+                        "name": "Owned RPC",
+                        "version": "1.0.0",
+                        "decky_compat": json.loads((destination / "plugin.json").read_text())[
+                            "decky_compat"
+                        ],
+                    },
                     "runtime": {"decky_runtime": self.runtime_descriptor},
                 }
             )
@@ -238,16 +247,15 @@ class DeckyRPCResults(unittest.IsolatedAsyncioTestCase):
                 provenance = json.loads((destination / "decky-provenance.json").read_text())
                 if backend:
                     self.assertEqual(provenance["framey_features"]["rpc_envelope"], FEATURE)
-                    self.assertIn(
-                        "rpc_result_version=1", (destination / "backend.py").read_text()
-                    )
+                    self.assertIn("rpc_result_version=1", (destination / "backend.py").read_text())
                 else:
                     self.assertNotIn("rpc_envelope", provenance.get("framey_features", {}))
                     self.assertFalse((destination / "backend.py").exists())
                 frontend = (destination / "main.js").read_text()
-                descriptor = json.JSONDecoder().raw_decode(frontend.split(".compat.mount(container, ", 1)[1])[0]
+                descriptor = json.JSONDecoder().raw_decode(
+                    frontend.split(".compat.mount(container, ", 1)[1]
+                )[0]
                 self.assertEqual(descriptor.get("rpcResultVersion"), 1 if backend else None)
-
 
     async def test_exact_existing_worker_payload_budget_includes_42_bytes_of_framing(self):
         worker, _, packets = await self.fixture.boot()

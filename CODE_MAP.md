@@ -126,8 +126,8 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 | `fy_catalog_install.py` | Installs one plugin from the Store, or puts everything back the way it was. | `fy_backends`, `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_config`, `fy_install`, `fy_pkg`, `fy_store`, `fy_update_keep`, `fy_update_words` |
 | `fy_file_install.py` | Installs a plugin from a ZIP on the headset or behind a web link: says what is inside, and puts it in place. | `fy_catalog`, `fy_catalog_feed`, `fy_catalog_format`, `fy_catalog_install`, `fy_files`, `fy_install`, `fy_link_file`, `fy_pkg`, `fy_plugins`, `fy_update_base` |
 | `fy_link_file.py` | Fetches the ZIP behind a web link, and holds it while a person looks at what is inside. | `fy_catalog_format`, `fy_catalog_install`, `fy_net`, `fy_plugins` |
-| `fy_catalog_job.py` | Follows a running install or check: how far it is, stopping it, and a check's answer for a page that asks later. | `fy_calls`, `fy_catalog_format`, `fy_pkg` |
-| `fy_install.py` | Puts plugin folders in place, swaps, restores and removes them, so that a power cut breaks nothing. | `fy_backends`, `fy_config`, `fy_net`, `fy_pictures`, `fy_pkg`, `fy_plugins`, `fy_store` |
+| `fy_catalog_job.py` | Follows a running install: how far it is, and stopping it while that is still safe. | `fy_calls`, `fy_catalog_format`, `fy_pkg` |
+| `fy_install.py` | Puts plugin folders in place, swaps, restores and removes them, so that a power cut breaks nothing. | `fy_backends`, `fy_config`, `fy_decky_runtime`, `fy_net`, `fy_pictures`, `fy_pkg`, `fy_plugins`, `fy_store` |
 | `fy_pkg.py` | The rules for `plugin.json`, version numbers, ZIP files and helper programs. | - |
 | `fy_fetch.py` | Downloads one file, with a time limit for the whole of it. | `fy_net` |
 | `fy_github.py` | The questions Framey asks GitHub. | - |
@@ -264,8 +264,8 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `fy_decky_rules.py` | Says whether the files, records and saved state of Decky support are sound. | - |
 | `fy_decky_update.py` | Moves it to a newer version, or back to the one before. | `fy_decky_rules`, `fy_decky_runtime`, `fy_pkg` |
 | `decky_runtime/__init__.py` | Marks the folder as a package. Starts nothing. | - |
-| `decky_runtime/runtime.py` | The one way in to everything below. | `decky_runtime/catalog`, `decky_runtime/code`, `decky_runtime/compat`, `decky_runtime/renewal`, `decky_runtime/stand_ins`, `fy_catalog`, `fy_decky_runtime` |
-| `decky_runtime/catalog.py` | Answers the Decky Store page: the list, looking inside a package, and starting an import. | `decky_runtime/compat`, `decky_runtime/feed`, `decky_runtime/install`, `decky_runtime/package`, `decky_runtime/scripts`, `decky_runtime/update`, `fy_catalog`, `fy_net`, `fy_pkg`, `fy_store` |
+| `decky_runtime/runtime.py` | The one way in to everything below. | `decky_runtime/catalog`, `decky_runtime/code`, `decky_runtime/compat`, `decky_runtime/renewal`, `decky_runtime/stand_ins`, `decky_runtime/steam`, `decky_runtime/steam.rooms`, `fy_access`, `fy_catalog`, `fy_decky_runtime`, `fy_plugins` |
+| `decky_runtime/catalog.py` | Answers the Decky Store page: the list, looking inside a package, and starting an import. | `decky_runtime/compat`, `decky_runtime/feed`, `decky_runtime/install`, `decky_runtime/package`, `decky_runtime/runtime`, `decky_runtime/scripts`, `decky_runtime/update`, `fy_catalog`, `fy_net`, `fy_pkg`, `fy_store` |
 | `decky_runtime/feed.py` | Reads Decky's public list of plugins and checks it. | `fy_catalog` |
 | `decky_runtime/importer.py` | Turns a Decky package into a Framey plugin, keeping the original files. | `decky_runtime/catalog`, `decky_runtime/compat`, `decky_runtime/package`, `decky_runtime/scripts`, `decky_runtime/wrapper`, `fy_catalog`, `fy_pkg` |
 | `decky_runtime/wrapper.py` | Writes Framey's own files around an imported Decky plugin. | - |
@@ -273,8 +273,8 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/package.py` | A downloaded Decky package: its limits, its fingerprint and the room it needs. | `fy_catalog`, `fy_fetch`, `fy_net`, `fy_pkg` |
 | `decky_runtime/scripts.py` | Decides which files of a checked Decky package may run. | - |
 | `decky_runtime/stand_ins.py` | Gives a reviewed plugin's helper the folders of a Steam Deck. | - |
-| `decky_runtime/install.py` | Puts that new plugin in place and starts it, or leaves nothing behind. | `decky_runtime/importer`, `decky_runtime/package`, `fy_backends`, `fy_catalog`, `fy_install`, `fy_store` |
-| `decky_runtime/update.py` | Changes an imported plugin to another version, or brings the old one back with its settings. | `decky_runtime/install`, `decky_runtime/package`, `fy_backends`, `fy_catalog`, `fy_catalog_install`, `fy_install`, `fy_store`, `fy_update_keep`, `fy_update_words` |
+| `decky_runtime/install.py` | Puts that new plugin in place and starts it, or leaves nothing behind. | `decky_runtime/importer`, `decky_runtime/package`, `decky_runtime/runtime`, `fy_backends`, `fy_catalog`, `fy_install`, `fy_store` |
+| `decky_runtime/update.py` | Changes an imported plugin to another version, or brings the old one back with its settings. | `decky_runtime/install`, `decky_runtime/package`, `decky_runtime/runtime`, `fy_backends`, `fy_catalog`, `fy_catalog_install`, `fy_install`, `fy_store`, `fy_update_keep`, `fy_update_words` |
 | `decky_runtime/code.py` | Short permits to load a plugin's script files, for plugins made of several. | `decky_runtime/http`, `fy_access`, `fy_media`, `fy_plugins` |
 | `decky_runtime/http.py` | A small server on the headset that hands those files to Steam's browser. | `fy_media` |
 | `decky_runtime/client.js` | The way in for the page half. | - |
@@ -297,6 +297,8 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/compat/decky-fields.js` | The smaller controls that need nothing from Steam, such as check boxes and progress bars. | - |
 | `decky_runtime/compat/decky-tabs.js` | A row of titles with one page below it. | - |
 | `decky_runtime/compat/decky-reorder.js` | A list a person can put in order. | - |
+| `decky_runtime/compat/decky-looks.js` | Three parts of @decky/ui that need more than one element: the colour chooser, the carousel and the error frame. | - |
+| `decky_runtime/compat/decky-icon.js` | Makes a still picture of a plugin's own icon, for Framey's list. | - |
 | `decky_runtime/compat/decky-names.js` | Names that plugins look up: fixed lists of values, and the window to draw in. | - |
 | `decky_runtime/compat/decky-dialogs.js` | Pop-up dialogs. | - |
 | `decky_runtime/compat/decky-menus.js` | Pop-up menus. | - |
@@ -309,6 +311,21 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/compat/decky-bridge.js` | Carries a plugin's calls, events and downloads to Framey and back. | - |
 | `decky_runtime/compat/decky-modules.js` | Loads plugins made of several script files. | - |
 | `decky_runtime/compat/decky-assets.js` | Pictures packed in a plugin. | - |
+| `decky_runtime/steam/layout.js` | Knows Steam's present layout: finds the parts named in `layout-table.json` and tells renamed, doubled, missing and late ones apart. Only looks. | - |
+| `decky_runtime/steam/home.py` | Chooses where a Decky plugin runs: in a room inside Steam's page, or in Framey's window as before. | `steam/shown` |
+| `decky_runtime/steam/rooms.py` | The front door of plugins inside Steam's page: turns one on and off, asks first, brings them back after a restart, closes them all. | `fy_cdp`, `fy_config`, `fy_platform`, `steam/answers`, `steam/health`, `steam/home`, `steam/line`, `steam/ready`, `steam/whose`, `steam/words` |
+| `decky_runtime/steam/shown.py` | Which code is this? A yes counts for the code that was shown, not for the name it stands under. | - |
+| `decky_runtime/steam/ready.py` | The one switch: may plugins work inside Steam at all? Off for now. | - |
+| `decky_runtime/steam/health.py` | The watcher: notices a freeze of Steam's page and ends it. Stays five minutes after one. | `steam/line`, `steam/whose` |
+| `decky_runtime/steam/whose.py` | Finds out whose code holds Steam's page. Names a plugin only when its code provably does not come back. | - |
+| `decky_runtime/steam/line.py` | One line to Steam's page: questions, halting, and which script belongs to which plugin. | `fy_cdp` |
+| `decky_runtime/steam/answers.py` | Keeps on disk what a person said yes to and what went wrong. | `fy_store` |
+| `decky_runtime/steam/words.py` | Every sentence a person reads about plugins inside Steam, the first question included. | `steam/home` |
+| `decky_runtime/steam/room-host.js` | Keeps the rooms in Steam's page; removes the host of an older Framey. | - |
+| `decky_runtime/steam/room.js` | One plugin's room: its hidden frame, its things, and the six stages of its removal. | - |
+| `decky_runtime/steam/room-guards.js` | A failing part vanishes alone; everything a plugin gave to Steam can be cut in one step. | - |
+| `decky_runtime/compat/decky-streams.js` | Tells a plugin's page where its large files are, before the page opens. | - |
+| `decky_runtime/compat/decky_streams.py` | Hands those files, and files from the internet, to the page piece by piece, inside the plugin's own helper. | - |
 | `compat/decky-source.js` | A helper for makers who move their Decky plugin to Framey by hand. | - |
 
 ## Examples
@@ -364,6 +381,7 @@ Only the owner writes it. Everyone else asks the owner. The map check fails if a
 | Which plugins are off, hidden, quiet, frozen or reordered, and your preferences | `fy_state.py` | `~/.config/framey/settings.json` |
 | Store source and saved listing | `fy_catalog_feed.py` | `~/.config/framey/catalog.json` |
 | Saved Store pictures | `fy_pictures.py` | `~/.local/state/framey/.store-pictures` |
+| Drawn icons of Decky plugins | `fy_pictures.py` | `~/.local/state/framey/.decky-icons` |
 | Answers from GitHub about projects | `fy_maint.py` | `~/.config/framey/maint.json` |
 | How often Steam's page broke lately, and which plugins ran well before | `fy_way_out.py` | `~/.config/framey/steam-page.json` |
 | Whether Decky support is on, and which copy | `fy_decky_manager.py` | `~/.config/framey/decky-runtime.json` |

@@ -1,7 +1,7 @@
 /* Framey's independently authored, synchronous DOM compatibility profile.
  * No React implementation is included. This is an experimental subset, not a
  * general React renderer: no hydration, concurrency, Suspense, lazy loading,
- * error boundaries, synthetic event propagation, or React internal APIs.
+ * synthetic event propagation, or React internal APIs.
  * Effects run after each synchronous DOM commit; memo is an identity wrapper.
  */
 const createFrameyViewRuntime = function (document, options) {
@@ -12,6 +12,7 @@ const createFrameyViewRuntime = function (document, options) {
 	const PORTAL = Symbol("framey.portal");
 	const TEXT = Symbol("framey.text");
 	const EMPTY = Symbol("framey.empty");
+	const FRAME = Symbol("framey.error-frame"); // Under this name a part's context holds the error frame around it.
 	const roots = new Map();
 	const idPrefix = Math.random().toString(36).slice(2);
 	let current = null,
@@ -64,13 +65,14 @@ const createFrameyViewRuntime = function (document, options) {
 		state.reducer = reducer;
 		return [state.value, state.dispatch];
 	}
+	/* Work for after the drawing. It is left out when its owner is gone by then. */
+	const later = (queue, owner, run) => queue.push({ owner, run });
 	function effect(kind, callback, dependencies) {
 		const state = hook(kind, () => ({ deps: undefined, cleanup: null }));
 		if (!depsEqual(state.deps, dependencies)) {
 			state.deps = dependencies && [...dependencies];
 			const owner = current;
-			owner.root[kind === "layout" ? "layouts" : "effects"].push(() => {
-				if (!owner.mounted) return;
+			later(owner.root[kind === "layout" ? "layouts" : "effects"], owner, () => {
 				if (state.cleanup) {
 					const clean = state.cleanup;
 					state.cleanup = null;
@@ -86,13 +88,21 @@ const createFrameyViewRuntime = function (document, options) {
 		else if (ref && typeof ref === "object") ref.current = value;
 		else if (ref != null) unsupported("string refs");
 	}
+	/* A ref that was never given its element, because the drawing broke first, has nothing to clear. */
+	function clearRef(inst) {
+		const given = inst.refGiven;
+		inst.refGiven = false;
+		if (given) setRef(inst.ref, null);
+	}
 	function updateRef(inst, ref, value) {
 		if (inst.ref === ref) return;
-		if (inst.ref) setRef(inst.ref, null);
+		clearRef(inst);
 		inst.ref = ref;
 		if (ref)
-			inst.root.refs.push(() => {
-				if (inst.mounted && inst.ref === ref) setRef(ref, value);
+			later(inst.root.refs, inst, () => {
+				if (inst.ref !== ref) return;
+				inst.refGiven = true;
+				setRef(ref, value);
 			});
 	}
 	function Component(props, context) {
@@ -393,8 +403,10 @@ const createFrameyViewRuntime = function (document, options) {
 				errors.push(error);
 			}
 		};
-		if (inst.ref) attempt(() => setRef(inst.ref, null));
-		if (inst.instance && inst.instance.componentWillUnmount) attempt(() => inst.instance.componentWillUnmount());
+		attempt(() => clearRef(inst));
+		/* Beside a part that broke at once there are parts that never began. They are ended only with the whole page. */
+		const began = inst.born <= inst.root.begun || !inst.root.active;
+		if (began && inst.instance?.componentWillUnmount) attempt(() => inst.instance.componentWillUnmount());
 		for (const state of inst.hooks)
 			if (state.cleanup)
 				attempt(() => {
@@ -441,6 +453,59 @@ const createFrameyViewRuntime = function (document, options) {
 		for (const old of oldChildren) if (!used.has(old)) unmount(old);
 		return result;
 	}
+	/* Ends parts without a word: something else has already gone wrong with them. */
+	const abandon = parts => {
+		for (const part of parts)
+			try {
+				unmount(part);
+			} catch {
+				/* The first mistake is the one that counts. */
+			}
+	};
+	/* Draws a class that catches the mistakes of what stands inside it. Its own mistakes go to the frame around it. */
+	function drawInFrame(inst, parent, svg) {
+		const { instance: object, type, root } = inst,
+			inside = new Map(inst.context).set(FRAME, inst),
+			draw = output => (inst.children = children(parent, inst.children, output, inside, svg, root));
+		let { broken } = inst;
+		inst.broken = null;
+		if (!broken) {
+			const output = object.render(),
+				before = root.born;
+			try {
+				draw(output);
+				return;
+			} catch (error) {
+				broken = { error };
+				abandon([...root.owned].filter(part => part.born > before));
+			}
+		}
+		abandon(inst.children);
+		inst.children = [];
+		later(root.layouts, inst, () => {
+			options.onCaughtError?.(broken.error);
+			object.componentDidCatch?.(broken.error, { componentStack: "" });
+		});
+		if (!type.getDerivedStateFromError) return;
+		object.state = { ...object.state, ...type.getDerivedStateFromError(broken.error) };
+		draw(object.render());
+	}
+	/* Does the work that waited for the drawing. The frame around a part that fails draws again without it. */
+	function finish(root) {
+		root.begun = root.born;
+		for (const queue of [root.refs, root.layouts, root.effects])
+			for (const { owner, run } of queue) {
+				if (!owner.mounted) continue;
+				try {
+					run();
+				} catch (error) {
+					const frame = owner.context.get(FRAME);
+					if (!frame?.mounted) throw error;
+					frame.broken ??= { error };
+					root.pending = true;
+				}
+			}
+	}
 	function patch(parent, old, value, context, svg, root) {
 		const inst = old || {
 			type: value.type,
@@ -449,10 +514,13 @@ const createFrameyViewRuntime = function (document, options) {
 			children: [],
 			hooks: [],
 			ref: null,
+			refGiven: false,
 			listeners: {},
 			root,
 			mounted: true,
 			callbacks: [],
+			born: old ? 0 : ++root.born,
+			broken: null,
 		};
 		if (!old) root.owned.add(inst);
 		const previousProps = inst.props;
@@ -519,21 +587,13 @@ const createFrameyViewRuntime = function (document, options) {
 			inst.previousState = null;
 			object.props = props;
 			if (type.contextType) object.context = readContext(type.contextType, context);
-			inst.children = children(parent, inst.children, object.render(), context, svg, root);
+			if (type.getDerivedStateFromError || object.componentDidCatch) drawInFrame(inst, parent, svg);
+			else inst.children = children(parent, inst.children, object.render(), context, svg, root);
 			updateRef(inst, value.ref, object);
-			if (initial && object.componentDidMount)
-				root.layouts.push(() => {
-					if (inst.mounted) object.componentDidMount();
-				});
+			if (initial && object.componentDidMount) later(root.layouts, inst, () => object.componentDidMount());
 			if (!initial && object.componentDidUpdate)
-				root.layouts.push(() => {
-					if (inst.mounted) object.componentDidUpdate(previousProps, previousState);
-				});
-			root.layouts.push(
-				...inst.callbacks.splice(0).map(fn => () => {
-					if (inst.mounted) fn.call(object);
-				}),
-			);
+				later(root.layouts, inst, () => object.componentDidUpdate(previousProps, previousState));
+			for (const fn of inst.callbacks.splice(0)) later(root.layouts, inst, () => fn.call(object));
 		} else {
 			let render = type,
 				forwarded = false;
@@ -586,7 +646,7 @@ const createFrameyViewRuntime = function (document, options) {
 					focused.focus({ preventScroll: true });
 					if (selection) focused.setSelectionRange(...selection);
 				}
-				for (const queue of [root.refs, root.layouts, root.effects]) for (const job of queue) job();
+				finish(root);
 			}
 			root.committed = true;
 		} catch (error) {
@@ -638,6 +698,8 @@ const createFrameyViewRuntime = function (document, options) {
 			container,
 			children: [],
 			owned: new Set(),
+			born: 0, // How many parts there have been, and how many of them were there when a drawing was done.
+			begun: 0,
 			active: true,
 			rendering: false,
 			pending: false,

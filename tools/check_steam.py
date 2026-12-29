@@ -5,6 +5,7 @@ that is present may still behave differently; a name that is missing needs a loo
 """
 
 import argparse
+import json
 import pathlib
 import re
 import sys
@@ -47,6 +48,20 @@ here needs repairing by hand. What to do now:
   3. To fix it yourself, see "Where to fix it" in docs/steamos-updates.md."""
 
 
+LAYOUT = ROOT / "decky_runtime/steam/layout-table.json"
+
+
+def layout_names(table=None):
+    """What rooms for Decky plugins look for in Steam's page, from the same table that they use."""
+    table = table or json.loads(LAYOUT.read_text(encoding="utf-8"))
+    names = set(table["started"])
+    for part in table["parts"].values():
+        places = part.get("in_files") or part.get("path", "").split(".")
+        texts = part.get("text", {}).values()
+        names |= {*places, *part.get("first_of", ()), *part.get("has", ()), *texts} - {""}
+    return tuple(sorted(names))
+
+
 def whole(name):
     """Match a name, but not a longer name that contains it."""
     return re.compile(rb"(?<![\w$])" + re.escape(name.encode()) + rb"(?![\w$])")
@@ -76,7 +91,7 @@ def loaded_scripts(folder):
 
 def pages(folder):
     """Return (number of scripts read, names not found). Stops once every name is found."""
-    left = {name: whole(name) for name in PAGE_NAMES}
+    left = {name: whole(name) for name in (*PAGE_NAMES, *layout_names())}
     left[platform.BAR_PICTURE] = re.compile(
         rb"""className:[^{};]{0,120}["'`]%s["'`]""" % platform.BAR_PICTURE.encode()
     )
@@ -100,15 +115,19 @@ def check(root="/", home=None):
     home = pathlib.Path(home or pathlib.Path.home())
     steam = home / ".local/share/Steam"
     scripts, gone = pages(steam / "steamui")
+    own = set(PAGE_NAMES) | {platform.BAR_PICTURE}
+    groups = (
+        ("Names inside Steam's pages", [name for name in gone if name in own]),
+        ("Names that rooms for Decky plugins need", [n for n in gone if n in layout_names()]),
+    )
     library = root / platform.OVERLAY_LIBRARY.lstrip("/")
     interface = "FnTable:" + platform.OVERLAY_INTERFACE.decode()
     has_interface = whole(interface).search(read(library.with_name("vrclient.so")))
     return [
         ("Steam's page scripts", scripts > 0, "" if scripts else "index.html names none"),
-        (
-            "Names inside Steam's pages",
-            scripts > 0 and not gone,
-            ", ".join(gone) if scripts else "not checked",
+        *(
+            (what, scripts > 0 and not lost, ", ".join(lost) if scripts else "not checked")
+            for what, lost in groups
         ),
         (
             "Steam's debug switch",

@@ -1,0 +1,102 @@
+/* The question before a plugin works inside Steam, and what its card says afterwards, in the real window. */
+import { test, expect } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { backend, build, close, fits, instead, open, press, shot } from "./home-room.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+/* What the service really says, for the smallest and the largest question. */
+const LEFT = execFileSync(
+	process.env.FRAMEY_PYTHON || "python3",
+	["-B", "-c", "from decky_runtime.steam import words; print(words.LEFT, end='')"],
+	{ cwd: root, encoding: "utf8" },
+);
+const question = (name, uses, helper) =>
+	JSON.parse(
+		execFileSync(
+			process.env.FRAMEY_PYTHON || "python3",
+			[
+				"-B",
+				"-c",
+				"import json, sys; from decky_runtime.steam import home, words; from types import SimpleNamespace as S; " +
+					"name, uses, helper = json.loads(sys.argv[1]); " +
+					"print(json.dumps(words.question(S(name=name, uses=uses or home.ORDER, helper=helper, code='c0de'))))",
+				JSON.stringify([name, uses, helper]),
+			],
+			{ cwd: root, encoding: "utf8" },
+		),
+	);
+
+test.afterEach(close);
+
+for (const [size, name, uses, helper] of [
+	["one-use", "Night Clock", ["your games"], false],
+	["unnamed", "Night Clock", ["your games", "other parts of Steam"], false],
+	["usual", "Night Clock", ["Steam's pages", "your games", "the headset"], true],
+	["everything", "Night Clock With A Very Long Name That Never Ends", null, true],
+])
+	test("the question before a plugin works inside Steam fits: " + size, async ({ page }) => {
+		await open(page);
+		await backend.call("disable", "clock");
+		await build(page);
+		await page.evaluate(() => window.Framey.open("#home"));
+		const ask = question(name, uses, helper);
+		instead.enable = arg =>
+			arg.yes === ask.answer ? { error: "The end of this test." } : { error: ask.elsewhere, ask };
+		await press(page, "Night Clock", "switch");
+		for (const words of [ask.trust, ask.may, ask.more, ...ask.out.map(x => x[1])]) {
+			const line = page.getByText(words, { exact: true });
+			await expect(line).toBeVisible();
+			expect(await line.evaluate(e => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight])).toEqual([
+				0, 0,
+			]);
+		}
+		await expect(page.locator(".fyh-go")).toHaveCount(1);
+		await shot(page, "question-" + size);
+		await page.waitForTimeout(550);
+		await press(page, "Yes, turn it on");
+		await expect(page.getByText("The end of this test.")).toBeVisible();
+	});
+
+test("only a person can say yes, and not with the second half of a double press", async ({ page }) => {
+	await open(page);
+	await backend.call("disable", "clock");
+	await build(page);
+	await page.evaluate(() => window.Framey.open("#home"));
+	const ask = question("Night Clock", ["your games"], false);
+	let answers = 0;
+	instead.enable = arg => (arg.yes === ask.answer ? { error: "The end.", answers: ++answers } : { error: "x", ask });
+	/* Too soon is half a second. It is made four seconds longer here, for a slow computer. */
+	await page.evaluate(() => {
+		const real = performance.now.bind(performance);
+		performance.now = () => real() + 4000;
+		window.asBefore = () => (performance.now = real);
+	});
+	await press(page, "Night Clock", "switch");
+	await page.evaluate(() => window.asBefore());
+	const yes = page.getByRole("button", { name: "Yes, turn it on" });
+	await yes.click();
+	await page.waitForTimeout(200);
+	expect(answers).toBe(0);
+	await page.waitForTimeout(4500);
+	await yes.evaluate(e => e.click());
+	await page.waitForTimeout(200);
+	expect(answers).toBe(0);
+	await yes.click();
+	await expect(page.getByText("The end.")).toBeVisible();
+	expect(answers).toBe(1);
+});
+
+test("the card of a plugin that is off says what clears Steam of its changes", async ({ page }) => {
+	await open(page);
+	await build(page);
+	const all = await backend.call("list");
+	instead.list = () => all.map(x => (x.id === "clock" ? { ...x, enabled: false, left: LEFT } : x));
+	await page.evaluate(() => window.Framey.open("#home"));
+	await page.getByRole("button", { name: /^Night Clock/ }).click();
+	const line = page.getByText(LEFT, { exact: true });
+	await expect(line).toBeVisible();
+	expect(await line.evaluate(e => e.scrollHeight - e.clientHeight)).toBe(0);
+	await fits(page);
+	await shot(page, "left");
+});

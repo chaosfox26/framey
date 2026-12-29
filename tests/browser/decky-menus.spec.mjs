@@ -239,15 +239,14 @@ test("unsupported menu shapes options and foreign anchors fail explicitly withou
 	await prepare(page);
 	const result = await page.evaluate(() => {
 		const h = window.view.React.createElement,
-			{ Menu, MenuItem } = window.menus,
+			{ Menu } = window.menus,
 			anchor = document.getElementById("anchor");
 		const cases = [
 			() => window.menus.showContextMenu(h("div", null, "Unexpected wrapper"), anchor),
 			() => window.menus.showContextMenu(h(Menu, { label: "Unknown options" }), anchor, { bForcePopup: true }),
-			() => window.menus.showContextMenu(h(Menu, { label: "Unknown item" }, h("span", null, "Item")), anchor),
 			() =>
 				window.menus.showContextMenu(
-					h(Menu, { label: "Unsupported item props" }, h(MenuItem, { onMoveRight() {} }, "Submenu")),
+					h(() => "A part that draws no menu"),
 					anchor,
 				),
 			() =>
@@ -265,10 +264,41 @@ test("unsupported menu shapes options and foreign anchors fail explicitly withou
 			}
 		});
 	});
-	expect(result).toHaveLength(5);
+	expect(result).toHaveLength(4);
 	for (const error of result) expect(error).toMatch(/unsupported/i);
 	await expect(page.getByRole("menu")).toHaveCount(0);
-	expect(await page.evaluate(() => window.missing.length)).toBe(5);
+	expect(await page.evaluate(() => window.missing.length)).toBe(4);
+});
+
+// Three plugins draw a line between their items, and several give an item a handler that only a controller can reach.
+test("other parts and handlers of a controller do not keep a menu from opening", async ({ page }) => {
+	await prepare(page);
+	await page.evaluate(() => {
+		const h = window.view.React.createElement,
+			{ Menu, MenuItem, MenuSeparator } = window.menus;
+		window.menus.showContextMenu(
+			h(
+				Menu,
+				{ label: "Page" },
+				h(MenuItem, { onMoveRight() {} }, "First"),
+				h(MenuSeparator),
+				h("span", null, "Words between"),
+				h(MenuItem, null, "Last"),
+			),
+			document.getElementById("anchor"),
+		);
+	});
+	await expect(page.getByRole("menu", { name: "Page" })).toBeVisible();
+	await expect(page.getByText("Words between")).toBeVisible();
+	const line = await page.getByRole("separator").boundingBox();
+	const [first, last] = [page.getByRole("menuitem", { name: "First" }), page.getByRole("menuitem", { name: "Last" })];
+	expect(line.height).toBeGreaterThanOrEqual(1);
+	expect(line.width).toBeGreaterThan(100);
+	expect(line.y).toBeGreaterThan((await first.boundingBox()).y);
+	expect(line.y).toBeLessThan((await last.boundingBox()).y);
+	await page.keyboard.press("ArrowDown");
+	await expect(last).toBeFocused();
+	expect(await page.evaluate(() => window.missing)).toEqual(["menus.MenuItem.onMoveRight"]);
 });
 
 test("selection and cancel callback failures are reported after closure without repeated invocation", async ({

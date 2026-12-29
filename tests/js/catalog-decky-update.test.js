@@ -11,7 +11,7 @@ const VERSIONS = ["3.0", "2.0", "1.0"].map((name, index) => ({
 	identity: "version-" + name,
 	hash: String(index + 1).repeat(64),
 }));
-const show = async (extra = {}, replies = {}) => {
+const show = async (extra = {}, replies = {}, trusted, layout) => {
 	const item = entry("first", {
 		name: "Example",
 		format: "decky",
@@ -26,7 +26,7 @@ const show = async (extra = {}, replies = {}) => {
 		...extra,
 	});
 	const sent = [];
-	const c = boot(true, {
+	const answers = {
 		catalog_list: () => ({ rows: [item], total: 1, origin: "downloaded" }),
 		catalog_details: arg => ({
 			entry: item,
@@ -39,7 +39,8 @@ const show = async (extra = {}, replies = {}) => {
 			return { ok: arg.id, updated: true };
 		},
 		...replies,
-	});
+	};
+	const c = boot(true, answers, {}, trusted, layout);
 	c.w.FRAMEY_DECKY_HELD = {};
 	c.w.FY_RUNTIME.decky_compat = { profile: 1, import: true };
 	await c.open();
@@ -62,6 +63,42 @@ t("a newer version is offered in the list and updates in place", async () => {
 	assert.equal(sent[0].version_identity, "version-3.0");
 	assert.match(c.text(), /Update complete\./);
 	assert.ok(!c.has("Review update"), "it has the newest one now");
+});
+
+t("an update says what stays allowed, on the page and under Read details", async () => {
+	const still = "It may still change Steam's pages. If Framey finds that it wants more, it waits for your yes.";
+	for (const allowed of [[still, "It may still change Steam's pages."], null, undefined]) {
+		const { c } = await show({ still_allowed: allowed });
+		await c.click("Review update");
+		assert.equal(c.text().includes(still), !!allowed);
+		await c.click("Read details");
+		await c.click("Read: Review");
+		assert.equal(c.text().includes(still), !!allowed);
+	}
+});
+
+t("where a yes stays with the update, only a person's own press starts it", async () => {
+	const yes = { still_allowed: ["It may still change Steam's pages."] };
+	for (const [layout, first] of [
+		["window", "Review update"],
+		["compact", "Review experimental import"],
+	]) {
+		const free = await show(yes, {}, "off", layout);
+		await free.c.click(first);
+		await free.c.click("Update to this version");
+		assert.equal(free.sent.length, 1, "it does update in " + layout);
+		const none = await show({}, {}, "auto", layout);
+		await none.c.click(first);
+		await none.c.click("Update to this version");
+		assert.equal(none.sent.length, 1, "without a yes every press counts in " + layout);
+		const { c, sent } = await show(yes, {}, "auto", layout);
+		await c.click(first);
+		await c.click("Update to this version");
+		c.w.FY_RUNTIME.trusted_input = "off";
+		c.box.querySelectorAll("[class]").forEach(each => each.setAttribute("class", "fys-b"));
+		await c.click("Update to this version");
+		assert.equal(sent.length, 0, layout);
+	}
 });
 
 t("an older version and the same one again have their own words", async () => {

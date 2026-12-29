@@ -699,13 +699,13 @@ class RealTls(unittest.IsolatedAsyncioTestCase):
             def create(addr, timeout=None, *a, **k):
                 return real(("127.0.0.1", port), timeout)
 
-            with mock.patch.object(fy_net.socket, "create_connection", create), mock.patch.object(fy_net.ssl, "create_default_context", lambda: trust), mock.patch.object(fy_net, "is_public", lambda ip: True):
+            with mock.patch.object(fy_net.socket, "create_connection", create), mock.patch.object(fy_net.ssl, "create_default_context", lambda: trust), mock.patch.object(fy_net, "_trusted", None), mock.patch.object(fy_net, "is_public", lambda ip: True):
                 r = await fy_net.fetch_plugin("fan", "https://good.test:%d/ok" % port, resolver=lambda h, p: [PUBLIC])
                 self.assertEqual((r["status"], r["text"]), (200, "hello \u00e9"))
                 self.assertEqual(srv.log[0][2]["host"], "good.test:%d" % port)
 
             untrusting = ssl.create_default_context()
-            with mock.patch.object(fy_net.socket, "create_connection", create), mock.patch.object(fy_net.ssl, "create_default_context", lambda: untrusting), mock.patch.object(fy_net, "is_public", lambda ip: True):
+            with mock.patch.object(fy_net.socket, "create_connection", create), mock.patch.object(fy_net.ssl, "create_default_context", lambda: untrusting), mock.patch.object(fy_net, "_trusted", None), mock.patch.object(fy_net, "is_public", lambda ip: True):
                 with self.assertRaises(fy_net.NetError) as c:
                     await fy_net.fetch_plugin("fan", "https://good.test:%d/ok" % port, resolver=lambda h, p: [PUBLIC])
                 self.assertEqual(c.exception.code, "network")

@@ -212,8 +212,11 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		/* Screens opened on top of the list or the details, newest last. "typing" ones are never redrawn under the person. */
 		const above = [];
 
-		const button = (cls, name, run, ...kids) => {
-			const e = framey.button("", "", () => {
+		const button = (cls, name, run, ...kids) => make(false, cls, name, run, ...kids);
+		/* A button for a person knows it from its making: a script can change the class of a finished one. */
+		const make = (forPerson, cls, name, run, ...kids) => {
+			const e = framey.button("", "", event => {
+				if (forPerson && !__byPerson(event, framey.toast)) return;
 				if (view.alive() && !e.hidden && e.getAttribute("aria-disabled") !== "true") run();
 			});
 			e.removeAttribute("style");
@@ -222,8 +225,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			return add(e, ...kids);
 		};
 		const iconButton = (kind, name, run) => button("fys-icon", name, run, icon(kind));
-		const act = (name, run, { short = name, go = false, disabled = false } = {}) => {
-			const e = button("fys-act" + (go ? " fys-go" : ""), name, run, node("", short));
+		const act = (name, run, { short = name, go = false, disabled = false, hand = false } = {}) => {
+			const e = make(!!hand, "fys-act" + (go ? " fys-go" : ""), name, run, node("", short));
 			e.setAttribute("aria-disabled", String(disabled));
 			return e;
 		};
@@ -753,12 +756,15 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			const { plan } = view;
 			const pieces = view.confirmPieces(),
 				go = pieces.find(piece => piece.primary),
-				cancel = pieces.find(piece => piece.button === "Cancel");
+				cancel = pieces.find(piece => piece.button === "Cancel"),
+				still = (plan.still || []).slice(),
+				line = still.length && node("fys-text fys-whole", still.shift());
 			const about = add(
 				node("fys-about"),
 				node("fys-text fys-whole", plan.subtitle),
 				node("fys-from fys-soft", plan.from),
 				plan.warning && node("fys-text fys-full fys-ask", plan.warning),
+				line,
 				node("fys-text fys-whole", core.storeView.RISK),
 			);
 			const screen = [
@@ -770,12 +776,15 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				about,
 				foot(
 					act(cancel.button, cancel.run),
-					act(go.button, go.run, { short: plan.confirmShort || go.button, go: true }),
+					act(go.button, go.run, { short: plan.confirmShort || go.button, go: true, hand: go.hand }),
 				),
 			];
-			/* A long warning is read to its end, so everything moves closer together. */
+			/* The longest sentence that has room about what stays allowed; all of it is under Read details. What is still
+			   too long is read to its end, so everything moves closer together. */
 			screen.after = () => {
-				if (about.scrollHeight > about.clientHeight + 1) about.classList.add("fys-tight");
+				const tooTall = () => about.scrollHeight > about.clientHeight + 1;
+				while (still.length && tooTall()) line.textContent = still.shift();
+				if (tooTall()) about.classList.add("fys-tight");
 			};
 			return screen;
 		};

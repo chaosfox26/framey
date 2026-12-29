@@ -201,7 +201,7 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `add` | Installs a plugin from the headset's own `store` folder. | `fy_calls` | Framey |
 | `asset` | Does nothing now. Kept for older pages. | `fy_calls` | Framey |
 | `disable` | Turns a plugin off. | `fy_calls` | Framey |
-| `enable` | Turns a plugin on. | `fy_calls` | Framey |
+| `enable` | Turns a plugin on. A Decky plugin may have a question first (`ask`); the yes comes back as `{id, yes}`. | `fy_calls` | Framey |
 | `fail` | Notes that a plugin's page failed. | `fy_calls` | Framey |
 | `install` | Installs a plugin from a link. | `fy_calls` | Framey |
 | `list` | Every installed plugin, and how it is doing. | `fy_calls` | Framey |
@@ -269,6 +269,7 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `panel_launch` | Opens a page in Framey's own window. | `fy_panel` | Framey |
 | `panel_mode` | Changes where the window is shown. | `fy_panel` | Framey |
 | `panel_status` | Where the window is now, and what is wrong with Steam or SteamVR. | `fy_panel` | Framey |
+| `decky_icon` | From the open page of a converted plugin: whether Framey still wants a picture of its icon, or the picture itself, a PNG of 152 by 152 points. | `fy_pictures` | plugins |
 | `picture` | The picture of an installed or listed plugin, or why there is none. The page names the plugin, never an address. | `fy_pictures` | Framey |
 | `report_draft` | Writes a draft of a problem report. | `fy_report` | Framey |
 | `report_link` | Makes the link that opens the report on GitHub. | `fy_report` | Framey |

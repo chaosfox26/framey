@@ -180,6 +180,21 @@ class DeckyImportFlow(ImportCase):
         self.assertFalse(receipt["runtime_verified"])
         self.assertIsNone(FRAMEY.source({"id": "decky-31"})[0])
 
+    async def test_whether_it_has_to_wait_is_settled_before_its_files_are_in_place(self):
+        """So a Framey that is killed at any moment leaves nothing that runs without the person's yes."""
+        seen = []
+
+        async def before(host, pid, folder):
+            seen.append((pid, self.destination().exists(), (folder / "vendor/decky/dist").is_dir()))
+
+        with mock.patch.object(provider, "before_install", before):
+            self.assertEqual((await self.invoke(await self.selection())).get("ok"), "decky-31")
+        self.assertEqual(seen, [("decky-31", False, True)])
+        shutil.rmtree(self.destination())
+        with mock.patch.object(provider, "before_install", side_effect=OSError("full")):
+            self.assertNotIn("ok", await self.invoke(await self.selection()))
+        self.assertFalse(self.destination().exists())
+
     async def test_bad_neighbours_are_counted_and_do_not_stop_browsing_or_importing(self):
         self.feed += [{"id": 50 + n, "name": "Neighbour", "versions": []} for n in range(3)]
         self.feed += [{"id": 40, "name": None, "versions": []}, {"id": 41}]

@@ -23,7 +23,8 @@ class UserAgentWireTransport(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         self.host = types.SimpleNamespace(HOME=root, CONF=root / "settings.json", VERSION="1.2.3",
-                                          LOADER="https://github.com/chaosfox26/framey")
+                                          LOADER="https://github.com/chaosfox26/framey",
+                                          PINS={}, use={"fy_net": fy_net}.get)
         self.requests = []
 
     def transport(self, handler=None, failing_first_address=False):
@@ -85,11 +86,17 @@ class UserAgentWireTransport(unittest.IsolatedAsyncioTestCase):
     async def test_archive_header_survives_redirects_and_is_refreshed_for_later_requests(self):
         self.transport()
         service = fy_decky_catalog.DeckyCatalog(self.host)
-        self.assertEqual(await service._archive("https://good.example/start"), b"ok")
+        room = tempfile.TemporaryDirectory()
+        self.addCleanup(room.cleanup)
+        file = Path(room.name, "archive")
+        await service._archive("https://good.example/start", file, None)
+        self.assertEqual(file.read_bytes(), b"ok")
         self.assert_agent(self.requests, "Framey/1.2.3 (+https://github.com/chaosfox26/framey)")
         before = len(self.requests)
         self.host.VERSION = "1.2.4"
-        self.assertEqual(await service._archive("https://good.example/start"), b"ok")
+        file = Path(room.name, "later")
+        await service._archive("https://good.example/start", file, None)
+        self.assertEqual(file.read_bytes(), b"ok")
         self.assert_agent(self.requests[before:], "Framey/1.2.4 (+https://github.com/chaosfox26/framey)")
 
     async def test_later_feed_attempt_uses_current_application_version(self):

@@ -10,7 +10,7 @@ LENT = {
             "load_plugin page_reload main_code bar_code plugins_start FAMILIES send_family"
         ),
         "fy_access": (
-            "SCOPED NOAUTH decky_managed runtime_allows may_load enabled backend_admitted "
+            "SCOPED NOAUTH decky_managed waits runtime_allows may_load enabled backend_admitted "
             "invalidate_callers steam_revoke_targets caller_identity steam_caller "
             "steam_target_allowed same drop_tok new_tok page_root_ok payload_max request authorize "
             "backend_ok"
@@ -125,11 +125,18 @@ REQUIRED = {
     ),
     "fy_fetch": ("fetch", "tracked", "read_body"),
     "fy_net": ("hostcall", "sync_disk", "_target", "_resolve", "_connect"),
-    "fy_pkg": ("decide", "parse_version", "identity", "write_identity", "replace_guard"),
+    "fy_pkg": (
+        "decide",
+        "parse_version",
+        "identity",
+        "write_identity",
+        "replace_guard",
+        "zip_list_ok",
+    ),
     "fy_files": ("roots", "hostcall"),
     "fy_protected": ("update", "settle", "run_helper"),
     "fy_media": ("get", "hostcall"),
-    "fy_pictures": ("METHODS", "icon_problem"),
+    "fy_pictures": ("METHODS", "icon_problem", "drawn", "forget"),
     "fy_maint": ("background", "check_all"),
     "fy_targets": ("target_add", "target_remove", "get"),
     "fy_dev": ("get", "shutdown"),

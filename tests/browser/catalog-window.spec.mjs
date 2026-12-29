@@ -60,7 +60,7 @@ const LIMITS_HASH = readFileSync(resolve(root, "decky_runtime/frontend/known.js"
 	/^([0-9a-f]{12}) ok TunnelDeck \|/m,
 )[1];
 /* The longest reasons of plugins that can be imported from a fresh list. */
-const LONGEST = ["MangoPeel", "Audio Loader", "TunnelDeck"].map(name =>
+const LONGEST = ["MangoPeel", "Audio Loader", "TunnelDeck", "AutoFlatpaks"].map(name =>
 	readFileSync(resolve(root, "decky_runtime/frontend/known.js"), "utf8").match(
 		new RegExp("^([0-9a-f]{12}) \\S+ (" + name + ")(?: \\||$)", "m"),
 	),
@@ -373,6 +373,12 @@ for (const decky of [false, true]) {
 
 /* What the page says before anything is pressed, at the smallest size and with the longest words. */
 const LONG = "Catalog module with quite a long name, as some of them really have one";
+/* All that a yes can allow, as decky_runtime/steam/words.py says it. */
+const LIST =
+	"It may still change Steam's pages, and use your games, your account, the headset, settings, other parts of Steam and your files.";
+const MORE = " If Framey finds that it wants more, it waits for your yes.";
+const STILL = [LIST + MORE, LIST, "It may still change Steam's pages, and more."];
+const USUAL = ["It may still change Steam's pages, and use your games."];
 const REASON = "Example: this one needs a signed setup by the Framey App, which this headset does not have. ".repeat(3);
 /* The project's own entry, as the service sends it. */
 const FAN = {
@@ -430,6 +436,35 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		null,
 		"is on this headset",
 		"so that you can go back",
+	],
+	[
+		"stays allowed much after an update",
+		true,
+		{
+			name: LONG,
+			installed: true,
+			catalog_managed: true,
+			installed_version: "1.0.0-beta.12",
+			update_available: true,
+			still_allowed: STILL,
+		},
+		null,
+		"is on this headset",
+		STILL[2],
+	],
+	[
+		"stays allowed the usual and has a short name",
+		true,
+		{
+			installed: true,
+			catalog_managed: true,
+			installed_version: "1.0",
+			update_available: true,
+			still_allowed: [USUAL[0] + MORE, USUAL[0], STILL[2]],
+		},
+		null,
+		"is on this headset",
+		USUAL[0],
 	],
 	[
 		"is here in its newest version",

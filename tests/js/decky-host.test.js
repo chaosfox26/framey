@@ -107,6 +107,7 @@ function harness() {
 	};
 	const React = {
 		createElement: (type, props, ...children) => ({ type, props, children }),
+		Component: class {},
 		forwardRef: fn => fn,
 		createContext: value => ({ value }),
 	};

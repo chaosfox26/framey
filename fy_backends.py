@@ -82,6 +82,8 @@ async def backend(host, pid, method, arg, taker=None):
 
 async def backend_check(host, pid):
     meta = host.manifest(host.plugin_dir(pid)) if host.ok_id(pid) else None
+    if meta and host.waits(meta):
+        return ""  # It is off until the person has answered, so there is nothing to check.
     if meta and not host.runtime_allows(meta):
         return "Decky compatibility is unavailable"
     if not (host.supervisor and pid in host.supervisor.status()):
@@ -221,6 +223,10 @@ async def reload(host, only=None, reason="reload"):
         host.drop_tok(only)
     else:
         host.invalidate_callers(only)
+    decky = host.use("fy_decky_runtime")
+    if decky:
+        # Its files may be new, and then nobody has said yes to them.
+        await decky.look_again(host, only)
     ids = [k for k in host.supervisor.status() if only in (None, k)] if host.supervisor else []
 
     def clean(pid):

@@ -16,6 +16,7 @@ from fy_catalog_install import NOT_RESTORED, ROLLED_BACK, frozen
 from fy_update_keep import KeptCopy
 from fy_update_words import UpdateError
 
+from . import runtime
 from .install import NOT_STARTED, prepare, result, why_not
 from .package import need_room, place
 
@@ -182,6 +183,9 @@ async def _change(host, dest, package, check, job):
     pid, log = dest.name, getattr(host, "log", lambda *_: None)
     settings = _Settings(fy_store.dirs(pid, home=host.HOME).config)
     await asyncio.to_thread(settings.check)
+    with naming_full_storage():
+        # Does a yes to the version that is still there count for the new one? If not, that one waits.
+        await runtime.before_install(host, pid, package, update=True)
     # Up to here nothing was stopped or changed.
     kept, changed = KeptCopy(host, dest), False
     try:

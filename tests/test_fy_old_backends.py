@@ -80,13 +80,13 @@ ECHO = """
                 global task
                 task = asyncio.get_running_loop().create_task(job())
                 return 0
-            if method == "hoard":  # takes all there is, a little at a time, and keeps it
+            if method == "hoard":  # takes all there is, a little at a time, keeps it, and goes on asking for more
                 async def more():
                     while True:
                         try:
                             kept.append(bytearray(1 << 20))
                         except MemoryError:
-                            return
+                            await asyncio.sleep(0.05)
                         await asyncio.sleep(0.005)
                 global hoard
                 hoard = asyncio.get_running_loop().create_task(more())
@@ -108,6 +108,10 @@ ECHO = """
                 return len(arg)
             if method == "sleep":
                 await asyncio.sleep(arg)
+            if method == "together":  # ends once so many of them have run at the same time
+                async with asyncio.timeout(20):
+                    while most < arg:
+                        await asyncio.sleep(0.01)
             if method == "block":
                 time.sleep(arg)
             if method == "exit":
@@ -336,16 +340,18 @@ class OldBackendTests(SupCase):
 
     async def test_as_many_calls_may_wait_for_its_start_as_may_run(self):
         self.old("a", ECHO)
-        found = await asyncio.gather(*(self.sup.call("a", "sleep", 0.1) for _ in range(32)))
-        self.assertEqual(found[-1], 32)
+        found = await asyncio.gather(*(self.sup.call("a", "together", 32) for _ in range(32)))
+        self.assertEqual(found, [32] * 32)
 
     async def test_with_nearly_all_memory_in_use_a_picture_still_arrives(self):
         names = ["old%d" % n for n in range(6)]
         for name in names:
             self.old(name, ECHO)
         await self.ready(*names)
-        held = sum(self.sup.status()[name]["rss_kb"] for name in names) / 1024
-        with unittest.mock.patch.object(fy_backend_memory, "FRAMEY_MB", fy_backend_memory.SERVICE_MB - held - 3):
+        # Counted as memory is shared: what `status` shows gets less with every other Python program on this computer.
+        held = sum(self.sup.memory.shares._used(self.sup._running()).values())
+        # So a call gets 14 MB. This answer needs 11 to 13, by how its small parts happen to fall.
+        with unittest.mock.patch.object(fy_backend_memory, "FRAMEY_MB", fy_backend_memory.SERVICE_MB - held - 5):
             self.sup.memory.share(self.sup._running())
             answer, _ = await self.long_answer("old0", "size", 10 << 20)
         self.assertEqual(len(answer), 10 << 20)
@@ -369,12 +375,23 @@ class OldBackendTests(SupCase):
             self.old(name, ECHO)
         await self.ready(*names)
         starts = {name: self.worker(name).os_pid for name in names}
+        shares, running = self.sup.memory.shares, self.sup._running()
+
+        def held():
+            return fy_backend_memory.FRAMEY_MB + sum(shares._used(running).values())
+
+        # A call that is open while the others take theirs: their part grows once it has ended.
+        waits = asyncio.ensure_future(self.sup.call("a", "sleep", 1))
         await asyncio.gather(*(self.sup.call(name, "hoard", None) for name in names))
+        await waits
+        await self.until(lambda: held() > 125, 15)  # they did take what there was
         await asyncio.sleep(2)
+        self.assertLess(held(), 145.5)
         self.assertEqual({name: self.worker(name).os_pid for name in names}, starts)
-        held = sum(self.sup.memory.shares._used(self.sup._running()).values())
-        self.assertGreater(held + fy_backend_memory.FRAMEY_MB, 125, "they did take what there was")
-        self.assertLess(held + fy_backend_memory.FRAMEY_MB, 145.5)
+        shows = shares._shows(running)
+        free = sum(shares.bound[w.pid] - shows[w.pid] for w in running)
+        promised = fy_backend_memory.ALMOST_MB - fy_backend_memory.UNUSED_MB * len(names)
+        self.assertAlmostEqual(held() + free, promised, delta=2, msg="all there is was promised, and only once")
 
     async def test_one_that_ends_during_a_call_leaves_the_memory_of_the_others_in_order(self):
         """It has no process until it is started again, and calls go on meanwhile."""
@@ -604,10 +621,14 @@ class OldBackendTests(SupCase):
         (late,) = self.host.FAILS
         self.assertIn("starts by itself", self.host.FAILS[late]["msg"])
         running = [n for n in names if n != late]
-        self.assertTrue(all(self.state(n) == "ready" for n in running), "none was stopped for it")
+        await self.ready(*running)  # On a busy computer the last of them may still be loading.
+        first = {n: self.worker(n).os_pid for n in running}
         self.sup.let_go(running[0], "disable")
         await self.ready(late)
-        self.assertEqual(self.host.FAILS, {})
+        # The card is cleared a moment after the start.
+        await self.until(lambda: not self.host.FAILS)
+        for n in running[1:]:
+            self.assertEqual((self.state(n), self.worker(n).os_pid), ("ready", first[n]), "none was stopped for it")
 
     async def test_nobody_rests_one_of_them_for_another_plugin(self):
         self.opened_minutes_apart()

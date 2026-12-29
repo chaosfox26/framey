@@ -263,6 +263,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	});
 	const { call, request, addEventListener, removeEventListener, fetchNoCors } = bridge;
 	const files = createFrameyDeckyFiles({ api, name: options.name, ask: bridge.askFiles });
+	let streams = null; // Only for a plugin that has large files or asks for some.
 	const toaster = createFrameyDeckyToasts({
 		api,
 		view: liveView,
@@ -330,6 +331,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		routerHook,
 		toaster,
 		fetchNoCors,
+		getExternalResourceURL: url => streams?.external(url) || unsupported("getExternalResourceURL"),
 		executeInTab: () => unsupported("executeInTab"),
 		openFilePicker: files.openFilePicker,
 	};
@@ -364,12 +366,14 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			...(nativeRoutesEnabled ? routes.navigation : {}),
 			...(navigationAdapter ? { NavigateToExternalWeb: url => navigationAdapter.navigateToExternalWeb(url) } : {}),
 		};
-		const needs = { React: view.React, missing, realm, shown };
+		const needs = { React: view.React, missing, realm, shown },
+			boxes = dialogs.components();
 		parts = {
 			...createFrameyDeckyNames(needs),
 			...createFrameyDeckyTabs(needs),
 			...createFrameyDeckyFields(needs),
 			...createFrameyDeckyReorder(needs),
+			...createFrameyDeckyLooks({ ...needs, ConfirmModal: boxes.ConfirmModal }),
 		};
 		return createFrameyDeckyControls({
 			React: view.React,
@@ -382,7 +386,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			menus: menuAdapter,
 			openContextMenu,
 			sidebar: sidebarAdapter,
-			dialogs: dialogs.components(),
+			dialogs: boxes,
 			routes: nativeRoutesEnabled ? routes : null,
 			parts,
 		});
@@ -475,7 +479,18 @@ const createFrameyDeckyHost = function (api, options = {}) {
 					throw Object.assign(new Error("Invalid owned module graph lease"), { code: "module_graph_invalid" });
 				graphRoot = checked.root;
 			}
-			realm = frame.open(container, graphRoot);
+			let streamRoot = "";
+			if (options.streams === true) {
+				streams = createFrameyDeckyStreams({
+					ask: bridge.askStreams,
+					clock: container.ownerDocument.defaultView,
+					say: state => !disposed && options.onBackend?.(state),
+				});
+				streamRoot = await streams.open();
+				active();
+				source = streams.source(source);
+			}
+			realm = frame.open(container, graphRoot, streamRoot);
 			const doc = realm.document;
 			frame.instrument(realm);
 			if (options.createNavigation) {
@@ -515,7 +530,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 				navigationReady = true;
 			}
 			options.assets?.install(realm);
-			view = options.createViewRuntime(doc, { onError: failRuntime });
+			view = options.createViewRuntime(doc, { onError: failRuntime, onCaughtError: recordError });
 			active();
 			if (options.createMenus) {
 				menuAdapter = options.createMenus({
@@ -651,7 +666,17 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			failed(error);
 		}
 	}
+	/* A still picture of the plugin's own icon, or "". Only once its page is open. */
+	const icon = async () =>
+		panel === "mounted"
+			? createFrameyDeckyIcon({
+					icon: plugin.icon,
+					view,
+					page: realm.document,
+					document: realm.frameElement.ownerDocument,
+				})
+			: "";
 	unregister = api.cleanup(dispose);
-	return Object.freeze({ load, status, dispose });
+	return Object.freeze({ load, status, icon, dispose });
 };
 if (typeof module === "object" && module && module.exports) module.exports = { createFrameyDeckyHost };

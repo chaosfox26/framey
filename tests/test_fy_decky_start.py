@@ -19,6 +19,8 @@ class DeckyStartTests(unittest.IsolatedAsyncioTestCase):
         self.fy = self.loader.fy
         self.fy.MODS["fy_decky_runtime"] = types.SimpleNamespace(
             allowed=lambda host, meta: True,
+            waits=lambda host, meta: False,
+            look_again=self.look_again,
             status=lambda host: {"enabled": True},
             invalidate=lambda host, pid=None: None,
         )
@@ -31,6 +33,9 @@ class DeckyStartTests(unittest.IsolatedAsyncioTestCase):
             ui=True, accepting=True, core=None, plugin=plugin
         )
         self.addCleanup(self.fy.LIVE.clear)
+
+    async def look_again(self, host, pid=None):
+        """Nothing waits for an answer here."""
 
     def decky(self, pid, main="1"):
         self.loader.plugin(pid, {"decky_compat": {"profile": 1}}, main=main)

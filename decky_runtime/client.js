@@ -243,6 +243,13 @@ const createFrameyDeckyProvider = function () {
 			host = null;
 			old?.dispose();
 		};
+		/* Framey keeps one picture of the icon for each package, so mostly this is only a question. */
+		const keepIcon = async (owned, here) => {
+			const { wanted } = await rpc("decky_icon", {});
+			if (wanted !== true || !here()) return;
+			const picture = await owned.icon();
+			if (picture && here()) await rpc("decky_icon", { picture });
+		};
 		const mount = async (container, descriptor) => {
 			if (!alive()) throw disposed();
 			if (
@@ -284,6 +291,7 @@ const createFrameyDeckyProvider = function () {
 				...(descriptor.moduleGraph === true || descriptor.moduleGraph?.required === true
 					? { moduleGraph: true, createModules: createFrameyDeckyModules }
 					: {}),
+				...(descriptor.streams === true ? { streams: true } : {}),
 				...(descriptor.assets && Object.keys(descriptor.assets).length
 					? { assets: createFrameyDeckyAssets(descriptor.name, descriptor.assets) }
 					: {}),
@@ -311,6 +319,7 @@ const createFrameyDeckyProvider = function () {
 					owned.dispose();
 					throw disposed();
 				}
+				keepIcon(owned, () => alive() && epoch === mountEpoch).catch(() => {}); // The list has its letter.
 				return Object.freeze({
 					status: () => owned.status(),
 					dispose() {

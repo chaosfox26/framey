@@ -1,6 +1,7 @@
 "use strict";
 /* What a plugin's page may ask of Steam: places open only right after the person's own press on that plugin. */
 const { t, run, assert, makeDom, json } = require("./api-fixture");
+const { byPerson } = require("./harness");
 
 const FILES = ["fy-api.js", "fy-steam-asks.js"];
 /* The clock moves by hand, and the page's own press listeners are kept, so a test can send a real press to them. */
@@ -28,8 +29,12 @@ const fresh = (mode, files = FILES) => {
   e.wait = ms => { now += ms; };
   e.heard = () => heard.map(([kind]) => kind).sort();
   e.real = (node, kind = "click", key, more = { detail: kind === "click" ? 1 : 0 }) =>
-    heard.filter(([wanted]) => wanted === kind).forEach(([, fn]) =>
-      fn({ type: kind, key, isTrusted: true, ...more, composedPath: () => { const all = []; for (let n = node; n; n = n.parentNode) all.push(n); return all; } }));
+    heard.filter(([wanted]) => wanted === kind).forEach(([, fn]) => {
+      const Kind = kind.startsWith("key") ? e.window.KeyboardEvent : e.window.MouseEvent;
+      const event = byPerson(new Kind(kind, { ...(key && { key }), ...more }));
+      event.composedPath = () => { const all = []; for (let n = node; n; n = n.parentNode) all.push(n); return all; };
+      fn(event);
+    });
   e.control = owner => {
     const node = e.document.createElement("button");
     node.dataset.fy = owner;

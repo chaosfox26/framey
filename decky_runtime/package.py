@@ -26,7 +26,6 @@ UNASKED = 5_000_000  # A check downloads this much without saying the size first
 DOWNLOAD_S = 600
 PIECE = 65536
 LET_GO = 4_000_000  # What is written or read counts as Framey's memory until it is let go.
-_END = 65557 + 22 + 20  # The end of a ZIP: how long its list is, and what stands before that.
 
 
 class Budget:
@@ -134,9 +133,8 @@ def verify(package, expected_hash):
                 "digest_mismatch",
                 "The downloaded plugin does not match the selected catalog checksum",
             )
-        file.seek(max(0, size - _END))
         try:
-            fy_pkg._zip_end_ok(file.read())
+            fy_pkg.zip_list_ok(file)
         except fy_pkg.PkgError as error:
             raise CatalogError("bad_archive", "The package cannot be read: %s" % error)
     return size
@@ -169,8 +167,12 @@ async def download(host, url, file, headers, progress=None):
         if progress:
             progress(done, total)
 
+    # Made here and not on the other thread: after a stop the folder goes at once, and a file that
+    # appears in it at that moment would make the stop look like a failure.
+    to = Saved(file)
+
     def fetch():
-        with Saved(file) as to:
+        with to:
             fy_fetch.fetch(_Patient(host), url, headers, None, ARCHIVE_MAX, step, to)
 
     try:

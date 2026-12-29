@@ -104,7 +104,10 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-why{-webkit-line-clamp:7}
 .fyh-long{margin:0;font-size:22px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 .fyh-card{margin-top:14px;padding:12px 18px 14px;border-radius:22px;background:#1d1d2b}
+.fyh-bare{margin-top:4px;padding:0;background:none}
+.fyh-bare .fyh-line{margin-top:0;line-height:26px}
 .fyh-card b{display:block;font-size:22px;line-height:30px;font-weight:600}
+.fyh-bare b{line-height:26px}
 .fyh-line{display:flex;align-items:center;gap:12px;margin-top:4px;line-height:28px}
 .fyh-line svg{width:22px}
 .fyh-line span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -264,7 +267,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			/* Read now: a script can change the class of a finished button. */
 			const since = performance.now(),
 				forPerson = has(cls, "fyh-hand"),
-				once = has(cls, "fyh-stop");
+				once = has(cls, "fyh-stop") || has(cls, "fyh-slow");
 			const e = framey.button("", "", event => {
 				/* Some choices only a person may make: "fyh-hand" takes no press that a script made up, not even before the
 				   first real one was seen. Only somebody who turned the check off in loader.json has it otherwise. */

@@ -78,7 +78,8 @@ async function setup(t, fetchProvider) {
 	const view = {
 		React: {
 			createElement: (type, props, ...children) => ({ type, props, children }),
-			forwardRef: fn => fn,
+			Component: class {},
+		forwardRef: fn => fn,
 			createContext: value => ({ value }),
 		},
 		ReactDOM: {

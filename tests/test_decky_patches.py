@@ -12,6 +12,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 
 from optional_backend_fixture import install_runtime, unlock
@@ -117,14 +118,17 @@ class PackagedPatchBootstrap(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.temp.name)
         self.home = self.root / "home"
         package = ROOT / "decky_runtime"
-        files = {path.relative_to(package).as_posix(): path.read_bytes()
-                 for path in package.rglob("*") if path.is_file()
-                 and "__pycache__" not in path.parts and path.name != "runtime-version.json"}
+        files = {
+            path.relative_to(package).as_posix(): path.read_bytes()
+            for path in package.rglob("*")
+            if path.is_file()
+            and "__pycache__" not in path.parts
+            and path.name != "runtime-version.json"
+        }
         self.descriptor = install_runtime(self.home, files)
         self.home_patch = patch.object(Path, "home", return_value=self.home)
         self.home_patch.start()
         self.addCleanup(self.home_patch.stop)
-
 
     def archive(self, source=None, extra=None):
         files = {
@@ -152,7 +156,9 @@ class PackagedPatchBootstrap(unittest.IsolatedAsyncioTestCase):
     def load_wrapper(self, dest):
         dirs = {name: self.root / name for name in ["config", "data", "runtime", "logs"]}
         sdk = fy_sdk.build(
-            "owned_patch", {"plugin_dir": str(dest)}, dirs,
+            "owned_patch",
+            {"plugin_dir": str(dest)},
+            dirs,
             {"plugin_dir": str(dest), "decky_runtime": self.descriptor},
             types.SimpleNamespace(emit=lambda *_: True),
         )
@@ -179,7 +185,6 @@ class PackagedPatchBootstrap(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record["runtime"], {"abi": 1, "wrapper_version": 2, "profile": 1})
         self.assertEqual(record["framey_features"]["rpc_envelope"], "framey-rpc-value-v1")
 
-
     async def test_verified_runtime_registry_ignores_vendor_and_module_cache_shadow(self):
         poison = b'raise RuntimeError("VENDOR HELPER SHADOW EXECUTED")\n'
         dest, _ = self.package(extra={HELPER: poison, "decky_patches.py": poison})
@@ -199,7 +204,10 @@ class PackagedPatchBootstrap(unittest.IsolatedAsyncioTestCase):
                     metadata["framey_patches"],
                     {"registry_version": REGISTRY_VERSION, "applied": []},
                 )
-                self.assertEqual(await module._framey_bridge.call("get_value", {"args": [], "legacy": False}), {"__framey_decky_rpc_result__": 1, "value": 7})
+                self.assertEqual(
+                    await module._framey_bridge.call("get_value", {"args": [], "legacy": False}),
+                    {"__framey_decky_rpc_result__": 1, "value": 7},
+                )
             finally:
                 await module._framey_bridge.stop()
 

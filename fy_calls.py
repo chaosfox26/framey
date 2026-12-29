@@ -40,7 +40,7 @@ for _mod, _names in (
     ("fy_net", "fetch"),
     ("fy_files", "files_list"),
     ("fy_media", "resource"),
-    ("fy_pictures", "picture"),
+    ("fy_pictures", "picture decky_icon"),
     ("fy_dev", "dev_set dev_status devtools_info"),
     ("fy_diag", "diag"),
     ("fy_guest", "try_cards try_start try_stop try_alive"),
@@ -366,12 +366,19 @@ async def show_panel(host, arg):
 
 async def list_plugins(host, _):
     off, rows = host.settings()["disabled"], []
+    pictures = host.use("fy_pictures")
     for m in host.manifests():
         row = {**m, "enabled": m["id"] not in off}
         if host.decky_managed(m):
-            allowed = host.runtime_allows(m)
+            waits = host.waits(m)  # For the person's yes. Until then it is off.
+            row["enabled"] = row["enabled"] and not waits
+            allowed = waits or host.runtime_allows(m)
             row["decky_runtime_available"] = allowed
             row["decky_runtime_reason"] = "" if allowed else DECKY_OFF
+            decky = None if row["enabled"] else host.use("fy_decky_runtime")
+            row["left"] = decky.may_have_left(host, m["id"]) if decky else ""
+            if pictures and (icon := pictures.drawn(host, m)):
+                row["icon"] = icon
         folder = host.PLUGINS / m["id"]
         row["has_page"], row["linked"] = (folder / "main.js").is_file(), folder.is_symlink()
         row["has_backend"] = (folder / "backend.py").is_file()
@@ -459,7 +466,16 @@ async def switch(host, method, pid):
     return {"ok": True}
 
 
-async def enable(host, pid):
+async def enable(host, arg):
+    """Turn a plugin on. A Decky plugin may have a question first ("ask"), and stays off until the answer, which comes
+    as {"id", "yes"}. A page that knows no questions shows "error"."""
+    a = arg if isinstance(arg, dict) else {"id": arg}
+    pid = a.get("id")
+    meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
+    if meta and host.decky_managed(meta) and (decky := host.use("fy_decky_runtime")):
+        ask = await decky.question(host, meta, a.get("yes"))
+        if ask:
+            return {"error": ask["elsewhere"], "ask": ask}
     return await switch(host, "enable", pid)
 
 

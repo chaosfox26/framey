@@ -27,7 +27,7 @@ Please report problems to [Framey](https://github.com/chaosfox26/framey/issues),
 
 Framey refuses a package before running anything if it:
 
-- asks to run as administrator,
+- asks to run as administrator, except five whose code we read: nearly all their work needs no such rights here, and they run without them,
 - contains programs built for a particular processor, as far as Framey can see,
 - downloads more programs later,
 - seems to change Steam's own pages from its Python part, because Framey cannot ask you about that yet, or
@@ -41,15 +41,15 @@ Framey finds programs and changes to Steam's pages by reading the package's file
 
 A plugin may run scripts of its own, and the page before an import says so. That means files its package marks as programs, and scripts for an interpreter of the system, such as `/bin/sh`. They run as you, never as administrator. Framey gives this right only during the import, to the files it has just checked. A script that arrives later does not get it. If the plugin changes one of the checked scripts afterwards, that script keeps the right: the plugin runs as you too and could give it the right itself.
 
-On 28 December 2026 the Decky Store had 121 plugins. We tried each one once, in a closed test room with a stand-in for Steam and without internet, sound or Bluetooth:
+On 28 December 2026 the Decky Store had 121 plugins. We tried each one once, three of them a day later, in a closed test room with a stand-in for Steam and without internet, sound or Bluetooth:
 
 | Plugins | What happened |
 |---|---|
 | 7 | Every step passed |
-| 14 | Its page opens, but something it asks for is missing |
+| 15 | Its page opens, but something it asks for is missing |
 | 14 | Needs internet, sound, Bluetooth or a program that the test room does not have |
-| 34 | Stops, or cannot do its work, without Steam's own pages |
-| 52 | Not let in: asks for administrator rights, brings or fetches a program, or is held back because it could do harm |
+| 36 | Stops, or cannot do its work, without Steam's own pages |
+| 49 | Not let in: asks for administrator rights, brings or fetches a program, or is held back because it could do harm |
 
 This says how far they get, not that they are useful. Nobody has yet confirmed one working fully on a Steam Frame.
 
@@ -68,21 +68,24 @@ For plugin makers. Framey does not include Decky, React or Decky's controls. It 
 
 | Area | Works | Does not |
 |---|---|---|
-| Drawing | Function and class components, common hooks, context, refs | `lazy`, `Suspense`, error boundaries |
-| Controls | Panel sections, buttons, fields, toggles, sliders, dropdowns, text fields, dialogs, simple menus, pages with a side menu, tabs, progress bars, reorderable lists, a title bar of its own | Carousels |
+| Drawing | Function and class components, common hooks, context, refs, error boundaries | `lazy`, `Suspense` |
+| Controls | Panel sections, buttons, fields, toggles, sliders, dropdowns, text fields, dialogs, the colour chooser, menus with groups and lines, carousels, pages with a side menu, tabs, progress bars, reorderable lists, a title bar of its own | Buttons that only a controller has |
 | Calls | `call` and `callable`, for as long as they take; the older `serverAPI` calls | More than 64 unfinished at once |
 | Events | Any name, capitals included, with several values | More than 50 a second, or over 16 KiB each |
 | Pages | Your own routes, in a Framey dialog | Steam's routes and page patches |
 | Notifications | Text and up to three buttons | Custom content, icons, sounds |
 | Downloads | `fetchNoCors` to public `https` addresses, up to 512 KiB | Home-network addresses. A larger reply is an error, never a cut-off file |
-| Pictures | PNG files packed in the plugin: 64 of them, 256 KiB each, 512 KiB in all | Packed CSS, fonts and SVG files |
+| Pictures | PNG files packed in the plugin: 64 of them, 256 KiB each, 512 KiB in all. Others are large files, see the next row | Packed CSS files |
+| Large files | Pictures, sound, films and fonts of any size, from the plugin's own folders, and from public `https` addresses through `getExternalResourceURL` | In a plugin without a Python part, or with several script files. Home-network addresses |
 | Several script files | `.js` files under `dist/`: 64 of them, 2 MiB each, 8 MiB in all | Packages loaded by name, or from the web |
 | Files | `openFilePicker`, with Framey's own picker: your home folder and other drives | Folders of the system |
+| Its own icon | A drawing (`svg`) of plain shapes, once its page has been opened. It then stands in the list of plugins | Pictures and letters as icons, colour gradients, animation |
 | Python | `decky` paths, logger, events, settings; `_main`, `_unload`, `_uninstall` and the other hooks; moving old settings | Administrator rights |
 
 A plugin that uses something missing says which feature it needed.
 
 - **Long jobs.** A download or scan goes on when the page is closed, and Framey does not rest the plugin meanwhile. If the plugin is turned off or removed, its jobs end.
+- **Large files** come from the plugin's own Python part, piece by piece, so a film is never held in memory whole. Eight of them at once took about 7 MB of the 120 MB that all plugins share. While one is being read, Framey counts the plugin as at work and does not rest it to make room for another. Its page waits for that part to start, and says so when it takes longer than a second. An address from `getExternalResourceURL` ends when that part stops, so ask for it again when the page opens.
 - **Between uses.** The Python part starts when you first open the plugin, then keeps running. When Framey needs [room for another plugin](plugins.md#worker-limits), it may stop one and start it again later. Plugins with jobs of their own, such as a timer, a thread or a `_main` that never ends, are stopped last.
 - **One built-in fix.** Storage Cleaner's delete function has a known fault. Framey replaces it, only in the exact version it recognises. The original file is not changed.
 - **Original files** stay under `vendor/decky` in the plugin's folder, with their licences. `decky-provenance.json` records where they came from and the checksum of each file.

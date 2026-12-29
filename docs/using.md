@@ -184,6 +184,7 @@ Elsewhere:
 | `~/.local/share/framey/<id>` | A plugin's own files |
 | `~/.local/state/framey/<id>` | A plugin's logs |
 | `~/.local/state/framey/.store-pictures` | Pictures from the Store, 24 MB at most. You can delete it. |
+| `~/.local/state/framey/.decky-icons` | The icons of your Decky plugins, one small picture each. You can delete it. |
 | `~/.local/share/framey/runtimes/decky` | Decky support, once turned on |
 
 **`loader.json`** is a JSON object such as `{"channel": "stable"}`. The window cannot change it, on purpose: a plugin in the same page could press the same button.

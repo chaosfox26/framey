@@ -388,6 +388,10 @@ function createFrameyDeckyStore(context) {
 				(text(item.installed_version, 100) || "unknown") +
 				". Its settings stay, and Framey keeps it so that you can go back."
 			: "";
+		/* What the person once said yes to, so that it is not forgotten. */
+		const still = (changing && Array.isArray(item.still_allowed) ? item.still_allowed : [])
+			.map(each => text(each, 400))
+			.filter(Boolean);
 		let room = "Asking for the size…";
 		const plan = {
 			title: changing ? changing.button : "Review experimental import",
@@ -398,6 +402,9 @@ function createFrameyDeckyStore(context) {
 				(changing ? kept + (known && known.status !== "should" ? " " + expectation : "") : expectation) +
 				(note && " " + note) +
 				scriptsOf(version),
+			still,
+			/* Where a yes stays with the new version, only a person's own press may start this. */
+			hand: still.length > 0,
 			get from() {
 				return room + " · " + view.data.sourceName;
 			},
@@ -409,6 +416,7 @@ function createFrameyDeckyStore(context) {
 						"SHA-256: " + version.hash,
 						"Source: " + request.source,
 						"Download: " + room,
+						still[0],
 					]),
 					...copy("Good to know", note, "warn"),
 					...copy("Experimental profile", LIMIT, "warn"),

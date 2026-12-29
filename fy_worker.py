@@ -158,11 +158,10 @@ def limit_boot():
         import resource
     except ImportError:
         return
-    # No limit for the size of a file: it would cut a large one off in the middle, and 1.0 had none either.
     for name, value, fixed in (("RLIMIT_CORE", 0, True), ("RLIMIT_NOFILE", 1024, False)):
         try:
             kind = getattr(resource, name)
-            most = value if fixed else resource.getrlimit(kind)[1]  # A plugin may ask for more
+            most = value if fixed else resource.getrlimit(kind)[1]
             soft = value if most == resource.RLIM_INFINITY else min(value, most)
             resource.setrlimit(kind, (soft, most))
         except (ValueError, OSError, AttributeError):

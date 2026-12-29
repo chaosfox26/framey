@@ -175,11 +175,11 @@ def _renew(folder, path, marker):
     return "renewed" if _is_still(path, folder) else "gone"
 
 
-async def renew_all(host):
+async def renew_all(host, each=None):
     """Renew what another Decky package imported. Return whether anything was written.
 
     It never keeps Decky from starting. What it does not reach in time waits for the next start,
-    and works until then as it did.
+    and works until then as it did. `each` renews one plugin, for a caller who has more to do with it.
     """
     folder = getattr(host, "PLUGINS", None)
     if folder is None or not Path(folder).is_dir():
@@ -197,7 +197,7 @@ async def renew_all(host):
             host.log("Decky plugins: the rest get their new files at the next start")
             break
         try:
-            outcome = await asyncio.to_thread(renew, path)
+            outcome = await (each(path) if each else asyncio.to_thread(renew, path))
         except Exception as error:
             outcome = "failed: " + type(error).__name__
         renewed = renewed or outcome == "renewed"

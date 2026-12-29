@@ -109,12 +109,14 @@ async function openPlugin(t, create, source, options = {}) {
 				visible.add(fn);
 				return () => visible.delete(fn);
 			},
+			...options.api,
 		},
 		{
 			name: "Example",
 			nativeRoutes: true,
 			createViewRuntime(inner, given) {
 				view = create(inner, {
+					onCaughtError: given.onCaughtError,
 					onError(error) {
 						failures.push(error);
 						given.onError(error);
