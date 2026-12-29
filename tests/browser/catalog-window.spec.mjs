@@ -60,7 +60,7 @@ const LIMITS_HASH = readFileSync(resolve(root, "decky_runtime/frontend/known.js"
 	/^([0-9a-f]{12}) ok TunnelDeck \|/m,
 )[1];
 /* The longest reasons of plugins that can be imported from a fresh list. */
-const LONGEST = ["MangoPeel", "Audio Loader", "TunnelDeck", "AutoFlatpaks"].map(name =>
+const LONGEST = ["MangoPeel", "Audio Loader", "TunnelDeck"].map(name =>
 	readFileSync(resolve(root, "decky_runtime/frontend/known.js"), "utf8").match(
 		new RegExp("^([0-9a-f]{12}) \\S+ (" + name + ")(?: \\||$)", "m"),
 	),

@@ -226,3 +226,55 @@ test("calls that failed give their turn back, and those that wait are sent when 
 	assert.ok((await Promise.allSettled(calls)).every(one => one.status === "rejected"));
 	assert.equal(sent.length, 32, "each once");
 });
+
+test("what a plugin sends may be a file or bytes, and arrives with its kind", async () => {
+	const sent = [];
+	const b = bridge({
+		fetch: async (url, init) => {
+			sent.push(JSON.parse(JSON.stringify(init))); // As it travels to Framey.
+			return { status: 200, text: "ok" };
+		},
+	});
+	const bytes = Uint8Array.from({ length: 100000 }, (_, i) => i % 256);
+	const post = (body, headers) => b.fetchNoCors("https://example.invalid/up", { method: "POST", body, headers });
+	assert.equal((await post(new Blob([bytes]))).ok, true);
+	assert.equal(sent[0].method, "POST");
+	assert.equal("body" in sent[0], false);
+	assert.deepEqual(Buffer.from(sent[0].body_b64, "base64"), Buffer.from(bytes));
+	await post(new Blob(["{}"], { type: "application/json" }));
+	assert.deepEqual(sent[1].headers, { "content-type": "application/json" });
+	await post(new Blob(["{}"], { type: "text/plain" }), { "Content-Type": "application/json", "X-Made-Up": "1" });
+	assert.deepEqual(sent[2].headers, { "Content-Type": "application/json", "X-Made-Up": "1" });
+	await post(bytes.subarray(1, 4));
+	assert.equal(sent[3].body_b64, "AQID");
+	await post(new URLSearchParams({ a: "1 2" }));
+	assert.equal(Buffer.from(sent[4].body_b64, "base64").toString(), "a=1+2");
+	assert.match(sent[4].headers["content-type"], /^application\/x-www-form-urlencoded/);
+	await post("plain words", new Headers({ "X-Made-Up": "2" }));
+	assert.deepEqual(sent[5], { method: "POST", body: "plain words", headers: { "x-made-up": "2" } });
+	await post("plain words", [["X-Made-Up", "3"]]);
+	assert.deepEqual(sent[6].headers, { "x-made-up": "3" });
+	await post(bytes.subarray(1, 4), [["X-Made-Up", "4"]]);
+	assert.deepEqual(sent[7].headers, { "x-made-up": "4" });
+});
+
+test("an upload that is too large for Framey is refused at once, with the limit", async () => {
+	let asked = 0;
+	const b = bridge({ fetch: async () => (asked++, { status: 200, text: "ok" }) });
+	for (const [body, limit] of [
+		[new Blob([new Uint8Array(500000)]), /\(180 KB\)/],
+		["x".repeat(300000), /\(256 KB\)/],
+	])
+		await assert.rejects(b.fetchNoCors("https://example.invalid/up", { method: "POST", body }), error => {
+			assert.equal(error.code, "too_large");
+			assert.match(error.message, limit);
+			return true;
+		});
+	const older = await b.legacyFetchNoCors("https://example.invalid/up", { body: new Blob([new Uint8Array(500000)]) });
+	assert.match(older.result, /^This upload .*\(180 KB\)/);
+	assert.equal(asked, 0);
+	await b.fetchNoCors("https://example.invalid/up", { method: "POST", body: new Uint8Array(180 * 1024) });
+	assert.equal(asked, 1);
+	await b.fetchNoCors("https://example.invalid/up", { method: "POST", body: "\u20ac".repeat(80000) });
+	assert.equal(asked, 2);
+});

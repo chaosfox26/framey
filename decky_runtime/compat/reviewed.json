@@ -19,12 +19,6 @@
       "reason": "It asks for rights only to list the apps of the headset's own user as that user. It already runs as that user, and its first list shows the same apps.",
       "note": "It lists your apps and those of the whole system. It does not see the apps of another user."
     },
-    "344fce82cfb4800caccb4d6c0ec46e1ad6c9594a622d5baa0bb31286baf2d1a5": {
-      "name": "AutoFlatpaks",
-      "version": "1.6.8",
-      "reason": "SteamOS lets its ordinary user install, update and remove apps. Handing files to that user needs no rights when they are already theirs.",
-      "note": "If moving app data fails, do the same move again before you open the app. Moving back can destroy the good copy."
-    },
     "8e065d37b5c9d7f37203cb2ec9bc6cb54c136b901c998650c7c6ffb30aee8d46": {
       "name": "Better Keyboard",
       "version": "0.3.4",

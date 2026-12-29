@@ -507,7 +507,8 @@
 			s.hub = createEventHub(64);
 			let compatibilityClient = null,
 				compatibilityGeneration = -1,
-				mountSequence = 0;
+				mountSequence = 0,
+				pageBroke = false;
 			const compatibilityWaits = new Set();
 			const compatibilityError = () =>
 				Object.assign(new Error("Compatibility runtime is unavailable"), { code: "runtime_unavailable" });
@@ -555,6 +556,16 @@
 					request,
 					cleanupRequest(method, arg) {
 						if (method === "decky_code_revoke") io.post(method, { ...(arg || {}), pid: key });
+					},
+					/* A page that breaks after it opened: `render` has long succeeded, so nobody else would hear of it. */
+					broke(why) {
+						pageBroke = true;
+						privateApi.post("fail", { id: key, what: "render", msg: String(why).slice(0, 300) });
+					},
+					/* Opened again, and well: the card need not say "Stopped working" any more. */
+					opened() {
+						if (pageBroke) privateApi.post("fail", { id: key, what: "render", msg: "" });
+						pageBroke = false;
 					},
 					lost: code =>
 						s.hub.emit("compat.modules.lost", Object.freeze({ code }), {

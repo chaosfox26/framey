@@ -206,8 +206,7 @@ class PartsTests(unittest.TestCase):
                 list(self.worker.parts(value))
 
 
-@LINUX
-class OldBackendTests(SupCase):
+class OldCase(SupCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         for name in ("fy_old_worker.py", "fy_old_plugins.py", "fy_store.py", "fy_give_back.py"):
@@ -233,6 +232,9 @@ class OldBackendTests(SupCase):
     def read(self, path):
         return path.read_text() if path.exists() else ""
 
+
+@LINUX
+class OldBackendTests(OldCase):
     async def test_it_works_from_the_start_without_a_call_and_goes_on(self):
         folder = self.old("meter", COUNTS)
         await self.until(lambda: self.read(folder / "count") not in ("", "0", "1"), 30)

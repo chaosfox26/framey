@@ -95,7 +95,7 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 | `fy_backend_kin.py` | Finds out which programs a plugin started, by who started whom. | - |
 | `fy_backend_rules.py` | What a plugin may ask for its backend, such as time and memory, and the most it can get. | `fy_old_plugins` |
 | `fy_backend_record.py` | What the supervisor knows about one plugin backend: its process, its calls and why it stopped. | - |
-| `fy_old_backends.py` | Backends of plugins made for Framey 1.0: starts them with Framey, keeps them running, takes their large answers. | `fy_backend_room`, `fy_backend_rules`, `fy_calls`, `fy_old_plugins` |
+| `fy_old_backends.py` | Backends of plugins made for Framey 1.0: starts them with Framey, keeps them running, takes their large answers. The program they are split off from ends 30 seconds after the last one is off. | `fy_backend_room`, `fy_backend_rules`, `fy_calls`, `fy_old_plugins` |
 | `fy_old_worker.py` | The program that backends made for Framey 1.0 are split off from, and what 1.0 gave such a backend. | `fy_old_plugins`, `fy_proto`, `fy_worker` |
 | `fy_backend_events.py` | The queue of messages from backends to their pages. | `fy_proto` |
 | `fy_backend_requests.py` | Answers what a backend asks Framey for: downloads, files, media links and the log. | `fy_backend_rules`, `fy_proto` |

@@ -414,6 +414,22 @@ class ContainmentTests(Base):
         await asyncio.sleep(0.2)
         self.assertEqual(list(fy.FAILS), ["a"])
         self.assertEqual(fy.FAILS["a"]["what"], "render")
+        self.assertIn("The page of a stopped working: oops", loader.errors.getvalue())
+        main.bind(id=0, plugin="_core", method="fail", arg={"id": "a", "what": "render", "msg": "render failed"})
+        await asyncio.sleep(0.2)
+        self.assertEqual(fy.FAILS["a"]["msg"], "oops")  # The window's own words name no reason.
+        main.bind(id=0, plugin="_core", method="fail", arg={"id": "a", "what": "render", "msg": ""})
+        self.assertTrue(await H.settle(lambda: "a" not in fy.FAILS))  # It was opened again, and well.
+        # Its Python part ended first. That is the reason, and only that part's return may clear it.
+        fy.mark("a", "backend", "its program ended")
+        for msg in ("one\ntwo", ""):
+            main.bind(id=0, plugin="_core", method="fail", arg={"id": "a", "what": "render", "msg": msg})
+        self.assertTrue(await H.settle(lambda: "one two" in loader.errors.getvalue()))
+        await asyncio.sleep(0.2)
+        self.assertEqual(fy.FAILS["a"]["msg"], "its program ended")
+        del fy.FAILS["a"]
+        main.bind(id=0, plugin="_core", method="fail", arg={"id": "a", "what": "render", "msg": "again"})
+        self.assertTrue(await H.settle(lambda: "a" in fy.FAILS))
         fy.main_code()
         self.assertEqual(fy.FAILS, {})
 

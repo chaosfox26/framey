@@ -19,6 +19,7 @@ HELD = {
     "screen. Nobody has tried that on this headset",
     "quick user switcher": "It closes Steam by force and changes its sign-in files. Nobody has "
     "tried that on this headset",
+    "autoflatpaks": "Framey does not run it for now. It needs another look first",
 }
 # "debug" reloads a plugin its author edits. Decky looks only for exactly "root", so "_root"
 # has always meant an ordinary user, and nothing reads the other two.

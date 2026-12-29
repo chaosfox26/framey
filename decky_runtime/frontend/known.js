@@ -55,7 +55,7 @@ f7ad2a0103c8 25 Junk-Store
 bd54a23b0b8e 267 HLTB for Deck
 cbbea485a2cf 2567 TabMaster
 7e077b933c23 1258 Wine Cellar
-344fce82cfb4 later AutoFlatpaks | Needs Steam to name your drives, and must keep running while Framey is closed | Asks for administrator rights. Framey runs it without them | May not repair or hold back apps of the whole system
+344fce82cfb4 2456 AutoFlatpaks
 6dfe1f821b0c 257 CheatDeck
 d06db1056c38 125678 MagicPods
 1192864fddc5 257D Web Browser

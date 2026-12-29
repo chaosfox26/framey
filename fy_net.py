@@ -900,6 +900,19 @@ def _dev(host):
         return False
 
 
+def _sent(a):
+    """What a request carries: text as it is, or a file or bytes, which a page can only pass on as base64."""
+    packed = a.get("body_b64")
+    if packed is None:
+        return a.get("body")
+    try:
+        if a.get("body") is not None:
+            raise ValueError
+        return base64.b64decode(packed, validate=True)
+    except (TypeError, ValueError):
+        raise NetError("bad_request", "The request body is not valid")
+
+
 async def hostcall(host, pid, arg):
     import fy_files
 
@@ -915,7 +928,7 @@ async def hostcall(host, pid, arg):
         url,
         method=a.get("method", "GET"),
         headers=a.get("headers"),
-        body=a.get("body"),
+        body=_sent(a),
         timeout=a.get("timeout", 15),
         max_bytes=a.get("max_bytes", INLINE_MAX),
         dest=a.get("dest"),

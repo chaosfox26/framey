@@ -640,6 +640,17 @@ class Adapter(Base):
     def host(self, dev=False):
         return types.SimpleNamespace(HOME=Path(self.tmp.name), settings=lambda: {"prefs": {"dev": {"enabled": dev}}}, dirs=lambda pid: self.dirs)
 
+    async def test_a_page_may_send_bytes_as_base64(self):
+        async def send(**arg):
+            with mock.patch.object(fy_net, "fetch_plugin", mock.AsyncMock(return_value={"status": 200})) as sent:
+                reply = await fy_net.fetch(self.host(), {"pid": "fan", "url": "https://good.test/", "method": "POST", **arg})
+            return reply, sent.await_args and sent.await_args.kwargs["body"]
+        self.assertEqual(await send(body_b64="AAH/"), ({"status": 200}, b"\x00\x01\xff"))
+        for wrong in ("not base64!", "AAH", 5, {"a": 1}):
+            reply, body = await send(body_b64=wrong)
+            self.assertEqual((reply["code"], body), ("bad_request", None))
+        self.assertEqual((await send(body="a", body_b64="AAH/"))[0]["code"], "bad_request")
+
     async def test_core_method_returns_error_dicts_and_ignores_dest(self):
         r = await fy_net.METHODS["fetch"](self.host(), {"pid": "fan", "url": "http://good.test/x"})
         self.assertEqual(r["code"], "scheme")

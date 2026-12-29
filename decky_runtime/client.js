@@ -271,13 +271,17 @@ const createFrameyDeckyProvider = function () {
 			const notice = document.createElement("div"),
 				surface = document.createElement("div");
 			container.style.cssText += ";display:flex;flex-direction:column;min-height:0;gap:8px";
-			notice.style.cssText = "font:14px sans-serif;color:#ff7fdc;flex:none";
+			notice.style.cssText = "font:14px sans-serif;color:#a9a9bd;flex:none;display:none";
 			surface.style.cssText = "flex:1;min-height:0";
 			container.replaceChildren(notice, surface);
 			let about = "",
-				waiting = "";
+				waiting = "",
+				opened = false,
+				broken = false;
 			const say = () => {
-				if (alive() && epoch === mountEpoch) notice.textContent = waiting || about;
+				if (!alive() || epoch !== mountEpoch) return;
+				notice.textContent = broken ? about : waiting || about; // After a break nobody takes the waiting words back.
+				notice.style.display = notice.textContent ? "" : "none"; // A plugin that works needs no words.
 			};
 			const owned = createFrameyDeckyHost(api, {
 				name: descriptor.name,
@@ -296,15 +300,29 @@ const createFrameyDeckyProvider = function () {
 					? { assets: createFrameyDeckyAssets(descriptor.name, descriptor.assets) }
 					: {}),
 				onStatus(state) {
+					const mine = alive() && epoch === mountEpoch;
+					if (state.panel === "mounted" && !opened) {
+						opened = true;
+						if (mine) context.opened?.();
+					}
+					/* The list of plugins and Framey's log say it too, with the reason. A Framey from before has no `broke`. */
+					if (state.panel === "failed" && !broken) {
+						broken = true;
+						if (mine) context.broke?.(state.failure || "Its page could not be drawn");
+					}
 					const unavailable = state.unsupported.some(name => name !== "layout.overflow"),
 						overflow = state.unsupported.includes("layout.overflow");
 					about =
-						"Experimental compatibility · " +
-						(state.panel === "failed"
-							? "Panel could not be loaded"
-							: (unavailable ? "Some plugin features are unavailable. " : "") +
-								(overflow ? "Scroll to see all controls. " : "") +
-								"Steam page integration has not been verified");
+						broken && opened
+							? "This page stopped working. Leave it and open it again."
+							: broken
+								? "This page did not open."
+								: [
+										unavailable && "Part of this plugin may not work in Framey.",
+										overflow && "Scroll to see everything.",
+									]
+										.filter(Boolean)
+										.join(" ");
 					say();
 				},
 				onBackend(state, why) {

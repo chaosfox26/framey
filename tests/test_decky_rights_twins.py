@@ -153,7 +153,7 @@ except (OSError, shutil.Error):
 
 
 class MovingData(unittest.TestCase):
-    """What the note of AutoFlatpaks rests on."""
+    """What happens to the data of an app when a move breaks off."""
 
     def setUp(self):
         made = tempfile.TemporaryDirectory()
@@ -204,17 +204,11 @@ class HonestNotes(unittest.TestCase):
         notes = {entry["name"]: entry["note"] for entry in packages.values()}
         for name, words in (
             ("Quick Launch", "another user"),
-            ("AutoFlatpaks", "fails, do the same move again before you open the app"),
-            ("AutoFlatpaks", "Moving back can destroy the good copy"),
             ("Better Keyboard", "every key .* while Steam's keyboard is open"),
             ("Better Keyboard", "debug setting writes your keys into its log"),
         ):
             with self.subTest(name=name, words=words):
                 self.assertRegex(notes.get(name, ""), words)
-
-    def test_the_page_says_what_else_may_not_work(self):
-        page = (decky_flags.LIST.parents[1] / "frontend/known.js").read_text(encoding="utf-8")
-        self.assertRegex(page, "AutoFlatpaks .*May not repair or hold back apps")
 
 
 del Twins

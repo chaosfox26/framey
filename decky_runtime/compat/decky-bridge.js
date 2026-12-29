@@ -182,10 +182,41 @@ const createFrameyDeckyBridge = function ({
 		safely(off);
 	};
 	const tooLarge = "This download is larger than Framey can pass to a plugin (512 KB)";
+	/* Requests travel to Framey as text. Files, bytes and forms would arrive there empty, so they go as base64. */
+	const MESSAGE_MAX = 256 * 1024, // What one message to Framey holds.
+		UPLOAD_MAX = 180 * 1024; // As base64 this is 240 KB, with room for the address and headers.
+	const refuseUpload = limit => {
+		throw Object.assign(
+			new Error("This upload is larger than Framey can send for a plugin (" + limit / 1024 + " KB)"),
+			{
+				code: "too_large",
+				upload: true,
+			},
+		);
+	};
+	const isHeaders = headers => typeof headers?.entries === "function"; // Also a list of pairs.
+	const isText = init => {
+		if (typeof init?.body === "string" && JSON.stringify(init.body).length > MESSAGE_MAX) refuseUpload(MESSAGE_MAX);
+		return (init?.body == null || typeof init.body === "string") && !isHeaders(init?.headers);
+	};
+	const asText = async ({ body, headers, ...rest }) => {
+		const sent = isHeaders(headers) ? Object.fromEntries(new (realm().Headers)(headers).entries()) : { ...headers };
+		if (body == null || typeof body === "string") return { ...rest, body, headers: sent };
+		const packed = new (realm().Response)(body), // The browser knows every kind of body, and what it is called.
+			bytes = new Uint8Array(await packed.arrayBuffer()),
+			kind = packed.headers.get("content-type");
+		if (bytes.length > UPLOAD_MAX) refuseUpload(UPLOAD_MAX);
+		if (kind && !Object.keys(sent).some(name => name.toLowerCase() === "content-type")) sent["content-type"] = kind;
+		let letters = "";
+		for (let at = 0; at < bytes.length; at += 8192) letters += String.fromCharCode(...bytes.subarray(at, at + 8192));
+		return { ...rest, headers: sent, body_b64: realm().btoa(letters) };
+	};
 	const fetchNoCors = async (url, init = {}) => {
 		active();
 		if (typeof api.fetch !== "function") return unsupported("network.fetch");
-		const response = await api.fetch(String(url), init);
+		const request = isText(init) ? init : await asText(init);
+		active();
+		const response = await api.fetch(String(url), request);
 		active();
 		if (response?.error) throw bridgeError(response);
 		if (!response || !Number.isInteger(response.status)) throw new TypeError("Framey fetch returned no HTTP status");
@@ -225,7 +256,8 @@ const createFrameyDeckyBridge = function ({
 			};
 		} catch (error) {
 			// Provider URLs may carry credentials; do not echo transport errors.
-			return { success: false, result: error?.code === "too_large" ? tooLarge : "Legacy fetch failed" };
+			if (error?.code !== "too_large") return { success: false, result: "Legacy fetch failed" };
+			return { success: false, result: error.upload ? error.message : tooLarge };
 		}
 	};
 	const dispose = () => {

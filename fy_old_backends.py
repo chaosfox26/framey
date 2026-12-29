@@ -37,6 +37,7 @@ PAUSES = (
     30,
     60,
 )  # Seconds before one that ran out of memory starts again: the more often lately, the longer.
+UNUSED = 30.0  # Seconds the shared program (17 MB) stays after the last plugin went, for one that is just started again.
 AGAIN = "This plugin ran out of memory while it worked by itself. It starts again %s."
 
 
@@ -102,12 +103,15 @@ class Split:
 
 
 class Shared:
-    """The one program all of them are split off from. It starts with the first one."""
+    """The one program all of them are split off from. It starts with the first one and ends a while after the last."""
 
     def __init__(self, root):
         self.root = root
         self.program = self.line = None
         self._one = asyncio.Lock()
+
+    def busy(self):
+        return self._one.locked()
 
     async def split(self, env):
         async with self._one:
@@ -188,15 +192,34 @@ class Old:
         self.sup, self.host = supervisor, supervisor.host
         self.shared = Shared(supervisor.host.ROOT)
         self._keepers = {}
-        self.watching = None
+        self.watching = self.ending = None
         self._turn = (
             asyncio.Lock()
         )  # They load one after the other, or they would all ask for memory at once.
 
     async def start(self, env):
-        return await self.shared.split(env)
+        try:
+            return await self.shared.split(env)
+        finally:
+            self._count()
+
+    def _count(self):
+        """What runs does not need the shared program any more. So it ends a while after there is nothing left to keep
+        running, and the next start begins a new one."""
+        if self.ending is not None:
+            self.ending.cancel()
+            self.ending = None
+        if not self._keepers and self.shared.program is not None and not self.sup._closed:
+            self.ending = asyncio.get_running_loop().call_later(UNUSED, self._unused)
+
+    def _unused(self):
+        self.ending = None
+        if not self.shared.busy():  # Else `start` counts again when it is done.
+            self.shared.end()
 
     def end(self):
+        if self.ending is not None:
+            self.ending.cancel()
         for task in (*self._keepers.values(), *([self.watching] if self.watching else [])):
             task.cancel()
         self.shared.end()
@@ -226,9 +249,13 @@ class Old:
         if earlier is not None:
             earlier.cancel()
         task = self._keepers[w.pid] = self.sup._task(self._keep(w))
-        task.add_done_callback(
-            lambda done: self._keepers.get(w.pid) is done and self._keepers.pop(w.pid)
-        )
+        task.add_done_callback(lambda done: self._gone(w.pid, done))
+        self._count()
+
+    def _gone(self, pid, task):
+        if self._keepers.get(pid) is task:
+            del self._keepers[pid]
+            self._count()
 
     async def _keep(self, w):
         tries = 0

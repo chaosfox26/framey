@@ -236,6 +236,8 @@ interface FrameyFetchOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE" | "HEAD";
   headers?: Record<string, string>;
   body?: string;
+  /** A file or bytes as base64, instead of `body`. */
+  body_b64?: string;
   max_bytes?: number;
   timeout?: number;
 }

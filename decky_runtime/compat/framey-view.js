@@ -464,6 +464,11 @@ const createFrameyViewRuntime = function (document, options) {
 				/* The first mistake is the one that counts. */
 			}
 	};
+	/* Chart libraries work out everything they draw here, so it comes before each drawing. */
+	const derive = ({ type, instance }) => {
+		const derived = type.getDerivedStateFromProps?.(instance.props, instance.state);
+		if (derived != null) instance.state = { ...instance.state, ...derived };
+	};
 	/* Draws a class that catches the mistakes of what stands inside it. Its own mistakes go to the frame around it. */
 	function drawInFrame(inst, parent, svg) {
 		const { instance: object, type, root } = inst,
@@ -490,6 +495,7 @@ const createFrameyViewRuntime = function (document, options) {
 		});
 		if (!type.getDerivedStateFromError) return;
 		object.state = { ...object.state, ...type.getDerivedStateFromError(broken.error) };
+		derive(inst);
 		draw(object.render());
 	}
 	/* Does the work that waited for the drawing. The frame around a part that fails draws again without it. */
@@ -589,12 +595,16 @@ const createFrameyViewRuntime = function (document, options) {
 			inst.previousState = null;
 			object.props = props;
 			if (type.contextType) object.context = readContext(type.contextType, context);
+			derive(inst);
+			let noted; // What the class wants to remember of the page as it still is. React asks after `render`, we before.
+			if (!initial && object.getSnapshotBeforeUpdate)
+				noted = object.getSnapshotBeforeUpdate(previousProps, previousState);
 			if (type.getDerivedStateFromError || object.componentDidCatch) drawInFrame(inst, parent, svg);
 			else inst.children = children(parent, inst.children, object.render(), context, svg, root);
 			updateRef(inst, value.ref, object);
 			if (initial && object.componentDidMount) later(root.layouts, inst, () => object.componentDidMount());
 			if (!initial && object.componentDidUpdate)
-				later(root.layouts, inst, () => object.componentDidUpdate(previousProps, previousState));
+				later(root.layouts, inst, () => object.componentDidUpdate(previousProps, previousState, noted));
 			for (const fn of inst.callbacks.splice(0)) later(root.layouts, inst, () => fn.call(object));
 		} else {
 			let render = type,

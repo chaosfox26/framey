@@ -272,7 +272,6 @@ class OwnListTests(unittest.TestCase):
                 ("TunnelDeck", "1.0.6"),
                 ("WiFi Locker", "1.0.2"),
                 ("Quick Launch", "1.2.1"),
-                ("AutoFlatpaks", "1.6.8"),
                 ("Better Keyboard", "0.3.4"),
             },
         )

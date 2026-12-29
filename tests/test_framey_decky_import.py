@@ -240,7 +240,7 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
   const notices=[];
   for(let render=0;render<2;render++){
    await page.evaluate(()=>window.importedView.render(document.getElementById('panel')).catch(error=>{window.ownedRenderError=error.message}));
-   await page.waitForFunction(()=>document.getElementById('panel').textContent.includes('Panel could not be loaded'),null,{timeout:3000});
+   await page.waitForFunction(()=>document.getElementById('panel').textContent.includes('This page did not open'),null,{timeout:3000});
    notices.push(await page.locator('#panel').innerText());
   }
   await page.evaluate(()=>window.ownedCleanup.forEach(cleanup=>cleanup()));
@@ -256,7 +256,7 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
         if 'skip' in actual:
             self.skipTest(actual['skip'])
         self.assertEqual(len(actual['notices']), 2)
-        self.assertTrue(all('Panel could not be loaded' in notice for notice in actual['notices']))
+        self.assertTrue(all('This page did not open' in notice for notice in actual['notices']))
         self.assertFalse(actual['entryEvaluated'])
         self.assertEqual(actual['pageErrors'], [])
         self.assertEqual(actual['externalRequests'], [])
@@ -593,7 +593,7 @@ const fs=require('fs');const{chromium}=require('@playwright/test');
   const rejected=await prepare(process.argv[2]);
   await rejected.waitForFunction(()=>window.ownedRenderError?.includes('SidebarNavigation.props.route'),null,{timeout:3000});
   const failure=await rejected.evaluate(()=>({unsupported:window.ownedRenderError,
-   plainFailure:document.querySelector('#panel').textContent.includes('Panel could not be loaded')}));
+   plainFailure:document.querySelector('#panel').textContent.includes('This page did not open')}));
   await rejected.evaluate(()=>window.ownedCleanup.forEach(cleanup=>cleanup()));
   console.log(JSON.stringify({inactiveHidden,retained,scope,rerendered,disposed,failure}));
  }finally{await browser.close();}

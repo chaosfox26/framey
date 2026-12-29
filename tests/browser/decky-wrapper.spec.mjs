@@ -101,9 +101,7 @@ export default () => ({content: SP_REACT.createElement('div', null,
 		await expect(dialog).toHaveCount(0);
 		await expect(frame.getByRole("button", { name: "Open plugin view" })).toBeVisible();
 		await frame.getByRole("button", { name: "Check unavailable feature" }).click();
-		await expect(page.locator(".fy-panel")).toContainText(
-			"Some plugin features are unavailable. Steam page integration has not been verified",
-		);
+		await expect(page.locator(".fy-panel")).toContainText("Part of this plugin may not work in Framey.");
 		await expect(page.locator(".fy-panel")).not.toContainText("modules.findModuleChild");
 	});
 });
@@ -151,5 +149,48 @@ export default () => ({content: SP_REACT.createElement(Panel), onDismount() {
 		expect((await notes()).length).toBe(before);
 		await page.evaluate(() => Framey.open("decky-route-probe"));
 		await expect(field).toBeVisible();
+	});
+});
+
+/* As a plugin that draws a chart once its answer from the internet has come: the page is long open by then. */
+test("a chart drawn after the page opened stays, and a page that breaks then is reported with its reason", async ({
+	page,
+}) => {
+	const source = `
+class Chart extends SP_REACT.Component {
+ constructor(props) { super(props); this.state = {}; }
+ static getDerivedStateFromProps(props, state) {
+  return props.points === state.seen ? null : {seen: props.points, offset: {left: props.points.length}};
+ }
+ render() {
+  return SP_REACT.createElement('svg', {width: 200, height: 80, role: 'img', 'aria-label': 'History'},
+   SP_REACT.createElement('path', {d: 'M ' + this.state.offset.left + ' 0 L 200 80', stroke: 'red'}));
+ }
+}
+function Panel() {
+ const [points, setPoints] = SP_REACT.useState(null);
+ const [broken, setBroken] = SP_REACT.useState(false);
+ SP_REACT.useEffect(() => { const timer = setTimeout(() => setPoints([1, 2, 3]), 50); return () => clearTimeout(timer); }, []);
+ if (broken) throw new Error('made-up mistake');
+ return SP_REACT.createElement('div', null, points ? SP_REACT.createElement(Chart, {points}) : 'Loading',
+  SP_REACT.createElement(DFL.Button, {onClick: () => setBroken(true)}, 'Break'));
+}
+export default () => ({content: SP_REACT.createElement(Panel), onDismount() { throw new Error('goodbye failed'); }});
+`;
+	await withPlugin(page, source, async () => {
+		const frame = page.frameLocator('iframe[title="Route Probe compatibility panel"]');
+		await expect(frame.getByRole("img", { name: "History" })).toBeVisible({ timeout: 3000 });
+		const failures = () =>
+			page.evaluate(() =>
+				window.sent
+					.map(raw => JSON.parse(raw))
+					.filter(m => m.method === "fail")
+					.map(m => m.arg),
+			);
+		expect(await failures()).toEqual([]);
+		await frame.getByRole("button", { name: "Break" }).click();
+		await expect(page.locator(".fy-panel")).toContainText("This page stopped working. Leave it and open it again.");
+		await expect(page.locator("iframe")).toHaveCount(0);
+		expect(await failures()).toEqual([{ id: "decky-route-probe", what: "render", msg: "made-up mistake" }]);
 	});
 });

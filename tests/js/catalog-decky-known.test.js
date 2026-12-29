@@ -16,6 +16,7 @@ const named = name => table.find(each => each.name === name);
 const HELD = {
 	muradeck: "It changes the picture of the whole screen. Nobody has tried that on this headset",
 	"quick user switcher": "It closes Steam by force and changes its sign-in files. Nobody has tried that on this headset",
+	autoflatpaks: "Framey does not run it for now. It needs another look first",
 };
 const MISSING = "no list at all";
 const show = async (known, extra = {}, replies = {}, held = HELD, list = {}) => {
@@ -87,7 +88,7 @@ t("a different package of the same plugin is not judged", async () => {
 });
 
 /* Framey's package check lets in these packages and no others: tried with all 121 on 28 December 2026
- * (tools/decky_run in the notes), the last three on 29 December. CSS Loader and Web Browser wait for a question (steam_door.py). */
+ * (tools/decky_run in the notes), the last two on 29 December. CSS Loader and Web Browser wait for a question (steam_door.py). */
 const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner, Junk-Store, HLTB for Deck,
 	IsThereAnyDeal for Deck, PlayCount, Volume Mixer, Discord Status, Volume Boost, MangoPeel, Reshadeck,
 	Picture in Picture, MusicControl, Brightness Bar, RadiYo!, BT Wake Control, KDE Connect, Notebook, AutoSuspend,
@@ -97,7 +98,7 @@ const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner
 	Mixer, Audio Output Switcher, Deckamine, WiFi Locker, TunnelDeck, Network Sentinel, Audio Loader, Battery Tracker,
 	MuteOnSleep, EmuDecky, Bluetooth, Steamback, SteamGridDB, Free Loader, Launch Options, Decky Ludusavi, DeckSP,
 	Virtual Surround Sound, Game Sync, PlayTime, CheatDeck, Deck Settings, TabMaster, Shotty, AlarMe,
-	Quick Launch, AutoFlatpaks, Better Keyboard`.split(/,\s+/);
+	Quick Launch, Better Keyboard`.split(/,\s+/);
 
 t("Import is left out for exactly the plugins that the importer does not let in", () => {
 	const left = held => {
@@ -106,12 +107,12 @@ t("Import is left out for exactly the plugins that the importer does not let in"
 	};
 	const all = table.map(each => each.name);
 	assert.deepEqual(left(HELD).sort(), all.filter(name => !LET_IN.includes(name)).sort());
-	assert.equal(left(HELD).length, 49);
+	assert.equal(left(HELD).length, 50);
 	assert.deepEqual(left(undefined), left(HELD), "also when the importer's list is missing");
 });
 
-for (const name of ["MuraDeck", "Quick User Switcher"])
-	t(name + " is not offered yet, in any version, and the card says what it does and that nobody has tried it", async () => {
+for (const name of ["MuraDeck", "Quick User Switcher", "AutoFlatpaks"])
+	t(name + " is not offered yet, in any version, and the card says why", async () => {
 		const known = named(name),
 			what = new RegExp(HELD[name.toLowerCase()]);
 		for (const each of [known, { ...known, hash: "123456789abc" }, { hash: "123456789abc", name: name.replace(/ /g, "  ") }]) {
@@ -129,7 +130,7 @@ for (const name of ["MuraDeck", "Quick User Switcher"])
 		}
 		const alone = await show(known, {}, {}, MISSING);
 		assert.ok(!alone.c.has("Review experimental import"), "without the importer's list");
-		assert.match(alone.text, /package check still refuses it/);
+		assert.match(alone.text, /package check still refuses it|Asks for administrator rights/);
 	});
 
 t("without a usable list of what is held back, a package nobody has read is not offered, and the page says why", async () => {
@@ -233,7 +234,7 @@ t("whoever has the plugin reads the note on its page in the Store too, and anoth
 
 t("the packages this page calls fine without administrator rights are those of Framey's own list", () => {
 	const here = table.filter(each => each.own.some(line => /runs it without them/.test(line)));
-	assert.deepEqual(here.map(each => each.name).sort(), ["AutoFlatpaks", "Better Keyboard", "Quick Launch", "TunnelDeck", "WiFi Locker"]);
+	assert.deepEqual(here.map(each => each.name).sort(), ["Better Keyboard", "Quick Launch", "TunnelDeck", "WiFi Locker"]);
 	assert.ok(here.every(each => ["ok", "later"].includes(each.needs)));
 	/* The list arrives when round1/decky-easy is joined; until then there is nothing to compare with. */
 	if (!fs.existsSync(reviewedFile)) return;

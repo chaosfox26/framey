@@ -37,6 +37,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		plugin,
 		disposed = false,
 		dismounted = false,
+		ended = "",
 		unregister;
 	const nativeRoutesEnabled = options.nativeRoutes === true && !options.router;
 	let modulesAdapter = null,
@@ -80,6 +81,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		steamIntegration: options.router && options.steamClient ? "provided-unverified" : "unavailable",
 		unsupported: [...unavailable].sort(),
 		errors: [...errors],
+		...(ended ? { failure: ended } : {}), // The mistake that ended the page.
 	});
 	const publish = () => {
 		try {
@@ -439,7 +441,8 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	}
 	function failRuntime(error) {
 		if (disposed) return;
-		if (errors.length < 50) errors.push(errorMessage(error));
+		ended = errorMessage(error);
+		if (errors.length < 50) errors.push(ended);
 		cleanupHost("failed");
 	}
 	async function load(source, format, container) {
@@ -653,6 +656,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			if (disposed && options.moduleGraph === true) throw graphFailure(error);
 			if (!(disposed && panel === "failed") && errors.length < 50 && !errors.includes(errorMessage(error)))
 				errors.push(errorMessage(error));
+			if (!disposed) ended = errorMessage(error);
 			if (!disposed) cleanupHost("failed");
 			else publish();
 			throw options.moduleGraph === true ? graphFailure(error) : error;

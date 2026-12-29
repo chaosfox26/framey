@@ -117,6 +117,7 @@ JOBS = {
 # Without these the window opens, but its own Update button cannot be reached.
 UPDATE_PAGE = ("fy_state", "fy_updates")
 REPAIR = "Framey cannot open. Press Repair Framey on the card in Steam."
+NO_REASON = "render failed"  # What fy-shell.js says of a page that did not open.
 NO_CARD = "Framey cannot open. Repair it with the Framey App."
 AGAIN = "Framey could not open. Press again in a moment."
 DECKY_OFF = "Enable Decky compatibility in Settings; legacy imports may need refreshing"
@@ -151,7 +152,17 @@ async def report(host, arg):
         and arg.get("what") in ("load", "render")
         and isinstance(arg.get("msg"), str)
     ):
-        mark(host, arg["id"], arg["what"], arg["msg"])
+        pid, words = arg["id"], " ".join(arg["msg"][:300].split())
+        known = host.FAILS.get(pid, {}).get("what")
+        if not words:  # Its page was opened again, and well.
+            if known == "render":
+                del host.FAILS[pid]
+            return
+        if words == NO_REASON and known == "render":
+            return  # The page itself has already said why.
+        if known != "backend":  # Otherwise its Python part ended first, and that is the reason.
+            mark(host, pid, arg["what"], words)
+        host.log("The page of", pid, "stopped working:", words)
 
 
 def info(host, m):

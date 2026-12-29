@@ -27,7 +27,7 @@ Please report problems to [Framey](https://github.com/chaosfox26/framey/issues),
 
 Framey refuses a package before running anything if it:
 
-- asks to run as administrator, except five whose code we read: nearly all their work needs no such rights here, and they run without them,
+- asks to run as administrator, except four whose code we read: nearly all their work needs no such rights here, and they run without them,
 - contains programs built for a particular processor, as far as Framey can see,
 - downloads more programs later,
 - seems to change Steam's own pages from its Python part, because Framey cannot ask you about that yet, or
@@ -48,8 +48,8 @@ On 28 December 2026 the Decky Store had 121 plugins. We tried each one once, thr
 | 7 | Every step passed |
 | 15 | Its page opens, but something it asks for is missing |
 | 14 | Needs internet, sound, Bluetooth or a program that the test room does not have |
-| 36 | Stops, or cannot do its work, without Steam's own pages |
-| 49 | Not let in: asks for administrator rights, brings or fetches a program, or is held back because it could do harm |
+| 35 | Stops, or cannot do its work, without Steam's own pages |
+| 50 | Not let in: asks for administrator rights, brings or fetches a program, or is held back for now |
 
 This says how far they get, not that they are useful. Nobody has yet confirmed one working fully on a Steam Frame.
 

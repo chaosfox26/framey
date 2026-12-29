@@ -262,7 +262,7 @@ If no root is available the chooser says so. `exts` limits files to the listed e
 `api.fetch(url, {method, headers, body, timeout, max_bytes})` resolves to `{status, headers, text, b64, bytes, truncated, path}`.
 
 - Only `https` links to public addresses. Loopback, private, link-local and CGNAT addresses are refused. Redirects are followed for up to 5 hops and must stay on `https`. Developer mode also allows `http`.
-- `method` is GET, POST, PUT, DELETE or HEAD. The request body is at most 256 KiB. `max_bytes` defaults to and is capped at 512 KiB; `truncated` says when it was cut. `timeout` is 1 to 60 seconds (default 15).
+- `method` is GET, POST, PUT, DELETE or HEAD. The request body is at most 256 KiB. `body` is text; to send a file or bytes from a page, give `body_b64` (base64) instead, up to about 180 KiB. `max_bytes` defaults to and is capped at 512 KiB; `truncated` says when it was cut. `timeout` is 1 to 60 seconds (default 15).
 - `text` is returned for text, JSON, XML and JavaScript responses, otherwise `b64`. `path` is always `null`: the page cannot write files. The `dest` option is backend only.
 - At most 2 downloads per plugin and 4 in total run at once. Errors reject with `code` set to values such as `scheme`, `blocked_address`, `timeout`, `network`, `too_large` or `busy`.
 
