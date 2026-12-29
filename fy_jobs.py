@@ -85,13 +85,11 @@ def update_event(method, arg, out):
 
 async def after_update(host, method, arg, out):
     if "ok" in out:
-        pid = arg.get("id") if isinstance(arg, dict) else arg
-        for x in (
-            [r.get("id") for r in out["results"] if isinstance(r, dict) and r.get("state") == "ok"]
-            if isinstance(out.get("results"), list)
-            else [pid]
-        ):
-            await host.page_reload(x, False)
+        pids = [arg.get("id") if isinstance(arg, dict) else arg]
+        if isinstance(out.get("results"), list):
+            rows = [r for r in out["results"] if isinstance(r, dict)]
+            pids = [r.get("id") for r in rows if r.get("state") == "ok"]
+        await host.pages_reload(pids)
     if not (out.get("confirm") or out.get("busy")):
         await host.notify_page("_core", "update_result", update_event(method, arg, out))
 

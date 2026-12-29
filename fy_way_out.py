@@ -8,7 +8,8 @@ A page that went silent, or whose connection closed, is in doubt: it may only be
 another page takes its place, or if what Framey had put into it is gone once it answers again.
 
 Front door: opened, same, answered and ended for the page, starting for the plugins, breaks for the
-count, tell and on_icon for the words. All but breaks keep their own errors to themselves.
+count, whom for the plugin to name, tell and on_icon for the words. All but breaks and whom keep
+their own errors to themselves.
 """
 
 import asyncio
@@ -36,6 +37,7 @@ BROKE = (
 )
 LAST = " The last one you changed is %s. That does not prove it is the cause."
 ONLY = " Only %s was on."
+UNSURE = " Framey cannot tell which plugin was the cause."
 BACK = " To turn them on again, press Start plugins on the Plugins page."
 # Asked before Framey clears a page: is it still the one that Framey had put something in?
 SAME = '!!(window.__framey_targets||window.Framey||document.querySelector("[data-fy]"))'
@@ -251,13 +253,19 @@ def decide(host, s):
     host.spawn(restart(host))
 
 
+def whom(host, among):
+    """Which of these plugins may be named as the likely cause: the only one there is, or the only one of them that
+    changed since the last good start. Of two that changed, their order says nothing: after a restart it is the order
+    in which they started. Returns why, "only" or "changed", and the plugin; or two empty texts."""
+    if len(among) == 1:
+        return "only", among[0]
+    changed = [pid for pid in state(host).changed if pid in among]
+    return ("changed", changed[0]) if len(changed) == 1 else ("", "")
+
+
 def suspect(host, s):
-    """Whom to name: the plugin changed last since all was well, the only one there is, or nobody."""
-    if s.changed:
-        return {"last": name(host, s.changed[-1])}
-    if s.good is None and len(s.running) == 1:
-        return {"only": name(host, *s.running)}
-    return {}
+    why, pid = whom(host, list(s.running))
+    return {why: name(host, pid)} if pid else {}
 
 
 def name(host, pid):
@@ -283,7 +291,7 @@ async def restart(host):
 @quietly
 def starting(host, pids, every=False):
     """These plugins go into a page now. every: they are all that run."""
-    if not pids:
+    if not pids or host.safe():  # Off by now: none of them starts, and the reason must stay.
         return
     s = state(host)
     marks = {pid: fingerprint(host, s, pid) for pid in pids}
@@ -313,8 +321,8 @@ def tell(host):
     s, window = untold(host), host.ui_sender()
     if not s or s.telling or not getattr(window, "core", None):
         return
-    last, only = s.off.get("last"), s.off.get("only")
-    who = LAST % last if last else ONLY % only if only else ""
+    changed, only = s.off.get("changed"), s.off.get("only")
+    who = LAST % changed if changed else ONLY % only if only else UNSURE
     s.telling = True
     host.spawn(say(host, s, {"title": TITLE, "body": BROKE + who + BACK, "duration": 0}))
 

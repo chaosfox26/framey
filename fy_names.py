@@ -7,11 +7,11 @@ LENT = {
         "fy_cdp": "WS tabs cdp_owner_ok close_writer overlay_key MAX_MSG",
         "fy_frontend": (
             "PANEL_JS js trusted_input ICON_DEFAULT Main prelude panel_js wanted_parts absent_parts parse_check leave_out replay plugin_args "
-            "load_plugin page_reload main_code bar_code plugins_start FAMILIES send_family"
+            "load_plugin page_reload pages_reload page_state main_code bar_code plugins_start FAMILIES send_family"
         ),
         "fy_access": (
             "SCOPED NOAUTH decky_managed waits runtime_allows may_load enabled backend_admitted "
-            "invalidate_callers steam_revoke_targets caller_identity steam_caller "
+            "invalidate_callers renew_caller steam_revoke_targets caller_identity steam_caller "
             "steam_target_allowed same drop_tok new_tok page_root_ok payload_max request authorize "
             "backend_ok"
         ),

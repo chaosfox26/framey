@@ -244,7 +244,7 @@ t("the packages this page calls fine without administrator rights are those of F
 
 t("a package that Framey's own list lets in is offered although the store's tag says root", async () => {
 	for (const [name, limit] of [
-		["WiFi Locker", /can stay tied to one router\. Then lock and unlock again, or forget the network/],
+		["WiFi Locker", /can stay tied to one router\. If trying again does not help, forget the network in Steam's settings/],
 		["TunnelDeck", /cannot install OpenVPN, even if its switch shows on/],
 	]) {
 		const [hash] = Object.entries(REVIEWED).find(([, entry]) => entry.name === name);

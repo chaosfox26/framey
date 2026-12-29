@@ -221,8 +221,17 @@ async def drop(host, only, done=()):
 async def reload(host, only=None, reason="reload"):
     if reason in ("disable", "uninstall") and only:
         host.drop_tok(only)
-    else:
-        host.invalidate_callers(only)
+        return await begin_again(host, only, reason)
+    host.invalidate_callers(only)
+    try:
+        await begin_again(host, only, reason)
+    finally:
+        if only:
+            host.renew_caller(only)
+
+
+async def begin_again(host, only, reason):
+    """The part of a reload after the old callers were refused: ends the programs and loads them anew."""
     decky = host.use("fy_decky_runtime")
     if decky:
         # Its files may be new, and then nobody has said yes to them.

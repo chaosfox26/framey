@@ -105,7 +105,7 @@ d6cbedcd6443 2356 DeckSP
 06411711b271 later Tailscale Control | Needs the Tailscale program, which this headset does not have | The setup code for a phone cannot be shown
 ab7f6618b264 56 Shotty
 e7b98a7ca881 5 Decky Proton Launch
-4d892785ea5e ok WiFi Locker | Asks for administrator rights. Framey runs it without them
+4d892785ea5e ok WiFi Locker | Asks for administrator rights. Framey runs it without them | Cannot lock a network with an accent or a quotation mark in its name
 9c12b21fd02d 3567 Non-Steam Badges
 49309a02fa02 5 Decky-Lookup
 b566280ad38f 567 Deck Shelves

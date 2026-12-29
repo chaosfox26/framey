@@ -964,6 +964,8 @@ async def main():
 
 
 def main_entry():
+    with contextlib.suppress(Exception):  # Missing or damaged: Framey starts all the same.
+        use("fy_give_back").keep_small()
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     loop.run_until_complete(main())

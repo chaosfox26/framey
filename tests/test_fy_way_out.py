@@ -332,6 +332,9 @@ class LoopTests(Case):
         await self.five_seconds(2)
         self.assertEqual(self.codes(page), 3)
         await self.turned_off()
+        self.assertEqual(self.fy.WAY_OUT.off, {"only": "Clock"}, "nobody would be told why")
+        self.fy.WAY_OUT = None  # Framey has started again.
+        self.assertIn("Your plugins are off", self.fy.use("fy_way_out").on_icon(self.fy)[0])
 
     async def test_code_that_comes_later_is_a_start_and_the_same_code_again_is_not(self):
         page = await self.closed_window()
@@ -657,11 +660,50 @@ class WordsTests(Case):
         await self.three_reloads(page)
         self.assertIn("The last one you changed is Clock.", (await self.opened(page))["body"])
 
+    async def test_of_two_that_changed_nobody_is_named(self):
+        """After a restart, their order is only the order in which they started. It says nothing about the cause."""
+        page = await self.start()
+        await self.five_seconds(25)
+        for pid in ("clock", "lamp"):
+            self.loader.plugin(pid, {"name": pid.title(), "version": "1.1.0"})
+        await self.three_reloads(page)
+        body = (await self.opened(page))["body"]
+        self.assertIn("Framey cannot tell which plugin was the cause.", body)
+        for name in ("Clock", "Lamp", "last one"):
+            self.assertNotIn(name, body)
+
+    async def test_the_only_plugin_is_named_also_after_a_good_start(self):
+        await self.loader.core("disable", "clock")
+        page = await self.start()
+        await self.five_seconds(25)
+        await self.three_reloads(page)
+        self.assertIn("Only Lamp was on.", (await self.opened(page))["body"])
+
+    async def test_whom_the_rule_names(self):
+        """The one place that decides it, for everything in Framey that names a plugin after a fault."""
+        await self.start()
+        whom = self.fy.use("fy_way_out").whom
+        for changed, among, named in (
+            ([], ["clock"], ("only", "clock")),
+            (["clock"], ["clock"], ("only", "clock")),
+            (["lamp"], ["clock"], ("only", "clock")),
+            (["lamp"], ["clock", "lamp"], ("changed", "lamp")),
+            (["lamp", "elsewhere"], ["clock", "lamp"], ("changed", "lamp")),
+            (["clock", "lamp"], ["clock", "lamp"], ("", "")),
+            (["elsewhere"], ["clock", "lamp"], ("", "")),
+            ([], ["clock", "lamp"], ("", "")),
+            (["clock"], [], ("", "")),
+        ):
+            with self.subTest(changed=changed, among=among):
+                self.fy.WAY_OUT.changed = changed
+                self.assertEqual(whom(self.fy, among), named)
+
     async def test_nobody_is_named_when_nothing_changed(self):
         page = await self.start()
         await self.five_seconds(25)
         await self.three_reloads(page)
         body = (await self.opened(page))["body"]
+        self.assertIn("Framey cannot tell which plugin was the cause.", body)
         for name in ("Clock", "Lamp", "last one"):
             self.assertNotIn(name, body)
 

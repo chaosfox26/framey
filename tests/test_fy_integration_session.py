@@ -501,9 +501,10 @@ class ContainmentTests(Base):
         self.assertNotIn("fyCall", sent[1])
         self.assertEqual(sent[2][0], "bind")
         self.assertEqual(sent[3][0], "run")
-        self.assertEqual(sent[4], 'window.Framey&&Framey.redraw("a")')
+        self.assertEqual(sent[4], ("event", ["_core", "page", {"id": "a", "fail": None}, 0]))
+        self.assertEqual(sent[5], 'window.Framey&&Framey.redraw("a")')
         self.assertNotIn("a", fy.FAILS)
-        self.assertEqual(len(sent), 5)
+        self.assertEqual(len(sent), 6)
 
     async def test_the_loader_reply_flow_refreshes_the_page_after_a_change(self):
         loader = await self.start(plugins=("a",))

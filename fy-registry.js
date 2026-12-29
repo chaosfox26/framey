@@ -1,11 +1,11 @@
 /* The plugin registry: gives each plugin its own handle and tools, and takes everything back when the plugin goes.
-   Front door: core.bind, core.plugins, core.apiOf. core.dispose calls core.retirePlugins. */
+   Front door: core.bind, core.plugins, core.onRegister, core.apiOf. core.dispose calls core.retirePlugins. */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || core.plugins) return;
 	const { service, diagnostic } = core;
-	const { cleanup } = core.tools;
+	const { cleanup, safe } = core.tools;
 	const { callers } = service;
 	const defineProperty = Object.defineProperty;
 	const freezeObject = Object.freeze;
@@ -19,6 +19,7 @@
 	const mods = [],
 		gone = new WeakSet();
 	const APIS = new WeakMap();
+	const hearers = new Set();
 	let extLocked = false;
 	const owned = id => [...document.querySelectorAll("[data-fy]")].filter(e => e.dataset.fy === id);
 	const reg = (i, p) => {
@@ -133,7 +134,7 @@
 			core.dispose(id);
 			mods[k] = p;
 		}
-		if (core.onRegister) core.onRegister(p);
+		[...hearers].forEach(hear => safe(() => hear(p), "core.panel_failed"));
 		return api;
 	};
 	const proxy = i => {
@@ -182,6 +183,11 @@
 	core.bind = bindPlugin;
 	core.apiOf = p => APIS.get(p);
 	core.plugins = () => mods.slice();
+	/* hear(page) runs whenever a plugin has registered its page. Gives what stops that. */
+	core.onRegister = hear => {
+		hearers.add(hear);
+		return () => hearers.delete(hear);
+	};
 	core.retirePlugins = only =>
 		mods.forEach(p => {
 			if (gone.has(p) || (only && p.id !== only)) return;

@@ -396,6 +396,7 @@ async def list_plugins(host, _):
                 row["icon"] = icon
         folder = host.PLUGINS / m["id"]
         row["has_page"], row["linked"] = (folder / "main.js").is_file(), folder.is_symlink()
+        row["page"] = host.page_state(m["id"])
         row["has_backend"] = (folder / "backend.py").is_file()
         rows.append({**row, **info(host, m)})
     return rows

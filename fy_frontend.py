@@ -170,7 +170,12 @@ def plugin_args(host, m, keep=False):
     main = host.plugin_dir(m["id"]) / "main.js"
     if host.for_1_0(m) and not main.exists():
         return m, tok, ""  # Other plugins made for 1.0 may call its backend from the page.
-    return m, tok, main.read_text()
+    try:
+        return m, tok, main.read_text()
+    except (OSError, UnicodeError) as error:
+        # It has a key, so without this it would look like a page that ran.
+        host.mark(m["id"], "load", "main.js cannot be read: %s" % error)
+        raise
 
 
 def plugins_start(host, pids, every=False):
@@ -185,6 +190,13 @@ async def load_plugin(host, m, tok, src, pid=None, redraw=True):
     if f and getattr(f, "plugin", None):
         plugins_start(host, [m["id"]])
         await f.plugin(m, tok, src, pid, redraw)
+
+
+def forget_page_failures(host, pids):
+    """Their pages are loaded anew. What went wrong in a plugin's program is not the page's to forget."""
+    for pid in pids:
+        if host.FAILS.get(pid, {}).get("what", "backend") != "backend":
+            del host.FAILS[pid]
 
 
 def main_code(host, name=None):
@@ -216,8 +228,7 @@ def main_code(host, name=None):
     leave_out(host, [f for f in parts if not parts[f].strip()])
     first = parts.pop(host.PANEL_JS[0])
     out = [(panel_js(host, [prefix, first, *parts.values()], list(parts)), "#core")]
-    for k in [k for k, v in host.FAILS.items() if v["what"] != "backend"]:
-        del host.FAILS[k]
+    forget_page_failures(host, list(host.FAILS))
     for m in [] if host.safe() or host.unreadable() else host.manifests():
         try:
             if host.may_load(m) and (
@@ -239,6 +250,35 @@ def bar_code(host):
         ("window.FYBar&&FYBar.badge(%d)" % host.badge_n(), None),
         *((script, None) for script in (part.on_icon(host) if part else ())),
     ] + replay(host, "bar")
+
+
+def page_state(host, pid):
+    """What the plugin list says about a page: "coming" while it is on its way into the window, "loaded" once it has
+    run there or failed, and "never" for a plugin that was copied in by hand and not started yet."""
+    send = host.ui_sender()
+    again = getattr(host, "PAGES_DUE", None) and host.for_1_0(host.manifest(host.PLUGINS / pid))
+    if again or pid in getattr(host, "PAGES_COMING", ()) or send and send.coming(pid):
+        return "coming"
+    return "loaded" if pid in host.TOKS.values() else "never"
+
+
+async def pages_reload(host, pids):
+    """After an update. All of them count as on their way from the start, and none stays so when nothing was sent."""
+    pids = [pid for pid in pids if host.ok_id(pid)]
+    host.PAGES_COMING = {*getattr(host, "PAGES_COMING", ()), *pids}
+    forget_page_failures(host, pids)
+    try:
+        for pid in pids:
+            try:
+                await host.page_reload(pid, False)
+            except (OSError, ValueError) as error:  # Its card says why. The others go on.
+                host.log("main.js", pid, "failed:", error)
+            host.PAGES_COMING.discard(pid)
+            if page_state(host, pid) != "coming":
+                news = {"id": pid, "fail": host.FAILS.get(pid)}
+                await host.notify_page("_core", "page", news)
+    finally:
+        host.PAGES_COMING.difference_update(pids)
 
 
 async def page_reload(host, pid, redraw=True):

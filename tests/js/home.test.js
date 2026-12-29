@@ -571,7 +571,8 @@ test("a plugin copied in by hand says it needs starting, and Start is its main b
 });
 
 test("a plugin without a page of its own is not offered Start again and again", async t => {
-	const env = await open(t, { list: [plugin("quiet", "Quiet Helper")], reload_one: { ok: true } });
+	const quiet = plugin("quiet", "Quiet Helper", { page: "never" });
+	const env = await open(t, { list: () => [{ ...quiet }], reload_one: () => ((quiet.page = "loaded"), { ok: true }) });
 	await env.press(/^Quiet Helper/);
 	await env.press("Start");
 	assert.match(env.said(), /no page to open/);

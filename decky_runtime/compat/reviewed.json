@@ -11,7 +11,7 @@
       "name": "WiFi Locker",
       "version": "1.0.2",
       "reason": "An ordinary user may change Wi-Fi connections on this headset. The package marks neither of its two scripts as runnable, and its helper marks both itself at every start.",
-      "note": "If locking fails, Wi-Fi can stay tied to one router. Then lock and unlock again, or forget the network in Steam's settings."
+      "note": "If locking fails, Wi-Fi can stay tied to one router. If trying again does not help, forget the network in Steam's settings."
     },
     "709746bfe2a7e19bda54b4de0b3f4a311053de10fa58aa070d421dbf92317ede": {
       "name": "Quick Launch",

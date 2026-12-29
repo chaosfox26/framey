@@ -323,6 +323,21 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
         ):
             send.ready = True
 
+    def coming(pid):
+        """Is this plugin's page on its way into the window as it is now?"""
+        if any(p == pid for _, p in todo):
+            return True
+        here = load_epoch, world_now()
+        who = (((p[0][1] if isinstance(p[0], tuple) else p[0]), p[1:]) for p in pending.values())
+        return (pid, here) in who
+
+    async def page_ended(pid):
+        """Its page has run, or failed. A card that was drawn before then can now say what is true.
+        While the window loads, nobody looks yet. A guest has a screen of its own, see fy_guest."""
+        if ui and not todo and pid in host.TOKS.values() and not host.guest(pid):
+            news = {"id": pid, "fail": host.FAILS.get(pid)}
+            await host.notify_page("_core", "page", news)
+
     async def registered(generation, world, who=None):
         current = (iso.ctx, getattr(iso, "epoch", None)) if iso and iso.on else None
         if generation != load_epoch or world != current:
@@ -359,6 +374,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
 
     send.target_id = tab.get("id")
     send.query = query
+    send.coming = coming
     send.evaluate = evaluate
     send.close = ws.close
     send.ui = ui
@@ -600,6 +616,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                     if d or not send.core or (stage != "#run" and not result_object):
                         await fail_load(who, d)
                         await release(result_object, source_object, api_object)
+                        await page_ended(who)
                         await registered(generation, world)
                     elif stage == "#src":
                         source_object = result_object
@@ -626,11 +643,13 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                         )
                     elif stage == "#run":
                         await release(source_object, api_object, result_object)
+                        await page_ended(who)
                         await registered(generation, world, who if redraw else None)
                     continue
                 d = res.get("exceptionDetails")
                 if d:
                     await fail_load(pid, d)
+                await page_ended(pid)
             elif m.get("method") == "Runtime.bindingCalled":
                 p = m.get("params") or {}
                 if p.get("name") != "fyCall":

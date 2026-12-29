@@ -79,6 +79,12 @@ def invalidate_callers(host, pid=None):
             service.invalidate(host, pid)
 
 
+def renew_caller(host, pid):
+    """A plugin that keeps its key was reloaded. What was granted before stays revoked, and so does what its page asked
+    meanwhile, but from now on it may ask again: with the same key it would look like the caller that was refused."""
+    host.CALLER_GENERATIONS[pid] += 1
+
+
 def steam_revoke_targets(host):
     service = host.MODS.get("fy_steam")
     if service:

@@ -13,7 +13,9 @@
 	});
 	privateApi.listen("update_result", (ev, info) => {
 		const v = saved.fromReply(obj(ev));
-		saved.keep(v);
+		/* When all went well, Framey's own window says so itself, also when it is built anew and comes back to the plugin's */
+		/* card. The reason of a failure would be lost with the screen that shows it. */
+		if (!v.good || !info.open || info.tab !== "#home") saved.keep(v);
 		const seen = live && live.box.isConnected && (!info.open || info.tab === "#modules") && live.idle();
 		if (seen) live.show(v);
 		if (!seen || !framey.panelOpen) framey.toast(v.text, 4000);

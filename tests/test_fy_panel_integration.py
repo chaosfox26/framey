@@ -145,7 +145,7 @@ class PanelIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.fy.page_reload("sample", redraw=False)
         await self.settled(lambda: len(ui.runs) == 2)
         await self.fy.send_main("main", "window.CANONICAL_TARGET=1")
-        self.assertEqual([event[:2] for event in ui.events()], [["_core", "notice"], ["sample", "live"]])
+        self.assertEqual([event[:2] for event in ui.events()], [["_core", "notice"], ["sample", "live"], ["_core", "page"]])
         self.assertEqual(steam.events(), [])
         self.assertTrue(any(entry[0] == "dispose" and entry[1] == ["sample"] for entry in ui.trace(ui_before) if isinstance(entry, tuple)))
         self.assertTrue(any("PANEL_PLUGIN" in expression for expression in ui.exprs()))

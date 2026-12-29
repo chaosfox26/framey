@@ -35,6 +35,69 @@ fy_give_back.give_back()
 print(before - held())
 """
 
+# As in Framey: threads that stay fetch and unpack something, one after the other, and some small thing of each is kept.
+IN_THREADS = """
+import ctypes, sys
+from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, sys.argv[1])
+import fy_give_back
+if sys.argv[2] == "small":
+    fy_give_back.keep_small()
+c = ctypes.CDLL(None)
+c.malloc.restype, c.malloc.argtypes, c.free.argtypes = ctypes.c_void_p, [ctypes.c_size_t], [ctypes.c_void_p]
+own = lambda: int(next(r for r in open("/proc/self/smaps_rollup") if r.startswith("Private_Dirty")).split()[1]) / 1024
+def used(size):
+    piece = c.malloc(size)
+    ctypes.memset(piece, 1, size)
+    return piece
+def work():
+    c.free(used(8 << 20))
+    pieces = [used(8 << 20)] + [used(60000) for _ in range(40)]
+    used(60000)
+    for piece in pieces:
+        c.free(piece)
+threads = [ThreadPoolExecutor(1) for _ in range(6)]
+[t.submit(int).result() for t in threads]
+before = own()
+[t.submit(work).result() for t in threads]
+print(own() - before, c.prctl(42, *map(ctypes.c_ulong, (0, 0, 0, 0))))
+"""
+
+
+class StayingSmall(unittest.TestCase):
+    def grown(self, how):
+        done = subprocess.run(
+            [sys.executable, "-B", "-c", IN_THREADS, str(ROOT), how], capture_output=True, text=True
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        grown, no_large_pages = done.stdout.split()
+        return float(grown), no_large_pages == "1"
+
+    def test_what_threads_used_for_a_moment_does_not_stay(self):
+        grown, no_large_pages = self.grown("small")
+        self.assertTrue(no_large_pages)
+        self.assertLess(grown, 6)
+
+    def test_framey_asks_for_it_before_anything_else(self):
+        framey, asked = sys.modules.get("framey") or __import__("framey"), []
+        part = SimpleNamespace(keep_small=lambda: asked.append("small"))
+        loop = mock.Mock(run_until_complete=lambda work: (work.close(), asked.append("start")))
+        with (
+            mock.patch.object(framey, "use", lambda name: part if name == "fy_give_back" else None),
+            mock.patch.object(framey.asyncio, "new_event_loop", lambda: loop),
+            mock.patch.object(framey.asyncio, "set_event_loop"),
+            mock.patch.object(framey.os, "_exit"),
+        ):
+            framey.main_entry()
+            self.assertEqual(asked, ["small", "start"])
+            for part in (None, SimpleNamespace()):  # Missing, or damaged: Framey starts all the same.
+                framey.main_entry()
+        self.assertEqual(asked, ["small", "start", "start", "start"])
+
+    def test_where_it_cannot_be_asked_nothing_happens(self):
+        with mock.patch("ctypes.CDLL", side_effect=OSError("another C library")):
+            self.assertIsNone(fy_give_back.keep_small())
+
 
 class GivingBack(unittest.TestCase):
     def test_what_was_freed_goes_back_to_linux(self):

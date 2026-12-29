@@ -69,7 +69,7 @@
 			});
 		});
 	};
-	core.onRegister = page => arrived && arrived(page);
+	if (core.onRegister) core.onRegister(page => arrived && arrived(page));
 
 	const LINE = /\bmain\.js:(\d+)/;
 	const mistake = error => {

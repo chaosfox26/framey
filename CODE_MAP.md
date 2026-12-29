@@ -34,18 +34,18 @@ Steam's browser pages                       Your user account, one background se
 
 | File | Job | Uses |
 |---|---|---|
-| `framey.py` | Starts Framey, loads the other files, and updates or repairs Framey itself. | `fy_app_lock`, `fy_cdp`, `fy_core_layout`, `fy_fetch`, `fy_first_minute`, `fy_from_first`, `fy_frontend`, `fy_github`, `fy_install`, `fy_names`, `fy_net`, `fy_rescue`, `fy_session`, `fy_setup`, `fy_startup`, `fy_surface`, `fy_unfinished_install`, `fy_updates` |
+| `framey.py` | Starts Framey, loads the other files, and updates or repairs Framey itself. | `fy_app_lock`, `fy_cdp`, `fy_core_layout`, `fy_fetch`, `fy_first_minute`, `fy_from_first`, `fy_frontend`, `fy_github`, `fy_give_back`, `fy_install`, `fy_names`, `fy_net`, `fy_rescue`, `fy_session`, `fy_setup`, `fy_startup`, `fy_surface`, `fy_unfinished_install`, `fy_updates` |
 | `fy_names.py` | The list of which file owns each shared name, and what each file must have to count as whole. | - |
 | `fy_core_layout.py` | Says which files make up a complete Framey, without running any of them. | - |
 | `fy_startup.py` | Names every file of Framey that is missing or cannot load, starts the optional parts one by one, and ends them. | `fy_config`, `fy_decky_runtime`, `fy_dev`, `fy_give_back`, `fy_panel`, `fy_rescue`, `fy_session`, `fy_surface` |
-| `fy_give_back.py` | Gives memory back to Linux that the C library keeps although nobody uses it any more. | - |
+| `fy_give_back.py` | Keeps Framey small: it takes little memory at once, and what nobody uses any more goes back to Linux. | - |
 | `fy_setup.py` | Unusual setups: plugins kept in another folder, and how much is written to the logs. | `fy_config` |
 | `fy_config.py` | What you chose in the settings, and the files that only you can change. | `fy_access`, `fy_iso`, `fy_state` |
 | `fy_switches.py` | The two switches a person may turn in the window: developer mode, and starting without plugins. | `fy_calls`, `fy_dev` |
 | `fy_state.py` | Reads, checks, saves and repairs `settings.json`. | `fy_plugins` |
 | `fy_cdp.py` | The link to Steam's pages: lists them, opens one, and checks that the port belongs to this user. | - |
 | `fy_session.py` | Looks after one Steam page: loads Framey into it, checks it is still there and passes on its requests. | `fy_access`, `fy_backends`, `fy_calls`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_iso`, `fy_jobs`, `fy_old_plugins`, `fy_plugins`, `fy_rescue`, `fy_startup`, `fy_surface`, `fy_way_in`, `fy_way_out` |
-| `fy_frontend.py` | Puts together the scripts that Framey loads into Steam's pages. | `fy_access`, `fy_config`, `fy_decky_runtime`, `fy_old_plugins`, `fy_plugins`, `fy_session`, `fy_surface`, `fy_way_out` |
+| `fy_frontend.py` | Puts together the scripts that Framey loads into Steam's pages. | `fy_access`, `fy_calls`, `fy_config`, `fy_decky_runtime`, `fy_old_plugins`, `fy_plugins`, `fy_session`, `fy_surface`, `fy_way_out` |
 | `fy_access.py` | Decides who may ask what, by the secret token each request carries. | `fy_backends`, `fy_cdp`, `fy_config`, `fy_decky_runtime`, `fy_files`, `fy_old_plugins`, `fy_platform`, `fy_plugins` |
 | `fy_calls.py` | Sends each request to the file that answers it, and lets only one change run at a time. | `framey`, `fy_access`, `fy_backends`, `fy_browser`, `fy_catalog`, `fy_config`, `fy_decky_runtime`, `fy_dev`, `fy_diag`, `fy_doubt`, `fy_file_install`, `fy_files`, `fy_frontend`, `fy_guest`, `fy_home_ask`, `fy_inside`, `fy_install`, `fy_jobs`, `fy_maint`, `fy_media`, `fy_net`, `fy_own`, `fy_panel`, `fy_pictures`, `fy_place`, `fy_plugins`, `fy_report`, `fy_rescue`, `fy_setup`, `fy_state`, `fy_steam`, `fy_steam_messages`, `fy_steam_places`, `fy_store`, `fy_surface`, `fy_switches`, `fy_targets`, `fy_try_build`, `fy_update_news`, `fy_updates`, `fy_way_in` |
 | `fy_platform.py` | The one place that knows what Framey expects from Steam, SteamVR and SteamOS. | - |
@@ -185,7 +185,7 @@ These run inside Steam's browser pages. "Panel" scripts are joined into one and 
 | `bar.js` | The Framey icon on Steam's bottom bar. | loaded on its own |
 | `fy-badge.js` | The update dot on that icon. | loaded on its own |
 | `inject.js` | Starts Framey in the page: the one safe line to the service, and small tools the others share. | panel |
-| `fy-registry.js` | Gives each plugin its own handle, and takes everything back when the plugin goes. | panel |
+| `fy-registry.js` | Gives each plugin its own handle, tells other pages when a page has come, and takes everything back when the plugin goes. | panel |
 | `fy-old-plugins.js` | Plugins made for Framey 1.0: gives their page the one `Framey` object they know, which is window.Framey itself. | panel |
 | `fy-shell.js` | The window's frame, and the way from one page to the next. | panel |
 | `fy-launcher.js` | The strip of tiles above Steam's bar. | panel |

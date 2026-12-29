@@ -268,7 +268,7 @@ const SCREENS = [
 		{
 			...BACK,
 			"More for Night Clock": shows(/Restart/),
-			"Try again": sends("reload_one", "clock", /Restarted/),
+			"Try again": sends("reload_one", "clock", /It stopped right away/),
 			Report: reports("plugin_failed"),
 		},
 	],

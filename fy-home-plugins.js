@@ -42,20 +42,51 @@
 			wait,
 			working,
 		} = ui;
-		/* Plugins that were started here and turned out to have no page of their own. */
-		const pageless = new Set();
-		/* On, with nothing wrong, but never loaded: a plugin copied in by hand looks like this until it is started. */
-		const needsStart = x =>
+		const pageOf = id => framey.plugins.find(p => p.id === id && !p.dead);
+		/* On, with nothing wrong. */
+		const well = x =>
 			x.enabled &&
 			!x.paused &&
 			!x.pending &&
 			!x.fail &&
 			x.decky_runtime_available !== false &&
-			obj(x.compat).state !== "incompatible" &&
-			x.has_page !== false &&
-			!pageless.has(x.id) &&
-			!pageOf(x.id);
-		const pageOf = id => framey.plugins.find(p => p.id === id && !p.dead);
+			obj(x.compat).state !== "incompatible";
+		/* Never loaded: a plugin copied in by hand looks like this until it is started. Whether it was, only the service
+		   knows. That its page is not here can also mean that it is on its way, or that the plugin has none. */
+		const needsStart = x =>
+			well(x) && x.has_page !== false && x.page !== "loaded" && x.page !== "coming" && !pageOf(x.id);
+		/* The service answers before the page has run. Until then the page that is here is the old one, or none. */
+		const isStarting = x => well(x) && x.page === "coming";
+		const STARTED = "Started";
+		/* A page has run or failed, or has come later than its script. The screen on show is drawn again if it says
+		   anything else now. News that comes while the list is being fetched may be missing in that list. */
+		let onShow = null;
+		const pageNews = new Map();
+		const signs = x => [x.page, !!x.fail, !!pageOf(x.id)].join();
+		const learn = (x, news) => {
+			Object.assign(x, { page: "loaded", fail: news.fail });
+			x.waiting = needsStart(x);
+		};
+		const drawAgain = id => {
+			if (!onShow || !alive(onShow.at) || ui.busy()) return;
+			const { of, draw } = onShow;
+			if (of.some(({ x, was }) => x.id === id && signs(x) !== was)) draw();
+		};
+		const shows = (at, plugins, draw) => {
+			onShow = { at, draw, of: plugins.map(x => ({ x, was: signs(x) })) };
+			return at;
+		};
+		if (core.listen)
+			ui.onClose(
+				core.listen("page", raw => {
+					const news = obj(raw),
+						x = list(data.plugins).find(one => one.id === news.id);
+					pageNews.set(news.id, news);
+					if (x) learn(x, news);
+					drawAgain(news.id);
+				}),
+			);
+		if (core.onRegister) ui.onClose(core.onRegister(page => drawAgain(page.id)));
 		let data = {},
 			news = {},
 			checked = ui.checked;
@@ -68,6 +99,7 @@
 				: Array.isArray(news.plugins) && news.plugins.includes(x.id);
 		const refresh = (at, message, tone) => {
 			if (message) carry(message, tone, checked);
+			pageNews.clear();
 			const asked = ["list", "state_get", "status", "update_news"].map(method => call(method));
 			return Promise.all(asked).then(([found, state, status, latest]) => {
 				if (!alive(at)) return false;
@@ -89,6 +121,7 @@
 						.map(x => ({ ...x, waiting: needsStart(x) }))
 						.sort((a, b) => rank(a) - rank(b)),
 				};
+				pageNews.forEach((one, id) => data.plugins.filter(x => x.id === id).forEach(x => learn(x, one)));
 				return true;
 			});
 		};
@@ -115,6 +148,7 @@
 			if (x.fail) return { ...item, sub: "Stopped working", tone: "bad" };
 			if (sure.status === "bad")
 				return { ...item, sub: x.decky_runtime_available === false ? sure.lines.at(-1)[1] : sure.label, tone: "bad" };
+			if (isStarting(x)) return { ...item, sub: "Starting…" };
 			if (x.waiting) return { ...item, sub: "Needs starting", tone: "ask" };
 			if (isReady(x)) return { ...item, sub: "Update ready" };
 			return { ...item, sub: x.version ? "Version " + text(x.version, 40) : "On" };
@@ -232,7 +266,7 @@
 				main = act("What is wrong", () => reader("Unusual settings", all, () => openPlugins(page)));
 			}
 			const note = said(message || " ", tone);
-			show([
+			const at = show([
 				tabsBar("plugins"),
 				all.length
 					? rows(
@@ -271,6 +305,7 @@
 					pager(page, count, to => plugins(to), !!message),
 				),
 			]);
+			return shows(at, all, () => plugins(page, message, tone));
 		};
 		/* The Store shows what is new in it, and its own button updates it. */
 		const inStore = x =>
@@ -353,25 +388,31 @@
 						),
 					kind,
 				);
-			const start = () =>
-				wait(
-					call("reload_one", x.id),
-					() => {
-						if (!pageOf(x.id)) pageless.add(x.id);
-						again(pageOf(x.id) ? "Started" : "Started. It has no page to open.");
-					},
-					failed,
-					item.name + " did not start",
-				);
+			const start = () => wait(call("reload_one", x.id), () => again(STARTED), failed, item.name + " did not start");
 			const drop = () => act("Remove", () => remove(x, index, () => manage(x, index))),
 				unfit = obj(x.compat).state === "incompatible",
 				fine = x.enabled && !x.pending && !x.fail && !unfit && !x.paused,
-				quiet = fine && !x.waiting && !pageOf(x.id),
+				starting = isStarting(x),
+				quiet = fine && !starting && !x.waiting && !pageOf(x.id),
+				/* What was asked for is only said to be done once its page has come. */
+				ran = message === STARTED || message === "Restarted",
+				told = !ran
+					? message
+					: x.fail
+						? "It stopped right away."
+						: quiet && message === STARTED
+							? STARTED + ". It has no page to open."
+							: message,
+				word = starting && tone !== "bad" ? "" : told,
 				/* What Framey's own list says about a Decky plugin whose code was read. It is why somebody comes here first. */
 				noted = text(obj(x.decky_compat).note, 300),
 				/* It stays hidden over a reinstall. Without a word, the install looks as if it had failed. */
 				concealed =
-					fine && hidden(x.id) && x.decky_runtime_available !== false && x.has_page !== false && !pageless.has(x.id);
+					fine &&
+					hidden(x.id) &&
+					x.decky_runtime_available !== false &&
+					x.has_page !== false &&
+					!(x.page === "loaded" && !pageOf(x.id));
 			let main, second;
 			/* "retry" does the step that waits. "finish" would only throw the older copy away. */
 			if (x.pending)
@@ -398,6 +439,7 @@
 			else if (x.paused) main = act("Safe mode settings", () => framey.open("#settings:preferences"), "fyh-go");
 			else if (x.fail)
 				main = act("Try again", () => go("reload_one", x.id, "Restarted", item.name + " did not restart"), "fyh-go");
+			else if (starting) main = turn(false);
 			else if (x.waiting) main = act("Start", start, "fyh-go");
 			else if (pageOf(x.id)) main = act("Open", () => framey.open(x.id), "fyh-go");
 			else main = turn(false);
@@ -405,7 +447,7 @@
 				second = act("Show it", () =>
 					go("mod_hide", { id: x.id, hidden: false }, "It is no longer hidden", item.name + " is still hidden"),
 				);
-			show(
+			const at = show(
 				[
 					top(
 						back,
@@ -417,13 +459,13 @@
 						index,
 						x.enabled && !x.fail && sure.status === "bad" ? x.version && "Version " + text(x.version, 40) : item.sub,
 						x.enabled && !x.fail && sure.status === "bad" ? "soft" : item.tone,
-						message && node("fyh-text fyh-" + (tone || "soft"), message),
+						word && node("fyh-text fyh-" + (tone || "soft"), word),
 						/* A plugin that stopped has said so above. The rest is only worth reading if it holds a reason. */
-						(!x.fail || unfit) && card(sure),
-						obj(x.compat).badge === "name" && !message && node("fyh-text", text(x.compat.msg, 200)),
+						(!x.fail || unfit) && !starting && card(sure),
+						obj(x.compat).badge === "name" && !word && node("fyh-text", text(x.compat.msg, 200)),
 						noted && node("fyh-text fyh-why fyh-ask", noted),
 						quiet &&
-							!message &&
+							!word &&
 							!noted &&
 							node(
 								"fyh-text",
@@ -431,8 +473,8 @@
 									? "This plugin has no page and runs nothing by itself. Another plugin can use it."
 									: "This plugin works in the background.",
 							),
-						x.waiting && !message && !noted && node("fyh-text", "Press Start to load it."),
-						x.left && !message && node("fyh-text fyh-soft", text(x.left, 120)),
+						x.waiting && !word && !noted && node("fyh-text", "Press Start to load it."),
+						x.left && !word && node("fyh-text fyh-soft", text(x.left, 120)),
 						concealed && node("fyh-text", "It is hidden from the launcher, as you chose."),
 						x.fail && node("fyh-text fyh-soft", "Try again, or send a report."),
 					),
@@ -444,6 +486,7 @@
 				],
 				back,
 			);
+			shows(at, [x], () => manage(x, index, message, tone));
 		};
 		/* After an install: the list, or the plugin itself when it is hidden and that has to be said. */
 		const arrived = (id, message) =>

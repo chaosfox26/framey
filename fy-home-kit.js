@@ -229,7 +229,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		};
 		const alive = at => open && box.isConnected && at === turn;
 		/* What the screen on show wants stopped when it goes. */
-		const endings = [];
+		const endings = [],
+			closings = [];
 		const left = () => {
 			turn++;
 			endings.splice(0).forEach(stop => stop());
@@ -482,6 +483,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			close() {
 				open = false;
 				left();
+				closings.splice(0).forEach(stop => stop());
 			},
 			/* Stops every control while a screen is being fetched again. Gives the screen's turn. */
 			hold() {
@@ -489,9 +491,11 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 				return turn;
 			},
 			release: () => setBusy(false),
+			busy: () => busy,
 			alive,
 			now: () => turn,
 			onLeave: stop => endings.push(stop),
+			onClose: stop => closings.push(stop),
 			show,
 			keepFocus,
 			button,
