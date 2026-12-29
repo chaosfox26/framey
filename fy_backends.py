@@ -1,6 +1,7 @@
 """Plugin workers: start, call, check and stop the program behind each plugin."""
 
 import asyncio
+from functools import partial
 
 
 def hostcall(host, module):
@@ -149,16 +150,19 @@ def load_backends(host, only=None):
     if host.safe() or host.unreadable():
         return
     for m in host.manifests():
-        if (
-            only in (None, m["id"])
-            and host.may_load(m)
-            and (host.PLUGINS / m["id"] / "backend.py").exists()
-            and sup(host)
-        ):
-            host.supervisor.register(m["id"], host.PLUGINS / m["id"], m)
+        if only in (None, m["id"]):
+            load_backend(host, m)
 
 
-async def drop(host, only):
+def load_backend(host, meta):
+    """Make one plugin's program known, so that a call can start it. One that runs is left alone."""
+    folder = host.PLUGINS / meta["id"]
+    if host.may_load(meta) and (folder / "backend.py").exists() and sup(host):
+        host.supervisor.register(meta["id"], folder, meta)
+
+
+async def drop(host, only, done=()):
+    """Take back what plugins put into Steam's pages, and the file links of all but `done`."""
     t = getattr(host, "targets", None)
     if t:
         await (t.remove_plugin(only) if only else t.remove_all())
@@ -166,7 +170,8 @@ async def drop(host, only):
     media = host.MODS.get("fy_media")
     if media:
         for pid in [only] if only else [m["id"] for m in host.manifests()]:
-            media.get().revoke_plugin(pid)
+            if pid not in done:
+                media.get().revoke_plugin(pid)
 
 
 async def reload(host, only=None, reason="reload"):
@@ -174,17 +179,32 @@ async def reload(host, only=None, reason="reload"):
         host.drop_tok(only)
     else:
         host.invalidate_callers(only)
-    if host.supervisor:
-        store = host.use("fy_store")
+    ids = [k for k in host.supervisor.status() if only in (None, k)] if host.supervisor else []
 
-        async def end(pid):
-            # In one step: a page that calls in between would start the old program again.
-            await host.supervisor.stop(pid, reason)
-            host.supervisor.forget(pid)
-            if store:
-                store.clean_tmp(host.dirs(pid).runtime)
+    def clean(pid):
+        store, media = host.use("fy_store"), host.MODS.get("fy_media")
+        if store:
+            store.clean_tmp(host.dirs(pid).runtime)
+        if media:
+            media.get().revoke_plugin(pid)  # now, because later links belong to the new program
 
-        ids = [k for k in host.supervisor.status() if only in (None, k)]
-        await asyncio.gather(*(end(k) for k in ids))
-    await drop(host, only)
+    async def end(pid):
+        # In one step: a page that calls in between would start the old program again.
+        await host.supervisor.stop(pid, reason)
+        host.supervisor.forget(pid)
+        clean(pid)
+
+    def again(pid):
+        clean(pid)
+        folder = host.PLUGINS / pid
+        meta = host.manifest(folder) if (folder / "backend.py").exists() else None
+        if meta:
+            load_backend(host, meta)
+
+    if only:  # nothing starts before this is done: an update may still have settings to move
+        for pid in ids:
+            await end(pid)
+    else:  # no plugin waits for a slower one
+        await asyncio.gather(*(host.supervisor.renew(k, reason, partial(again, k)) for k in ids))
+    await drop(host, only, ids)
     load_backends(host, only)

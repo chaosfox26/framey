@@ -92,7 +92,7 @@ def play(name):
         (base / "user" / UNIT.name).symlink_to(UNIT)
         (base / "ours/fan-apply.py").write_text(definitions())
         library = (ROOT / "root-lib.sh").read_text()
-        for script in ("root-lib.sh", "update-helper.sh", "uninstall-root.sh", "selftest-root.sh"):
+        for script in ("root-lib.sh", "update-helper.sh", "uninstall-root.sh", "selftest-root.sh", "backend.py"):
             shutil.copy(ROOT / script, base / "package")
         shutil.copy(base / "ours/fan-apply.py", base / "package")
         for unit in ("frame-fan-stock.service", "frame-fan-boot.service"):
@@ -430,6 +430,69 @@ def new_start_command(h):
     h.do("systemctl", "daemon-reload")
     h.reboot()
     return h.seen_after("valve --start")
+
+
+def new_program(h, program=None):
+    """SteamOS gives its controller another name, or (program) one that never touches the fan."""
+    h.install()
+    old, new = VALVE / "fancontrol.py", VALVE / "fan-daemon.py"
+    new.write_text(program or old.read_text())
+    new.chmod(0o755)
+    old.unlink()
+    UNIT.write_text(UNIT.read_text().replace("/fancontrol.py", "/fan-daemon.py"))
+    h.reboot()
+    h.do("systemctl", "start", "--no-block", "frame-fan-boot.service")
+    sys.path.insert(0, str(PACKAGE))
+    import backend
+
+    backend.WATCHER = UNITS / "frame-fan-boot.service"  # frame-fan.path is not in the box
+    for rail in HWMON.glob("*/power*_input"):
+        rail.write_text("14000000\n")  # a game; with little power Valve's own keeps the fan slow in the heat
+    backend.SERVICE = Path("/sys/fs/cgroup/app.slice/deckard-fan-control.service/cgroup.procs")
+    return backend
+
+
+def watch_page(backend, seen, degrees, seconds):
+    """What the page is told, whenever that changes."""
+    for _ in range(seconds):
+        time.sleep(1)
+        state = backend.state()
+        now = [degrees, state["control"], state["notices"], state["applied"].get("reason")]
+        if not seen or seen[-1][:4] != now:
+            seen.append([*now, state["pwm"]])
+
+
+def renamed_program(h, program=None, hot=94):
+    """SteamOS gives its controller another name, or (program) one that never touches the fan."""
+    backend, seen = new_program(h, program), []
+    for degrees, seconds in ((60, 24), (hot, 24), (60, 6)):
+        h.heat(degrees)
+        watch_page(backend, seen, degrees, seconds)
+    return {"seen": seen, "active": h.do("systemctl", "is-active", "deckard-fan-control").stdout.strip()}
+
+
+def trying_profiles_with_a_new_program(h):
+    """None of them can fit, so each choice ends with Valve's renamed controller started again."""
+    backend, seen = new_program(h), []
+    watch_page(backend, seen, 60, 12)
+    for choice in (COOL, COOLER) * 4:
+        ask_for(choice)
+        chosen = subprocess.Popen(["python3", str(OURS / "fan-apply.py")], stderr=subprocess.DEVNULL)
+        watch_page(backend, seen, 60, 8)
+        chosen.wait()
+    watch_page(backend, seen, 60, 30)
+    return {"seen": seen}
+
+
+def new_program_does_nothing(h):
+    return renamed_program(h, "#!/usr/bin/python3\nimport time\nwhile True:\n    time.sleep(1)\n")
+
+
+def new_program_ignores_the_fan(h):
+    """It sets the fan once and stays busy with other things, so the guard has no reason to end it."""
+    busy = "    open('/proc/uptime').read()\n    print('busy', flush=True)\n    time.sleep(1)\n"
+    once = "open('%s/pwm1', 'w').write('40')\n" % FAN
+    return renamed_program(h, "#!/usr/bin/python3\nimport time\n" + once + "while True:\n" + busy, 97)
 
 
 def everything_of_ours_gone(h):

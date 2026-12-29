@@ -1,497 +1,132 @@
-# Development
+# Working on Framey
 
-Framey runs on the ARM64 Steam Frame. Keep its standard-library Python runtime,
-existing Steam browser integration, native plugin contracts, and independent UI.
-Development tools run on a contributor's machine or in CI; they are not part of
-the installed runtime manifest.
+For people changing Framey itself. To write a plugin, use the [quickstart](developer-quickstart.md) instead.
 
-## Code standards
+Read these first:
 
-Prefer the smallest implementation that makes ownership and failure behavior
-clear. Use names that describe a value's role, early returns for rejected input,
-and one responsibility per helper. Keep related state and its cleanup together.
-Avoid compressed statements, unexplained aliases, duplicated policy, speculative
-abstractions, and new runtime dependencies without a concrete need.
+- [CODE_MAP.md](../CODE_MAP.md): what each file does and which module owns which data.
+- [API_MAP.md](../API_MAP.md): what plugins and tools may rely on.
 
-Keep engineering explanations in Markdown. Source code contains executable code,
-type declarations, and necessary interpreter directives. Preserve licensing and
-attribution in the repository's license and credit documentation. Literal sample
-code, regular expressions, URLs, and strings containing comment markers are data;
-do not alter them with text-based comment stripping.
+[Rules](#rules-for-the-code) · [Set up](#set-up) · [Checks](#checks) · [Add a module](#add-a-module) · [The window](#the-window) · [Steam's insides](#steams-insides) · [Traps](#traps)
 
-Formatting is separate from behavior. Formatting-only changes must preserve
-syntax-tree meaning and string values. Renaming must follow bindings, preserve
-public property names and keyword parameters, and avoid changing serialized
-messages. A short implementation is useful only when its behavior remains clear.
+## Rules for the code
 
-## Ownership and module boundaries
+- **One job each.** A module owns its data. Others ask it, through its published functions.
+- **It fails alone.** Framey must start, recover and update itself with any one `fy_*.py` or `fy-*.js` missing or broken.
+- **No code file over 1000 lines**, tests included. Split by job, not to reach a number. A few older files are still longer.
+- **Python's standard library only** on the headset. Everything in `package.json` and `requirements-dev.txt` is for your computer.
+- **Existing plugins keep working.** Anything marked stable in the API map is a promise.
+- **A SteamOS update needs nothing from the person.** No reinstalling and no command. A warning is a stopgap, not the fix.
+- **Never claim a test nobody ran**, in the window or in these pages. A test in a pretend browser says nothing about the headset.
+- **Made-up data in tests.** No real names, addresses, serial numbers or home folders.
 
-| Area | Owner | Responsibility |
-| --- | --- | --- |
-| Steam connection and UI routing | `framey.py` | Authenticate callers, reconcile targets, select one frontend owner, dispatch requests, coordinate shutdown |
-| Worker protocol | `fy_proto.py` | Bound JSON messages, reject non-finite numbers, normalize protocol errors |
-| Backend lifecycle | `fy_supervisor.py`, `fy_worker.py` | Bound queues and calls, start and stop workers, report lost events, release process resources |
-| Plugin API | `fy_sdk.py`, `types/` | Define native plugin contracts without exposing private loader operations |
-| Settings and packages | `fy_state.py`, `fy_store.py`, `fy_pkg.py` | Validate and persist state, stage changes, preserve recovery data |
-| Protected components | `fy_protected.py` | Verify a signed release, swap the user files and run the root-owned helper; privileged commands, trusted paths and the publisher identity stay in `framey.py` |
-| Networking and updates | `fy_net.py`, `fy_updates.py`, `fy_maint.py` | Enforce network limits, server cooldowns, installation and recovery rules |
-| Catalogs | `fy_catalog.py`, `fy_decky_catalog.py`, `fy_decky_import.py` | Keep native installation, read-only Decky inspection and confirmed experimental import as separate operations |
-| Files, media and targets | `fy_files.py`, `fy_media.py`, `fy_targets.py` | Validate access, bound results, revoke resources and target registrations |
-| Panel presentation | `fy_panel.py`, `fy_overlay.py`, `fy_overlay_browser.py` | Serialize surface changes, own only Framey's popup and overlay, fall back to embedded presentation |
-| Browser lifecycle | `inject.js`, `fy-api.js` | Establish trusted boundaries, bind plugins, reject retired work, dispose subscriptions and resources |
-| Interface | `fy-ui.js`, page and feature scripts | Render the existing Framey interface and release handlers when views leave |
-| Bottom bar | `bar.js`, `fy-badge.js` | Mount the existing button, reflect state, remove observers and UI on disposal |
-| Diagnostics and reporting | `fy_diag.py`, `fy_report.py`, `fy-report.js` | Collect bounded safe information and prepare an explicitly reviewed report |
+Keep each file's line endings: some files still use Windows ones (CRLF). JavaScript uses tabs and 120 columns, Python four spaces and 100 columns. The formatters below do this for you.
 
-Retain these boundaries when improving structure. Extract a helper when it owns a
-coherent operation or removes real duplication. Do not split modules solely to
-meet an arbitrary line count. Avoid turning a readable sequential operation into
-a framework of indirect callbacks.
+A comment should say why, when the code cannot. Do not repeat what the code says.
 
-## Local ownership simplifications
+## Set up
 
-Module cards show release notes only through populated update and version results.
-They do not reserve an unused notes map, so plugin IDs that coincide with object
-prototype properties cannot create inherited note rows. Visibility dispatch owns
-subscriber failure isolation, including rejected promises; registration only binds
-the callback and its cleanup.
+You need Linux, Python 3.12 or newer, and Node.js.
 
-The supervisor retains health checks through its shared task set. Worker state
-does not hold a second unused handle. Downloads carry their validated final path;
-the save operation owns its unique temporary file and atomic replacement. Target
-sends use the internal bounded sender while add, remove and reconciliation retain
-their operation-wide sending lock.
-
-Registration keeps its existing source, bind and run stage envelopes. Decode each
-stage into manifest, token, source object, API object and redraw roles before
-processing acceptance, generation and world checks. Release only the named remote
-objects on successful completion, failure or a stale response; tokens, manifests
-and redraw flags are not remote object handles. Preserve object groups, session
-retirement checks, restore waits and redraw ordering.
-
-Native catalog listing and details share channel and prerelease visibility.
-Details selects the requested ID directly from one catalog resolution and then
-projects the same row and status fields, independently of browse pagination.
-Decky dispatch and native installation identity, eligibility and freshness checks
-remain separate. Report-link preparation assigns its status code and explanation
-together, preserving missing-repository precedence and the ASCII URL budget.
-
-## Development tools
-
-Install Python checks into a virtual environment:
-
-```bash
+```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt
-```
-
-Install the locked JavaScript development dependencies:
-
-```bash
+. .venv/bin/activate
+python3 -m pip install -r requirements-dev.txt
 npm ci --ignore-scripts --no-audit --no-fund
-```
-
-Run the checks from the repository root:
-
-```bash
-.venv/bin/ruff check .
-.venv/bin/ruff format --check .
-.venv/bin/mypy
-npm run lint
-npm run format:check
-npm run types:check
-npm run javascript:types
-npm run python:types
-python3 examples/decky-style/build.py
-```
-
-JavaScript uses tabs for indentation and a 120-column formatting target; Python
-uses four spaces and a 100-column target. Public TypeScript declarations retain
-their two-space indentation and 100-column target. The core injection script must
-stay below its existing 24 KiB source limit; do not relax that gate to accommodate
-a formatting change.
-
-Ruff checks Python syntax and common correctness errors and supplies one
-formatter. ESLint checks the authored browser scripts against their real injected
-globals. Prettier supplies JavaScript and TypeScript declaration formatting.
-Mypy starts with strict checks of `fy_proto.py`; this does not claim type-checking
-coverage of the remaining Python runtime. Expand its scope as modules gain useful
-annotations. Pyright checks eleven runtime modules, including worker supervision,
-the SDK, reporting, panel/overlay handling, files, targets and state, plus Python
-stubs, with Python 3.12/Linux as its target. TypeScript checks the public frontend declarations and checks
-`fy-badge.js` strictly against the development-only bar declaration. This does
-not claim complete static type coverage of the remaining runtime.
-
-`jsconfig.json` gives the JavaScript language service a project for navigation and
-symbol discovery across authored scripts. The separate `tsconfig.checks.json`
-enables strict implementation checking for the currently supported source scope.
-Automatic type acquisition is disabled; the project uses its pinned dependencies
-and explicit declarations. Expand this checking without adding unchecked casts or
-suppressing real errors merely to obtain a passing result.
-
-`inject.js` intentionally publishes `__FY` into the enclosing loader expression.
-Other frontend scripts receive `__FY`, `__fyt`, and `__trusted` from that expression.
-The source-port helper also supports a CommonJS export for its offline tests.
-These narrow bindings are declared explicitly in the ESLint configuration.
-
-The source-port example's `main.js` is generated. Edit `compat/decky-source.js` and
-`examples/decky-style/source.js`, format those inputs, then run the builder. Do not
-format or edit the generated bundle independently. Its deterministic-build test
-must continue to compare it with the builder's output.
-
-## Verification and resource claims
-
-Use [the testing guide](testing.md) for the complete Python, process, browser,
-offline assessment, and public API checks. Keep their failures visible. Source
-checks complement executable tests and cannot establish physical VR behavior.
-
-For a behavior-preserving cleanup, compare against the previous source, run the
-existing suites, and investigate every difference. Keep formatting separate from
-behavioral fixes where possible. Do not remove lifecycle guards, cancellation,
-limits, error handling, or recovery paths to shorten code.
-
-Measure memory and CPU on the actual ARM64 device before claiming a performance
-improvement. Total added memory includes workers, browser interface, and GPU
-cost; the service's memory is only one component. Formatting, shorter names, and
-removing comments do not establish lower runtime memory or idle CPU.
-
-See [panels](panels.md) for presentation modes and physical acceptance limits,
-and [the Decky comparison](decky-comparison.md) for the distinction between
-inspection, source ports, and original plugin execution.
-
-The implementation and test notes below retain the explanations moved from source.
-
-## Ready-to-use checks and browser tools
-
-After the virtual-environment and npm setup above, run the complete source-quality
-checks with:
-
-```bash
-npm run check
-```
-
-Install Playwright's Chromium browser once, then run the real-browser fixtures:
-
-```bash
 npm run browser:install
-npm run browser:test
 ```
 
-Playwright and Pyright are pinned npm development dependencies. Ruff's linter and
-formatter and Mypy are pinned Python development dependencies in `.venv`. The
-TypeScript package also supplies its language server. A language-server client
-can launch the local `tsserver` or `pyright-langserver` executables from
-`node_modules/.bin`; installed executables do not by themselves establish a live
-connection to an editor.
+The script tests also need `jsdom`, a pretend browser, in a folder of its own:
 
-The browser fixtures load the actual Framey frontend with synthetic local backend
-replies. They block external requests and verify Settings, panel-mode choices,
-Modules navigation, fixed panel/rail widths, Escape dismissal, and restoration of
-focus to a host control. They cover the 542-by-608 panel viewport and a 1280-by-720
-dashboard viewport. Chromium is a local test browser; it is not Steam CEF, and
-passing these fixtures does not establish compositor alignment or physical VR
-controller and gameplay acceptance.
+```sh
+export FRAMEY_JSDOM="$(mktemp -d)"
+cp .github/ci/package.json .github/ci/package-lock.json "$FRAMEY_JSDOM/"
+npm ci --prefix "$FRAMEY_JSDOM" --ignore-scripts --no-audit --no-fund
+```
 
-Failure screenshots stay under ignored `test-results/`. Do not publish screenshots
-or traces from a real account or device without reviewing them for private data.
+## Checks
 
-## Codex capabilities
+Use a computer that does not run Framey. The tests use throwaway folders and made-up replies, and they never need a headset, an administrator password or the live stores. But they are not sealed off from the computer they run on. **Never point them at a running Framey.**
 
-Superpowers supplies planning, debugging, testing, and review workflows. Context7
-supplies current library documentation; GitHub supplies repository and check
-access; Figma supplies design inspection and authoring. These are contributor-side
-capabilities, not Framey runtime dependencies. Follow the existing publication and
-privacy boundaries when using them. A connected account does not authorize public
-issues, comments, messages, deployment, or changes to unrelated designs.
+| What | Command |
+|---|---|
+| Style and types, everything | `npm run check` |
+| Python tests | `python3 -I -m unittest discover -s tests -p 'test_*.py'` |
+| One group of Python tests | `python3 -I -m unittest discover -s tests -p 'test_fy_pkg*.py'` |
+| Fan Control's tests | `python3 -I -m unittest discover -s modules/fan/tests -p 'test_*.py'` |
+| One script test | `node tests/js/api.test.js` |
+| All script tests | `for f in tests/js/*.test.js; do node "$f" \|\| echo "FAILED $f"; done` |
+| Window tests in Chromium | `npm run browser:test` |
+| Decky checks with the network blocked | `python3 -I .github/ci/offline_assessment.py` |
+| The two maps | `python3 tools/maps.py` |
 
-## Simplifying existing runtime code
+GitHub runs most of these on x64 and ARM64 (`.github/workflows/fixture-tests.yml`), but not Fan Control's tests or the maps. It pins its tool versions there. When you raise one, change the version and the lockfile together.
 
-Raise the domain exception directly when a helper only forwards its arguments to
-that exception. Keep helpers that enforce policy, normalize data, or implement a
-shared operation. Catalog validation still uses the same bounded error codes and
-messages; direct raises make rejected input and subsequent narrowing explicit.
+Some limits are checked on purpose, for example that `inject.js` stays under 52 KiB. If a change hits a limit, look for something to remove before you raise it.
 
-Build the dynamic native SDK module through one explicit export mapping. Keep its
-public names and the standard Python module identity intact. Capture nested input
-before validating it so readers and analyzers can follow the same value through
-its validation and use.
+A run that was cut short is not a pass. Count the skipped tests and say which they were: a missing tool can be the reason.
 
-Keep subprocess launch options explicit rather than passing a heterogeneous
-configuration dictionary through unrestricted keyword expansion. Preserve the
-same stream pipes, environment, working directory, line limits, and process-session
-behavior. Worker host-call results have explicit initial state for failure paths.
+Tests in a pretend browser use made-up answers. They cannot show that Steam still works the same, that the window appears in SteamVR, or that it is easy to read and press.
 
-Discard unused unpacked results without removing the operation that validates or
-produces them. Self-comparison in numeric limit checks is intentional NaN rejection;
-it is not dead code. Preserve the exact native visibility checks and never shorten
-a timeout or ownership guard merely to make a linter quiet.
+**On a headset**, still check by hand: opening and closing, pressing things with a controller, reading it comfortably, restarting SteamVR, and updating. Say plainly in your notes what you did not try.
 
-Core UI state names describe the current tab, page state, toast container, request
-counter, and session-value helper. Renaming must leave serialized field names and
-public properties unchanged. The payload limit still applies after formatting.
+## Add a module
 
-## Implementation notes
+For a Python module `fy_lamp.py`:
 
-These explanations accompany the source without inline prose comments. Paths
-refer to their current modules; notes are grouped by their original owning file.
+1. Write one sentence saying what it does. If that needs "and", it may be two modules.
+2. Create the file. Functions called from the window take `host` first, and are listed in a `METHODS` table.
+3. Add the file to `MANIFEST` in `framey.py`. If the window calls it, add its calls to `OWNER` in `fy_calls.py`. Those that change plugins or Framey also go in `LOCKED`, so that only one runs at a time. Those that wait for the internet first go in `WAITING`, so that nothing else has to wait with them. List what other modules use from it in `REQUIRED` in `fy_names.py`.
+4. Load it with `use("fy_lamp")`, and handle getting nothing back: say what is unavailable and carry on.
+5. If a plugin may call it, add the call to `SCOPED` in `fy_access.py`. Everything there is reachable by any plugin, so check every argument.
+6. Add `tests/test_fy_lamp.py`, including a test with the module missing.
+7. Add the file to `pyrightconfig.json` for type checks.
+8. Refresh the generated lists:
 
-The source-port helper is independently authored. Its inclusion does not provide
-the original Decky runtime or UI libraries. Keep the existing project credits and
-license files when redistributing source.
+```sh
+python3 tools/pack_core.py --write-manifest
+python3 tools/maps.py --write
+```
 
-### .github/ci/offline_assessment.py
+The first sentence of your file becomes its description in `CODE_MAP.md`. Move the row to its section. A new call gets a row in `API_MAP.md`: write one sentence there. `python3 tools/maps.py` names what is still missing.
 
-Run Decky fixtures with a Python audit guard; child processes are not isolated.
+For a page script `fy-lamp.js`, add it to `MANIFEST` and `PANEL_JS` in `framey.py`. The order in `PANEL_JS` matters, because later scripts use earlier ones. Each script gets `__FY` (Framey), `__fyt` (Framey's own token) and `__trusted` (whether a press was real). Never give the token to a plugin.
 
-### examples/decky-style/backend.py
+`MANIFEST` and `PANEL_JS` must stay plain written-out lists. Framey reads them from a new version without running it.
 
-A Framey backend for an independently authored Decky-pattern source port.
+## The window
 
-The source adapter sends a JSON array containing the positional arguments.
+- Quiet at rest. One filled button per screen at most. The blue-to-pink ring shows only what is pointed at.
+- No scrolling. Four rows per page, then arrows.
+- Targets at least 48 px high. Everything reachable with arrow keys, and Escape goes back.
+- Words a newcomer understands.
+- A reply that arrives after the person has moved on is dropped. Give each screen a turn number, as `fy-home-kit.js` does.
 
-Arrays are spread into positional handler arguments by the adapter. Save first: the next read recovers even if this event is dropped.
+Framey's window is a browser popup it creates through Steam and shows as its own SteamVR overlay. `fy_panel.py` decides where it goes, `fy_overlay_browser.py` owns the popup and `fy_overlay.py` makes the SteamVR calls, in a small process of its own (`fy_overlay_helper.py`). Framey never moves, adopts or closes a window it did not make.
 
-This backend owns no tasks, threads, child processes or external resources.
+`examples/decky-style/main.js` is generated. Change `source.js` or `compat/decky-source.js`, then run `python3 examples/decky-style/build.py`.
 
-### examples/decky-style/build.py
+## Steam's insides
 
-Package the shared source adapter with this example; no npm is required.
+Framey depends on private parts of Steam that can change in any update. The names Framey expects are in one file, `fy_platform.py`. [SteamOS updates](steamos-updates.md) says how to check them after an update.
 
-### fy_overlay_browser.py
+| What | Where it is used |
+|---|---|
+| Debug port 8080 and page addresses | `fy_cdp.py`, `fy_steam_transport.py` |
+| Steam's popup maker in its shared page | `fy_overlay_browser.py` |
+| The bottom bar's layout | `bar.js` |
+| SteamVR overlay interface `IVROverlay_027` | `fy_overlay.py`. Version 028 has a different layout. Never mix them. |
+| `appStore` and `FocusedAppWindowStore` | `fy_steam_data.py` |
 
-Own one hidden SteamCEF popup; compositor placement belongs to the caller.
+What else is known about Steam, how sure we are, and what was looked for but not found is in [Steam's insides](steam-parts.md). Read it before you use a new part. How to stop listening again was not confirmed for most of Steam's messages, so Framey uses none.
 
-Steam's popup factory is a private, version-dependent interface. Every operation
-rediscovers its SharedJSContext and checks both the debugger endpoint and the
-page origin. This module never adopts windows by title or closes Steam's host.
+## Traps
 
-Only fixed application-owned configuration enters this expression. A retained pending creation prevents a lost CDP reply causing a second popup.
-
-**OverlayBrowser**
-
-Serialized popup commands; no background task or idle polling loop.
-
-The host supplies its fixed local `tabs`, `WS` and `cdp_owner_ok`
-implementations. A timed-out command has an uncertain native outcome; the
-next command rediscovers the page and consults the retained owned record.
-`ok` means a native command returned, not that pixels are visible.
-
-This is the final transport boundary; never log CDP data.
-
-### fy_panel.py
-
-Own panel presentation without changing Steam target identities.
-
-`request` prepares a mode change; the loader calls `apply_pending` only after
-replying to its originating RPC. Native calls have one retained thread slot,
-including after a timeout. A late call must drain before cleanup or retry.
-
-**Controller**
-
-Host callbacks: capture state, await surface readiness, visibility, notify.
-
-Factories receive `enabled=True` and `host` respectively. Tests can
-inject an async `native_runner(function, *args)` instead of worker threads.
-Public `mode` is committed presentation; `status` separates pending mode
-and logical open state from actual compositor visibility (`active`).
-
-**refresh_offer**
-
-An explicit status retry reoffers support without invoking native code.
-
-A timeout is not permission to overlap a new native thread. This task can remain blocked on the original call while close returns bounded.
-
-### tools/framey_plugin.py
-
-Offline validation and reproducible packaging for Framey plugins.
-
-Load only the sibling repository module, never a plugin or the current directory.
-
-Compile the known file directly so validation does not create a bytecode cache.
-
-A directory symlink in an allowed tree is refused, not followed.
-
-Inspect names and file types only; excluded Decky code remains unread.
-
-Stored entries avoid dependence on a particular zlib version.
-
-Exclusive creation refuses existing files, links, and directories, even dangling links.
-
-### compat/decky-source.js
-
-Independently authored source-port helpers. Prepend inside a Framey plugin.
-
-Exception contents can contain credentials or private paths. Report only a fixed category and validated event name, at most four times plus one notice per adapter lifetime. Native logging applies its own rate limit as well.
-
-The optional logger is the final fault boundary; do not log recursively.
-
-The same final fault boundary applies to a synchronously failing logger.
-
-Native dispatch may already hold this callback when it is removed and registered again. Only the current registration may invoke the listener.
-
-Clear identity and mark disposed before any remover can reenter dispatch.
-
-Framey immediately invokes a cleanup registered after native disposal.
-
-### examples/decky-style/source.js
-
-Render can run repeatedly; subscriptions belong to the plugin lifetime.
-
-### fy-api.js
-
-Diagnostics must not create a second callback failure.
-
-Cleanup uses the same scheduling APIs that created the pending work.
-
-### fy-pages.js
-
-onclose can dispose the owner or publish a newer registration for this key.
-
-### fy-report.js
-
-Teardown must finish even when the bounded diagnostics sink is unavailable.
-
-### inject.js
-
-Capture call boundaries before same-realm plugins run.
-
-Diagnostics must not create another failure.
-
-### types/framey.d.ts
-
-Backend calls and target operations resolve with errors; fetch/resource reject.
-
-The code can be absent for transport failures.
-
-Loader catalog UI terminology: unverified is displayed as "Not checked".
-
-Internal loader inspection data; binary evidence does not verify runtime support.
-
-Core-only catalog_assess success; plugins have no catalog inspection method.
-
-Lowercase SHA-256 identities validated by the loader.
-
-Promise returns are observed for busy state and failure reporting.
-
-May be async; rejected promises are reported by the runtime.
-
-May be async; rejected promises are reported by the runtime.
-
-Returns a function that unregisters this cleanup without running it.
-
-T describes your backend's success payload; errors still resolve.
-
-Available once fy-picker.js is loaded. Cancellation resolves to null.
-
-May be async; only failures of the current live render are reported.
-
-The lexical Framey object supplied to plugin main.js.
-
-The loader object on window.Framey is separate from the plugin binding.
-
-## Test implementation notes
-
-### tests/test_fy_catalog_validation.py
-
-Adversarial catalog boundaries, using only in-memory catalog downloads.
-
-### tests/test_fy_decky_catalog_validation.py
-
-Untrusted Decky feed and ZIP inspection boundaries; no external downloads.
-
-### tests/test_fy_decky_example.py
-
-Exercise the source-port example with real SDK storage and worker dispatch.
-
-**runtime_package**
-
-Build a fixture from owned runtime files, never an external Decky release.
-
-### tests/test_fy_decky_platform_files.py
-
-Static package inspection must keep hostile files bounded and inert.
-
-### tests/test_fy_decky_platform_isolation.py
-
-Denied plugin capabilities can receive an error, but cannot enter core.
-
-Store RPC ownership and inert metadata boundaries, without live CDP or archives.
-
-### tests/test_fy_decky_platform_media.py
-
-Offline media/privacy boundaries for Decky catalog browsing and assessment.
-
-### tests/test_fy_decky_platform_network.py
-
-Controlled Decky transport checks; no public network or plugin execution.
-
-### tests/test_fy_decky_runtime_cancel.py
-
-Selected archive inspection stays outside the plugin worker lifecycle.
-
-### tests/test_fy_decky_runtime_events.py
-
-Decky inspection boundaries alongside live runtime requests and events.
-
-Fixture I/O is injected into the production catalog service. Core routing,
-session authorization, request scheduling, reply generations, archive inspection
-and event delivery are production code. No browser, network, device, or service
-is contacted.
-
-### tests/test_fy_decky_runtime_sourceport.py
-
-Declare the test host honestly: ARM64 manifest support is metadata,
-
-while this subprocess exercises only the current machine.
-
-Exercise the authored Framey source port across real worker lifetimes.
-
-Only the repository example is executed. No Decky Store package is imported.
-
-### tests/test_fy_frontend_types.py
-
-This guards against erasing error handling or silently escaping to any.
-
-The wire value "unverified" maps to the UI's "Not checked" label.
-
-CI and developers can opt into a local compiler without fetching packages.
-
-Frontend declaration contracts; no dependency installation is performed.
-
-### tests/test_fy_iso_ownership.py
-
-Frame identifiers are opaque strings.
-
-Context ownership and delayed CDP response regressions, without a browser.
-
-### tests/test_fy_panel.py
-
-Panel controller behavior with in-memory adapters; no native or browser I/O.
-
-### tests/test_fy_panel_integration.py
-
-Panel/main session integration with fixture debugger pages only.
-
-### tests/test_fy_report_integration.py
-
-Report routing/packaging integration; no browser, network or worker launch.
-
-### tests/test_fy_supervisor_parity.py
-
-Queue boot first, then mark its admission future cancelled before boot runs.
-
-Regressions for supervisor lifecycle transitions using isolated workers.
-
-### tests/test_fy_worker_parity.py
-
-Regressions for worker lifecycle and ownership of in-flight requests.
-
-## Launcher and bounded page navigation
-
-The compact presentation is a launcher; the window presentation contains the selected page. `bar.js` sends a finite normalized icon anchor with its toggle. The private frontend `launcherWidth()` reports a bounded popup width from the current shortcut count. The controller keeps the created popup width and native geometry synchronized, including a closed launcher whose shortcuts changed. Transition ownership is reserved across width queries, and shutdown is checked again after awaited boundaries.
-
-`panel_launch` accepts only an allowed built-in route or an enabled installed plugin/subpage route. It uses the existing core capability and replies before applying a surface change. `none` is an internal suspended surface used while an owned popup is recreated; the original Steam target remains available for scoped injections but receives no active Framey frontend. Legacy bare toggles and placement values remain accepted for compatibility.
-
-Built-ins use private `setPageNavigation({index,count,onPage,label,onBack,title,onLayout})`, `clearPageNavigation()` and `panelLayout()` interfaces. Page changes preserve original controls and handlers. Long copy must account for hard line breaks as well as character count, and editable report chunks must preserve insertion order and cursor position. Async results use owner/serial guards that survive internal pagination while rejecting stale or departed views.
-
-Keep the launcher in Framey's magenta, blue, black and white palette. Its explicit glossy gradient and inward press feedback are intentional. The browser tests cover reduced motion, trusted input, keyboard recovery, growth and bounded layouts; native placement and physical-controller comfort require separate device acceptance. The current target probe supports only the audited Steam-host case and must not be described as general app-window tracking.
+- **Tests replace names on `framey`.** Before moving a function, run `grep -rn "fy\.NAME" tests`. `fy_names.py` says which file owns each shared name.
+- **A call that timed out may still finish.** `fy_panel.py` lets a late SteamVR call end before it starts another. Do not shorten that wait.
+- **A lost reply is not a failed action.** `fy_overlay_browser.py` looks again for its own window instead of making a second one.
+- **Capture before plugins run.** `inject.js` saves the browser functions it needs before any plugin can replace them.
+- **Logging can fail too.** An error while reporting an error must stop there.
+- **Never log what an exception says** if it could hold a path, a token or a reply. Log a fixed description.
+- **A number that is not equal to itself** (`x != x`) is a deliberate test for "not a number". It is not a mistake.
+- **`onclose` can do anything**, including removing the plugin that owns the page. Read your state again afterwards.

@@ -22,7 +22,7 @@ def flush(host):
     evs = host.supervisor.events.take(10)
     if evs:
         host.spawn(emit_all(host, evs, event_context(host, evs)))
-    if host.supervisor.events._size:
+    if host.supervisor.events.pending():
         events_ready(host)
 
 

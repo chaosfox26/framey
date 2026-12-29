@@ -493,7 +493,8 @@ class UploadTests(Case):
         with mock.patch.object(self.fy, "sync_disk", unpacked):
             self.assertEqual((await self.package()).get("ok"), "framey")
         app_tries()
-        self.assertEqual(busy, [True, False])
+        # Both when the new Framey is unpacked and when it is in place, before the older copy goes.
+        self.assertEqual(busy, [True, True, False])
 
     async def test_a_failed_update_lets_the_app_in_again(self):
         for name in ("mkdir", "write_bytes"):

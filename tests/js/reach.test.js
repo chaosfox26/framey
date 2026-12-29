@@ -15,7 +15,7 @@ const PAGES = {
 	"#home": {
 		way: [],
 		calls:
-			"list state_get status check enable disable uninstall update retry rollback reload_one batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_done loader_update decky_runtime_status decky_runtime_enable",
+			"list state_get status check enable disable uninstall update retry rollback reload_one batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
 	},
 	"#modules": {
 		way: ["Settings", "Advanced", "Plugin tools"],

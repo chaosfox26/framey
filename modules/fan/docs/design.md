@@ -108,6 +108,20 @@ systemd starts the fan service and starts it again when it stops. An override is
 
 **Considered and not chosen.** Reading Valve's command out of its service file ourselves: systemd already does that, with every detail. A longer window than 20 seconds: a sensor that stops answering would then end on Valve's controller, which keeps using the last temperature it saw. Ours goes to full speed.
 
+## When Valve's program is a new one
+
+The page and the start check know Valve's controller by its name, `fancontrol.py --run`. A SteamOS update may change either. Then the page asks systemd which program is the service's main one. That it runs is a sign, not proof, so there are three answers:
+
+| What the page sees | What it says |
+|---|---|
+| The fan went up while this program ran, and is faster when it is hotter | Valve's control, like before |
+| Not seen yet | "SteamOS has a new fan program", still checking, nothing to do. It does not say that Valve's control works |
+| 95 °C or more for 10 seconds with the fan below 50, or three starts in a minute with the fan still at full speed | "Nothing is controlling the fan" |
+
+**Why these signs.** The fan is in manual mode, so its speed changes only when a program writes it. The guard writes full speed only after a program has stopped, and each new start has to show it again. For 1 to 2 seconds after a start that full speed is still there, so the rule about three starts waits 5 seconds. Trying one profile after another also starts the service each time: a new choice begins the 20 seconds of patience anew, but it never ends an alarm that is already on. A steady speed proves nothing: Valve's own holds one for a long time. Below 95 °C a slow fan proves nothing either: with little power in use, Valve's own stays at 35 to 40 even at 90 °C. From 95 °C it always asks for its top speed, 55.
+
+**What it cannot tell.** It only looks while the page is open, so "still checking" can last. In this headset's log, the fan and the heat moved together clearly after 35 seconds at best and 30 minutes at worst. A program that changes the fan by chance in step with the heat would pass.
+
 ## Every failure
 
 "Full" is PWM 98. Names in the last column are in `tests/`, most of them in `test_every_failure.py`, which measured the times on Valve's controller from SteamOS 0.5.12 with a real systemd.
@@ -131,7 +145,8 @@ systemd starts the fan service and starts it again when it stops. An override is
 | The App installs, but the profile does not fit this SteamOS | Valve's | full | under 0.1 s | `the_app_installs_but_the_profile_cannot_start` |
 | The guard cannot be written or loaded, and Valve's controller does not stay up | nobody, the service is stopped | **held at full** | not timed | `LastResort` (three) |
 | Power is cut in the middle of moving from 1.0.1 | Valve's, then the chosen profile | full | at the start | `a_power_cut_while_moving_from_101...` |
-| No controller runs within a minute of a start | nobody, tried again | **held at full** | at once | read, not run; the profile waits for the next start |
+| No controller runs within a minute of a start | nobody, tried again | **held at full** | at once | `a_start_that_gives_up_says_so`: the page says why, and to choose the profile again or wait for the next start |
+| SteamOS renames Valve's program or starts it in another way | Valve's | Valve's | at once | `a_renamed_controller_of_valve_that_works...`, `a_new_program_that_does_not_control_the_fan...` |
 | The disk is full during a switch | Valve's | full | not timed | `a_full_disk_still_goes_back...` |
 | An update or a rollback fails half way | the version before, or Valve's | full, the guard stays | at once | `the_backup_and_the_uninstall_cover...`, `restore_discards_stamp...` |
 | Valve's service does not stay up after an uninstall | nobody, the guard stays | **held at full** | not timed | `an_uninstall_keeps_the_guard...` |

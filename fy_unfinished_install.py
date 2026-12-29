@@ -89,6 +89,26 @@ def move(source, target):
         flush(folder)
 
 
+def trade_places(one, other):
+    """Two folders swap names in one step, so neither name is ever missing. False if that failed.
+
+    OTHER first gets a note with the number of folder ONE, which stays the same under a new name. So
+    after a power cut the next start knows the replaced Framey from a copy that a person made.
+    """
+    import ctypes
+
+    here, exchange = -100, 2  # AT_FDCWD and RENAME_EXCHANGE
+    try:
+        swap = ctypes.CDLL(None).renameat2
+    except (OSError, AttributeError):
+        return False
+    with (other / ".framey-traded").open("wb") as note:
+        note.write(b"%d" % one.stat().st_ino)
+        note.flush()
+        os.fsync(note.fileno())
+    return swap(here, os.fsencode(one), here, os.fsencode(other), exchange) == 0
+
+
 def bring_back(root, aside, bak, locked, log):
     """Fetch the plugins from the App's copy or Framey's own backup.
 

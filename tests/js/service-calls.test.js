@@ -6,17 +6,20 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { makeDom, ROOT, TOK } = require("./harness");
 
-const loader = fs.readFileSync(path.join(ROOT, "framey.py"), "utf8").replace(/\r/g, "");
+const calls = fs.readFileSync(path.join(ROOT, "fy_calls.py"), "utf8").replace(/\r/g, "");
 const block = name => {
-	const found = loader.match(new RegExp("\\n" + name + " = (?:frozenset\\(\\s*\\(|\\{)([\\s\\S]*?)\\n[)}]"));
-	assert.ok(found, name + " is still in framey.py");
-	return [...found[1].matchAll(/"([a-z_]+)"/g)].map(match => match[1]);
+	const found = calls.match(new RegExp("\\n" + name + " = (?:frozenset\\(\\s*\\(|\\{)([\\s\\S]*?)\\n[)}]"));
+	assert.ok(found, name + " is still in fy_calls.py");
+	/* Not the function that does a job, which stands after the colon. */
+	return [...found[1].matchAll(/(?<!: )"([a-z_]+)"/g)].map(match => match[1]);
 };
-/* These take the loader's one-job-at-a-time lock, or go to the network, so a slow one is still working. */
+/* These change plugins one at a time, or go to the network, so a slow one is still working. */
 const NETWORK = [
 	"batch_plan",
 	"catalog_assess",
 	"catalog_details",
+	"catalog_import",
+	"catalog_install",
 	"catalog_list",
 	"decky_runtime_enable",
 	"decky_runtime_remove",
@@ -41,8 +44,8 @@ const waits = (t, method) => {
 };
 
 test("a job that downloads, installs or switches windows is not called failed after 15 seconds", async t => {
-	const jobs = [...new Set([...block("JOBS"), ...block("LOCKED"), ...NETWORK])];
-	assert.ok(jobs.includes("catalog_import") && jobs.includes("update") && jobs.includes("panel_launch"));
+	const jobs = [...new Set([...block("JOBS"), ...block("LOCKED"), ...block("WAITING"), ...NETWORK])];
+	assert.ok(jobs.includes("ver_install") && jobs.includes("update") && jobs.includes("panel_launch"));
 	const early = [];
 	for (const method of jobs) if (await waits(t, method)(50000)) early.push(method);
 	assert.deepEqual(early, []);

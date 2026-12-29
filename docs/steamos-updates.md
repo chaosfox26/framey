@@ -89,7 +89,7 @@ If you start Framey by hand and it is killed while a SteamVR call hangs, the hel
 
 Some files keep their own copy of a fact, because they must work even when `fy_platform.py` is broken: the loader (`framey.py` and its parts), `fy_dev.py`, `fy_report.py` and `decky_runtime/code.py`. The test reads every Python file and fails when any copy disagrees. `fy_dev.py` and `fy_report.py` use their copy only when `fy_platform.py` is missing.
 
-Status, 28 December 2026: the names were compared with the files of one headset on SteamOS 0.5.12 with a Steam client beta from 23 December 2026, and all were present. The behaviour above is tested with stand-ins. None of it has been tried against live Steam.
+Status, 28 December 2026: the names were checked against SteamOS 0.5.12 and Steam's beta of that month, and all were present. The behaviour above is tested with stand-ins. None of it has been tried against live Steam.
 
 ## What Framey assumes
 
@@ -130,10 +130,10 @@ Status, 28 December 2026: the names were compared with the files of one headset 
 | Private folder | `XDG_RUNTIME_DIR` | Plugin backends |
 | Process details | `/proc/net/tcp`, `/proc/self/status` | Port owner check, memory readings |
 
-## What was found on the headset's disk
+## What was found in Steam's files
 
-- The names above are all still present in the 23 December client files. That shows the text is there, not that calling it works.
-- The client folder holds 759 scripts, but Steam's page leads to only 491 of them. The rest are left over from older versions and still hold the old names, so the check starts from `index.html` and ignores them. The current scripts use JavaScript's built-in module format. Framey looks up global objects, not bundler internals, so this change does not reach it.
+- The names above are all still present in Steam's files. That shows the text is there, not that calling it works.
+- Steam's folder also holds scripts that its page no longer leads to. They are left over from older versions and still hold the old names, so the check starts from `index.html` and ignores them. The current scripts use JavaScript's built-in module format. Framey looks up global objects, not bundler internals, so this change does not reach it.
 - The installed SteamVR client still lists the table form of `IVROverlay_010` to `IVROverlay_028`, so version 027 is served beside newer ones. Slot positions differ between versions and must never be reused.
 
 ## What Valve and Decky have changed

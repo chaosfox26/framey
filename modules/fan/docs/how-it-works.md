@@ -59,6 +59,7 @@ The profile's override sets `OnFailure=frame-fan-stock.service`. systemd 257 run
 | `files` | a file could not be read or written |
 | `start` | the controller did not keep running for 3 seconds |
 | `stopped` | it ran, and failed or hung later |
+| `late` | no controller ran within a minute of the headset's start |
 | `other` | anything else |
 
 If recovery runs again after a fallback, the first reason stays. If the storage is so full that the record itself cannot be written, the word is only in the log (`journalctl -u frame-fan.service`).

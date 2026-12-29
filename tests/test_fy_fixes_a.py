@@ -508,7 +508,8 @@ class LoaderUpdateTests(U.Base):
 
         fy.sync_disk = flush
         await loader.core("loader_update")
-        self.assertEqual(seen, [(True, False)])
+        # Once before the swap, and once before the replaced version becomes the backup.
+        self.assertEqual(seen, [(True, False), (True, False)])
 
 
 class BackendStartTests(U.Base):

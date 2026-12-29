@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import http.server
 import importlib.util
 import json
@@ -40,9 +41,11 @@ class Cut:
         return True
 
 
-def cut_at(k):
+def cut_at(k, fy):
     cut = Cut(k)
     real_rename, real_rmtree = pathlib.Path.rename, shutil.rmtree
+    moves = fy.use("fy_unfinished_install")
+    real_trade = moves.trade_places
 
     def rename(self, target):
         if cut.go():
@@ -52,7 +55,14 @@ def cut_at(k):
         if cut.go():
             return real_rmtree(path, *a, **kw)
 
-    return cut, mock.patch.object(pathlib.Path, "rename", rename), mock.patch.object(shutil, "rmtree", rmtree)
+    def trade_places(one, other):
+        if cut.go():
+            return real_trade(one, other)
+
+    swaps = contextlib.ExitStack()
+    swaps.enter_context(mock.patch.object(pathlib.Path, "rename", rename))
+    swaps.enter_context(mock.patch.object(moves, "trade_places", trade_places))
+    return cut, swaps, mock.patch.object(shutil, "rmtree", rmtree)
 
 
 def fy_names():
@@ -232,7 +242,7 @@ class RecoverTests(unittest.IsolatedAsyncioTestCase):
             with mock.patch("subprocess.run", return_value=SMOKE_OK):
                 if prep:
                     await prep(fy)
-                cut, p1, p2 = cut_at(k)
+                cut, p1, p2 = cut_at(k, fy)
                 with p1, p2:
                     try:
                         await action(fy)

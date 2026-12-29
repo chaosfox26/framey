@@ -50,6 +50,9 @@ class Headset:
             folder.mkdir(parents=True)
         self.now = 1000.0
         self.backend.time = mock.Mock(monotonic=lambda: self.now, time=time.time)
+        self.main = 77
+        self.asked = 0
+        self.backend.main_pid = self.main_pid
         self.install()
         self.config({'points': [[40, 32], [50, 38], [60, 47], [70, 58], [80, 78], [90, 98]]})
         self.controller('valve')
@@ -88,9 +91,31 @@ class Headset:
         process.mkdir(exist_ok=True)
         folder = '/etc/frame-fan/fan' if who == 'ours' else '/usr/share/deckard-fan-control'
         (process / 'cmdline').write_text('/usr/bin/python\0-u\0%s/fancontrol.py\0--run\0' % folder)
-        ticks = int((9000 - seconds) * self.backend.TICKS)
+        ticks = round((8000 + self.now - seconds) * self.backend.TICKS)
         (process / 'stat').write_text('77 (fan (x) y) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n' % ticks)
-        (self.backend.PROC / 'uptime').write_text('9000.00 1.00\n')
+        self.clock()
+
+    def clock(self):
+        (self.backend.PROC / 'uptime').write_text('%.2f 1.00\n' % (8000 + self.now))
+
+    def main_pid(self):
+        self.asked += 1
+        return self.main
+
+    def program(self, *words, seconds=500, pid=77):
+        """SteamOS starts another program, or the same one in another way."""
+        self.controller('valve', seconds)
+        (self.backend.PROC / '77' / 'cmdline').write_text('\0'.join(words) + '\0')
+
+    def look(self, temp, pwm, times=1):
+        """The page asks every 2 seconds, with the headset this hot and the fan this fast."""
+        for _ in range(times):
+            self.now += 2
+            self.clock()
+            (self.cpu / 'temp1_input').write_text('%d\n' % (temp * 1000))
+            (self.fan / 'pwm1').write_text('%d\n' % pwm)
+            state = self.backend.state()
+        return state['control'], state['notices']
 
     def sensor(self, name, **files):
         folder = self.hwmon / name
@@ -274,6 +299,148 @@ class Notices(BackendTest):
         self.assertEqual(self.notices(), [])
         self.choose({'stock': True}, 500)
         self.headset.controller('valve')
+        self.assertEqual(self.notices(), [])
+
+    RENAMED = ('/usr/bin/python', '-u', '/usr/share/deckard-fan-control/fan-daemon.py', '--run')
+    RESTARTED = ('/usr/bin/python', '-u', '/usr/share/deckard-fan-control/fancontrol.py', '--start')
+
+    def test_a_renamed_program_is_not_called_nothing_and_not_yet_control(self):
+        for words in (self.RENAMED, self.RESTARTED, ('/usr/bin/fan-daemon',)):
+            with self.subTest(words=words):
+                self.headset.program(*words)
+                self.assertEqual(self.headset.look(60, 40, times=60), ('unsure', ['unproven']))
+                self.assertEqual(self.state()['applied'], {'stock': True})
+                self.assertFalse(self.state()['settling'])
+
+    def test_a_renamed_program_counts_once_the_fan_follows_the_heat(self):
+        self.headset.program(*self.RENAMED)
+        self.headset.look(60, 40, times=5)
+        self.assertEqual(self.headset.look(75, 48, times=2), ('unsure', ['unproven']), 'too early')
+        self.assertEqual(self.headset.look(75, 48, times=3), ('valve', []))
+        self.assertEqual(self.headset.look(60, 40, times=50), ('valve', []))
+        self.headset.program(*self.RENAMED, seconds=20)  # started again, so it has to show it again
+        self.assertEqual(self.headset.look(60, 40), ('unsure', ['unproven']))
+
+    def test_a_fan_that_does_not_follow_is_not_controlled(self):
+        looks = {
+            'never changes': [(50, 40), (60, 40), (75, 40), (85, 40), (60, 40)],
+            'full speed from the guard, then one write': [(80, 98), (70, 98), (60, 40), (50, 40)],
+            'changes the wrong way': [(75, 40), (60, 48), (75, 40), (60, 48)],
+            'changes without any heat': [(60, 40), (60, 48), (60, 40), (60, 48)],
+        }
+        for name, steps in looks.items():
+            with self.subTest(fan=name):
+                self.headset.program(*self.RENAMED, seconds=300 + len(name))
+                for temp, pwm in steps:
+                    self.assertEqual(self.headset.look(temp, pwm, times=6), ('unsure', ['unproven']))
+
+    def test_a_program_that_leaves_the_fan_slow_in_the_heat_is_no_control(self):
+        """From 95 degrees Valve's controller always asks for its top speed, 55. Below that it may stay slow."""
+        self.headset.program(*self.RENAMED)
+        self.assertEqual(self.headset.look(94, 35, times=60), ('unsure', ['unproven']))
+        self.assertEqual(self.headset.look(96, 55, times=60), ('unsure', ['hot', 'unproven']))
+        self.headset.program(*self.RENAMED, seconds=60)
+        self.assertEqual(self.headset.look(96, 49, times=5), ('unsure', ['hot', 'unproven']))
+        self.assertEqual(self.headset.look(96, 49, times=1), ('none', ['lost', 'hot']))
+        self.assertEqual(self.headset.look(60, 49, times=1), ('unsure', ['unproven']))
+        self.headset.look(96, 49, times=2)
+        self.headset.now += 3600  # nobody looked for an hour, so nobody knows what happened meanwhile
+        self.assertEqual(self.headset.look(96, 49), ('unsure', ['hot', 'unproven']))
+
+    def test_after_the_alarm_a_program_has_to_show_again_that_the_fan_follows(self):
+        self.headset.program(*self.RENAMED)
+        self.headset.look(60, 40, times=5)
+        self.assertEqual(self.headset.look(75, 48, times=5), ('valve', []))
+        self.assertEqual(self.headset.look(96, 40, times=8), ('none', ['lost', 'hot']))
+        self.assertEqual(self.headset.look(60, 40), ('unsure', ['unproven']))
+
+    def test_a_program_that_is_ended_again_and_again_at_full_speed_is_no_control(self):
+        """The guard ends a program that does nothing after 10 to 12 seconds, so each one looks steady for a moment."""
+        said = []
+        for _ in range(4):
+            self.headset.program(*self.RENAMED, seconds=0)
+            said.append([self.headset.look(60, 98) for _ in range(6)])
+        self.assertNotIn('lost', str(said[:2]), 'two starts are not enough')
+        self.assertEqual(said[2][-1], ('none', ['lost']))
+        self.assertNotIn('valve', str(said))
+
+    def test_trying_one_profile_after_another_is_no_alarm(self):
+        """Every choice starts the service again, and the guard's full speed is still there for 1 to 2 seconds."""
+        for name in ('a new name', 'the known name'):
+            for every in (4, 8, 12):
+                with self.subTest(program=name, every=every):
+                    for _ in range(12):
+                        self.choose(COOL, 0)
+                        if name == 'a new name':
+                            self.headset.program(*self.RENAMED, seconds=0)
+                        else:
+                            self.headset.controller('valve', seconds=0)
+                        said = [self.headset.look(60, 98)]
+                        said += [self.headset.look(60, 40) for _ in range(every // 2 - 1)]
+                        self.assertNotIn('lost', str(said))
+
+    def test_a_new_choice_does_not_silence_an_alarm(self):
+        self.headset.controller(None)
+        self.assertEqual(self.headset.look(60, 98, times=12), ('none', ['lost']))
+        self.choose(COOL, 0)
+        self.assertEqual(self.headset.look(60, 98, times=12), ('none', ['lost']))
+
+    def test_a_choice_dated_in_the_future_does_not_hide_a_loss(self):
+        """The headset's clock was ahead when the profile was chosen, and was set back later."""
+        self.choose(COOL, -86400)
+        self.headset.controller(None)
+        self.assertEqual(self.headset.look(60, 98, times=60), ('none', ['lost']))
+
+    def test_a_loss_right_after_a_choice_is_still_reported(self):
+        self.choose(COOL, 0)
+        self.headset.controller(None)
+        self.assertEqual(self.headset.look(60, 98, times=12), ('none', []))
+        self.choose(COOL, 21)
+        self.assertEqual(self.headset.look(60, 98, times=11), ('none', ['lost']))
+
+    def test_other_programs_in_the_service_are_not_control(self):
+        self.headset.program('/bin/sh', '-c', 'the watch of the guard')
+        self.headset.main = 0
+        self.assertEqual(self.headset.look(60, 40, times=15), ('none', ['lost']))
+        self.headset.main = 78  # not in the service any more
+        self.assertEqual(self.headset.look(60, 40), ('none', ['lost']))
+
+    def test_the_file_check_of_a_profile_is_not_a_new_program(self):
+        self.headset.apply(COOL)
+        self.headset.program('/bin/sh', '-c', 'sha256sum and more')
+        self.assertEqual(self.headset.look(60, 40, times=15), ('none', ['lost']))
+
+    def test_a_new_program_that_keeps_restarting_is_reported(self):
+        for _ in range(8):
+            self.headset.program(*self.RENAMED, seconds=0)
+            said = self.headset.look(60, 40, times=3)
+        self.assertEqual(said[1], ['lost'])
+
+    def test_systemd_is_asked_once_for_each_start_and_never_for_a_known_program(self):
+        self.headset.look(60, 40, times=9)
+        self.assertEqual(self.headset.asked, 0)
+        self.headset.program(*self.RENAMED)
+        self.headset.look(60, 40, times=9)
+        self.assertEqual(self.headset.asked, 1)
+
+    def test_the_main_program_is_read_from_systemd(self):
+        backend = load()
+        for printed, expected in {'77\n': 77, '0\n': 0, '': 0, 'x': 0}.items():
+            with mock.patch.object(backend.subprocess, 'run', return_value=mock.Mock(stdout=printed)) as run:
+                self.assertEqual(backend.main_pid(), expected)
+                self.assertIn('show', run.call_args[0][0])
+        with mock.patch.object(backend.subprocess, 'run', side_effect=OSError):
+            self.assertEqual(backend.main_pid(), 0)
+
+    def test_another_profile_than_the_last_choice_is_said(self):
+        self.headset.apply(COOL)
+        for choice in ({'stock': True}, {'points': [[40, 36], *COOL['points'][1:]]}):
+            self.choose(choice, 500)
+            self.assertEqual(self.notices(), ['differs'])
+            self.choose(choice, 2)
+            self.assertEqual(self.notices(), [])
+        self.choose(COOL, 500)
+        self.headset.backend.APPLIED.write_text(json.dumps({**COOL, 'max': True}))
         self.assertEqual(self.notices(), [])
 
     def test_heat_and_fan_faults(self):

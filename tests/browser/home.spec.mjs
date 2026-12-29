@@ -560,6 +560,23 @@ test("a check without a network says all of it", async ({ page }) => {
 	await shot(page, "check-no-network");
 });
 
+test("the question before an update that replaces the older Framey fits, also with a long version name", async ({
+	page,
+}) => {
+	await open(page);
+	const candidate = { tag: "v10.12.3-experimental.14", commit: "abc" };
+	instead.loader = async () => ({ commit: "1234567", kept: true });
+	instead.loader_check = async () => ({ loader: { state: "update", latest: candidate.tag.slice(1), candidate } });
+	await press(page, "Settings");
+	await press(page, "Check for updates");
+	await press(page, "Update Framey");
+	await expect(page.locator(".fyh-long")).toContainText(
+		"10.12.3-experimental.14 cannot be installed, nothing changes.",
+	);
+	await fits(page);
+	await shot(page, "update-question");
+});
+
 /* The words are all there, and none of them is hidden behind "…". */
 const whole = async (page, words) => {
 	const text = page.locator(".fyh-why");

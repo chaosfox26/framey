@@ -118,7 +118,7 @@ const makeDom = (options = {}) => {
 
 const registerAs = (FY, o) => winOf.get(FY).__bindFramey(o.id, "tok-" + o.id + "-0000", { name: o.name, short: o.short }).register(o);
 
-const readLoaderConstants = names => {
+const readLoaderConstants = (names, file = "framey.py") => {
   const program = `
 import ast, json, sys
 from pathlib import Path
@@ -136,7 +136,7 @@ def value(node):
     return ast.literal_eval(node)
 print(json.dumps({name: value(assignments[name]) for name in sys.argv[2:]}))
 `;
-  const result = spawnSync(process.env.FRAMEY_PYTHON || "python3", ["-I", "-c", program, path.join(ROOT, "framey.py"), ...names], {
+  const result = spawnSync(process.env.FRAMEY_PYTHON || "python3", ["-I", "-c", program, path.join(ROOT, file), ...names], {
     encoding: "utf8",
     timeout: 10000,
     maxBuffer: 1024 * 1024,

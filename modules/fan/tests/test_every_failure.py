@@ -89,6 +89,26 @@ class EveryFailure(unittest.TestCase):
         self.assertEqual((start["first"], start["then"], start["settled"]), ("valve --run", ["ours --run"], True), self.log)
         self.never_low(start)
 
+    def test_a_renamed_controller_of_valve_that_works_never_raises_the_alarm(self):
+        played = self.play('renamed_program')
+        said = [code for _, _, notices, _, _ in played['seen'] for code in notices]
+        self.assertNotIn('lost', said, self.log)
+        self.assertIn('unproven', said)
+        _, control, notices, reason, _ = played['seen'][-1]
+        self.assertEqual((played['active'], control, notices, reason), ('active', 'valve', ['fallback'], 'valve'), self.log)
+
+    def test_trying_profiles_while_valves_program_has_a_new_name_is_no_alarm(self):
+        seen = self.play('trying_profiles_with_a_new_program')['seen']
+        self.assertNotIn('lost', [code for _, _, notices, _, _ in seen for code in notices], self.log)
+        self.assertEqual((seen[-1][1], seen[-1][3]), ('unsure', 'valve'), self.log)
+
+    def test_a_new_program_that_does_not_control_the_fan_is_never_called_control(self):
+        for name in ('new_program_does_nothing', 'new_program_ignores_the_fan'):
+            with self.subTest(name=name):
+                seen = self.play(name)['seen']
+                self.assertNotIn('valve', [control for _, control, _, _, _ in seen], self.log)
+                self.assertIn('lost', [code for _, _, notices, _, _ in seen for code in notices], self.log)
+
     def test_our_controller_hangs(self):
         seen = self.play("our_controller_hangs")
         self.assertLess(seen["full_after"], 13, self.log)

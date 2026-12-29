@@ -76,6 +76,27 @@ test("a launcher that opens again after a launch is not still marked busy", asyn
   assert.equal(e.sent("panel_launch").length, 2);
 });
 
+test("Escape closes the strip of tiles, also while a page opens and after one did not open", async t => {
+  const e = boot(t);
+  plugin(e, "p");
+  const escape = () => e.document.activeElement.dispatchEvent(new e.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const closes = when => {
+    assert.ok(e.panel.contains(e.document.activeElement), when + ": the focus is on the strip");
+    escape();
+    assert.equal(e.FY.panelOpen, false, when);
+    assert.equal(e.K.tab(), "#launcher", when + ": no other page was opened");
+  };
+  e.K.openLauncher();
+  closes("just opened");
+  e.K.openLauncher(); e.tile("p").focus(); e.tile("p").click();
+  closes("while a page opens");
+  e.K.openLauncher(); e.tile("p").focus(); e.tile("p").click();
+  e.answer(e.sent("panel_launch").at(-1), { error: "target unavailable" });
+  await flush();
+  assert.ok(e.button("Retry opening page"));
+  closes("after a page did not open");
+});
+
 test("failed launch stays in the launcher with a bounded recovery action", async t => {
   const e = boot(t);
   e.K.openLauncher();

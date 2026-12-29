@@ -214,6 +214,12 @@ class LoaderSwap(Base):
     def package(self):
         return H.full_tree()
 
+    def on_a_disk_that_cannot_trade_places(self):
+        part = self.fy.use("fy_unfinished_install")
+        patch = mock.patch.object(part, "trade_places", lambda one, other: False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def install_and_crash_after(self, n):
         sha = "c" * 40
         self.loader.net.archive("chaosfox26", "framey", sha, H.mkzip(self.package(), top="framey-" + sha))
@@ -234,12 +240,17 @@ class LoaderSwap(Base):
         root = self.fy.ROOT.resolve()
         (root / "plugins" / "mine").mkdir(parents=True, exist_ok=True)
         (root / "plugins" / "mine" / "x.txt").write_text("keep")
+        self.on_a_disk_that_cannot_trade_places()
         self.install_and_crash_after(1)
         self.assertFalse((root / "framey.py").exists())
         self.assertTrue((self.fy.sib(".bak") / "framey.py").is_file())
         self.fy.heal_loader()
         self.assertTrue((root / "framey.py").is_file())
         self.assertEqual((root / "plugins" / "mine" / "x.txt").read_text(), "keep")
+
+    def test_the_same_crash_there_and_a_later_one(self):
+        self.on_a_disk_that_cannot_trade_places()
+        self.test_crash_after_the_new_loader_is_in_place_gets_its_plugins_back()
 
     def test_crash_after_the_new_loader_is_in_place_gets_its_plugins_back(self):
         root = self.fy.ROOT.resolve()

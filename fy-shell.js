@@ -195,8 +195,11 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		else focusTab();
 	};
 	const back = headButton("Back", "back", goBack);
-	/* The window of its own shows Back only when it leads to Framey's first screen. */
-	const backShown = () => (core.singleWindow() ? back.dataset.fyShown === "true" : back.style.display !== "none");
+	/* The window of its own shows Back only when it leads to Framey's first screen; the strip of tiles never shows it. */
+	const backShown = () => {
+		if (currentTab === "#launcher") return false;
+		return core.singleWindow() ? back.dataset.fyShown === "true" : back.style.display !== "none";
+	};
 	back.classList.add("fy-back");
 	title.className = "fy-title";
 	const close = headButton("Close", "close", () => go(false));

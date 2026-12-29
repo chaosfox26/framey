@@ -365,17 +365,23 @@ test("the message about a new Framey leads to a button that updates it", async t
 	assert.match(env.said(), /Check every day/);
 });
 
-test("the older Framey that is kept is only let go when the person agrees", async t => {
+test("an update leaves the older Framey that is kept to the service, and says when it goes", async t => {
 	const newer = { loader: { state: "update", latest: "9.0.0", candidate: { tag: "v9.0.0", commit: "abc" } } };
-	const env = await open(t, { loader: { kept: true }, loader_check: newer, loader_done: { error: "Made-up fault" } });
+	const env = await open(t, { loader: { kept: true }, loader_check: newer, loader_update: { error: "Made-up fault" } });
 	await env.press("Settings");
+	await env.press(/^Updates/);
+	assert.match(env.said(), /go back a version/, "the row names the way back");
+	assert.doesNotMatch(env.said(), /Finish the last update/, "nothing has to be finished");
+	await env.press("Back");
 	await env.press("Check for updates");
 	await env.press("Update Framey");
-	assert.match(env.said(), /You cannot go back to that one any more\./);
-	assert.equal(env.sent("loader_done").length, 0);
+	assert.match(env.said(), /After this update, that is the Framey you use now, and the older one kept today goes\./);
+	assert.match(env.said(), /If Framey 9\.0\.0 cannot be installed, nothing changes\./);
+	assert.equal(env.sent("loader_update").length, 0, "it asks first");
 	await env.press("Update");
-	assert.equal(env.sent("loader_update").length, 0, "nothing is updated when the older copy could not be let go");
+	assert.equal(env.sent("loader_update").length, 1);
 	assert.match(env.said(), /Made-up fault/);
+	assert.equal(env.sent("loader_done").length, 0, "the page never deletes the older copy itself");
 });
 
 test("the message and the updates found survive the window being loaded again", async t => {

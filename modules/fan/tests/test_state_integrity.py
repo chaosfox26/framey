@@ -21,12 +21,14 @@ YAML = 'fan_min_speed: 0\nfan_charging_min_speed: 0\nfan_max_speed: 0\nfan_hyste
 class ApplyFixture:
     def __init__(self):
         tree = ast.parse((ROOT / 'fan-apply.py').read_text())
-        names = {'go_stock', 'invalidate_stamp', 'sub', 'interp', 'valid_points', 'parse', 'switch', 'reason_for', 'recorded_reason', 'say', 'build', 'in_place'}
+        names = {'go_stock', 'invalidate_stamp', 'sub', 'interp', 'valid_points', 'parse', 'switch', 'reason_for', 'recorded_reason', 'say', 'build', 'in_place', 'cannot'}
         definitions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
         start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Tuple))
         self.recovery = compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.If) and '--stock' in ast.unparse(n.test)], type_ignores=[]), 'recovery', 'exec')
         self.reasons = next((ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'REASONS'), ())
         self.tail = compile(ast.Module(body=tree.body[start:], type_ignores=[]), 'apply-fixture', 'exec')
+        early = [n for n in tree.body[:start] if isinstance(n, ast.If) and 'STARTING' in ast.unparse(n)]
+        self.early = compile(ast.Module(body=early, type_ignores=[]), 'early-fixture', 'exec')
         self.files = {'yaml': YAML}
         self.events = []
         self.now = 1000.0
@@ -40,7 +42,7 @@ class ApplyFixture:
             'time': SimpleNamespace(time=lambda: self.now, sleep=self.sleep),
             'read_request': lambda: self.request, 'open': self.open, 'write': self.write,
             'patched': self.patched, 'restart': lambda *_: self.events.append(('restart',)),
-            'VALVE': 'valve', 'SUMS': 'sums', 'file_sums': lambda: 'inert sums', 'copy_helpers': lambda: None,
+            'VALVE': 'valve', 'VALVE_UNIT': 'unit file', 'SUMS': 'sums', 'file_sums': lambda: 'inert sums', 'copy_helpers': lambda: None,
             'hashlib': hashlib, 'write_guard': lambda: self.events.append(('guard',)),
             'last_resort': lambda: self.events.append(('last resort',)),
             'max_fan': lambda: True, 'sc': lambda *a, **k: self.events.append(('service', *a)),
@@ -403,6 +405,40 @@ class StateIntegrity(unittest.TestCase):
                 self.assertIn('dropin', fixture.files)
                 self.assertEqual(self.start(fixture, REQUEST), [])
 
+    def give_up(self, fixture, request):
+        """The start check waited, and no controller came."""
+        fixture.request = request
+        fixture.events.clear()
+        fixture.ns.update(STARTING=True, controller_runs=lambda: False, REQUEST='request')
+        fixture.files['request'] = 'something'
+        with self.assertRaises(SystemExit) as ended:
+            exec(fixture.early, fixture.ns)
+        self.assertIn('no controller', str(ended.exception.code))
+        return fixture.events
+
+    def test_a_start_that_gives_up_says_so(self):
+        fixture = ApplyFixture()
+        self.assertEqual(self.give_up(fixture, REQUEST), [('write', 'applied')])
+        late = {'stock': True, 'fallback': True, 'reason': 'late'}
+        self.assertEqual(json.loads(fixture.files['applied']), late)
+        self.assertEqual(self.give_up(fixture, REQUEST), [], 'the same words were written again')
+
+    def test_a_start_that_gives_up_leaves_the_rest_alone(self):
+        def damaged():
+            raise ValueError
+        fixture = ApplyFixture()
+        self.assertEqual(self.give_up(fixture, {'stock': True}), [])
+        fixture.ns['read_request'] = damaged
+        self.assertEqual(self.give_up(fixture, None), [])
+        fixture = ApplyFixture()
+        fixture.apply(REQUEST)
+        self.assertEqual(self.give_up(fixture, REQUEST), [], 'the profile is still switched on')
+
+    def test_a_missing_file_of_valve_is_a_new_steamos_and_not_a_disk_fault(self):
+        ns = ApplyFixture().ns
+        for path, reason in {'valve/fancontrol.py': 'valve', 'unit file': 'valve', '/etc/frame-fan/x': 'files'}.items():
+            self.assertEqual(ns['reason_for'](FileNotFoundError(errno.ENOENT, 'gone', path)), reason)
+
     def test_a_start_with_stock_chosen_ends_an_older_profile(self):
         fixture = ApplyFixture()
         fixture.apply(REQUEST)
@@ -420,6 +456,29 @@ class StateIntegrity(unittest.TestCase):
         fixture.fail_patch = False  # a later update fits again
         self.start(fixture, REQUEST)
         self.assertEqual(json.loads(fixture.files['applied']), REQUEST)
+
+    def test_a_program_with_a_new_name_counts_after_10_seconds(self):
+        tree = ast.parse((ROOT / 'fan-apply.py').read_text())
+        code = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'controller_runs']
+        clock = SimpleNamespace(now=0.0)
+
+        def wait(pids, words=b'/usr/share/deckard-fan-control/fan-daemon.py\0--run\0'):
+            clock.now, start = 0.0, 0.0
+            ns = {
+                'subprocess': subprocess, 'open': lambda *a: io.BytesIO(words),
+                'sc': lambda *a, **k: SimpleNamespace(stdout=str(pids(clock.now)).encode()),
+                'time': SimpleNamespace(monotonic=lambda: clock.now, sleep=lambda s: setattr(clock, 'now', clock.now + s)),
+            }
+            exec(compile(ast.Module(body=code, type_ignores=[]), 'wait', 'exec'), ns)
+            return ns['controller_runs'](), clock.now
+
+        self.assertEqual(wait(lambda now: 5, b'python\0/usr/x/fancontrol.py\0--start\0'), (True, 0))
+        found, took = wait(lambda now: 5)
+        self.assertTrue(found and 10 <= took < 12, took)
+        found, took = wait(lambda now: 5 if now < 8 else 6)
+        self.assertTrue(found and 18 <= took < 20, took)
+        self.assertEqual(wait(lambda now: 0), (False, 60))
+        self.assertEqual(wait(lambda now: int(now / 5) + 1), (False, 60), 'it keeps restarting')
 
     def test_the_start_service_is_installed_switched_on_and_removed(self):
         library = (ROOT / 'root-lib.sh').read_text()

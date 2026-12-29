@@ -3,6 +3,7 @@
 import pathlib
 import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -51,6 +52,13 @@ class EmptiedTests(FreshCase):
         for kind in ("empty", "cut short", "missing"):
             with self.subTest(kind=kind):
                 await self.repaired("fy_core_layout.py+fy_session.py", kind)
+
+    async def test_a_framey_that_another_test_left_does_not_fill_the_gap(self):
+        with tempfile.TemporaryDirectory() as left:
+            for part in ("framey.py", "fy_session.py"):
+                shutil.copy(H.REPO / part, left)
+            with mock.patch.object(sys, "path", [*sys.path, left]):
+                await self.repaired("fy_session.py", "missing")
 
     async def test_an_emptied_file_brings_the_backup_back_at_the_next_start(self):
         def back_up(loader):

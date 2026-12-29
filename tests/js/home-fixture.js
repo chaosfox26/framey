@@ -51,7 +51,10 @@ const open = async (t, answers = {}, { without = [], memory, session } = {}) => 
 		if (!call.id) return;
 		const reply = replies[call.method];
 		if (reply === null) return;
-		setImmediate(() => env.answer(call, typeof reply === "function" ? reply(call.arg) : (reply ?? {})));
+		setImmediate(async () => {
+			const value = typeof reply === "function" ? reply(call.arg) : (reply ?? {});
+			env.answer(call, value instanceof Promise ? await value : value);
+		});
 	});
 	env.window.Framey.pages = {};
 	PAGES.filter(file => !without.includes(file)).forEach(env.load);

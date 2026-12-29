@@ -473,15 +473,16 @@ const SCREENS = [
 	],
 	[
 		"an update while the older Framey is still kept",
-		{ loader: { kept: true }, loader_check: newer, loader_done: { ok: true }, loader_update: { ok: true } },
+		{ loader: { kept: true }, loader_check: newer, loader_update: { ok: true } },
 		["Settings", "Check for updates", "Update Framey"],
 		{
 			...BACK,
 			Cancel: shows(/Framey 9\.0\.0 is ready/),
-			Update: env => {
-				sends("loader_done")(env);
-				sends("loader_update", { confirm: false, candidate: { tag: "v9.0.0", commit: "abc" } })(env);
-			},
+			Update: sends(
+				"loader_update",
+				{ confirm: false, candidate: { tag: "v9.0.0", commit: "abc" } },
+				/Updated\. Framey is restarting\./,
+			),
 		},
 	],
 	[

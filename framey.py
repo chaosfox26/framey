@@ -31,7 +31,6 @@ CALLER_EPOCH = 0
 CALLER_GENERATIONS = collections.Counter()
 STEAM_SURFACE_TARGETS = set()
 
-
 LOADER = "https://github.com/chaosfox26/framey"
 LOADER_REPO = tuple(LOADER.split("/")[3:5])
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -51,6 +50,7 @@ UPDATE_PAGE = ("fy_state", "fy_updates")
 GITHUB = ("api.github.com", "github.com", "codeload.github.com")
 HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 NOT_FRAMEY = "There is something called %s here, and Framey did not make it or cannot tell that it did. Nothing was changed. Move or rename it, then try again."
+STILL_THERE = "Plugins or store files are still in the folder of the previous version, so nothing was changed. Restart Framey, then try again."
 GO_BACK = "The previous version is still here and it works. Choose Use previous version instead."
 BAD_BACKUP = "The previous version is incomplete or does not start, so nothing was changed. Choose Repair Framey instead."
 APP_BUSY = "The Framey App is installing Framey right now. Wait until it is done, then try again."
@@ -137,14 +137,6 @@ PANEL = False
 UI_SURFACE = "main"
 UI_RESTORE = None
 SURFACES = {}
-RM = "document.querySelectorAll('[data-fy]').forEach(e=>e.remove());"
-WIPE = RM + "delete window.Framey"
-WIPE_BAR = (
-    "window.FYBar&&window.FYBar.dispose&&window.FYBar.dispose();window.FYObs&&window.FYObs.disconnect();"
-    + RM
-    + "delete window.FYBar;delete window.FYObs"
-)
-WIPES = {"main": WIPE, "bar": WIPE_BAR, "panel": WIPE}
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 started_at = time.time()
@@ -283,9 +275,8 @@ def loader_stage_owned(path):
             return False
         if any(os.path.lexists(path / name) for name in HELD):
             return False  # A person's copy. Framey takes both out of its own leftovers first.
-        if not any(path.iterdir()):
-            return True
-        return STAGE_MARK.startswith((path / ".framey-stage").read_bytes())
+        empty = not any(path.iterdir())
+        return empty or STAGE_MARK.startswith((path / ".framey-stage").read_bytes())
     except OSError:
         return False
 
@@ -300,7 +291,8 @@ def mark_stage(path):
 def unmark(path):
     """The Framey in use has no mark, so a copy that a person makes of it has none either."""
     try:
-        (path / ".framey-stage").unlink(missing_ok=True)
+        for name in (".framey-stage", ".framey-traded"):
+            (path / name).unlink(missing_ok=True)
     except OSError as e:
         log("a mark was left in", path.name + ":", e)
 
@@ -323,13 +315,13 @@ def clear_stage(path):
         rmtree(path)
 
 
-def mark_backup(path):
-    """Framey made this backup, so it may delete it later even if a cut leaves only half of it."""
-    if not own_work(path) and not made(path):
+def mark_backup(path, known=False):
+    """Framey made this copy, so it may delete it later even if a cut leaves only half of it."""
+    if not own_work(path) and (known or not made(path)):
         try:
             mark_stage(path)
         except OSError as e:
-            log("the backup could not be marked as Framey's:", e)
+            log(path.name, "could not be marked as Framey's, so it may stay:", e)
 
 
 def damaged():
@@ -369,18 +361,32 @@ def app_kept_out(wait=0):
             os.close(fd)
 
 
-def leftovers():
+def leftovers(held=True):
+    """Only the stage, if the lock could not be checked: an older copy may then be in use."""
     L = ROOT.resolve()
-    return [p for p in (sib(".new"), *L.parent.glob(L.name + ".aside*")) if os.path.lexists(p)]
+    names = (sib(".new"), *(L.parent.glob(L.name + ".aside*") if held else ()))
+    return [p for p in names if os.path.lexists(p)]
+
+
+def clear(stages):
+    """Delete those that are ours. What cannot be deleted stays, in nobody's way."""
+    for stage in stages:
+        try:
+            if loader_stage_owned(stage):
+                clear_stage(stage)
+            else:
+                log("loader recovery kept unrecognised staging folder:", stage.name)
+        except OSError as e:
+            log(stage.name, "could not be deleted:", e)
 
 
 def heal_loader():
     """Repair Framey's own folder. True means the files under this process were replaced."""
     L, bak, unfinished = ROOT.resolve(), sib(".bak"), use("fy_unfinished_install")
-    unmark(L)
     if unfinished:
         unfinished.finish_resets(CONF.parent / "plugins", log)
     if not (bak.is_dir() or sib(".next").is_dir() or leftovers()):
+        unmark(L)
         return False
     for wait in (0, APP_WAIT):
         with app_kept_out(wait) as held:
@@ -393,6 +399,11 @@ def heal_loader():
 
 
 def heal(L, bak, held, unfinished):
+    new, note = sib(".new"), L / ".framey-traded"
+    if note.is_file() and new.is_dir() and note.read_bytes() == b"%d" % new.lstat().st_ino:
+        carry(new, L)  # The power went while an update was put in place.
+        keep_replaced(new, held)
+    unmark(L)
     whole, both, restored = loader_ok(L), clash(L, bak), False
     if bak.is_dir() and (not whole or damaged()):
         if own_work(L):
@@ -404,17 +415,12 @@ def heal(L, bak, held, unfinished):
     fetched = unfinished and unfinished.bring_back(L, sib(".next"), bak, held, log)
     if bak.is_dir():
         # Also into a damaged Framey: while the backup holds them, nothing can replace it.
-        for k in () if fetched else HELD:
-            if (bak / k).exists() and not (L / k).exists():
-                (bak / k).rename(L / k)
+        if not fetched:
+            carry(bak, L)
         (L / "plugins").mkdir(exist_ok=True)
     if unfinished and held:
         unfinished.part_ways(L, bak, made_backup, functools.partial(drop_bad_backup, held), log)
-    for stage in leftovers() if whole and held else ():
-        if loader_stage_owned(stage):
-            clear_stage(stage)
-        else:
-            log("loader recovery kept unrecognised staging folder:", stage.name)
+    clear(leftovers() if whole and held else ())
     return restored
 
 
@@ -539,10 +545,8 @@ def open_package(data, key):
         for n in names
     ):
         return {"error": "zip has unsafe paths or too many files"}
-    if (
-        any(i.file_size > ENTRY_MAX for i in infos.values())
-        or sum(i.file_size for i in infos.values()) > TOTAL_MAX
-    ):
+    sizes = [i.file_size for i in infos.values()]
+    if max(sizes, default=0) > ENTRY_MAX or sum(sizes) > TOTAL_MAX:
         return {"error": "zip too large unpacked"}
     base = ""
     if key not in names:
@@ -611,39 +615,30 @@ def clash(L, bak):
     return any([not (emptied(bak / k) or emptied(L / k)) for k in both])
 
 
+def carry(source, target):
+    """Plugins and store move along in one rename each, unless the target has its own."""
+    for k in HELD:
+        if (source / k).exists() and (emptied(target / k) or not os.path.lexists(target / k)):
+            (source / k).rename(target / k)
+
+
 def back(L, bak, held=None):
     """Put the backup in Framey's place, with the plugins. The caller holds the App's lock."""
     if clash(L, bak):
         raise OSError("loader and backup both hold plugins or store; not rolling back")
-    for k in HELD:
-        if (L / k).exists():
-            (L / k).rename(bak / k)
-    aside = next(p for n in range(100) if not os.path.lexists(p := sib(".aside%s" % (n or ""))))
-    had, ours = L.exists(), made(L)
-    if ours:
-        try:
-            mark_stage(L)
-        except OSError as e:
-            log("the replaced copy will not be cleaned up by itself:", e)
-    elif had:
-        log("the replaced copy may be your own work, so it was kept as", aside.name)
-    if had:
-        L.rename(aside)
+    carry(L, bak)
+    aside = put_away(L, made(L), ".aside") if L.exists() else None
     try:
         bak.rename(L)
     except OSError:
-        if had:
+        if aside:
             aside.rename(L)
-        for k in HELD:
-            if (bak / k).exists():
-                (bak / k).rename(L / k)
+        carry(bak, L)
         raise
     unmark(L)
-    for k in HELD:  # An older App knows no lock, and may have moved them back meanwhile.
-        if (aside / k).exists() and (emptied(L / k) or not os.path.lexists(L / k)):
-            (aside / k).rename(L / k)
-    if ours and held:
-        clear_stage(aside)
+    if aside:
+        carry(aside, L)  # An older App knows no lock, and may have moved them back meanwhile.
+        clear([aside] if held else ())
 
 
 def needs(src):
@@ -675,40 +670,60 @@ def made_backup(bak):
 
 
 def drop_bad_backup(held=None):
-    """Make room when no button could use the backup."""
+    """Make room if the backup holds plugins that Framey has too. True if it works: use it instead."""
     bak = sib(".bak")
-    if not made_backup(bak) or not clash(ROOT, bak) and loader_ok(bak) and starts(bak):
-        return
+    if not made_backup(bak):
+        return None
     if any(os.path.lexists(bak / k) and not (ROOT / k).exists() for k in HELD):
-        return  # A start brings these back into Framey. It says why if it cannot.
-    put_away(bak, held)
+        return loader_ok(bak)  # A start brings these back into Framey. It says why if it cannot.
+    if not clash(ROOT, bak) and loader_ok(bak) and starts(bak):
+        return True
+    if any(os.path.lexists(bak / k) for k in HELD):
+        put_away(bak, held)
 
 
-def put_away(bak, held):
-    """Delete a backup. It only gets another name if it holds plugins or the App may be at work."""
-    if held and not any(os.path.lexists(bak / k) for k in HELD):
-        mark_backup(bak)
-        return clear_stage(bak)
-    names = (".before-framey%s" % (n and "-%d" % n or "") for n in range(1000))
-    free = next(p for p in map(sib, names) if not os.path.lexists(p))
-    bak.rename(free)
-    log("the previous version was not deleted but kept as", free.name)
+def keep_replaced(old, held):
+    """The copy just replaced becomes the backup. Returns where the older backup went, if any."""
+    bak, gone = sib(".bak"), None
+    if os.path.lexists(bak):
+        gone = put_away(bak, held and ((bak / ".version").is_file() or not entries(bak)))
+    try:
+        old.rename(bak)
+    except OSError:
+        if gone:
+            gone.rename(bak)
+        raise
+    mark_backup(bak)
+    return gone
+
+
+def put_away(copy, may_go, kind=".before-framey"):
+    """Rename a copy, and return its new path. If it may go, clear() deletes it later."""
+    may_go = may_go and not any(os.path.lexists(copy / k) for k in HELD)
+    if may_go:
+        mark_backup(copy, True)
+        kind = ".aside"
+    names = (sib(kind + (n and "-%d" % n or "")) for n in range(1000))
+    gone = next(p for p in names if not os.path.lexists(p))
+    copy.rename(gone)
+    if not may_go:
+        log("a copy that Framey may not delete was kept as", gone.name)
+    return gone
 
 
 def no_room():
     """Why Framey cannot be replaced now, if so."""
-    if bak_busy():
-        return bak_busy()
     if os.path.lexists(sib(".new")) and not loader_stage_owned(sib(".new")):
         return {"error": "Framey staging folder is occupied; existing files were kept"}
+    return bak_busy()
 
 
 def bak_busy():
     bak = sib(".bak")
     if os.path.lexists(bak) and not made_backup(bak):
         return {"error": NOT_FRAMEY % bak.name}
-    if bak.exists():
-        return {"error": "Finish the previous Framey update first (Done or Roll back)"}
+    if any(os.path.lexists(bak / name) for name in HELD):
+        return {"error": STILL_THERE}
 
 
 async def loader_step(job, stage, state, error=None, measured=None):
@@ -753,18 +768,9 @@ async def install_loader(tag, sha, repair=False):
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(z.read(info))
+            if name.endswith(".py"):
+                compile(z.read(info), name, "exec")
         (stage / ".version").write_text(sha)
-        src = (stage / "framey.py").read_text()
-        compile(src, "framey.py", "exec")
-        for f in needs(src):
-            if (
-                not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}(?:/[A-Za-z0-9_.-]{1,64})*", f)
-                or any(x in (".", "..") for x in f.split("/"))
-                or not (stage / f).is_file()
-            ):
-                raise ValueError("the package has no " + f)
-            if f.endswith(".py"):
-                compile((stage / f).read_text(), f, "exec")
         if not starts(stage):
             raise ValueError("the new loader does not start")
 
@@ -779,8 +785,7 @@ async def install_loader(tag, sha, repair=False):
         at = "unpack"
         try:
             await loader_step(job, "unpack", "running")
-            if loader_stage_owned(new):
-                clear_stage(new)
+            clear(leftovers(held))
             new.mkdir(mode=0o700)
             mark_stage(new)
             await asyncio.to_thread(fill, new)
@@ -788,16 +793,22 @@ async def install_loader(tag, sha, repair=False):
             await loader_step(job, "unpack", "ok")
             at = "swap"
             await loader_step(job, "swap", "running")
-            mark_backup(L)
-            L.rename(bak)
+            part = use("fy_unfinished_install")
+            old = new if part and part.trade_places(L, new) else bak
+            # Only without that trade can a power cut leave no Framey, until the App tidies up.
+            gone = keep_replaced(L, held) if old == bak else None
             try:
-                new.rename(L)
-                for k in HELD:
-                    if (bak / k).exists() and not (L / k).exists():
-                        (bak / k).rename(L / k)
+                if old == bak:
+                    new.rename(L)
+                carry(old, L)
                 (L / "plugins").mkdir(exist_ok=True)
+                if old == new:
+                    await sync_disk()
+                    keep_replaced(new, held)
             except Exception:
-                back(L, bak, held)
+                back(L, old, held)
+                if gone:
+                    gone.rename(bak)
                 raise
             unmark(L)
             await loader_step(job, "swap", "ok")
@@ -805,22 +816,17 @@ async def install_loader(tag, sha, repair=False):
             await loader_step(job, at, "fail", str(e) or type(e).__name__)
             return {"error": "Framey update not applied: " + (str(e) or type(e).__name__)}
         finally:
-            if loader_stage_owned(new):
-                clear_stage(new)
+            clear(leftovers(held))
     await loader_step(job, "reload", "ok")
     return {"ok": "framey", "tag": tag, "restart": True}
 
 
-loader_install = install_loader
-
-
 async def loader_update(arg):
     candidate = arg.get("candidate") if isinstance(arg, dict) else None
-    if candidate is not None and (
-        not isinstance(candidate, dict)
-        or not isinstance(candidate.get("tag"), str)
-        or not isinstance(candidate.get("commit"), str)
-        or not SHA.fullmatch(candidate["commit"])
+    if candidate is not None and not (
+        isinstance(candidate, dict)
+        and isinstance(candidate.get("tag"), str)
+        and SHA.fullmatch(str(candidate.get("commit")))
     ):
         return {"error": "Invalid Framey release selection; check for updates again"}
     repair = isinstance(arg, dict) and arg.get("repair") is True
@@ -828,9 +834,8 @@ async def loader_update(arg):
         with app_kept_out() as held:
             if held is False:
                 return {"error": APP_BUSY}
-            await asyncio.to_thread(drop_bad_backup, held)
-        if loader_ok(sib(".bak")) and not own_work(sib(".bak")):
-            return {"error": GO_BACK}
+            if await asyncio.to_thread(drop_bad_backup, held):
+                return {"error": GO_BACK}
     u = None if repair or not use("fy_github") else upd()
     if bak_busy():
         return bak_busy()
@@ -847,7 +852,7 @@ async def loader_update(arg):
             tag, sha = await asyncio.to_thread(newest)
     except Exception as e:
         return {"error": why(e)}
-    if candidate is not None and (candidate["tag"] != tag or candidate["commit"] != sha):
+    if candidate is not None and (candidate["tag"], candidate["commit"]) != (tag, sha):
         return {"error": "Framey release changed; check for updates again"}
     return await install_loader(tag, sha, repair)
 
@@ -859,11 +864,10 @@ async def loader_done(_):
     with app_kept_out() as held:
         if held is False:
             return {"error": APP_BUSY}
-        if any(os.path.lexists(bak / name) for name in HELD):
-            return {"error": "your plugins or store are still in the backup folder; not finishing"}
-        if not made_backup(bak):
-            return {"error": NOT_FRAMEY % bak.name}
+        if bak_busy():
+            return bak_busy()
         put_away(bak, held)
+        clear(leftovers() if held else ())
     return {"ok": True}
 
 
@@ -886,13 +890,9 @@ async def loader_roll(_):
 def restart():
     import subprocess
 
-    subprocess.Popen(
-        ["systemctl", "--user", "restart", "framey.service"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    quiet = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
+    command = ["systemctl", "--user", "restart", "framey.service"]
+    subprocess.Popen(command, start_new_session=True, **quiet)
 
 
 async def rescue(broken, stop):

@@ -29,7 +29,7 @@ GUARD = OVERRIDES + "/frame-fan-guard.conf"
 DROPIN = OVERRIDES + "/frame-fan.conf"
 # Why Valve's control had to take over. Only one of these words is written down, never the text of the
 # error, which can hold private paths. backend.py has the same list, and main.js has the sentences.
-REASONS = ("valve", "settings", "full", "files", "start", "stopped", "other")
+REASONS = ("valve", "settings", "full", "files", "start", "stopped", "late", "other")
 # Shell that writes full speed and checks it. It needs no file of ours. In a unit, $$ means $.
 FULL = (
     "for i in 1 2 3 4 5; do for d in /sys/class/hwmon/*; do"
@@ -329,6 +329,9 @@ def say(text):
 
 
 def reason_for(error):
+    gone = error.filename if isinstance(error, FileNotFoundError) else ""
+    if str(gone).startswith((VALVE + "/", VALVE_UNIT)):
+        return "valve"  # a new SteamOS has it under another name
     if isinstance(error, OSError):
         return "full" if error.errno in (errno.ENOSPC, errno.EDQUOT) else "files"
     if isinstance(error, (RuntimeError, subprocess.SubprocessError)):
@@ -346,6 +349,13 @@ def recorded_reason():
         return record["reason"] if record["fallback"] and record["reason"] in REASONS else None
     except Exception:
         return None
+
+
+def cannot(reason):
+    """The chosen profile cannot be switched on at this start. Say why, and leave the fan service alone."""
+    if recorded_reason() != reason:
+        say("the chosen profile is not switched on, reason: %s" % reason)
+        write(APPLIED, json.dumps({"stock": True, "fallback": True, "reason": reason}))
 
 
 def go_stock(fallback, reason=None):
@@ -375,15 +385,25 @@ def go_stock(fallback, reason=None):
 
 
 def controller_runs(seconds=60):
-    """Wait until a controller runs, so that the file check before its start is over."""
+    """Wait until a controller runs, so that the file check before its start is over.
+
+    A new SteamOS may give Valve's controller another name, so any other main program of the service
+    counts after 10 seconds. The file check never takes that long.
+    """
+    main = since = None
     for _ in range(seconds * 2):
         try:
             shown = sc(
                 "show", "-p", "MainPID", "--value", "deckard-fan-control", capture_output=True
             )
-            with open("/proc/%d/cmdline" % int(shown.stdout or 0), "rb") as f:
+            pid = int(shown.stdout or 0)
+            if pid != main:
+                main, since = pid, time.monotonic()
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
                 if any(word.endswith(b"/fancontrol.py") for word in f.read().split(b"\0")):
                     return True
+            if pid and time.monotonic() - since >= 10:
+                return True
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
         time.sleep(0.5)
@@ -445,6 +465,12 @@ def switch(param, f, c):
 if STARTING and not os.path.exists(REQUEST):
     raise SystemExit(0)  # nobody has chosen anything yet
 if STARTING and not controller_runs():
+    # Nothing to compare or restart now. With an override, the page sees by itself what runs.
+    try:
+        if not os.path.exists(DROPIN) and read_request().get("stock") is not True:
+            cannot("late")
+    except (OSError, ValueError, AttributeError):
+        pass
     raise SystemExit("no controller is running, so the profile is not changed now")
 
 if not os.environ.get("FRAME_FAN_LOCKED"):
@@ -505,10 +531,7 @@ if STARTING and not os.path.exists(DROPIN):
         build(param, f, c)
     except Exception as error:
         # Valve's controller runs already, so leave it alone. The next start tries again.
-        failed = {"stock": True, "fallback": True, "reason": reason_for(error)}
-        if recorded_reason() != failed["reason"]:
-            say("the chosen profile cannot be set up, reason: %s" % failed["reason"])
-            write(APPLIED, json.dumps(failed))
+        cannot(reason_for(error))
         raise SystemExit(0)
 request_key = json.dumps(req, sort_keys=True)
 try:

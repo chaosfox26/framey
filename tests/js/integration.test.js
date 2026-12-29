@@ -697,8 +697,8 @@ t("bar reinjection after the loader's wipe: one button, one label, one style eac
   assert.equal(b.dots(), 1);
 });
 
-t("loader constants used by this test still match framey.py", () => {
-  assert.deepStrictEqual(readLoaderConstants(["RM", "WIPE", "WIPE_BAR"]), { RM, WIPE, WIPE_BAR });
+t("the clean-up scripts used by this test still match fy_session.py", () => {
+  assert.deepStrictEqual(readLoaderConstants(["WIPE", "WIPE_BAR"], "fy_session.py"), { WIPE, WIPE_BAR });
 });
 
 t("size and hygiene of the glue: no HTML injection, bounded payload and spacing", () => {

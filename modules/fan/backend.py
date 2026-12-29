@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import time
 
 CONF = pathlib.Path.home() / ".config/frame-fan"
@@ -23,10 +24,11 @@ TICKS = os.sysconf("SC_CLK_TCK")
 STEADY = 10  # seconds a controller has to run before it counts as working
 PATIENCE = 20  # seconds without a working controller before that is a fault
 SWITCHING = 20  # seconds a new choice may take before it counts as not running
+SLOW = 50  # from HOT on, Valve's controller always asks for its top speed, 55
 HOT = 95  # degrees C, the limit in Valve's config
 DEFAULT = {"stock": True}
 # The words fan-apply.py uses for why Valve's control had to take over. The page has a sentence for each.
-REASONS = ("valve", "settings", "full", "files", "start", "stopped", "other")
+REASONS = ("valve", "settings", "full", "files", "start", "stopped", "late", "other")
 BUILTIN = [
     {"name": "Stock", "stock": True},
     {"name": "Cool", "points": [[40, 32], [50, 38], [60, 47], [70, 58], [80, 78], [90, 98]]},
@@ -174,14 +176,15 @@ def applied():
     return {**c, **said, **({"reason": a["reason"]} if a.get("reason") in REASONS else {})}
 
 
-def wanted():
-    """The last choice of the person, or None while it may still be on its way. Without one, the record."""
+def chosen():
+    """The last choice of the person. None while it may still be on its way, {} when there is none."""
     try:
-        if time.time() - REQUEST.stat().st_mtime < SWITCHING:
+        # Below 0 when the headset's clock was set back since: then it is an old choice.
+        if 0 <= time.time() - REQUEST.stat().st_mtime < SWITCHING:
             return None
-        return clean(json.loads(REQUEST.read_text())) or applied()
+        return clean(json.loads(REQUEST.read_text())) or {}
     except (OSError, ValueError, OverflowError, RecursionError):
-        return applied()
+        return {}
 
 
 def running():
@@ -204,11 +207,20 @@ def active(who):
     if who == "ours":
         return running()
     record = applied()
-    return DEFAULT if who == "valve" and not record.get("stock") else record
+    return DEFAULT if who in ("valve", "unsure") and not record.get("stock") else record
+
+
+def uptime():
+    return float((PROC / "uptime").read_text().split()[0])
+
+
+def born(pid):
+    """When this program started, in seconds after the headset did."""
+    return int((PROC / pid / "stat").read_text().rpartition(")")[2].split()[19]) / TICKS
 
 
 def controller():
-    """Who runs the fan ("ours", "valve", "none" or "unknown") and for how many seconds."""
+    """Who runs the fan ("ours", "valve", "none" or "unknown") and for how many seconds, by known names."""
     if not UNIT.exists():
         return "unknown", 0
     try:
@@ -218,30 +230,122 @@ def controller():
     for pid in pids:
         try:
             words = (PROC / pid / "cmdline").read_text().split("\0")
-            started = (PROC / pid / "stat").read_text().rpartition(")")[2].split()[19]
-            up = float((PROC / "uptime").read_text().split()[0])
+            age = uptime() - born(pid)
         except (OSError, ValueError, IndexError):
             continue
         script = next((w for w in words if w.endswith("/fancontrol.py")), "")
         if script and "--run" in words:
             who = "ours" if script.startswith("/etc/frame-fan/") else "valve"
-            return who, up - int(started) / TICKS
+            return who, age
     return "none", 0
+
+
+def main_pid():
+    """The fan service's main program, whatever its name. 0 when there is none or systemd does not say."""
+    try:
+        words = ["systemctl", "show", "-p", "MainPID", "--value", "deckard-fan-control"]
+        return int(subprocess.run(words, capture_output=True, text=True, timeout=3).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+class NewProgram:
+    """For when a new SteamOS starts its fan controller under another name or in another way.
+
+    That it runs does not prove that it controls the fan. So it only counts after the fan was seen to go
+    up, and to be faster when it was hotter. Nobody else sets the speed while it runs: the guard does so
+    only after a program has stopped, and then the new one has to show it again.
+    """
+
+    def __init__(self):
+        self.main = None  # its number and when it started
+        self.starts = []  # when the last three were first seen
+        self.forget()
+
+    def forget(self):
+        self.speeds = {}  # for each fan speed: how often it was seen, and the sum of the temperatures
+        self.last = self.slow_since = None
+        self.rose = self.follows = False
+
+    def find(self):
+        """Is there one, and for how many seconds?"""
+        try:
+            inside = SERVICE.read_text().split()
+            if not inside:
+                return None
+            if not self.main or self.main != (self.main[0], born(self.main[0])):
+                pid = str(main_pid())
+                self.main = (pid, born(pid))
+                self.starts = [*self.starts[-2:], time.monotonic()]
+                self.forget()
+            if self.main[0] in inside:
+                return uptime() - self.main[1]
+        except (OSError, ValueError, IndexError):
+            pass
+        self.main = None
+        return None
+
+    def look(self, temp, pwm):
+        # While a profile is switched on, the service may still be checking the files.
+        age = None if override() else self.find()
+        if age is None:
+            return "none", 0
+        if age >= STEADY and temp is not None and pwm is not None:
+            self.learn(time.monotonic(), temp, pwm)
+            if self.slow_since is not None and self.last[0] - self.slow_since >= STEADY:
+                self.speeds, self.rose, self.follows = {}, False, False  # it has to show it again
+                return "none", age
+        # Three starts in a minute and still at full speed: the guard keeps ending it, so it does not work.
+        # Right after any start, the guard's full speed is still there.
+        if (
+            age >= 5
+            and pwm == 98
+            and len(self.starts) == 3
+            and time.monotonic() - self.starts[0] < 60
+        ):
+            return "none", age
+        return "valve" if self.follows else "unsure", age
+
+    def learn(self, now, temp, pwm):
+        before, speed = self.last or (now, pwm)
+        self.last = now, pwm
+        if temp < HOT or pwm >= SLOW:
+            self.slow_since = None
+        elif self.slow_since is None or now - before > STEADY:  # nobody looked in between
+            self.slow_since = now
+        self.rose = self.rose or pwm > speed
+        times, heat = self.speeds.get(pwm, (0, 0))
+        self.speeds[pwm] = times + 1, heat + temp
+        middle = (min(self.speeds) + max(self.speeds)) / 2
+        slower = [seen for speed, seen in self.speeds.items() if speed < middle]
+        faster = [seen for speed, seen in self.speeds.items() if speed > middle]
+        (few, cool), (many, warm) = (
+            [sum(n) for n in zip((0, 0), *part)] for part in (slower, faster)
+        )
+        if self.rose and max(self.speeds) - min(self.speeds) >= 3 and few >= 3 and many >= 3:
+            self.follows = self.follows or warm / many > cool / few + 2
 
 
 class Watch:
     """Remembers since when no controller has been running steadily."""
 
-    since = None
+    def __init__(self):
+        self.since = None
+        self.new = NewProgram()
 
-    def look(self):
+    def look(self, temp, pwm):
         """Who runs the fan, and "ok", "settling" or "lost"."""
         who, age = controller()
+        if who == "none":
+            who, age = self.new.look(temp, pwm)
+            if who == "none" and age:
+                return who, "lost"
         if who == "unknown" or age >= STEADY:
             self.since = None
             return who, "ok"
         now = time.monotonic()
-        if self.since is None:
+        # A new choice starts the service again, so the wait begins anew. An alarm that is on stays on.
+        if self.since is None or (now - self.since <= PATIENCE and chosen() is None):
             self.since = now
         return who, "lost" if now - self.since > PATIENCE else "settling"
 
@@ -276,7 +380,9 @@ def notices(who, health, steady, now, temp, pwm, speed):
     """Everything the person should know, worst first. The page has the words for each."""
     text = override()
     failed = steady and now.get("error")  # it did not restart then, but it runs now
-    choice = wanted()
+    choice = chosen()
+    other = choice and choice != now
+    choice = applied() if choice == {} else choice
     stock = not choice or choice.get("stock") or now.get("fallback") or failed
     found = {
         "lost": health == "lost",
@@ -285,9 +391,11 @@ def notices(who, health, steady, now, temp, pwm, speed):
         "hot": temp is not None and temp >= HOT,
         "error": now.get("error") and not steady,
         "no_sensor": temp is None,
+        "unproven": who == "unsure" and steady,
         "removed": not installed(),
         "unsupported": who == "unknown",
         "changed": installed() and who == "valve" and steady and not stock,
+        "differs": installed() and who == "ours" and steady and now and other,
         "unclear": not now,
         "fallback": now.get("fallback") or failed,
         "max": now.get("max") is False,
@@ -317,7 +425,7 @@ def state():
     speed = rpm(fan) if fan else None
     hot = hottest()
     temp = round(hot[0], 1) if hot else None
-    who, health = WATCH.look()
+    who, health = WATCH.look(temp, pwm)
     now = active(who)
     found = notices(who, health, health == "ok" and who != "unknown", now, temp, pwm, speed)
     return {

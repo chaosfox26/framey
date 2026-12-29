@@ -56,6 +56,12 @@ class CopiedMarkTests(CoreCase):
         self.assertEqual(self.copies_after_a_start(loader), list(self.NAMES))
         self.assertFalse((loader.root / ".framey-stage").exists(), "taken out at a start")
 
+    async def test_a_copy_is_not_taken_for_the_replaced_version_because_of_an_old_note(self):
+        loader = await self.updated()
+        (loader.root / ".framey-traded").write_text(str(loader.root.stat().st_ino))
+        self.assertEqual(self.copies_after_a_start(loader), list(self.NAMES))
+        self.assertFalse((loader.root / ".framey-traded").exists(), "taken out at a start")
+
     async def test_framey_s_own_leftovers_are_still_removed(self):
         loader = await self.updated()
         left = [loader.root.with_name(name) for name in ("framey.new", "framey.aside")]

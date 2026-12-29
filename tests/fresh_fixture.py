@@ -38,7 +38,8 @@ class FreshCase(unittest.IsolatedAsyncioTestCase):
     def start_fresh(self, name, kind="damaged", prepare=None):
         saved = {n: sys.modules.pop(n) for n in list(sys.modules) if n.startswith("fy_")}
         path = list(sys.path)
-        sys.path[:] = [p for p in path if pathlib.Path(p or ".").resolve() != H.REPO]
+        # Also a copy that an earlier test left in the same process: it would fill the gap.
+        sys.path[:] = [p for p in path if not (pathlib.Path(p or ".") / "framey.py").exists()]
 
         def broken(loader):
             if prepare:

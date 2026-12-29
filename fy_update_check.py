@@ -313,7 +313,7 @@ class LoaderVersions:
         host = self.host
         if not (isinstance(tag, str) and TAG.fullmatch(tag)) or SHA.fullmatch(tag):
             raise UpdateError("bad_tag", BAD_TAG)
-        fn = getattr(host, "loader_install", None)
+        fn = getattr(host, "install_loader", None)
         if not fn:
             raise UpdateError("unavailable", BROKEN_PART)
         sha = await asyncio.to_thread(host.latest, LOADER[0], LOADER[1], tag)

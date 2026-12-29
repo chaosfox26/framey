@@ -278,6 +278,24 @@ test("a profile that no longer fits this SteamOS says what happened and that not
 	await expect(note).toHaveCount(1, { timeout: 9000 });
 });
 
+test("a new fan program of SteamOS is no alarm, and says that nothing is needed", async ({ page }) => {
+	const { content } = await openFan(page, { control: "unsure", notices: ["unproven", "fallback"] });
+	const alert = content.getByRole("alert");
+	await expect(alert).toContainText("SteamOS has a new fan program");
+	await expect(alert).toContainText("still checking that the fan follows the heat");
+	await expect(alert).toContainText("There is nothing to do.");
+	await expect(alert).not.toContainText("Nothing is controlling the fan");
+	await expect(alert).not.toContainText("control is running");
+	await expect(alert.locator(".fan-bad")).toHaveCount(0);
+	await fits(content);
+});
+
+test("another profile than the last choice is said, with one thing to do", async ({ page }) => {
+	const { content } = await openFan(page, { applied: { points: COOL }, control: "ours", notices: ["differs"] });
+	await expect(content.getByRole("alert")).toContainText("Your last choice is not in use. Choose it again.");
+	await fits(content);
+});
+
 test("a profile that cannot be told is not shown as Stock", async ({ page }) => {
 	const { content } = await openFan(page, { applied: {}, control: "ours", notices: ["unclear"] });
 	await expect(content.getByRole("alert")).toContainText("which profile is running");

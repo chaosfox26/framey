@@ -214,7 +214,7 @@
 						row(
 							{
 								name: "Versions and notes",
-								sub: kept() ? "Finish the last update, or go back" : "What's new, and older versions",
+								sub: kept() ? "What's new, or go back a version" : "What's new, and older versions",
 								icon: "undo",
 								plain: true,
 							},
@@ -232,21 +232,12 @@
 			const bar = updates();
 			if (bar) bar.check();
 		};
-		/* The service keeps the Framey from before the last update, and updates again only once that copy is gone. */
+		/* The service keeps one older Framey, and replaces it only once an update is in place. Never delete it from here:
+		   an update that fails or is cancelled would then leave no way back. */
 		const kept = () => obj(data.loader).kept === true;
 		const upgrade = (loader, back, redraw) => {
 			const run = () => install(loader, back, redraw);
 			if (!kept()) return run();
-			const letGo = () =>
-				wait(
-					call("loader_done"),
-					() => {
-						data.loader = { ...obj(data.loader), kept: false };
-						run();
-					},
-					error => problem("Updates", error, back, null, null, "loader_done_failed"),
-					"Framey was not updated",
-				);
 			show(
 				[
 					top(back, "Updates"),
@@ -254,10 +245,12 @@
 						node("fyh-about"),
 						node(
 							"fyh-long",
-							"This deletes the copy of the Framey you had before the last update. You cannot go back to that one any more.",
+							"Framey keeps one older version to go back to. After this update, that is the Framey you use now, and the older one kept today goes. If Framey " +
+								text(loader.latest, 40) +
+								" cannot be installed, nothing changes.",
 						),
 					),
-					foot(act("Cancel", back), act("Update", letGo, "fyh-stop")),
+					foot(act("Cancel", back), act("Update", run, "fyh-go")),
 				],
 				back,
 			);

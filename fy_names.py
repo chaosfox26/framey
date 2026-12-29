@@ -23,7 +23,7 @@ LENT = {
             "flush event_context emit_all notify_page progress badge_n push_badge"
         ),
         "fy_session": (
-            "REPLY BIND RUN DISPOSE cleanup_request session _surface_session retire_surface watch"
+            "REPLY BIND RUN DISPOSE WIPE WIPE_BAR WIPES cleanup_request session _surface_session retire_surface watch"
         ),
         "fy_install": (
             "claim remove discard tree_copy priv root_ok trusted marker real pending held "
@@ -77,6 +77,7 @@ REQUIRED = {
         "bring_back",
         "finish_resets",
         "part_ways",
+        "trade_places",
         "tell",
     ),
     "fy_catalog": ("METHODS",),

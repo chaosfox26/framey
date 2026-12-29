@@ -11,6 +11,12 @@ RUN = "function(p){return this(p)}"
 NO_BAR = "Its button in Steam's bar could not load."
 LEFT_OUT = "Part of its window is missing or damaged and was left out: %s."
 DISPOSE = "function(p){return this.dispose(p)}"
+WIPE = "document.querySelectorAll('[data-fy]').forEach(e=>e.remove());delete window.Framey"
+WIPE_BAR = (
+    "window.FYBar&&window.FYBar.dispose&&window.FYBar.dispose();window.FYObs&&window.FYObs.disconnect();"
+    "document.querySelectorAll('[data-fy]').forEach(e=>e.remove());delete window.FYBar;delete window.FYObs"
+)
+WIPES = {"main": WIPE, "bar": WIPE_BAR, "panel": WIPE}
 
 
 def cleanup_request(host, req):

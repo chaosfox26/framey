@@ -570,8 +570,8 @@ class LoaderUpdateTests(Base):
         self.assertTrue(bak.is_dir())
         self.assertEqual((bak / ".version").read_text(), "a" * 40)
         self.assertEqual(await loader.core("loader"), {"commit": "bbbbbbb", "kept": True})
-        again = await loader.core("loader_update")
-        self.assertEqual(again, {"error": "Finish the previous Framey update first (Done or Roll back)"})
+        self.assertEqual(await loader.core("loader_update"), {"current": True})
+        self.assertTrue(bak.is_dir())
         self.assertEqual(await loader.core("loader_roll"), {"ok": "framey", "restart": True})
         self.assertEqual((root / ".version").read_text(), "a" * 40)
         self.assertTrue((root / "plugins" / "keep").is_dir())
@@ -687,7 +687,6 @@ class LoaderUpdateTests(Base):
         self.serve_loader(loader, tag="v2.0.0")
         r = await loader.core("ver_install", {"id": "_loader", "tag": "v2.0.0"})
         self.assertEqual(r, {"ok": "framey", "tag": "v2.0.0", "restart": True})
-        self.assertIs(fy.loader_install, fy.install_loader)
 
 
 if __name__ == "__main__":

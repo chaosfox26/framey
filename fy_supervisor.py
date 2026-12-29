@@ -27,6 +27,7 @@ UNINSTALL_WAIT = 10.5
 CRASH_WINDOW = 300.0
 CRASH_MAX = 3
 END_WAIT = 8.0
+CALL_WAIT = 1.0  # for a call that is running when its plugin is reloaded
 CHECK = "__ping__"  # framey.py calls this while its lock is held, so it never waits for room
 BACKOFF = (1.0, 5.0, 30.0)
 REASONS = frozenset(("reload", "disable", "update", "idle", "lru", "shutdown", "uninstall"))
@@ -46,6 +47,7 @@ class _W:
         self.inflight = 0
         self.cut_short = False  # it last stopped early, for a plugin that had waited for room
         self.renewing = False  # Framey itself starts it again, because it ran out of memory
+        self.replaced = False  # its plugin gets a new program, which takes the calls that wait
         self.checks = set()  # waiters that are only Framey's own check
         self.told = 0  # jobs no call waits for, as the worker reports
         self.program = None  # (number, name) of a program it runs, as last looked up
@@ -80,6 +82,7 @@ class Supervisor:
     def __init__(self, host, spawn=None):
         self.host, self.processes = host, Processes(spawn)
         self._ws, self._tasks, self._freed, self._old = {}, set(), [], set()
+        self._renewing = {}  # plugin: the calls that wait for its new program
         self._seq = itertools.count(1)
         self._closed = self._runtime_warned = False
         self.memory = Room(host.log)
@@ -151,7 +154,17 @@ class Supervisor:
             raise BackendError(
                 "too_large", "argument is %d bytes; limit is %d" % (size, fy_proto.PAYLOAD_MAX)
             )
-        await self._acquire(w, check=method == CHECK)
+        while True:
+            if len(self._renewing.get(pid, ())) >= QUEUE_MAX:
+                raise BackendError("busy", "module busy; too many pending calls")
+            await self._renewed(pid)
+            w = self._get(pid)
+            try:
+                await self._acquire(w, check=method == CHECK)
+                break
+            except BackendError as e:
+                if e.code not in ("stopped", "forgotten") or not w.replaced:
+                    raise  # else it had not begun, so the new program can take it
         w.calls += 1
         try:
             return await self._run(w, method, arg)
@@ -169,6 +182,32 @@ class Supervisor:
             if w.start is not None and w.start.copied:
                 await self._settled(w)  # its settings are being put back
             await self._until_exit([w], END_WAIT)
+
+    async def renew(self, pid, reason, register):
+        await self._renewed(pid)  # one after the other
+        w, self._renewing[pid] = self._ws.get(pid), []  # calls wait for the new program from here
+        try:
+            if w is not None:
+                w.replaced = True
+                self._fail_waiters(w, self._stopped())
+                end = asyncio.get_running_loop().time() + CALL_WAIT
+                while w.inflight and await self._freed_by(end):
+                    pass  # a short call that is running may finish
+            await self.stop(pid, reason)
+            self.forget(pid)
+            register()  # in the same step, so nobody can start the old program again
+        finally:
+            if w is not None and self._ws.get(pid) is w:
+                w.replaced = False  # it was not, so calls must not try it again and again
+            for fut in self._renewing.pop(pid, ()):
+                if not fut.done():
+                    fut.set_result(None)
+
+    async def _renewed(self, pid):
+        while (waiting := self._renewing.get(pid)) is not None:
+            fut = asyncio.get_running_loop().create_future()
+            waiting.append(fut)
+            await fut
 
     async def restart(self, pid):
         w = self._get(pid)
@@ -418,6 +457,19 @@ class Supervisor:
             if not fut.done():
                 fut.set_result(None)
 
+    async def _freed_by(self, end):
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self._freed.append(fut)
+        try:
+            await asyncio.wait_for(fut, end - loop.time())
+        except asyncio.TimeoutError:
+            return False  # `end` came first
+        finally:
+            if fut in self._freed:
+                self._freed.remove(fut)
+        return True
+
     def _cancel_timer(self, w):
         if w.timer is not None:
             w.timer.cancel()
@@ -585,15 +637,8 @@ class Supervisor:
             ):
                 raise error
             w.note = "Waiting for room. It starts by itself in a few seconds."
-            fut, looked = loop.create_future(), False
-            self._freed.append(fut)
-            try:
-                await asyncio.wait_for(fut, end - loop.time())
-            except asyncio.TimeoutError:
-                pass
-            finally:
-                if fut in self._freed:
-                    self._freed.remove(fut)
+            looked = False
+            await self._freed_by(end)
         w.state = "starting"
 
     async def _aborted(self, w, proc=None):

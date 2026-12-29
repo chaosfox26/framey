@@ -153,7 +153,7 @@ class LoaderTests(Base):
             calls.append((tag, sha))
             return {"ok": "framey"}
 
-        self.host.loader_install = install
+        self.host.install_loader = install
         self.assertEqual(await self.up.install_version("_loader", "v1.1.0", False), {"ok": "framey"})
         self.assertEqual(calls, [("v1.1.0", LOADER_NEW)])
         self.assertEqual((await self.up.install_version("_loader", "v1.2.0-rc.1", False))["code"], "prerelease")

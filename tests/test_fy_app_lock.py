@@ -80,6 +80,12 @@ class Case(unittest.IsolatedAsyncioTestCase):
             for entry in (self.bak / name).iterdir():
                 entry.rename(self.root / name / entry.name)
 
+    def serve_the_newest(self):
+        net = self.loader.net
+        net.json("chaosfox26/framey/releases/latest", {"tag_name": "v9.0.0", "body": ""})
+        net.commit("chaosfox26", "framey", "v9.0.0", SHA)
+        net.archive("chaosfox26", "framey", SHA, H.mkzip(H.full_tree(), top="framey-" + SHA))
+
     def tree(self):
         found = self.root.parent.glob("framey*/**/*")
         return {str(p.relative_to(self.root.parent)) for p in found if "__pycache__" not in p.parts}
@@ -242,7 +248,10 @@ class DeletingACopyTests(Case):
                     if button == "Done":
                         self.assertEqual(await self.fy.loader_done(None), {"ok": True})
                     else:
-                        await self.fy.loader_update({"repair": True})
+                        self.serve_the_newest()
+                        self.assertEqual((await self.fy.loader_update({"repair": True})).get("ok"), "framey")
+                        self.assertFalse((self.bak / "older.txt").exists())
+                        shutil.rmtree(self.bak)  # The copy that the repair replaced.
                 self.assertFalse(self.bak.exists())
                 self.assertTrue(self.root.with_name("framey.before-framey").joinpath("older.txt").is_file())
 
@@ -253,10 +262,7 @@ class WithoutTheGitHubPartTests(Case):
             with self.subTest(arg):
                 self.setUp()
                 shutil.rmtree(self.bak)
-                net = self.loader.net
-                net.json("chaosfox26/framey/releases/latest", {"tag_name": "v9.0.0", "body": ""})
-                net.commit("chaosfox26", "framey", "v9.0.0", SHA)
-                net.archive("chaosfox26", "framey", SHA, H.mkzip(H.full_tree(), top="framey-" + SHA))
+                self.serve_the_newest()
                 self.fy.MODS["fy_github"] = None
                 self.assertFalse(self.fy.recover())
                 self.assertEqual(self.fy.damaged(), [])

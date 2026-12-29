@@ -21,6 +21,11 @@ const NOTICES = {
 	hot: ["bad", "Too hot", "Close the game and let the headset cool down."],
 	error: ["bad", "The fan service did not restart", "Restart the headset. If this stays: " + INSTALL + "."],
 	no_sensor: ["ask", "The temperature cannot be read", "Restart the headset if this stays."],
+	unproven: [
+		"ask",
+		"SteamOS has a new fan program",
+		"It is running. Fan Control is still checking that the fan follows the heat. There is nothing to do.",
+	],
 	removed: [
 		"ask",
 		"The cooling part is not installed",
@@ -36,6 +41,7 @@ const NOTICES = {
 		"Your profile is not running",
 		"A file changed or a change was interrupted, so Valve's own control is running. Choose your profile to bring it back now.",
 	],
+	differs: ["ask", "Another profile is running", "Your last choice is not in use. Choose it again."],
 	unclear: ["ask", "It is not clear which profile is running", "Choose your profile again."],
 	fallback: ["ask", "Your profile did not work", "Valve's own control is running. Choose a profile to try again."],
 	max: ["ask", "Full speed failed before the last switch", "Valve's own control took over. Check that the fan turns."],
@@ -55,6 +61,7 @@ const WHY = {
 	files: ["A file could not be read or written.", AGAIN],
 	start: ["It did not keep running.", AGAIN],
 	stopped: ["It was running, then stopped by itself.", AGAIN],
+	late: ["No fan controller ran at the start.", AGAIN],
 	other: ["The cause is not known.", AGAIN],
 };
 const explain = applied => {
@@ -309,7 +316,11 @@ const openPage = (box, api) => {
 		}
 		if (pending && Date.now() > pending.until) {
 			pending = null;
-			const who = { valve: "Valve's own control is running.", none: NOTICES.lost[1] + "." };
+			const who = {
+				valve: "Valve's own control is running.",
+				unsure: NOTICES.unproven[1] + ".",
+				none: NOTICES.lost[1] + ".",
+			};
 			Framey.toast("The fan did not switch. " + (who[state.control] || "This page shows what is running."), 5000);
 		}
 		paint();
