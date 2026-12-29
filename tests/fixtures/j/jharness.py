@@ -1,5 +1,6 @@
 import asyncio
 import email.message
+import functools
 import importlib.util
 import io
 import itertools
@@ -48,6 +49,12 @@ def mkzip(files, top=None):
         for k, v in files.items():
             z.writestr((top + "/" if top else "") + k, v)
     return b.getvalue()
+
+
+@functools.lru_cache(maxsize=None)
+def whole_package(top):
+    """This Framey as a download. Packing takes as long as a start, and it is the same every time."""
+    return mkzip(full_tree(), top=top)
 
 
 def mktar(files, top="relpkg"):

@@ -13,9 +13,11 @@ import pathlib
 import re
 import signal
 import traceback
+import unittest
 
 import guard
 import jharness as H
+from shares import share
 
 STEAM = "https://steamloopback.host/routes/?vrOverlayKey=valve.steam.gamepadui."
 NEW = "b" * 40  # the commit of a made-up version 9.0.0
@@ -154,3 +156,18 @@ async def live_through(name, text):
 def problem_with(name, text):
     """What goes wrong when this file holds `text`, or is missing (None)? None: nothing."""
     return in_a_new_process(lambda: asyncio.run(live_through(name, text)))
+
+
+# Every file is missing once. A Python file is also there once and does not load. The window's
+# scripts are loaded damaged in tests/js/module-failures.test.js.
+DAMAGE = [(name, None) for name in files()] + [(name, "def broken(:\n") for name in files(".py")]
+
+
+class DamageCase(unittest.TestCase):
+    def one(self, name, text):
+        self.assertIsNone(problem_with(name, text))
+
+    def share_of(self, file):
+        for name, text in share(file, DAMAGE):
+            with self.subTest(file=name, kind="broken" if text else "missing"):
+                self.one(name, text)

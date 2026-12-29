@@ -6,6 +6,7 @@ and environment context at a time; callers must await stop before replacing it.
 """
 
 import asyncio
+import contextvars
 import importlib.util
 import inspect
 import json
@@ -27,6 +28,8 @@ except ImportError:
 
 
 _active_backend = None
+# Does this code run for a call of the page?
+_answering = contextvars.ContextVar("answering", default=False)
 
 # Decky allows any event name; Framey's own events carry only plain ones. Other names
 # travel inside an envelope, with Framey's size, rate and owner checks unchanged.
@@ -323,6 +326,7 @@ class DeckyBackend:
         return {
             "name": name,
             "version": version,
+            "author": manifest["author"] if isinstance(manifest.get("author"), str) else "",
             "api_version": api_version,
             "compatibility": "framey",
         }
@@ -369,10 +373,14 @@ class DeckyBackend:
         ):
             payload = {"v": 1, "name": event, "args": payload}
             event = _COMPAT_EVENT_WIRE
-        result = self.emit(event, payload)
-        if inspect.isawaitable(result):
-            return await result
-        return result
+        try:
+            result = self.emit(event, payload)
+            return await result if inspect.isawaitable(result) else result
+        except Exception as error:
+            # The plugin's own work, such as its _main, has nobody to tell and must go on. The log names it.
+            if _answering.get() or getattr(error, "code", None) != "too_large":
+                raise
+            return False
 
     def _install_context(self, metadata):
         self._saved_path = list(sys.path)
@@ -408,22 +416,29 @@ class DeckyBackend:
         module = types.ModuleType(
             "decky_plugin", "Framey compatibility API; Decky Loader is not installed"
         )
+        module.__version__ = "1.0.0"  # Of this module, as plugins know it from Decky.
+        # Where `logger` writes. Plugins read it, and have programs write to it.
+        log = self.logs / "plugin.log"
+        log.touch(mode=0o600)
         constants = {
             "DECKY_PLUGIN_DIR": str(self.root),
             "DECKY_PLUGIN_SETTINGS_DIR": str(self.config),
             "DECKY_PLUGIN_RUNTIME_DIR": str(self.data),
             "DECKY_PLUGIN_LOG_DIR": str(self.logs),
+            "DECKY_PLUGIN_LOG": str(log),
             "DECKY_PLUGIN_NAME": metadata["name"],
             "DECKY_PLUGIN_VERSION": metadata["version"],
+            "DECKY_PLUGIN_AUTHOR": metadata["author"],
             "DECKY_HOME": str(self.decky_home),
             "DECKY_USER_HOME": str(Path.home()),
             "DECKY_USER": _user_name(),
+            "HOME": str(Path.home()),
+            "USER": _user_name(),
             "DECKY_VERSION": "Framey compatibility (Decky Loader is not installed)",
         }
         for name, value in constants.items():
             setattr(module, name, value)
             os.environ[name] = value
-        module.HOME, module.USER = constants["DECKY_USER_HOME"], constants["DECKY_USER"]
         module.logger = self.logger or logging.getLogger("framey.decky." + metadata["name"])
         module.emit = self._emit
         module.migrate_settings = self._migrate
@@ -573,7 +588,13 @@ class DeckyBackend:
         if self._main_again:
             await self._start_main()
         self._check_main()
-        result = await self._invoke(method, **args) if legacy else await self._invoke(method, *args)
+        token = _answering.set(True)
+        try:
+            result = (
+                await self._invoke(method, **args) if legacy else await self._invoke(method, *args)
+            )
+        finally:
+            _answering.reset(token)
         if result_envelope_version == 1:
             return {"__framey_decky_rpc_result__": 1, "value": result}
         return result

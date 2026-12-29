@@ -60,6 +60,19 @@ class Words(unittest.TestCase):
         }.items():
             self.assertEqual(words.question(plugin(uses))["may"], may)
 
+    def test_a_long_list_says_your_once_and_leaves_nothing_out(self):
+        for uses, helper, listed in (
+            (home.ORDER[:-1], True, "your games, account, headset, settings and files."),
+            (home.ORDER[2:5], True, "your account, headset, settings and files."),
+            (home.ORDER[3:5], True, "the headset, settings and your files."),
+        ):
+            self.assertTrue(words.question(plugin(uses, helper))["may"].endswith("use " + listed))
+        self.assertTrue(
+            words.still_allowed((home.GAMES, home.ACCOUNT, home.DEVICE, home.OTHER), False)[1].endswith(
+                "use your games, account, headset and other parts of Steam."
+            )
+        )
+
     def test_a_part_of_steam_without_a_name_is_said_and_agreed_to(self):
         ask = words.question(plugin((home.GAMES, home.OTHER)))
         self.assertEqual(ask["more"], "Other parts of Steam too. Nothing limits it.")

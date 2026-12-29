@@ -53,13 +53,14 @@ It says what failed, and keeps the full logs in `test-results/check`. A missing 
 | Checks whose name matches | `python3 tools/check.py -k 'updates\|store'` |
 | The names of all checks | `python3 tools/check.py --list` |
 | One Python test file | `python3 -I tests/run.py tests/test_fy_net.py` |
+| Whether every Python test file loads alone | `python3 -I tests/loads.py` |
 | How heavy Framey is, next to another commit | `python3 tools/baseline.py --against HEAD` |
 
 The groups are:
 
 | Group | It checks |
 |---|---|
-| `structure` | File lengths, the list of Framey's files, stray tests, and the two maps |
+| `structure` | File lengths, the list of Framey's files, stray tests, the two maps, and that every Python test file loads alone |
 | `style` | Format, common mistakes and types |
 | `python`, `js` | Every `test_*.py` and `*.test.js`, wherever it is |
 | `browser` | The window in Chromium: every `*.spec.mjs` |
@@ -67,7 +68,7 @@ The groups are:
 
 `TIMED OUT` is not the same as `FAILED`: the check waited too long, often because the computer was busy. Run it again alone, with `-j 1 -k NAME`.
 
-Each check runs in a room of its own: a throwaway home, no network, and stand-ins for `sudo` and `systemctl`. A test that looks for the real Steam or leaves files behind fails. If your Linux does not allow such rooms, the check says so, and on Ubuntu which setting to change. Do not run test files without the room, and **never point them at a running Framey.**
+Each check runs in a room of its own: a throwaway home, no network, and stand-ins for `sudo` and `systemctl`. A test that looks for the real Steam or leaves files behind fails. So does a Python test that uses the home it was lent: `own_home` in `tests/home_fixture.py` gives it one of its own. If your Linux does not allow such rooms, the check says so, and on Ubuntu which setting to change. Do not run test files without the room, and **never point them at a running Framey.**
 
 GitHub runs these tests on x64 and ARM64. When you raise a tool's version, change it in the workflow or the lockfile too.
 

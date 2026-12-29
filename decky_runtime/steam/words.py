@@ -32,8 +32,13 @@ def why(code, name="This plugin", part=""):
 
 
 def _may(asks, start="It may"):
-    """For example: It may change Steam's pages, and use your games and your files."""
+    """For example: It may change Steam's pages, and use your games and your files.
+    From four on, "your" is said once, so that the whole list has room: your games, account, headset and files."""
     uses = [use for use in asks if use != PAGES]
+    if len(uses) > 3:
+        uses.sort(key=lambda use: use == OTHER)  # At the end, where nothing seems to belong to it.
+        if uses[0].startswith("your "):
+            uses[1:] = [use.removeprefix("your ").removeprefix("the ") for use in uses[1:]]
     listed = " and ".join(filter(None, [", ".join(uses[:-1]), *uses[-1:]]))
     parts = ["change " + PAGES] * (PAGES in asks) + ["use " + listed] * bool(uses)
     return "%s %s." % (start, ", and ".join(parts))

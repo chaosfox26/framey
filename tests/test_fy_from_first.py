@@ -16,8 +16,9 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "fixtures" / "j"))
 
-from test_fy_update_over_kept import HELD, OLDER, RUNNING, Case, PowerCut
+from over_kept import HELD, OLDER, RUNNING, Case, PowerCut
 
 RELEASED = "bf80954"
 FILES = ("framey.py", "inject.js", "bar.js", "icon.svg")

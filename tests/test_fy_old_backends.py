@@ -73,6 +73,13 @@ ECHO = """
             if method == "keep":
                 kept.append(bytearray(arg << 20))
                 return len(kept)
+            if method == "try to keep":
+                before = len(kept)
+                try:
+                    while True:
+                        kept.append(bytearray(arg << 20))
+                except MemoryError:
+                    return len(kept) - before
             if method == "alone":  # a job of its own, that no call waits for
                 async def job():
                     await asyncio.sleep(0.6)  # the call that started it is long over
@@ -90,6 +97,27 @@ ECHO = """
                         await asyncio.sleep(0.005)
                 global hoard
                 hoard = asyncio.get_running_loop().create_task(more())
+                return 0
+            if method == "fetch":  # asks Linux for memory, as Python does for small things, and does not use it yet
+                import mmap
+                global fetched
+                fetched = mmap.mmap(-1, arg << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+                return 0
+            if method == "use":
+                for place in range(0, len(fetched), 4096):
+                    fetched[place] = 1
+                return 0
+            if method == "fill":  # takes small things until there is nothing left, and goes on asking for more
+                def fill():
+                    while True:
+                        try:
+                            for _ in range(20):
+                                kept.append([{"n": n, "s": str(n)} for n in range(20)] if arg == "objects" else "x%d" % running * 1500)
+                        except MemoryError:
+                            time.sleep(0.02)
+                        time.sleep(0.001)
+                import threading
+                threading.Thread(target=fill, daemon=True).start()
                 return 0
             if method == "caught":
                 try:
@@ -118,6 +146,13 @@ ECHO = """
                 os._exit(7)
             if method == "env":
                 return os.environ.get(arg)
+            if method == "free end":  # MB at the end of the C library's store that nobody uses
+                import ctypes
+                class Info(ctypes.Structure):
+                    _fields_ = [("n%d" % n, ctypes.c_size_t) for n in range(10)]
+                library = ctypes.CDLL(None)
+                library.mallinfo2.restype = Info
+                return library.mallinfo2().n9 / (1 << 20)
             if method == "who":
                 return [os.getpid(), os.getppid()]
             return most
@@ -405,6 +440,90 @@ class OldBackendTests(SupCase):
         promised = fy_backend_memory.ALMOST_MB - fy_backend_memory.UNUSED_MB * len(names)
         self.assertAlmostEqual(held() + free, promised, delta=2, msg="all there is was promised, and only once")
 
+    async def full(self, kind):
+        """Six that fill all they may with small things. How much all hold, and after memory was shared 20 times more."""
+        names = ["a", "b", "c", "d", "e", "f"]
+        for name in names:
+            self.old(name, ECHO)
+        await self.ready(*names)
+        shares, running = self.sup.memory.shares, self.sup._running()
+
+        def held():
+            return fy_backend_memory.FRAMEY_MB + sum(shares._used(running).values())
+
+        async def settled():
+            before = 0
+            while held() - before > 0.2:
+                before = held()
+                await asyncio.sleep(1)
+            return held()
+
+        await asyncio.gather(*(self.sup.call(name, "fill", kind) for name in names))
+        await self.until(lambda: held() > 130, 20)
+        first = await settled()
+        for _ in range(3):
+            shares.share(running)  # what counted twice while they grew is handed out now, once
+            first = await settled()
+        for _ in range(20):
+            shares.share(running)
+            await asyncio.sleep(0.1)
+        return first, await settled()
+
+    async def test_memory_that_one_has_fetched_and_not_used_yet_is_not_promised_to_others(self):
+        names = ["a", "b", "c", "d", "e", "f"]
+        for name in names:
+            self.old(name, ECHO)
+        await self.ready(*names)
+        shares, running = self.sup.memory.shares, self.sup._running()
+
+        def held():
+            return fy_backend_memory.FRAMEY_MB + sum(shares._used(running).values())
+
+        await asyncio.gather(*(self.sup.call(name, "fetch", 1) for name in names))
+        shares.share(running)
+        await asyncio.gather(*(self.sup.call(name, "hoard", None) for name in names))
+        await self.until(lambda: held() > 125, 15)
+        await asyncio.sleep(1)
+        for name in names:
+            await self.sup.call(name, "use", None)
+        await asyncio.sleep(2)
+        promised = fy_backend_memory.ALMOST_MB - fy_backend_memory.UNUSED_MB * len(names)
+        self.assertLess(held(), promised + 1.5)
+        shows = shares._shows(running)
+        free = sum(shares.bound[w.pid] - shows[w.pid] for w in running)
+        self.assertAlmostEqual(held() + free, promised, delta=2, msg="once it is used, nothing stays back")
+
+    async def test_six_that_are_full_get_nothing_more_however_often_memory_is_shared(self):
+        """What a plugin shows contains its stack, and Linux's limit does not, so each sharing gave that much again."""
+        first, last = await self.full("text")
+        self.assertLess(last - first, 0.5)
+        self.assertLess(last, 145.5)
+
+    async def test_six_full_of_many_small_objects_get_nothing_more_either(self):
+        first, last = await self.full("objects")
+        self.assertLess(last - first, 0.5)
+        self.assertLess(last, 145.5)
+
+    async def test_none_inherits_a_free_piece_that_its_size_already_contains(self):
+        """On this processor the C library keeps up to 2 MB free, by chance. All of them could fill the same piece."""
+        self.old("a", ECHO)
+        self.assertLess(await self.sup.call("a", "free end", None), 0.3)
+
+    async def test_at_its_limit_one_gets_nothing_that_its_size_does_not_show(self):
+        """Linux limits the size. The C library kept a free MB at the end of its store, which each of them got on top."""
+        names = ["a", "b", "c", "d"]
+        for name in names:
+            self.old(name, ECHO)
+        await self.ready(*names)
+        shares = self.sup.memory.shares
+        got = {}
+        with unittest.mock.patch.multiple(shares, share=lambda *_: None, lend=lambda *_: None, look=lambda *_: None):
+            for name, left in zip(names, (0.1, 0.3, 0.5, 0.7)):
+                number = self.worker(name).os_pid
+                shares.limit(number, int((shares._data(number) + left) * (1 << 20)))
+                got[left] = await self.sup.call(name, "try to keep", 1)
+        self.assertEqual(got, dict.fromkeys(got, 0))
+
     async def test_one_that_ends_during_a_call_leaves_the_memory_of_the_others_in_order(self):
         """It has no process until it is started again, and calls go on meanwhile."""
         names = ["a", "b", "c", "d"]
@@ -448,12 +567,12 @@ class OldBackendTests(SupCase):
         return names
 
     async def test_framey_can_give_one_that_runs_as_much_room_as_1_0_did(self):
-        """A process may never raise its own top limit again, and it was set at 64 MB when it started."""
+        """Its top limit is not lowered, because nobody could raise that again."""
         self.old("a", ECHO)
         await self.ready("a")
         w = self.worker("a")
         soft, hard = resource.prlimit(w.os_pid, resource.RLIMIT_DATA)
-        self.assertGreater(hard - soft, fy_backend_memory.PAST_MB << 20)
+        self.assertEqual(hard, resource.RLIM_INFINITY)
         self.assertLess(soft, 200 << 20, "what it has now is still a share")
 
     async def test_a_call_that_needs_too_much_fails_alone_and_the_plugin_lives(self):
@@ -572,6 +691,15 @@ class OldBackendTests(SupCase):
             await self.ready("a")
         self.assertEqual(await self.sup.call("a", "env", "FRAMEY_MADE_UP"), "yes")
         self.assertEqual(await self.sup.call("a", "env", "FRAMEY_PLUGIN"), "a")
+
+    async def test_it_does_not_see_what_framey_tells_the_c_library(self):
+        for number, had in enumerate((None, "glibc.malloc.top_pad=65536")):
+            with unittest.mock.patch.dict(os.environ, {"GLIBC_TUNABLES": had} if had else {}):
+                self.sup.old.shared.end()
+                name = "p%d" % number
+                self.old(name, ECHO)
+                self.assertEqual(await self.sup.call(name, "env", "GLIBC_TUNABLES"), had)
+                self.assertLess(await self.sup.call(name, "free end", None), 0.3)
 
     async def test_turned_off_it_tidies_up_and_framey_does_not_wait_for_that(self):
         folder = self.old("lamp", LAMP)

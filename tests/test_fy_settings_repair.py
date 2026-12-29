@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import fy_store
+from home_fixture import own_home
 
 
 def fresh_framey(home):
@@ -38,8 +39,7 @@ def injected(fy):
 
 class SettingsRepairTests(unittest.TestCase):
     def setUp(self):
-        self.home = tempfile.mkdtemp(prefix="w2-")
-        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        self.home = str(own_home(self))
         self.fy = fresh_framey(self.home)
         self.conf = self.fy.CONF
 

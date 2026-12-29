@@ -10,10 +10,11 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "fixtures" / "j"))
 
+from over_kept import RUNNING
 from test_fy_old_service import RELEASED, Service
 from test_fy_real_stop import RealProcessTests as RealProcess
-from test_fy_update_over_kept import RUNNING
 
 FILES = ("framey.py", "inject.js", "bar.js", "icon.svg")
 

@@ -43,7 +43,7 @@ class Service:
         net.json(REPO + "releases/tags/" + tag, release)
         net.json(REPO + "releases?per_page=10&page=1", [release])
         net.commit("chaosfox26", "framey", tag, OFFERED)
-        files = H.mkzip(H.full_tree(), top="framey-" + OFFERED)
+        files = H.whole_package("framey-" + OFFERED)
         net.archive("chaosfox26", "framey", OFFERED, files)
 
     def fixture_break(self, _):

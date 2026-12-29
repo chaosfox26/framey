@@ -60,7 +60,7 @@ class FramingTests(unittest.TestCase):
     def test_caps_are_the_contract_values(self):
         self.assertEqual(fy_proto.LINE_MAX, 1048576)
         self.assertEqual(fy_proto.PAYLOAD_MAX, 786432)
-        self.assertEqual(fy_proto.EVENT_MAX, 16384)
+        self.assertEqual(fy_proto.EVENT_MAX, fy_proto.PAYLOAD_MAX)  # As large as an answer.
 
 
 class ErrorTests(unittest.TestCase):

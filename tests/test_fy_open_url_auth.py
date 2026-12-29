@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from home_fixture import own_home
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -21,6 +23,7 @@ def load_framey():
 
 class OpenUrlAuthTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        own_home(self)
         self.fy = load_framey()
         folder = tempfile.TemporaryDirectory(prefix="framey-open-url-auth-")
         self.addCleanup(folder.cleanup)

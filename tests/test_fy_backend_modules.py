@@ -20,7 +20,7 @@ import fy_backend_rules
 import fy_backend_start
 import fy_store
 
-PARTS = ("events", "process", "requests", "room", "rules", "start")
+PARTS = ("events", "kin", "process", "requests", "room", "rules", "start")
 
 
 class BrokenPartTests(unittest.IsolatedAsyncioTestCase):
@@ -38,7 +38,8 @@ class BrokenPartTests(unittest.IsolatedAsyncioTestCase):
     async def test_framey_starts_and_says_so_without_any_one_part(self):
         for part in PARTS:
             with self.subTest(part=part):
-                loader, patcher = await self.broken("fy_backend_" + part, "fy_supervisor")
+                users = {"fy_supervisor", "fy_backend_process"} - {"fy_backend_" + part}
+                loader, patcher = await self.broken("fy_backend_" + part, *users)
                 loader.plugin("p", {"api": 1}, backend="def call(m, a): return a")
                 loader.fy.load_backends()
                 self.assertEqual([m["id"] for m in await loader.core("list")], ["p"])
@@ -46,6 +47,22 @@ class BrokenPartTests(unittest.IsolatedAsyncioTestCase):
                     await loader.fy.backend("p", "x", 1)
                 self.assertIn("fy_backend_" + part, loader.errors.getvalue())
                 self.assertEqual(await loader.core("uninstall", "p"), {"ok": True})
+                patcher.stop()
+
+    async def test_a_plugin_is_uninstalled_also_without_the_part_for_its_goodbye(self):
+        damaged = types.SimpleNamespace(farewell=mock.Mock(side_effect=ValueError("made-up damage")))
+        for kind, part in (("missing", None), ("damaged", damaged)):
+            with self.subTest(kind):
+                loader, patcher = await self.broken("fy_backend_farewell", "fy_supervisor")
+                sys.modules["fy_backend_farewell"] = part
+                loader.plugin("p", {"api": 1}, backend="def call(m, a): return a")
+                loader.fy.load_backends()
+                self.assertEqual(await loader.fy.backend("p", "x", 1), 1)
+                left = await loader.fy.supervisor.uninstall("p")
+                self.assertEqual((left["ok"], left["hook"]), (True, "failed"))
+                self.assertIn("could not clean up", left["error"])
+                self.assertEqual(loader.fy.supervisor.status()["p"]["state"], "stopped")
+                self.assertIn("fy_backend_farewell", loader.errors.getvalue())
                 patcher.stop()
 
     async def test_without_the_cleaner_nothing_uncleaned_is_shown(self):

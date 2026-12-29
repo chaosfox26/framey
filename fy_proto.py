@@ -6,7 +6,7 @@ import re
 
 LINE_MAX = 1048576
 PAYLOAD_MAX = 786432
-EVENT_MAX = 16384
+EVENT_MAX = PAYLOAD_MAX
 EXIT_MEMORY = 4
 EVENT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}\Z")
 
@@ -67,10 +67,16 @@ def error(code: str, message: object, **extra: object) -> dict[str, object]:
     return result
 
 
-def event_ok(name: object, payload: object) -> bool:
+def event_text(name: object, payload: object) -> str | None:
+    """The payload as JSON, or None for an event that may not be sent."""
     if not isinstance(name, str) or not EVENT_NAME.match(name):
-        return False
+        return None
     try:
-        return len(dumps(payload)) <= EVENT_MAX
+        text = dumps(payload)
     except ProtocolError:
-        return False
+        return None
+    return text if len(text) <= EVENT_MAX else None
+
+
+def event_ok(name: object, payload: object) -> bool:
+    return event_text(name, payload) is not None

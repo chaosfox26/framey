@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import fy_backend_events
 import fy_diag
 import fy_media
 import fy_supervisor
@@ -262,14 +263,15 @@ class QueueTests(unittest.TestCase):
     def test_real_event_hub_counts(self):
         clock = Clock()
         hub = fy_supervisor.EventHub(lambda: None, clock=clock)
-        for i in range(70):
+        keep = fy_backend_events.EVENT_QUEUE
+        for i in range(keep + 6):
             clock.t += 0.1
             hub.put("fan", "tick", {"i": i})
         sup = types.SimpleNamespace(status=lambda: {}, events=hub)
         snap = fy_diag.snapshot(make_host(supervisor=sup), 0)
-        self.assertEqual(snap["events"], {"queued": 64, "dropped": 6})
+        self.assertEqual(snap["events"], {"queued": keep, "dropped": 6})
         hub.take(10)
-        self.assertEqual(fy_diag.snapshot(make_host(supervisor=sup), 0)["events"]["queued"], 54)
+        self.assertEqual(fy_diag.snapshot(make_host(supervisor=sup), 0)["events"]["queued"], keep - 10)
 
     def test_no_supervisor_means_zero(self):
         self.assertEqual(fy_diag.snapshot(make_host(), 0)["events"], {"queued": 0, "dropped": 0})

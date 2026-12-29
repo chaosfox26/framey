@@ -1,268 +1,35 @@
 """Sharing memory between plugin backends: made-up processes first, then real ones."""
 
 import os
-import random
 import resource
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import fy_backend_memory as memory
-
-MB = 1 << 20
-FREE = memory.SERVICE_MB - memory.FRAMEY_MB  # What all plugins together may use.
+from backend_memory_fixture import FREE, SharesCase, worker
 
 
-def worker(pid, os_pid=None, ceiling=64):
-    return SimpleNamespace(pid=pid, os_pid=os_pid, lim={"memory_mb": ceiling})
-
-
-class Shares(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root, self.limits, self.now = Path(temporary.name), {}, 1000.0
-        self.shares = memory.MemoryShares(
-            proc=str(self.root / "proc"),
-            cgroups=str(self.root / "cgroup"),
-            limit=lambda os_pid, size: self.limits.__setitem__(os_pid, size / MB),
-            clock=lambda: self.now,
-        )
-        self.service("/user.slice/other.service")
-
-    def service(self, path, anon=0, shmem=0):
-        (self.root / "proc/self").mkdir(parents=True, exist_ok=True)
-        (self.root / "proc/self/cgroup").write_text(f"0::{path}\n")
-        folder = self.root / ("cgroup" + path)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "memory.stat").write_text(
-            f"anon {int(anon * MB)}\nfile 99999999999\nkernel 5\nshmem {int(shmem * MB)}\nzswap 7\n"
-        )
-
-    def uses(self, os_pid, data, anon=None, parent=None):
-        folder = self.root / f"proc/{os_pid}"
-        folder.mkdir(parents=True, exist_ok=True)
-        anon = data if anon is None else anon
-        (folder / "status").write_text(
-            f"PPid:\t{parent or os.getpid()}\nVmData:\t{int(data * 1024)} kB\nRssAnon:\t{int(anon * 1024)} kB\n"
-        )
-        return os_pid
-
-    def idle(self, *names, **details):
-        """Plugins that have been running for a while, the longest unused one first."""
-        found = []
-        for number, name in enumerate(names, 1):
-            one = worker(name, self.uses(number, 21))
-            one.used, one.meta = number, {"name": name.title()}
-            for key, value in details.get(name, {}).items():
-                setattr(one, key, value)
-            found.append(one)
-        self.shares.share(found)
-        self.now += memory.WORK_FIRST
-        return found
-
-    def split_off(self, *held):
-        """Backends made for 1.0: each shows 90 MB, most of it shared, and holds this many MB of its own."""
-        found = []
-        for number, own in enumerate(held, 1):
-            one = worker("old%d" % number, self.uses(number, 90, 20))
-            (self.root / f"proc/{number}/smaps_rollup").write_text(
-                f"Pss_Anon:  {int(own * 1024)} kB\n"
-            )
-            one.lim.update(old=True, claim_mb=1, start_mb=4)
-            found.append(one)
-        return found
-
-    def test_split_off_backends_count_with_their_own_part_and_leave_room_for_a_new_plugin(self):
-        self.service("/user.slice/framey.service", anon=36 + 5 + 6 * 6)
-        self.assertEqual(self.shares._framey(self.split_off(6, 6, 6, 6, 6, 6)), 36 + 5)
-        self.assertTrue(self.shares.fits(self.split_off(6, 6, 6, 6, 6, 6), worker("new")))
-
-    def growth(self, workers):
-        return [
-            self.limits[one.os_pid] - 90 for one in workers
-        ]  # Linux applies the limit to all that it shows
-
-    def held(self, number):
-        self.uses(number, self.shows[number], 20)
-        (self.root / f"proc/{number}/smaps_rollup").write_text(
-            f"Pss_Anon:  {int(self.owns[number] * 1024)} kB\n"
-        )
-
-    def grow(self, one, by):
-        """It takes this much, or all that Linux lets it. Gives how much that was."""
-        number = one.os_pid
-        shown = self.shows.setdefault(number, 90)
-        got = max(0, min(by, self.limits[number] - shown))
-        self.shows[number] += got
-        self.owns[number] += got
-        self.held(number)
-        return got
-
-    def old(self, *held):
-        self.shows, self.owns = {}, dict(enumerate(held, 1))
-        found = self.split_off(*held)
-        self.shares.share(found)
-        return found
-
-    def test_a_job_of_its_own_has_room_also_after_another_was_called(self):
-        """One that runs out of memory outside a call tells nobody."""
-        for others, needs in ((1, 16), (2, 12), (5, 8)):
-            mine, *rest = old = self.old(*[6] * (others + 1))
-            rest[0].inflight = 1
-            self.shares.lend(old)
-            rest[0].inflight = 0
-            self.shares.lend(old)
-            self.assertEqual(self.grow(mine, needs), needs, others)
-
-    def test_whatever_they_do_together_they_never_reach_the_end_of_the_service(self):
-        """All at once, one after the other, in calls or not, with and without a look in between: it is ended at 150."""
-        chance = random.Random(7)
-        for _ in range(300):
-            old = self.old(*(chance.uniform(2, 20) for _ in range(chance.randint(1, 8))))
-            most = max(145, memory.FRAMEY_MB + sum(self.owns.values())) + 0.1
-            for _ in range(30):
-                one = chance.choice(old)
-                what = chance.randrange(5)
-                if what == 0:
-                    one.inflight = not getattr(one, "inflight", 0)
-                    self.shares.lend(old)
-                elif what == 1:
-                    self.shares.look([one], old)
-                elif what == 2:
-                    self.shares.look(old, old)
-                elif what == 3:
-                    self.grow(one, chance.uniform(0, 40))
-                else:
-                    for each in old:
-                        self.grow(each, 64)
-                self.assertLessEqual(memory.FRAMEY_MB + sum(self.owns.values()), most)
-
-    def test_starts_crashes_and_new_plugins_beside_them_do_not_get_past_it_either(self):
-        """Every one takes all that it may at any moment, also between two limits that are being set."""
-        chance = random.Random(11)
-        given = self.shares.limit
-        for _ in range(1000):
-            self.shows, self.owns, self.limits = {}, {}, {}
-            running, ready, numbers = [], [], iter(range(1, 99))
-            kinds = {"p%d" % n for n in range(8) if chance.random() < 0.7}
-            for number in range(8):
-                self.shares.forget("p%d" % number)
-
-            def limit(os_pid, size):
-                self.assertIsNotNone(os_pid)
-                if ready and chance.random() < 0.3:
-                    self.grow(chance.choice(ready), 64)
-                given(os_pid, size)
-
-            self.shares.limit = limit
-            for _ in range(40):
-                what = chance.randrange(6)
-                waiting = [one for one in running if one.os_pid is None]
-                if what == 0 and len(running) < 7 and not waiting:
-                    there = {each.pid for each in running}
-                    one = worker(min({"p%d" % n for n in range(8)} - there))
-                    if one.pid in kinds:
-                        one.lim.update(old=True, claim_mb=1, start_mb=4)
-                    if self.shares.fits([*running, one], one):
-                        one.state = "starting"
-                        running.append(one)
-                        self.shares.share(running)
-                        if not self.shares.fits(running, one):  # another has just taken it
-                            running.remove(one)
-                            self.shares.share(running)
-                elif what == 1 and waiting:
-                    one = waiting[0]
-                    one.os_pid = number = next(numbers)
-                    old = one.lim.get("old")
-                    self.shows[number], self.owns[number] = (90, 4) if old else (18, 18)
-                    self.limits[number] = self.shows[number]  # it loads its plugin once it has a limit
-                    self.held(number)
-                    self.shares.share(running)
-                    one.state = "ready"
-                    ready.append(one)
-                elif what == 2 and ready and chance.random() < 0.3:
-                    one = ready.pop(chance.randrange(len(ready)))
-                    del self.owns[one.os_pid]
-                    one.os_pid = None
-                    self.shares.look([one], running)  # the call that it answered has ended
-                    self.shares.lend(running)
-                    running.remove(one)  # it starts again like a new one, if it fits
-                    self.shares.share(running)
-                elif what == 3 and ready:
-                    one = chance.choice(ready)
-                    one.inflight = not getattr(one, "inflight", 0)
-                    self.shares.lend(running)
-                elif what == 4:
-                    self.shares.look([one for one in running if one.lim.get("old")], running)
-                else:
-                    for one in ready:
-                        self.grow(one, 64)
-                self.assertLessEqual(memory.FRAMEY_MB + sum(self.owns.values()), 145.1)
-
-    def test_what_linux_has_counted_but_nobody_has_used_yet_does_not_get_past_it_either(self):
-        """Seen with real processes: the first MB a quiet one takes costs 0.9 more than its limit counts."""
-        for many in (2, 4, 6):
-            old = self.old(*[6] * many)
-            for one in old:
-                self.owns[one.os_pid] += 0.9
-                self.grow(one, 64)
-            self.assertLessEqual(memory.FRAMEY_MB + sum(self.owns.values()), 145.1, many)
-
-    def test_growing_while_memory_is_shared_does_not_get_past_it_either(self):
-        old = self.old(6, 6, 6)
-        given, late = self.shares.limit, []
-
-        def limit(os_pid, size):
-            if not late:  # just before its limit comes down, this one takes all it had
-                late.append(self.grow(old[0], 64))
-            given(os_pid, size)
-
-        self.shares.limit = limit
-        old[1].inflight = 1
-        self.shares.lend(old)
-        for one in old:
-            self.grow(one, 64)
-        self.assertGreater(late[0], 20)
-        self.assertLessEqual(memory.FRAMEY_MB + sum(self.owns.values()), 145.1)
-
-    def test_a_call_may_borrow_what_the_others_do_not_use(self):
-        """As measured with the six known ones, every page opened, and the program one of them starts by itself."""
-        self.service("/user.slice/framey.service", anon=117)
-        old = self.old(9, 9, 9, 9, 8, 8)
-        old[2].inflight = 1
-        self.shares.lend(old)
-        growth = self.growth(old)
-        self.assertGreater(growth.pop(2), 11.9)  # room for a large picture
-        self.assertGreaterEqual(min(growth), 1.9)  # the others go on with their own work
-        old[2].inflight = 0
-        self.shares.lend(old)
-        self.assertLess(max(self.growth(old)) - min(self.growth(old)), 0.1)
-
-    def swap(self, free):
-        (self.root / "proc/meminfo").write_text(f"MemTotal: 9 kB\nSwapFree: {free * 1024} kB\n")
-
-    def six(self, swap=8000):
-        self.service("/user.slice/framey.service", anon=95)
-        self.swap(swap)
-        old = self.old(6, 6, 6, 6, 6, 6)
-        self.shares.share(old)
-        return old
-
-    def test_all_of_them_may_go_on_in_swap_as_in_1_0(self):
-        """In 1.0 Linux moved what did not fit to swap: 8 covers of 4 MB arrived, slowly. Nobody knows a call's size.
-        And while one had a call open that only waited, the own work of the others ran out after 2 MB."""
-        old = self.six()
-        for calls in (0, 1, 0):
-            old[0].inflight = calls
-            self.shares.lend(old)
-            self.assertGreater(min(self.growth(old)), 200)
-            self.assertLessEqual(sum(self.shares.given.values()), memory.ALMOST_MB - 95, "still promised once")
+class Shares(SharesCase):
+    def test_one_that_never_stops_taking_ends_at_its_ceiling(self):
+        """Each sharing gives more in swap on top of what is held now, and swap lies in memory that a game needs."""
+        old = self.six(swap=8000)
+        for _ in range(20):
+            self.grow(old[0], 300)
+            self.shares.share(old)
+        self.assertGreater(self.growth(old)[0], 400)
+        self.assertLessEqual(self.growth(old)[0], 512)
+        self.assertGreater(self.growth(old)[1], 200, "the others go on")
+        old[0].os_pid = 7
+        self.shows[7], self.owns[7] = 60, 6
+        self.held(7)
+        for _ in range(20):
+            self.shares.share(old)
+            self.grow(old[0], 300)
+        self.assertLessEqual(self.limits[7], 60 + 512, "a new start counts from its own beginning")
 
     def test_without_swap_a_call_that_only_waits_leaves_the_others_room_for_their_own_work(self):
         self.service("/user.slice/framey.service", anon=71)
@@ -547,6 +314,125 @@ class Shares(unittest.TestCase):
         self.service("/user.slice/app.slice/framey.service", anon=60 + 20)
         self.shares.share([one])
         self.assertEqual(self.limits[1], memory.SERVICE_MB - 60)
+
+    def programs(self, framey, *programs):
+        """Framey uses `framey` MB, one plugin with process 1 uses 20, and these (number, parent, session, MB) run too."""
+        path = "/user.slice/app.slice/framey.service"
+        self.service(path, anon=framey + 20 + sum(program[3] for program in programs))
+        inside = [os.getpid(), 1, *(program[0] for program in programs)]
+        (self.root / ("cgroup" + path) / "cgroup.procs").write_text("".join("%d\n" % one for one in inside))
+        for number, parent, session, held in programs:
+            folder = self.root / f"proc/{number}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "stat").write_text(
+                f"{number} (a (made-up) one) S {parent} {session} {session} {'0 ' * 15}77{number} 0\n"
+            )
+            (folder / "smaps_rollup").write_text(f"Pss_Anon:  {held * 1024} kB\n")
+
+    def test_programs_of_plugins_leave_the_others_their_room_while_there_is_swap(self):
+        """Linux moves to swap what was not used for longest, so a large program does not have to starve anybody."""
+        one, own = worker("one", self.uses(1, 21, 20)), os.getpid()
+        kinds = {
+            "a child": [(50, 1, 1, 100)],
+            "in a session of its own": [(50, 1, 50, 100)],
+            "whose parent has ended": [(50, 9999, 1, 100)],
+            "started by a program": [(50, 1, 50, 60), (51, 50, 51, 40)],
+        }
+        for kind, programs in kinds.items():
+            with self.subTest(kind):
+                self.programs(36, *programs)
+                self.swap(8000)
+                self.shares.share([one])
+                self.assertEqual(self.limits[1], FREE)
+                self.assertIs(self.shares.fits([one], worker("new")), True)
+        self.programs(36, (50, own, own, 60))  # Framey's own, such as the one that starts plugins made for 1.0.
+        self.shares.share([one])
+        self.assertEqual(self.limits[1], FREE - 60)
+
+    def test_programs_count_as_far_as_there_is_no_swap_for_them(self):
+        one = worker("one", self.uses(1, 21, 20))
+        for spare, counted in ((8000, 0), (30, 20), (0, 50), (-500, 50)):
+            with self.subTest(spare):
+                self.programs(36, (50, 1, 1, 50))
+                self.swap(memory.SWAP_MB + spare)
+                self.shares.share([one])
+                self.assertEqual(self.limits[1], FREE - counted)
+
+    def test_a_program_that_cannot_be_read_counts(self):
+        one = worker("one", self.uses(1, 21, 20))
+        for missing in ("stat", "smaps_rollup"):
+            with self.subTest(missing):
+                self.programs(36, (50, 1, 1, 50))
+                self.swap(8000)
+                (self.root / "proc/50" / missing).unlink()
+                self.shares.share([one])
+                self.assertEqual(self.limits[1], FREE - 50)
+
+    def test_the_room_of_a_program_that_has_ended_is_there_for_the_next_call(self):
+        """Sharing again finds out, but a call that borrows came first, so a large cover could fail once."""
+        old = self.six(memory.SWAP_MB + 320)
+        self.programs(75, (50, 1, 1, 300))
+        self.shares.share(old)
+        self.assertLess(self.growth(old)[0], 40)
+        self.programs(75)  # It has ended.
+        old[0].inflight = 1
+        self.shares.lend(old)
+        self.assertGreater(self.growth(old)[0], 50)
+
+    def test_calls_beside_a_program_read_nothing_again_while_there_is_plenty_of_swap(self):
+        old = self.six(swap=8000)
+        self.programs(75, (50, 1, 1, 300))
+        self.shares.share(old)
+        old[0].inflight = 1
+        with mock.patch.object(self.shares, "_programs", wraps=self.shares._programs) as read:
+            self.shares.lend(old)
+        self.assertEqual(read.call_count, 0)
+
+    def test_swap_meant_for_programs_is_not_promised_to_plugins_made_for_1_0_too(self):
+        old = self.six()
+        before = self.shares.past["old1"]
+        self.swap(memory.SWAP_MB + 600)
+        (self.root / "cgroup/user.slice/framey.service/cgroup.procs").write_text("50\n")
+        folder = self.root / "proc/50"
+        folder.mkdir()
+        (folder / "stat").write_text(f"50 (one) S 1 1 1 {'0 ' * 15}7 0\n")
+        (folder / "smaps_rollup").write_text(f"Pss_Anon:  {300 * 1024} kB\n")
+        self.shares.share(old)
+        self.assertEqual((before, self.shares.past["old1"]), (memory.PAST_MB, 300 / 6))
+
+    def test_who_is_short_because_of_a_program_reads_whose_it_is(self):
+        one, two = worker("one", self.uses(1, 21, 20)), worker("two", self.uses(2, 1, 0))
+        one.meta = {"name": "Save Keeper"}
+        self.programs(36, (50, 1, 1, 70))
+        self.swap(0)
+        self.shares.share([one, two])
+        self.shares.given["two"] = self.shares.alone["two"]  # Nobody else has any to give.
+        words, _ = self.shares.ran_out(two, "MemoryError")
+        self.assertIn("Programs that Save Keeper runs use 70 of 120 MB", words)
+        self.assertNotIn("/tmp", words)
+        self.assertIn("Programs of its own use 70 of 120 MB", self.shares.ran_out(one, "MemoryError")[0])
+
+    def short(self, *programs, files=0):
+        """What a plugin that has nothing left reads while these programs of two others run."""
+        workers = [worker(pid, self.uses(number, 1, 0)) for number, pid in ((1, "one"), (2, "two"), (3, "three"))]
+        workers[0].meta, workers[1].meta = {"name": "Save Keeper"}, {"name": "Cover Finder"}
+        self.programs(36, *programs)
+        held = 36 + 20 + sum(program[3] for program in programs)
+        self.service("/user.slice/app.slice/framey.service", anon=held, shmem=files)
+        self.swap(0)
+        self.shares.share(workers)
+        self.shares.given["three"] = self.shares.alone["three"]
+        return self.shares.ran_out(workers[2], "MemoryError")[0]
+
+    def test_a_small_program_is_not_blamed_for_what_files_hold(self):
+        """Turning its plugin off would not help."""
+        words = self.short((50, 1, 1, 7), files=60)
+        self.assertNotIn("Save Keeper", words)
+        self.assertIn("/tmp", words)
+
+    def test_nobody_is_blamed_for_the_programs_of_another(self):
+        words = self.short((50, 1, 1, 20), (51, 1, 1, 20), (52, 2, 2, 30))
+        self.assertIn("Programs that Save Keeper runs use 40 of 120 MB", words)
 
     def test_shared_memory_and_files_in_a_memory_folder_are_counted(self):
         one = worker("one", self.uses(1, 21, 20))

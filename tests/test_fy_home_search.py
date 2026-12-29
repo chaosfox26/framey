@@ -41,7 +41,7 @@ def open_files():
 
 
 def programs():
-    """Every program that this test has started and that is not gone yet."""
+    """Every program that this process has started and that is not gone yet."""
     threads = pathlib.Path("/proc/self/task").glob("*/children")
     return [number for thread in threads for number in thread.read_text().split()]
 
@@ -53,6 +53,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
         self.folder = pathlib.Path(folder.name)
         self.program, self.args, self.pid = (self.folder / n for n in ("browse", "args", "pid"))
         self.patch("PROGRAM", str(self.program))
+        self.others = set(programs())  # From other test files, where all share one process.
 
     def patch(self, name, value):
         patch = mock.patch.object(fy_home_search, name, value)
@@ -78,11 +79,14 @@ class Case(unittest.IsolatedAsyncioTestCase):
         await self.nothing_left(before)
         return answer
 
+    def ours(self):
+        return set(programs()) - self.others
+
     async def nothing_left(self, before):
         until = time.monotonic() + SOON
-        while (programs() or open_files() != before) and time.monotonic() < until:
+        while (self.ours() or open_files() != before) and time.monotonic() < until:
             await asyncio.sleep(0.01)
-        self.assertEqual(programs(), [], "a program still runs")
+        self.assertEqual(self.ours(), set(), "a program still runs")
         self.assertEqual(open_files(), before)
 
 

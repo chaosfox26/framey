@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE / "fixtures" / "j"))
 sys.path.insert(0, str(HERE.parent))
 
 import jharness as H
-import test_fy_update_over_kept as over_kept
+import over_kept
 
 STORE = "https://github.com/example/framey-plugins"
 COMMITS = {"1.0.0": "1" * 40, "1.1.0": "2" * 40, "1.2.0": "3" * 40}

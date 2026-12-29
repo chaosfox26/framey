@@ -364,7 +364,7 @@ class FixTests(SupCase):
         w = fy_supervisor.Record("a")
         w.state, w.lim = "ready", {"memory_mb": 32}
         self.sup._old.add(w)
-        self.assertEqual(self.sup._memory(), 32)
+        self.assertEqual(sum(w.lim["memory_mb"] for w in self.sup._running()), 32)
 
     async def test_hard_kill_skipped_when_exit_landed_after_timeout(self):
         proc = types.SimpleNamespace(pid=1, returncode=None)

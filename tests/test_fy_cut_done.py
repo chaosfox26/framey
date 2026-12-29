@@ -60,7 +60,7 @@ class CutDoneTests(unittest.IsolatedAsyncioTestCase):
         self.bak = self.fy.sib(".bak")
         self.loader.net.json("chaosfox26/framey/releases/latest", {"tag_name": "v9.0.0"})
         self.loader.net.commit("chaosfox26", "framey", "v9.0.0", NEXT)
-        package = H.mkzip(H.full_tree(), top="x")
+        package = H.whole_package("x")
         self.loader.net.archive("chaosfox26", "framey", NEXT, package)
         run = mock.patch("subprocess.run", return_value=SMOKE_OK)
         run.start()

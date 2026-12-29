@@ -14,6 +14,7 @@ import fy_platform
 import fy_steam_page
 import fy_steam_places as places
 from fy_access import SCOPED
+from home_fixture import own_home
 from steam_page_fixture import NODE, Host
 
 # Steam as its installed files describe it: it knows game 42, and shows the page it was asked for.
@@ -35,6 +36,7 @@ def steam(start="/library/app/7", extra=""):
 @unittest.skipUnless(NODE, "Node is required to run the page script")
 class Places(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        own_home(self)
         wait = mock.patch.object(places, "WAIT_MS", 200)
         wait.start()
         self.addCleanup(wait.stop)

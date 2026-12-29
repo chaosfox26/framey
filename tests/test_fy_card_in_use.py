@@ -49,7 +49,7 @@ class CardCase(unittest.IsolatedAsyncioTestCase):
         self.fy.restart = lambda: self.restarts.append(1)
         self.loader.net.json("chaosfox26/framey/releases/latest", {"tag_name": "v9.0.0"})
         self.loader.net.commit("chaosfox26", "framey", "v9.0.0", NEXT)
-        package = H.mkzip(H.full_tree(), top="x")
+        package = H.whole_package("x")
         self.loader.net.archive("chaosfox26", "framey", NEXT, package)
 
     def back_up(self):

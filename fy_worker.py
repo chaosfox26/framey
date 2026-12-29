@@ -1,4 +1,6 @@
 import asyncio
+import collections
+import functools
 import importlib
 import importlib.util
 import inspect
@@ -7,6 +9,7 @@ import os
 import pathlib
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -25,8 +28,11 @@ except ImportError:
 
 PR_SET_PDEATHSIG = 1
 PR_SET_NO_NEW_PRIVS = 38
-EMIT_RATE = 50
+EMIT_RATE = 100  # Events a second. What comes faster waits.
+EMIT_BYTES = 1 << 20  # The same for their size, so that large ones do not come all at once.
+WAIT_MAX, WAIT_BYTES = 500, 2 << 20  # How many may wait. Only then is one refused.
 DROP_MAX = (1 << 31) - 1
+OOM_SCORE = "/proc/self/oom_score_adj"
 OOM_FIRST = 500  # Linux ends a plugin, or a program it started, before it ends Framey
 CALLS_MAX = 32
 TRACE_MAX = 8192
@@ -123,8 +129,8 @@ def vmdata_bytes():
     return None
 
 
-def limit_data(megabytes, top=0):
-    """This process may grow by `megabytes`, and by `top` once Framey says so: it cannot raise that itself."""
+def limit_data(megabytes):
+    """This process may grow by `megabytes`, until Framey sets another limit. Its programs have none: see `Unlimited`."""
     try:
         import resource
     except ImportError:
@@ -133,9 +139,8 @@ def limit_data(megabytes, top=0):
     if used is None:
         return False, "VmData unreadable"
     limit = used + (int(megabytes) << 20)
-    most = max(limit, used + (int(top) << 20))
     try:
-        share = resource.getrlimit(resource.RLIMIT_DATA)[0]  # Framey may have set less already
+        share, most = resource.getrlimit(resource.RLIMIT_DATA)  # Framey may have set less already
         share = limit if share == resource.RLIM_INFINITY else min(share, limit)
         resource.setrlimit(resource.RLIMIT_DATA, (share, most))
     except (OSError, ValueError, AttributeError) as e:
@@ -143,14 +148,92 @@ def limit_data(megabytes, top=0):
     return True, None
 
 
-def end_first():
+class Unlimited:
+    """While a plugin starts a program, the plugin's own limit rests, because a program would inherit it.
+
+    Linux still holds Framey, its plugins and their programs together to the limits of the service. If that is not
+    enough, it ends a program before any plugin: a program inherits the score that says so, too.
+    """
+
+    def __init__(self):
+        self.lock, self.starts, self.own, self.score = threading.Lock(), 0, None, None
+
+    def __enter__(self):
+        import resource
+
+        with self.lock:
+            if not self.starts:
+                self.score = oom_score(1000)
+            self.starts += 1
+            _, most = resource.getrlimit(resource.RLIMIT_DATA)  # `most` never changes.
+            before, _ = resource.prlimit(0, resource.RLIMIT_DATA, (most, most))
+            if before != most:  # Framey may have set another one since an earlier start began.
+                self.own = before
+
+    def __exit__(self, *_):
+        import resource
+
+        with self.lock:
+            self.starts -= 1
+            if self.starts:
+                return
+            if self.own is not None:
+                _, most = resource.getrlimit(resource.RLIMIT_DATA)
+                before, _ = resource.prlimit(0, resource.RLIMIT_DATA, (self.own, most))
+                if before != most:  # Framey set another one meanwhile, and that one counts.
+                    resource.setrlimit(resource.RLIMIT_DATA, (before, most))
+            self.own = None
+            oom_score(self.score)
+
+    def around(self, start):
+        @functools.wraps(start)
+        def started(*args, **kwargs):
+            with self:
+                return start(*args, **kwargs)
+
+        return started
+
+    def everywhere(self):
+        """Python's ways to start a program. `os.popen`, `os.system` below and asyncio use the first."""
+        if importlib.util.find_spec("resource") is None:
+            return
+        subprocess.Popen.__init__ = self.around(subprocess.Popen.__init__)
+        os.system = system
+        for place, name in (
+            (os, "posix_spawn"),
+            (os, "posix_spawnp"),
+            (sys.modules.get("_posixsubprocess"), "fork_exec"),  # multiprocessing uses this one
+        ):
+            if hasattr(place, name):
+                setattr(place, name, self.around(getattr(place, name)))
+        if hasattr(os, "register_at_fork"):
+            os.register_at_fork(
+                before=self.__enter__,
+                after_in_parent=self.__exit__,
+                after_in_child=self.__init__,  # Another thread may have held the lock.
+            )
+
+
+def system(command):
+    """`os.system`, but the plugin's own limit rests only until the command has started, not until it has ended."""
     try:
-        with open("/proc/self/oom_score_adj", "r+") as f:
-            score = int(f.read()) + OOM_FIRST
-            f.seek(0)
-            f.write(str(min(1000, score)))
-    except (OSError, ValueError):
-        pass
+        code = subprocess.Popen(command, shell=True, close_fds=False, restore_signals=False).wait()
+    except OSError:
+        return -1
+    return -code if code < 0 else code << 8
+
+
+def oom_score(new=None, more=0):
+    """What it was. The higher, up to 1000, the sooner Linux ends this process when memory is full."""
+    try:
+        with open(OOM_SCORE, "r+") as f:
+            old = int(f.read())
+            if new is not None or more:
+                f.seek(0)
+                f.write(str(min(1000, (old if new is None else new) + more)))
+            return old
+    except (OSError, ValueError, MemoryError):
+        return None
 
 
 def limit_boot():
@@ -214,6 +297,9 @@ class Rpc:
     def emit(self, name, payload=None):
         return self.worker.emit(name, payload)
 
+    async def emit_in_turn(self, name, payload=None):
+        return await self.worker.outbox.put_in_turn(name, payload)
+
     def event_dropped(self, count=1):
         self.worker.event_dropped(count)
 
@@ -225,6 +311,121 @@ class Rpc:
 
     def jobs(self, count):
         self.worker.write({"ev": "jobs", "count": count})
+
+
+class Outbox:
+    """Sends events to Framey in order, not all at once. `write(data)` sends one line, `lock` guards that and this."""
+
+    def __init__(self, loop, lock, write):
+        self.loop, self.lock, self.write = loop, lock, write
+        self.queue, self.size = collections.deque(), 0
+        self.window, self.count, self.bytes = 0.0, 0, 0
+        self.dropped = 0
+        self.timed = False
+        self.asking = collections.deque()  # (event, future), waiting for a place.
+
+    def put(self, name, payload):
+        """False if this event was refused. The next one that is sent says how many were."""
+        data = self._line(name, payload)
+        return data is not None and self._put(data)
+
+    async def put_in_turn(self, name, payload):
+        """The same for who can wait: while the queue is full, this waits for a place in it."""
+        data = self._line(name, payload)
+        if data is None:
+            return False
+        with self.lock:
+            full = self.asking or not self._fits(len(data))
+            wait = full and self.timed and len(self.asking) < WAIT_MAX
+            if wait and asyncio.get_running_loop() is self.loop:
+                place = self.loop.create_future()
+                self.asking.append((data, place))
+            else:
+                place = None
+        return self._put(data) if place is None else await place
+
+    def lost(self, count=1):
+        with self.lock:
+            self.dropped = min(DROP_MAX, self.dropped + count)
+
+    def flush(self):
+        """Send all that still waits, now."""
+        with self.lock:
+            while self.queue:
+                if not self._send(self._next()):
+                    return
+                self._let_in()
+
+    def _line(self, name, payload):
+        if fy_proto.event_ok(name, payload):
+            return fy_proto.encode({"ev": "emit", "name": name, "payload": payload})
+        self.lost()
+        return None
+
+    def _put(self, data):
+        with self.lock:
+            if not self.queue and self._turn(len(data)):
+                return self._send(data)
+            if self.loop is None or not self._fits(len(data)):
+                self.dropped = min(DROP_MAX, self.dropped + 1)
+                return False
+            self._add(data)
+            first, self.timed = not self.timed, True
+        if first:
+            try:
+                self.loop.call_soon_threadsafe(self._later)
+            except RuntimeError:
+                pass  # The worker is ending.
+        return True
+
+    def _fits(self, size):
+        return not self.queue or len(self.queue) < WAIT_MAX and self.size + size <= WAIT_BYTES
+
+    def _turn(self, size):
+        now = time.monotonic()
+        if now - self.window >= 1.0:
+            self.window, self.count, self.bytes = now, 0, 0
+        if self.count and (self.count >= EMIT_RATE or self.bytes + size > EMIT_BYTES):
+            return False
+        self.count += 1
+        self.bytes += size
+        return True
+
+    def _add(self, data):
+        self.queue.append(data)
+        self.size += len(data)
+
+    def _next(self):
+        data = self.queue.popleft()
+        self.size -= len(data)
+        return data
+
+    def _send(self, data):
+        if self.dropped:
+            data = data[:-2] + b',"dropped":%d}\n' % self.dropped
+        if not self.write(data):
+            return False
+        self.dropped = 0
+        return True
+
+    def _later(self):
+        self.loop.call_later(max(0.01, self.window + 1.0 - time.monotonic()), self._drain)
+
+    def _drain(self):
+        with self.lock:
+            while self.queue and self._turn(len(self.queue[0])):
+                self._send(self._next())
+                self._let_in()
+            self.timed = bool(self.queue)
+            if self.timed:
+                self._later()
+
+    def _let_in(self):
+        while self.asking and self._fits(len(self.asking[0][0])):
+            data, place = self.asking.popleft()
+            if not place.done():
+                self._add(data)
+                place.set_result(True)
 
 
 class Worker:
@@ -239,7 +440,7 @@ class Worker:
             store_module,
         )
         self.lock = threading.Lock()
-        self.window, self.count, self.dropped = 0.0, 0, 0
+        self.outbox = Outbox(loop, self.lock, lambda data: self.write_data(data))
         self.tasks, self.calls, self.waiting = set(), {}, {}
         self.cancelled, self.hook_tasks = set(), set()
         self.lifecycle = None
@@ -293,29 +494,11 @@ class Worker:
             leave(3)
 
     def emit(self, name, payload=None):
-        if not fy_proto.event_ok(name, payload):
-            self.event_dropped()
-            return False
-        now = time.monotonic()
-        with self.lock:
-            if now - self.window >= 1.0:
-                self.window, self.count = now, 0
-            if self.count >= EMIT_RATE:
-                self.dropped = min(DROP_MAX, self.dropped + 1)
-                return False
-            self.count += 1
-            msg = {"ev": "emit", "name": name, "payload": payload}
-            if self.dropped:
-                msg["dropped"] = self.dropped
-            if not self.write_data(fy_proto.encode(msg)):
-                return False
-            self.dropped = 0
-            return True
+        return self.outbox.put(name, payload)
 
     def event_dropped(self, count=1):
         if type(count) is int and count > 0:
-            with self.lock:
-                self.dropped = min(DROP_MAX, self.dropped + count)
+            self.outbox.lost(count)
 
     async def host(self, op, arg):
         hid = next(self.host_ids)
@@ -440,9 +623,8 @@ class Worker:
                 k: None if k == "runtime" and d[k] is None else pathlib.Path(d[k]) for k in DIR_KEYS
             }
             if not self.limits_configured:
-                top = [limits["top_mb"]] if limits.get("top_mb") else []  # only those made for 1.0
                 self.limits_applied, self.limits_reason = limit_data(
-                    clamp(limits.get("memory_mb"), 32, 16, 64), *top
+                    clamp(limits.get("memory_mb"), 32, 16, 64)
                 )
                 self.limits_configured = True
             store = self.store_module
@@ -627,6 +809,7 @@ class Worker:
         for fut in tuple(self.waiting.values()):
             fut.cancel()
         self.waiting.clear()
+        self.outbox.flush()
         close = getattr(getattr(self.sdk, "log", None), "close", None)
         if callable(close):
             try:
@@ -683,7 +866,8 @@ def main(kind=Worker, limit=limit_boot):
         except OSError:
             pass
     limit()
-    end_first()
+    Unlimited().everywhere()
+    oom_score(more=OOM_FIRST)
     safe, reason = privileges()
     if not safe:
         worker = kind(None, wfd)

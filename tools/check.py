@@ -43,6 +43,7 @@ WAITED_TOO_LONG = re.compile(
 ALLOWED_SKIPS = {
     "off-Linux values": "Framey runs on Linux only",
     "Valve's fan controller is not on this machine": "it exists only on a headset",
+    "the test guard keeps the real Steam's files closed": "python3 tools/check.py outside reads them",
     "slow: set FAN_BOX=1 on a Steam Frame": "python3 tools/check.py outside runs them there",
     "the test room's sudo always refuses": "python3 tools/check.py outside runs it on GitHub",
     "in development, as README.md says": "a check of the release; it counts on main and with FRAMEY_RELEASE=1",
@@ -65,6 +66,7 @@ def structure_jobs():
     return [
         Job("structure", (sys.executable, "-I", "tools/structure.py")),
         Job("structure/maps", (sys.executable, "-I", str(MAPS))),
+        Job("structure/tests-load", (sys.executable, "-I", "tests/loads.py"), 400),
     ]
 
 
@@ -305,6 +307,7 @@ def check():
     jobs = [job for job in jobs if job not in not_here]
     LOGS.mkdir(parents=True, exist_ok=True)
     os.environ["FRAMEY_TSC"] = str(MODULES / ".bin/tsc")
+    os.environ.setdefault("FRAMEY_JSDOM", str(ROOT))  # Where tests find jsdom and React.
     shutil.rmtree(ROOT / "test-results/browser", ignore_errors=True)
     jobs, times = longest_first(jobs)
     before, started = source_state(), time.monotonic()

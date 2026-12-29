@@ -308,7 +308,7 @@ class EventsTest(Base):
         self.assertEqual(self.rpc.emitted[2][0], "StatusChanged")
 
     def test_payload_rules(self):
-        limit = 16384
+        limit = fy_sdk.EVENT_MAX
         base = len(json.dumps({"s": ""}, separators=(",", ":")))
         self.assertTrue(self.api.events.emit("a", {"s": "x" * (limit - base)}))
         self.assertFalse(self.api.events.emit("a", {"s": "x" * (limit - base + 1)}))
@@ -318,40 +318,24 @@ class EventsTest(Base):
         self.assertEqual(len(self.rpc.emitted), 1)
 
     def test_non_ascii_counts_as_wire_size(self):
-        self.assertFalse(self.api.events.emit("a", {"s": "é" * 3000}))
-        self.assertTrue(self.api.events.emit("a", {"s": "é" * 2000}))
+        self.assertFalse(self.api.events.emit("a", {"s": "é" * (fy_sdk.EVENT_MAX // 6)}))
+        self.assertTrue(self.api.events.emit("a", {"s": "é" * (fy_sdk.EVENT_MAX // 6 - 2)}))
 
-    def test_rate_cap(self):
-        api = self.make(max_events=5)
-        now = [1000.0]
-        with mock.patch.object(fy_sdk.time, "monotonic", lambda: now[0]):
-            results = [api.events.emit("e", i) for i in range(12)]
-            self.assertEqual(results, [True] * 5 + [False] * 7)
-            now[0] += 0.9
-            self.assertFalse(api.events.emit("e", 1))
-            now[0] += 0.2
-            self.assertTrue(api.events.emit("e", 1))
-        self.assertEqual(len(self.rpc.emitted), 6)
-
-    def test_default_rate_is_fifty_per_second(self):
-        now = [1000.0]
-        with mock.patch.object(fy_sdk.time, "monotonic", lambda: now[0]):
-            ok = sum(self.api.events.emit("e", i) for i in range(80))
-        self.assertEqual(ok, 50)
+    def test_the_sdk_itself_has_no_pace(self):
+        """The worker has one, and lets events wait: `Outbox` in test_fy_events_whole.py."""
+        self.assertTrue(all(self.api.events.emit("e", i) for i in range(400)))
+        self.assertEqual(len(self.rpc.emitted), 400)
 
     def test_internal_hook_counts_each_sdk_rejection_once(self):
         self.rpc.event_dropped = mock.Mock()
-        api = self.make(max_events=1)
+        api = self.make()
         cycle = []
         cycle.append(cycle)
         for name, payload in (("Bad Name", 1), ("e", object()), ("e", cycle),
                               ("e", float("nan")), ("e", "x" * fy_sdk.EVENT_MAX)):
             self.assertFalse(api.events.emit(name, payload))
-        with mock.patch.object(fy_sdk.time, "monotonic", return_value=1000.0):
-            self.assertTrue(api.events.emit("e", 1))
-            self.assertFalse(api.events.emit("e", 2))
-            self.assertFalse(api.events.emit("e", 3))
-        self.assertEqual(self.rpc.event_dropped.call_args_list, [mock.call(1)] * 7)
+        self.assertTrue(api.events.emit("e", 1))
+        self.assertEqual(self.rpc.event_dropped.call_args_list, [mock.call(1)] * 5)
         self.assertEqual(self.rpc.emitted, [("e", 1)])
 
     def test_rpc_rejection_is_not_counted_by_the_sdk_hook(self):

@@ -54,6 +54,9 @@ class InspectionRuntimeTests(unittest.IsolatedAsyncioTestCase):
         temporary = tempfile.TemporaryDirectory(prefix="fy-decky-runtime-")
         self.addCleanup(temporary.cleanup)
         self.host = Host(Path(temporary.name))
+        settings = mock.patch.object(FY, "CONF", self.host.CONF)
+        settings.start()
+        self.addCleanup(settings.stop)
         self.spawn = mock.Mock(side_effect=AssertionError("inspection must not launch a worker"))
         self.supervisor = Supervisor(self.host, spawn=self.spawn)
         self.supervisor.register("untouched", self.host.PLUGINS / "untouched", {})
@@ -91,7 +94,6 @@ class InspectionRuntimeTests(unittest.IsolatedAsyncioTestCase):
     def assert_runtime_untouched(self):
         self.spawn.assert_not_called()
         self.assertEqual(self.supervisor._live(), 0)
-        self.assertEqual(self.supervisor._memory(), 0)
         self.assertEqual(self.supervisor._tasks, set())
         worker = self.supervisor._ws["untouched"]
         self.assertEqual((worker.state, worker.inflight, len(worker.waiters), len(worker.pending)),

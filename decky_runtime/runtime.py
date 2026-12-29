@@ -128,7 +128,7 @@ class _BackendAdapter:
             framey_api.dirs.data,
             framey_api.dirs.logs,
             logger=decky_log.plugin_logger(framey_api.PLUGIN, framey_api.log),
-            emit=framey_api.events.emit,
+            emit=getattr(framey_api, "_emit", None) or framey_api.events.emit,
             patch_registry=decky_patches,
             flag_rules=decky_flags,
         )

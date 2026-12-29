@@ -38,7 +38,7 @@ class LimitDataTests(unittest.TestCase):
         mod = self.resource()
         with self.status(20 << 10), mock.patch.dict(sys.modules, {"resource": mod}):
             self.assertEqual(fy_worker.limit_data(32), (True, None))
-        self.assertEqual(mod.calls, [(2, ((20 << 20) + (32 << 20), (20 << 20) + (32 << 20)))])
+        self.assertEqual(mod.calls, [(2, ((20 << 20) + (32 << 20), -1))])
 
     def test_large_baseline_is_not_skipped(self):
         mod = self.resource()
@@ -51,7 +51,7 @@ class LimitDataTests(unittest.TestCase):
         mod.share = 30 << 20
         with self.status(20 << 10), mock.patch.dict(sys.modules, {"resource": mod}):
             self.assertEqual(fy_worker.limit_data(32), (True, None))
-        self.assertEqual(mod.calls, [(2, (30 << 20, 52 << 20))])
+        self.assertEqual(mod.calls, [(2, (30 << 20, -1))])
 
     def test_unreadable_vmdata_reports_reason(self):
         mod = self.resource()
@@ -343,10 +343,11 @@ class EventAndHostTests(WorkerCase):
         out, rep = self.events(50)
         self.assertEqual(rep["result"], [False, False, True])
         self.assertEqual([e["name"] for e in out], ["fine"])
-        self.wire.send({"op": "call", "id": 51, "method": "flood", "arg": 500})
+        self.wire.send({"op": "call", "id": 51, "method": "flood", "arg": 200})
         out, rep = self.events(51)
+        self.assertEqual(rep["result"], 200)  # All are taken; those beyond the pace come a moment later.
+        self.assertGreater(len(out), 0)
         self.assertLessEqual(len(out), 100)
-        self.assertEqual(len(out), rep["result"])
         self.assertTrue(all(e["ev"] == "emit" and e["name"] == "tick" for e in out))
         self.assertLess(len(out), 500)
 

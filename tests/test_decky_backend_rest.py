@@ -137,16 +137,21 @@ class Resting(limits.ImportedCase):
                         break
                     await asyncio.sleep(0.05)
                 self.assertEqual(len(self.helpers(started)), 1, f"awake, turn {turn}")
-                await self.call("other", "ping")
-                self.assertEqual(self.worker("helper")[0], "stopped")
+                with (
+                    mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.2),
+                    self.assertRaisesRegex(fy_supervisor.BackendError, "runs a program of its own"),
+                ):
+                    await self.call("other", "ping")
+                self.assertEqual(len(self.helpers(started)), 1, f"not ended for another, turn {turn}")
+                await self.supervisor.stop("helper", "reload")
                 self.assertEqual(self.helpers(started), [], f"resting, turn {turn}")
             before = await self.call("helper", "ping") and self.worker("helper")[1]
             with self.assertRaises(fy_supervisor.BackendError):
                 await self.call("helper", "hold", 90)  # More than one alone may use.
-            await self.call("helper", "ping")
-            self.assertNotEqual(self.worker("helper")[1], before)
             await asyncio.sleep(0.3)
-            self.assertLessEqual(len(self.helpers(started)), 1, "after running out of memory")
+            await self.call("helper", "ping")
+            self.assertEqual(self.worker("helper")[1], before, "its program may be at work")
+            self.assertEqual(len(self.helpers(started)), 1, "after running out of memory")
 
     async def test_one_opened_while_another_says_goodbye_starts_with_room_to_load(self):
         self.install("slow", source=SLOW)

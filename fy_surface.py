@@ -7,6 +7,7 @@ import urllib.parse
 
 # The card may have been drawn by a Framey that has been repaired and started again since.
 NO_CARD = "(c=>c&&c.remove())(document.getElementById('framey-rescue'));delete window.FYRescueLater"
+EVENTS_AT_ONCE = 30  # Ten times a second
 EVENT = "function(p,n,y,d){return this.event(p,n,y,d)}"
 
 
@@ -19,7 +20,7 @@ def flush(host):
     host.FLUSH = None
     if not ui_sender(host) or not host.supervisor:
         return
-    evs = host.supervisor.events.take(10)
+    evs = host.supervisor.events.take(EVENTS_AT_ONCE)
     if evs:
         host.spawn(emit_all(host, evs, event_context(host, evs)))
     if host.supervisor.events.pending():

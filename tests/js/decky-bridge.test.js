@@ -178,3 +178,51 @@ test("the first wait is for the plugin to start, and a ticket ends it", async t 
 	t.mock.timers.tick(60000);
 	assert.deepEqual(told, ["starting", "ready"]);
 });
+
+test("64 calls at once are all answered, also when Framey would refuse that many together", async () => {
+	let going = 0,
+		most = 0;
+	const asked = new Map();
+	const b = bridge({
+		call: async (method, envelope) => {
+			most = Math.max(most, ++going);
+			try {
+				if (going > 24) return { error: "module busy; too many pending calls", code: "busy" };
+				await new Promise(resolve => setImmediate(resolve));
+				const { ticket } = envelope,
+					number = ticket ?? envelope.args[0];
+				asked.set(number, (asked.get(number) || 0) + 1);
+				return !ticket && number % 2 ? { [PENDING]: number } : done(number);
+			} finally {
+				going--;
+			}
+		},
+	});
+	const numbers = Array.from({ length: 64 }, (_, index) => index + 1);
+	assert.deepEqual(await Promise.all(numbers.map(number => b.call("ping", number))), numbers);
+	assert.ok(most <= 8, "at once: " + most);
+	assert.equal(asked.get(1), 2, "a slow one was asked for again");
+	assert.equal(await b.call("ping", 100), 100, "and there is a turn for the next one");
+});
+
+test("calls that failed give their turn back, and those that wait are sent when the page closes", async () => {
+	const sent = [];
+	let fail = true;
+	const b = bridge({
+		call: async (method, { args }) => {
+			sent.push(args[0]);
+			if (fail) throw new Error("broken");
+			return new Promise(() => {});
+		},
+	});
+	const failed = await Promise.allSettled(Array.from({ length: 20 }, (_, index) => b.call("go", index)));
+	assert.ok(failed.every(one => one.status === "rejected"));
+	assert.equal(sent.length, 20);
+	fail = false;
+	const calls = Array.from({ length: 12 }, (_, index) => b.call("go", index));
+	assert.equal(sent.length, 28, "the first eight are sent at once: a page that is closing has no later moment");
+	b.dispose();
+	assert.equal(sent.length, 32, "the rest too, before dispose() is over: a page may save many things as it closes");
+	assert.ok((await Promise.allSettled(calls)).every(one => one.status === "rejected"));
+	assert.equal(sent.length, 32, "each once");
+});

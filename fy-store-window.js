@@ -90,8 +90,8 @@ ${S} .fys-look{flex:none;margin:-3px}
 .fys-full{height:auto;max-height:234px;-webkit-line-clamp:9}
 .fys-card{margin-top:14px;padding:12px 18px 14px;border-radius:22px;background:${LIFT}}
 .fys-card b{display:block;font-size:22px;line-height:30px;font-weight:600}
-.fys-tight .fys-text,.fys-tight .fys-card{margin-top:8px}
-.fys-tight .fys-card{padding:6px 18px 8px}
+.fys-tight .fys-text{margin-top:6px}
+.fys-tight .fys-card{margin-top:8px;padding:6px 18px 8px}
 .fys-line{display:flex;align-items:center;gap:12px;margin-top:4px;line-height:28px;color:#fff}
 .fys-line svg{width:22px}
 .fys-line span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -779,12 +779,16 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					act(go.button, go.run, { short: plan.confirmShort || go.button, go: true, hand: go.hand }),
 				),
 			];
-			/* The longest sentence that has room about what stays allowed; all of it is under Read details. What is still
-			   too long is read to its end, so everything moves closer together. */
+			/* The longest sentence that has room about what stays allowed; all of it is under Read details. Everything moves
+			   closer together before the last one, which no longer names it all. */
 			screen.after = () => {
 				const tooTall = () => about.scrollHeight > about.clientHeight + 1;
-				while (still.length && tooTall()) line.textContent = still.shift();
+				const shorter = left => {
+					while (still.length > left && tooTall()) line.textContent = still.shift();
+				};
+				shorter(1);
 				if (tooTall()) about.classList.add("fys-tight");
+				shorter(0);
 			};
 			return screen;
 		};

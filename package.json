@@ -21,6 +21,8 @@
     "jsdom": "30.1.2",
     "prettier": "3.9.10",
     "pyright": "1.1.414",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
     "typescript": "5.9.3"
   }
 }

@@ -57,15 +57,14 @@ class SaidAtOnce(unittest.TestCase):
     def test_every_reason_has_its_own_words(self):
         self.api.events.emit("a", object())
         self.api.events.emit("a", "x" * fy_sdk.EVENT_MAX)
-        api = self.make(max_events=1)
-        with mock.patch.object(fy_sdk.time, "monotonic", return_value=50.0):
-            self.assertTrue(api.events.emit("b"))
-            self.assertFalse(api.events.emit("b"))
+        self.rpc.emit = lambda name, payload: False  # What the worker answers when its queue is full.
+        for _ in range(3):
+            self.assertFalse(self.api.events.emit("b"))
         said = self.lines()
         self.assertEqual(len(said), 3)
         self.assertIn("JSON", said[0])
-        self.assertIn("%d" % fy_sdk.EVENT_MAX, said[1])
-        self.assertIn("1 a second", said[2])
+        self.assertIn("768 KB", said[1])
+        self.assertIn("too many wait", said[2])
 
     def test_the_same_mistake_is_said_once(self):
         for _ in range(30):

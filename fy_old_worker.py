@@ -252,6 +252,13 @@ def spare_memory():
 def main():
     line = socket.socket(fileno=os.dup(0))
     spare_memory()
+    had = (
+        os.environ.pop("GLIBC_TUNABLES", "")
+        .removesuffix(fy_old_plugins.SMALL_STEPS)
+        .removesuffix(":")
+    )
+    if had:  # Not what Framey added: that is for this program, not for what a plugin starts.
+        os.environ["GLIBC_TUNABLES"] = had
     try:
         with open("/proc/self/oom_score_adj", "r+") as f:
             score = min(1000, int(f.read()) + OOM_BEFORE_FRAMEY)

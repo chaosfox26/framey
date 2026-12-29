@@ -10,11 +10,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent), str(HERE)]
+sys.path[:0] = [str(HERE.parent), str(HERE), str(HERE / "fixtures" / "j")]
 import fy_unfinished_install
 import fy_update_news
 import test_fy_decky_import_flow as flow
-from test_fy_update_over_kept import Power, PowerCut
+from over_kept import Power, PowerCut
 
 
 class Cut(PowerCut):

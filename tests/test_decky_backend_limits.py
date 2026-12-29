@@ -162,8 +162,6 @@ class ImportedBackends(ImportedCase):
             for pid in ("one", "two", "three", "four"):
                 self.install(pid)
                 await self.call(pid, "ping")
-        if hasattr(fy_supervisor, "MEMORY_SUM"):  # Gone once memory is shared by real use.
-            self.assertLessEqual(self.supervisor._memory(), fy_supervisor.MEMORY_SUM)
         self.assertEqual(self.worker("four")[0], "ready")
         self.assertEqual(self.worker("one")[0], "stopped")
 

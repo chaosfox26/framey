@@ -20,7 +20,7 @@ IN_DEVELOPMENT = "This is the version in development"
 ADDRESS = re.compile(
     r"https?://[^\s\"'`<>)]*\bexperimental\b|/experimental/|\brefs/heads/experimental\b|\bbranch[\s=]+[`\"']?experimental\b"
 )
-NOT_SHIPPED = {"tests", "node_modules", "__pycache__", "plugins", "store"}
+NOT_SHIPPED = {"tests", "test-results", "node_modules", "__pycache__", "plugins", "store"}
 LIST = "https://raw.githubusercontent.com/chaosfox26/framey/%s/catalog/index.json"
 
 

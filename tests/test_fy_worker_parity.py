@@ -339,7 +339,7 @@ class WorkerProcessParityTests(unittest.TestCase):
         rep = self.wire.request({"op": "call", "id": 2, "method": "limits"})
         soft, hard = rep["result"]["RLIMIT_DATA"]
         self.assertGreater(soft, 64 << 20)
-        self.assertEqual(soft, hard)
+        self.assertEqual(hard, -1)  # No limit, so that programs of the plugin can go without it.
         self.assertLess(soft, 256 << 20)
 
 
@@ -526,11 +526,11 @@ class WorkerEventAccountingParityTests(unittest.TestCase):
         self.assertTrue(self.worker.emit("fine"))
         self.assertEqual(self.messages[-1]["dropped"], 1)
 
-    def test_rate_rejection_count_survives_window_reset(self):
+    def test_the_count_of_refused_events_goes_with_the_next_one(self):
         with mock.patch.object(fy_worker, "EMIT_RATE", 1), \
                 mock.patch.object(fy_worker.time, "monotonic", side_effect=[10., 10., 11.]):
             self.assertTrue(self.worker.emit("first"))
-            self.assertFalse(self.worker.emit("rejected"))
+            self.assertFalse(self.worker.emit("rejected"))  # No loop here, so none can wait.
             self.assertTrue(self.worker.emit("next_window"))
         self.assertEqual([message["name"] for message in self.messages], ["first", "next_window"])
         self.assertEqual(self.messages[-1]["dropped"], 1)

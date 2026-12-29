@@ -12,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from home_fixture import own_home
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "a" * 64
@@ -26,6 +28,7 @@ def load_framey():
 
 class CodeHostTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        own_home(self)
         self.fy = load_framey()
 
     def test_native_code_operations_bind_the_plugin_token_and_never_core_identity(self):

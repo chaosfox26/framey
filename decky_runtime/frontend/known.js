@@ -117,7 +117,7 @@ cb4d9091e0e2 5 Dimmer Deck
 19544af36962 ok Crosshair
 3def99993c41 12578 Decky Translator
 784c59e7e2a3 3567 Deck Progress Tracker
-8a69f45aadce later Decky Ludusavi | Do not restore saves with it yet: Framey may stop it halfway | A backup can fail without a word | Needs Steam to tell it about your games, and must keep running while Framey is closed
+8a69f45aadce 56 Decky Ludusavi
 7957de906e9b 1 MuraDeck
 d3e07f40a0c8 ok Network Sentinel | Forgets its settings at every start
 d0eba28f4b09 25678 Game Sync

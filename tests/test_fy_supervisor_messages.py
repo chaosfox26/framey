@@ -9,6 +9,7 @@ import fy_proto
 import fy_backend_events
 import fy_backend_requests
 import fy_supervisor
+import fy_worker
 from fy_supervisor import EventHub
 
 
@@ -18,8 +19,7 @@ class EventTests(SupCase):
         self.assertEqual(await self.sup.call("a", "bad", None), [False, False, True])
         got = self.sup.events.take(10)
         self.assertEqual([(e["plugin"], e["name"], e["payload"]) for e in got], [("a", "fine", {"a": 1})])
-        accepted = await self.sup.call("a", "flood", 500)
-        self.assertLessEqual(accepted, 100)
+        await self.sup.call("a", "flood", 5000)
         total = 0
         while True:
             batch = self.sup.events.take(10)
@@ -56,21 +56,24 @@ class HubTests(unittest.TestCase):
 
     def test_queue_cap_drops_oldest_and_counts_once(self):
         h = self.hub()
-        for i in range(100):
+        keep = fy_backend_events.EVENT_QUEUE
+        for i in range(keep + 36):
             self.clock[0] += 0.1
             self.assertTrue(h.put("a", "e", i))
-        got = h.take(100)
-        self.assertEqual(len(got), 64)
-        self.assertEqual([e["payload"] for e in got], list(range(36, 100)))
+        got = h.take(1000)
+        self.assertEqual(len(got), keep)
+        self.assertEqual([e["payload"] for e in got], list(range(36, keep + 36)))
         self.assertEqual(got[0]["dropped"], 36)
         self.assertTrue(all(e["dropped"] == 0 for e in got[1:]))
         h.put("a", "e", 1)
         self.assertEqual(h.take()[0]["dropped"], 0)
 
-    def test_rate_cap_fifty_per_second_per_plugin(self):
+    def test_a_worker_that_keeps_to_no_pace_is_held_here(self):
         h = self.hub()
-        results = [h.put("a", "e", i) for i in range(80)]
-        self.assertEqual(results.count(True), 50)
+        rate = fy_backend_events.EVENT_RATE
+        self.assertGreater(rate, 2 * fy_worker.EMIT_RATE, "two seconds' worth of a worker can come together")
+        results = [h.put("a", "e", i) for i in range(rate + 30)]
+        self.assertEqual(results.count(True), rate)
         self.assertTrue(h.put("b", "e", 1))
         self.clock[0] += 1.0
         self.assertTrue(h.put("a", "e", 1))

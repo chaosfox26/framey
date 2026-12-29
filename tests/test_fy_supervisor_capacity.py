@@ -52,13 +52,13 @@ class CapTests(SupCase):
         for pid in "abc":
             self.reg(pid, "ok")
             await self.sup.call(pid, "echo", 1)
-        self.assertEqual(self.sup._memory(), 96)
+        self.assertEqual(sum(w.lim["memory_mb"] for w in self.sup._running()), 96)
         self.reg("d", "ok", memory_mb=64)
         await self.sup.call("d", "echo", 1)
         self.assertEqual(self.live(), ["c", "d"])
         self.assertIn("unload lru", self.hooks("a"))
         self.assertIn("unload lru", self.hooks("b"))
-        self.assertEqual(self.sup._memory(), 96)
+        self.assertEqual(sum(w.lim["memory_mb"] for w in self.sup._running()), 96)
 
     async def test_memory_sum_refuses_when_running_workers_cannot_be_evicted(self):
         self.declared_sizes_only()

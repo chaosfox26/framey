@@ -23,6 +23,7 @@ import fy_steam_messages as messages
 import fy_steam_page
 import fy_store
 from fy_access import SCOPED
+from home_fixture import own_home
 from steam_page_fixture import NODE, Host
 
 STEAM = """
@@ -45,6 +46,7 @@ class MessageHost(Host):
 @unittest.skipUnless(NODE, "Node is required to run the page script")
 class Shown(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        own_home(self)
         self.host = MessageHost()
 
     async def notify(self, title=None, body=None, pid="lamp"):

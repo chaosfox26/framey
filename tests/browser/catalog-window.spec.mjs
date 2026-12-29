@@ -375,7 +375,7 @@ for (const decky of [false, true]) {
 const LONG = "Catalog module with quite a long name, as some of them really have one";
 /* All that a yes can allow, as decky_runtime/steam/words.py says it. */
 const LIST =
-	"It may still change Steam's pages, and use your games, your account, the headset, settings, other parts of Steam and your files.";
+	"It may still change Steam's pages, and use your games, account, headset, settings, files and other parts of Steam.";
 const MORE = " If Framey finds that it wants more, it waits for your yes.";
 const STILL = [LIST + MORE, LIST, "It may still change Steam's pages, and more."];
 const USUAL = ["It may still change Steam's pages, and use your games."];
@@ -435,7 +435,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		{ name: LONG, installed: true, catalog_managed: true, installed_version: "1.0.0-beta.12", update_available: true },
 		null,
 		"is on this headset",
-		"so that you can go back",
+		"and you can go back to it.",
 	],
 	[
 		"stays allowed much after an update",
@@ -450,7 +450,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		},
 		null,
 		"is on this headset",
-		STILL[2],
+		LIST,
 	],
 	[
 		"stays allowed the usual and has a short name",

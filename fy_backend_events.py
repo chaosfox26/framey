@@ -6,14 +6,16 @@ import time
 
 import fy_proto
 
-EVENT_QUEUE = 64
-EVENT_RATE = 50
+EVENT_QUEUE = 256  # More than two seconds of what a worker sends: they can come together.
+EVENT_RATE = 250  # The worker itself sends fewer. This holds one that does not keep to it.
+EVENT_BYTES = 2 << 20  # What may wait for one plugin, as JSON. The newest event is always kept.
+LONG = 16384  # From here on an event waits as JSON, which takes much less memory.
 
 
 class EventHub:
     def __init__(self, notify, clock=time.monotonic):
         self.notify, self._clock = notify, clock
-        self._queues, self._dropped, self._rate = {}, {}, {}
+        self._queues, self._dropped, self._rate, self._bytes = {}, {}, {}, {}
         self._seq = itertools.count()
         self._size = 0
 
@@ -27,7 +29,8 @@ class EventHub:
             return False
         if dropped:
             self._dropped[pid] = self._dropped.get(pid, 0) + dropped
-        if not fy_proto.event_ok(name, payload):
+        text = fy_proto.event_text(name, payload)
+        if text is None:
             self._dropped[pid] = self._dropped.get(pid, 0) + 1
             return False
         now = self._clock()
@@ -39,12 +42,15 @@ class EventHub:
             return False
         window[1] += 1
         queue = self._queues.setdefault(pid, collections.deque())
-        if len(queue) >= EVENT_QUEUE:
-            queue.popleft()
+        held = self._bytes.get(pid, 0) + len(text)
+        while queue and (len(queue) >= EVENT_QUEUE or held > EVENT_BYTES):
+            held -= queue.popleft()[3]
             self._size -= 1
             self._dropped[pid] = self._dropped.get(pid, 0) + 1
+        self._bytes[pid] = held
         was_empty = self._size == 0
-        queue.append((next(self._seq), name, payload))
+        kept = text if len(text) > LONG else payload
+        queue.append((next(self._seq), name, kept, len(text)))
         self._size += 1
         if was_empty:
             self.notify()
@@ -56,8 +62,11 @@ class EventHub:
             pid = min(
                 (p for p, q in self._queues.items() if q), key=lambda p: self._queues[p][0][0]
             )
-            _, name, payload = self._queues[pid].popleft()
+            _, name, payload, size = self._queues[pid].popleft()
+            if size > LONG:
+                payload = fy_proto.loads(payload)
             self._size -= 1
+            self._bytes[pid] -= size
             if not self._queues[pid]:
                 del self._queues[pid]
             out.append(
@@ -75,8 +84,10 @@ class EventHub:
             self._queues.clear()
             self._dropped.clear()
             self._rate.clear()
+            self._bytes.clear()
             self._size = 0
             return
         self._size -= len(self._queues.pop(pid, ()))
         self._dropped.pop(pid, None)
         self._rate.pop(pid, None)
+        self._bytes.pop(pid, None)

@@ -66,6 +66,7 @@ class PanelPartTests(unittest.IsolatedAsyncioTestCase):
     async def restart(self):
         await self.loader.close()
         self.loader = H.Loader()
+        self.addAsyncCleanup(self.loader.close)
         self.fy = self.loader.fy
 
     async def attach(self):

@@ -6,7 +6,6 @@ run the real update, start-up repair and buttons. Only the check that a copy sta
 
 import contextlib
 import os
-import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -17,99 +16,7 @@ sys.path.insert(0, str(HERE / "fixtures" / "j"))
 sys.path.insert(0, str(HERE.parent))
 
 import jharness as H
-
-OLDER, RUNNING, NEXT = "1" * 40, "a" * 40, "b" * 40
-BEFORE = {OLDER: None, RUNNING: OLDER, NEXT: RUNNING}
-HELD = ("plugins", "store")
-
-
-class Power(BaseException):
-    pass
-
-
-class PowerCut:
-    """The disk accepts this many changes. Then the power goes, and nothing after it arrives."""
-
-    def __init__(self, allowed, fy):
-        self.allowed, self.done, self.fy = allowed, [], fy
-
-    def __enter__(self):
-        parts = [(os, name) for name in ("rename", "unlink", "rmdir", "mkdir")]
-        moves = self.fy.use("fy_unfinished_install")
-        if hasattr(moves, "trade_places"):
-            parts.append((moves, "trade_places"))
-        self.patches = [mock.patch.object(owner, name, self.limit(owner, name)) for owner, name in parts]
-        for patch in self.patches:
-            patch.start()
-        return self
-
-    def __exit__(self, kind, error, trace):
-        for patch in self.patches:
-            patch.stop()
-        self.cut = kind is Power
-        return self.cut
-
-    def limit(self, owner, name):
-        real = getattr(owner, name)
-
-        def once(*args, **kwargs):
-            if len(self.done) >= self.allowed:
-                raise Power
-            result = real(*args, **kwargs)
-            self.done.append(name)
-            return result
-
-        return once
-
-
-class Case(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.loader = H.Loader()
-        self.addAsyncCleanup(self.loader.close)
-        self.fy, self.root = self.loader.fy, self.loader.root
-        self.bak, self.new = self.fy.sib(".bak"), self.fy.sib(".new")
-        self.loader.plugin("mine")
-        (self.root / "store" / "kept.txt").write_text("mine")
-        shutil.copytree(self.root, self.bak, ignore=shutil.ignore_patterns(*HELD, "__pycache__"))
-        (self.bak / ".version").write_text(OLDER)
-        self.serve(H.full_tree())
-        patch = mock.patch.object(self.fy, "starts", lambda _: True)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def serve(self, files, tag="v9.0.0"):
-        net = self.loader.net
-        net.json("chaosfox26/framey/releases/latest", {"tag_name": tag, "body": "", "assets": []})
-        net.json("chaosfox26/framey/releases/tags/" + tag, {"tag_name": tag, "body": "", "assets": []})
-        net.commit("chaosfox26", "framey", tag, NEXT)
-        net.archive("chaosfox26", "framey", NEXT, H.mkzip(files, top="framey-" + NEXT))
-
-    def version(self, folder):
-        return (folder / ".version").read_text() if (folder / ".version").is_file() else None
-
-    def tree(self, folder):
-        found = (p for p in folder.rglob("*") if "__pycache__" not in p.parts)
-        return {str(p.relative_to(folder)): p.read_bytes() if p.is_file() else None for p in found}
-
-    async def cut_right_after_the_swap(self, allowed):
-        await self.asyncSetUp()
-        with PowerCut(allowed, self.fy):
-            await self.fy.install_loader("v9.0.0", NEXT)
-        return self.version(self.root) == NEXT
-
-    def plugins_are_home(self):
-        self.assertTrue((self.root / "plugins" / "mine" / "plugin.json").is_file())
-        self.assertEqual((self.root / "store" / "kept.txt").read_text(), "mine")
-
-    async def one_runs_and_going_back_works(self):
-        now = self.version(self.root)
-        self.assertTrue(self.fy.loader_ok(self.root))
-        self.plugins_are_home()
-        self.assertEqual(await self.fy.loader_roll(None), {"ok": "framey", "restart": True})
-        self.assertEqual(self.version(self.root), BEFORE[now])
-        self.assertTrue(self.fy.loader_ok(self.root))
-        self.plugins_are_home()
-        return now
+from over_kept import HELD, NEXT, RUNNING, Case, PowerCut
 
 
 class OverAKeptCopyTests(Case):
@@ -129,7 +36,7 @@ class OverAKeptCopyTests(Case):
                 self.assertEqual(await self.one_runs_and_going_back_works(), NEXT)
 
     async def test_the_question_about_an_older_version_costs_nothing(self):
-        self.serve(H.full_tree(), "v0.0.1")
+        self.serve(tag="v0.0.1")
         before = self.tree(self.bak)
         self.assertIn("confirm", await self.loader.core("loader_update"))
         self.assertEqual(self.tree(self.bak), before)
@@ -251,45 +158,6 @@ class UndeletableTests(Case):
                     self.fy.recover()
                     self.assertIsNone(self.fy.UNREPAIRED)
                     self.assertEqual(await self.one_runs_and_going_back_works(), NEXT)
-
-
-class PowerTests(Case):
-    async def test_whenever_the_power_goes_one_version_runs_and_going_back_works(self):
-        with PowerCut(10**6, self.fy) as whole:
-            self.assertEqual((await self.fy.install_loader("v9.0.0", NEXT)).get("ok"), "framey")
-        # Every change but the deletions, where one in eight is enough: they are all alike.
-        steps = [n for n, name in enumerate(whole.done) if name != "unlink" or not n % 8]
-        self.assertGreater(len(steps), 10)
-        seen = set()
-        for allowed in steps:
-            with self.subTest(allowed, change=whole.done[allowed]):
-                await self.asyncSetUp()
-                with PowerCut(allowed, self.fy) as power:
-                    await self.fy.install_loader("v9.0.0", NEXT)
-                self.assertTrue(power.cut)
-                self.assertTrue(self.fy.loader_ok(self.root), "no Framey to start")
-                self.fy.recover()
-                self.fy.recover()
-                left = {p.name for p in self.root.parent.glob("framey*")}
-                self.assertEqual(left, {"framey", "framey.bak"})
-                self.assertFalse(list(self.root.glob(".framey-*")), "a mark stayed")
-                seen.add(await self.one_runs_and_going_back_works())
-        self.assertEqual(seen, {RUNNING, NEXT})
-
-    async def test_a_second_power_cut_during_the_start_that_finishes_it_costs_nothing(self):
-        first = 0
-        while not await self.cut_right_after_the_swap(first):
-            first += 1
-        for allowed in range(0, 400, 7):
-            with self.subTest(allowed):
-                await self.asyncSetUp()
-                self.assertTrue(await self.cut_right_after_the_swap(first))
-                with PowerCut(allowed, self.fy) as power:
-                    self.fy.recover()
-                self.fy.recover()
-                self.assertEqual(await self.one_runs_and_going_back_works(), NEXT)
-            if not power.cut:
-                break
 
 
 class CopiesThatAreNotOursTests(Case):

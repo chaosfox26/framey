@@ -80,7 +80,7 @@ class FrameyFolderTests(WorkCase):
         self.assertEqual(self.works_found(), ["framey.aside"])
 
     async def test_that_copy_is_still_kept_after_it_was_a_backup(self):
-        package = H.mkzip(H.full_tree(), top="x")
+        package = H.whole_package("x")
         self.loader.net.archive("chaosfox26", "framey", NEXT, package)
         self.work_in(self.root, git=False)
         (self.root / ".version").unlink()
@@ -95,7 +95,7 @@ class FrameyFolderTests(WorkCase):
     async def test_done_and_repair_keep_a_checkout_that_an_update_set_aside(self):
         self.loader.net.json("chaosfox26/framey/releases/latest", {"tag_name": "v9.0.0"})
         self.loader.net.commit("chaosfox26", "framey", "v9.0.0", NEXT)
-        package = H.mkzip(H.full_tree(), top="x")
+        package = H.whole_package("x")
         self.loader.net.archive("chaosfox26", "framey", NEXT, package)
         self.work_in(self.root)
         self.assertEqual((await self.fy.install_loader("v9.0.0", NEXT)).get("ok"), "framey")

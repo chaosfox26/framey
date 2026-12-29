@@ -85,7 +85,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
         net = self.loader.net
         net.json("chaosfox26/framey/releases/latest", {"tag_name": "v9.0.0", "body": ""})
         net.commit("chaosfox26", "framey", "v9.0.0", SHA)
-        net.archive("chaosfox26", "framey", SHA, H.mkzip(H.full_tree(), top="framey-" + SHA))
+        net.archive("chaosfox26", "framey", SHA, H.whole_package("framey-" + SHA))
 
     def tree(self):
         found = self.root.parent.glob("framey*/**/*")

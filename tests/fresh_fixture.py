@@ -21,7 +21,7 @@ PARTS = sorted(
     for f in H.repo_files()
     if f.suffix in (".py", ".js") and f.name != "framey.py"
 )
-PACKAGE = H.mkzip(H.full_tree(), top="framey-" + NEXT)
+PACKAGE = H.whole_package("framey-" + NEXT)
 # The Python files in starters/ are shown and copied, never loaded as a part of Framey.
 MODULES = [name for name in PARTS if name.endswith(".py") and "/" not in name]
 

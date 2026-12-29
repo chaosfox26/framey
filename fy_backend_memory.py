@@ -12,18 +12,27 @@ For share also `state`, `inflight` (the calls it answers), and `renew`: it ran o
 
 Backends of plugins made for 1.0 (`lim["old"]`) are split off from one program and share its memory. Linux counts what
 is shared once for the service but shows it for each process, so for them only their part (Pss) is taken.
+
+Programs that plugins start have no limit of their own, as in 1.0. While there is swap for one, the plugins keep
+their shares beside it: Linux moves what nobody has used for longest to swap. Without swap it counts as in use.
 """
 
 import os
 import re
 import time
 
+import fy_backend_kin
+
 SERVICE_MB = 120  # The service's own limits are 128 MB (slowed down) and 150 MB (ended).
 ALMOST_MB = 145  # Where plugins made for 1.0 may bring the service, all of them together.
 UNUSED_MB = 1  # What Linux counts for each of those before it is used: taking it is not held back.
+FETCHED_MB = 2  # So much that each has fetched and not used yet is kept for it. Python fetches 1 MB for small things.
+USED_BY = 10  # Seconds after which what is still unused counts as left unused for good.
 CALL_MB = 32  # What one of those may take while it answers a call, if the others have it to spare.
 LEFT_MB = 2  # What each of the others keeps then.
-PAST_MB = 256  # How far each of those may go on in swap at a time, past what it was promised. In all: top_mb.
+PAST_MB = 256  # How far each of those may go on in swap at a time, past what it was promised.
+# How far each of those may go on in all, from where it began. Its programs are not held to it.
+TOP_MB = 512
 SWAP_MB = 1024  # MB of swap that all of them together leave free for the headset.
 PAGE_MB = os.sysconf("SC_PAGESIZE") / (1 << 20) if hasattr(os, "sysconf") else 0
 GROWN_MB, SHRUNK_MB = (
@@ -58,10 +67,24 @@ class MemoryShares:
         self.began = {}  # Its process, and when that was first given a share.
         self.bound = {}  # MB it may show in all, as last told to Linux.
         self.shown = {}  # Made for 1.0: MB it showed when memory was last shared.
+        # MB by which these changed during that count, so that too little may have been handed out.
+        self.twice = 0
+        # Made for 1.0: its process, MB it shows and does not use, since when, and how much of that is no matter.
+        self.unused = {}
+        # MB kept for what these have fetched and not used yet, what all of them used then, and when that was.
+        self.kept = 0, 0, 0
         self.lent = False  # Did one of them borrow from the others for a call?
+        # Made for 1.0: its process, and the MB that showed when it was first given a limit.
+        self.first = {}
         self.past = {}  # Made for 1.0: MB it may go on in swap now, past what it was promised.
         self.total = None  # MB of the whole service then.
         self.outside = FRAMEY_MB  # MB used by all but the backends, when last looked at.
+        # MB that programs of plugins hold beside that, because there is swap for them.
+        self.apart = 0
+        # The most MB that programs of one plugin count with, and whose they are.
+        self.counted = 0, None
+        # MB used by neither Framey, its plugins nor their programs, such as files kept in memory.
+        self.files = 0
         self.full = None  # Why nothing would fit even if every other plugin rested.
 
     def fits(self, running, new):
@@ -136,6 +159,11 @@ class MemoryShares:
         used = self._used(running)
         if not running or used is None:
             return self._hold_the_new(running)
+        fetched = self._fetched(old)
+        now = self._shows(old)
+        self.twice = sum(abs(now[pid] - mb) for pid, mb in shows.items())
+        # What one gave back meanwhile is not in its own part any more, so it must not stay in its limit either.
+        shows = {pid: min(mb, now[pid]) for pid, mb in shows.items()}
         shows, bounds = {**used, **shows}, {}
         self.outside, self.total = self._framey(running), self._total()
         everything = SERVICE_MB - self.outside
@@ -145,7 +173,7 @@ class MemoryShares:
             bounds[w.pid] = shows[w.pid] + claim
             room -= claim
         workers = [w for w in running if w.pid not in bounds]
-        left = room + ALMOST_MB - SERVICE_MB
+        left = room + ALMOST_MB - SERVICE_MB - fetched
         extra = room - sum(map(self._need, workers))
         # Whoever may grow least is served first, so what it cannot use goes to the others. In a
         # shortage one that is loading comes first: it would hang or fail, others are told.
@@ -176,7 +204,13 @@ class MemoryShares:
     def look(self, at, running):
         """Share again if one of these, or the whole service, has changed much since. Costs little if not."""
         total = self._total()
-        changed = None not in (total, self.total) and abs(total - self.total) > SHRUNK_MB
+        kept, then, since = self.kept
+        changed = self.twice > GROWN_MB
+        if kept > GROWN_MB and (
+            self.clock() - since > USED_BY or self._in_use(self.unused) - then > GROWN_MB
+        ):
+            changed = True  # What was kept is used by now, or will not be.
+        changed |= None not in (total, self.total) and abs(total - self.total) > SHRUNK_MB
         for w in at:
             if not changed and w.pid in self.shown:
                 more = self._shows([w])[w.pid] - self.shown[w.pid]
@@ -187,8 +221,52 @@ class MemoryShares:
             for w in at:  # Swap has run low meanwhile.
                 self._limit(w, self.bound[w.pid])
 
+    def _fetched(self, old):
+        """MB that these have fetched and not used yet. They may use it at any moment, and their size will not show it."""
+        kept = 0
+        for w in old:
+            number, unused, _, ordinary = self.unused.get(w.pid, (None, 0, 0, 0))
+            if number is not None and number == w.os_pid:
+                kept += min(FETCHED_MB, unused - ordinary)
+        self.kept = kept, self._in_use(self.unused) if kept else 0, self.clock()
+        return kept
+
+    def _note_unused(self, w, parts):
+        """The size is read after `parts`, so that what grows meanwhile never makes this too small. No matter is the least
+        that one ever left unused, such as what it was split off with, and what it has not touched for a while."""
+        if "Anonymous" not in parts:
+            return
+        now = self.clock()
+        unused = max(0, (self._data(w.os_pid) or 0) - parts["Anonymous"] - parts.get("Swap", 0))
+        number, before, since, ordinary = self.unused.get(w.pid, (None, 0, now, 0))
+        if number != w.os_pid:
+            since, ordinary = now, unused
+        elif abs(unused - before) > 0.1:
+            since = now
+        elif now - since > USED_BY:
+            ordinary = unused
+        self.unused[w.pid] = w.os_pid, unused, since, min(unused, ordinary)
+
+    def _in_use(self, those):
+        """MB that these really have in memory. Costs as little as `_data`."""
+        found = 0
+        for number, *_ in those.values():
+            try:
+                with open("%s/%d/statm" % (self.proc, number), "rb", 0) as f:
+                    numbers = f.read().split()
+                found += (int(numbers[1]) - int(numbers[2])) * PAGE_MB
+            except (OSError, ValueError, IndexError):
+                pass  # It has ended.
+        return found
+
     def lend(self, running):
         """A call to one of these begins or has ended. Who answers one may borrow what the others do not use."""
+        if self.apart and any(
+            getattr(w, "inflight", 0) and self.past.get(w.pid, 0) < PAST_MB
+            for w in running
+            if w.lim.get("old")
+        ):
+            self.share(running)  # It is short of swap, and the program that held it may have ended.
         old = [
             w
             for w in running
@@ -290,7 +368,7 @@ class MemoryShares:
         if not w.lim.get("old"):
             return 0
         # Only what lies above SWAP_MB is given away, the same to each, so that all of them together cannot use it up.
-        return max(0, min(PAST_MB, self._spare_swap() / max(1, len(self.past))))
+        return max(0, min(PAST_MB, (self._spare_swap() - self.apart) / max(1, len(self.past))))
 
     def _spare_swap(self):
         """MB of swap that the real service may use, or less than 0."""
@@ -302,10 +380,19 @@ class MemoryShares:
         if w.os_pid is None:
             return
         self.past[w.pid] = self._past(w)
+        may = most + self.past[w.pid]
+        if w.lim.get("old"):
+            # What it shows contains its stack. Linux does not count that for this limit.
+            may = min(may, self._ceiling(w)) - (self._status(w.os_pid, "VmStk") or 0)
         try:
-            self.limit(w.os_pid, (most + self.past[w.pid]) * (1 << 20))
+            self.limit(w.os_pid, may * (1 << 20))
         except (ImportError, AttributeError, OSError, ValueError):
             pass  # It has just ended, or this system has no such limit.
+
+    def _ceiling(self, w):
+        if self.first.get(w.pid, (None,))[0] != w.os_pid:
+            self.first[w.pid] = w.os_pid, self._shows([w])[w.pid]
+        return self.first[w.pid][1] + TOP_MB
 
     def ran_out(self, w, text):
         """(what to tell the person, whether trying again can work) if `text` says memory ran out."""
@@ -318,7 +405,7 @@ class MemoryShares:
                 # It would run out again, so it waits for more room instead of counting as broken.
                 # One that runs has only asked for too much this once, and may start as before.
                 self.loads[w.pid] = min(w.lim["memory_mb"], max(self._need(w), had) * 2)
-            return "This plugin ran out of memory. " + self._full(self.outside), loading
+            return "This plugin ran out of memory. " + self._short(w), loading
         if had >= most - 1:
             if most < 1:
                 return "This plugin needs more memory than there is.", False
@@ -347,6 +434,8 @@ class MemoryShares:
             self.began,
             self.shown,
             self.past,
+            self.first,
+            self.unused,
             self.bound,
         ):
             known.pop(pid, None)
@@ -403,13 +492,54 @@ class MemoryShares:
         return used
 
     def _framey(self, workers):
-        """MB of the service that are not backends' own: Framey, programs they started, and shared
-        memory, which includes files in /tmp where that folder is kept in memory."""
+        """MB of the service that are not backends' own: Framey, programs they started for which there is
+        no swap, and shared memory, which includes files in /tmp where that folder is kept in memory."""
         stat = self._service()
         if stat is None:
             return FRAMEY_MB
         own = (self._held(w, "RssAnon") or 0 for w in workers if w.os_pid is not None)
-        return max(FRAMEY_MB, stat["anon"] + stat["shmem"] - sum(own))
+        theirs = {}
+        for mb, w in self._programs(workers):
+            theirs[w.pid] = theirs.get(w.pid, (0,))[0] + mb, w
+        held = sum(mb for mb, _ in theirs.values())
+        self.apart = min(held, max(0, self._spare_swap())) if held else 0
+        most, whose = max(theirs.values(), key=lambda one: one[0], default=(0, None))
+        self.counted = min(most, held - self.apart), whose
+        outside = stat["anon"] + stat["shmem"] - sum(own) - self.apart
+        self.files = outside - (held - self.apart) - FRAMEY_MB
+        return max(FRAMEY_MB, outside)
+
+    def _programs(self, workers):
+        """[(MB, worker)] for each program that these started. Only the service's own processes: its numbers have no others."""
+        try:
+            with open(self._group() + "/cgroup.procs") as f:
+                kin = {
+                    number: fy_backend_kin.of(number, self.proc)
+                    for number in map(int, f.read().split())
+                }
+        except (OSError, ValueError):
+            return []
+        backends = {w.os_pid: w for w in workers if w.os_pid is not None}
+        found = []
+        for number, w in fy_backend_kin.descended(backends, kin).items():
+            held = self._own_part(number)
+            # Still the same program.
+            if held and fy_backend_kin.of(number, self.proc).began == kin[number].began:
+                found.append((held, w))
+        return found
+
+    def _own_part(self, number):
+        """MB that Linux counts for this process alone, with its part of what it shares, or None."""
+        return self._parts(number).get("Pss_Anon")
+
+    def _parts(self, number):
+        """MB of this process by Linux's own names, or nothing."""
+        try:
+            with open("%s/%d/smaps_rollup" % (self.proc, number)) as f:
+                rows = (line.split() for line in f)
+                return {row[0][:-1]: int(row[1]) / 1024 for row in rows if row[-1] == "kB"}
+        except (OSError, ValueError, IndexError):
+            return {}
 
     def _total(self):
         stat = self._service()
@@ -445,6 +575,22 @@ class MemoryShares:
         shared = sum(self._status(w.os_pid, "RssShmem") or 0 for w in others if w.os_pid)
         return max(FRAMEY_MB, own + stat["shmem"] - shared)
 
+    def _short(self, w):
+        """Why too little is left for `w`: programs of a plugin, or files if those hold more."""
+        held, whose = self.counted
+        if held < max(GROWTH_MB, self.files):
+            return self._full(self.outside)
+        name = str((getattr(whose, "meta", None) or {}).get("name") or whose.pid)[:40]
+        return (
+            "%s use %d of %d MB, which leaves too little for this plugin. Try again when they are done%s."
+            % (
+                "Programs of its own" if whose is w else "Programs that %s runs" % name,
+                held,
+                SERVICE_MB,
+                "" if whose is w else ", or turn %s off" % name,
+            )
+        )
+
     def _full(self, outside):
         return (
             "Framey and what its plugins left behind, such as files in /tmp, use %d of %d MB, which "
@@ -457,11 +603,9 @@ class MemoryShares:
         shown = self._status(w.os_pid, key)
         if not shown or not w.lim.get("old"):
             return shown
-        try:
-            with open("%s/%d/smaps_rollup" % (self.proc, w.os_pid)) as f:
-                return next(int(x.split()[1]) / 1024 for x in f if x.startswith("Pss_Anon:"))
-        except (OSError, ValueError, IndexError, StopIteration):
-            return shown
+        parts = self._parts(w.os_pid)
+        self._note_unused(w, parts)
+        return parts.get("Pss_Anon", shown)
 
     def _status(self, os_pid, key):
         """MB from Linux, 0 for a process that has ended, or None when it cannot be known.

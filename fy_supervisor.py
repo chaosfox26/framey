@@ -23,7 +23,6 @@ SLOT_WAIT = 5.0
 PING_GRACE = 2.0
 EXIT_WAIT = 1.0
 UNLOAD_WAIT = 3.5
-UNINSTALL_WAIT = 10.5
 CRASH_WINDOW = 300.0
 CRASH_MAX = 3
 END_WAIT = 8.0
@@ -43,6 +42,7 @@ class Supervisor:
     def __init__(self, host, spawn=None):
         self.host, self.processes = host, Processes(spawn)
         self._ws, self._tasks, self._freed, self._old = {}, set(), [], set()
+        self._looked = False  # did the last look for programs succeed?
         self._renewing = {}  # plugin: the calls that wait for its new program
         self._seq = itertools.count(1)
         self._closed = self._runtime_warned = False
@@ -114,23 +114,10 @@ class Supervisor:
         return w is not None and w.state == "hung"
 
     def status(self):
-        out = {}
-        for pid, w in self._ws.items():
-            out[pid] = {
-                "state": "starting" if w.starting and w.proc is None else w.state,
-                "os_pid": w.os_pid,
-                "rss_kb": self.processes.memory(w.os_pid, bool(w.lim and w.lim.get("old"))),
-                "calls": w.calls,
-                "crashes": w.crash_total,
-                "last_error": dict(w.last_error) if w.last_error else None,
-                "note": w.note,
-                "last_used": w.last_used,
-                "limits_applied": w.limits_applied,
-                "limits_warning": "memory cap not applied: %s" % (w.limits_reason or "unknown")
-                if w.limits_applied is False
-                else None,
-            }
-        return out
+        return {
+            pid: w.status(self.processes.memory(w.os_pid, bool(w.lim and w.lim.get("old"))))
+            for pid, w in self._ws.items()
+        }
 
     async def call(self, pid, method, arg, taker=None):
         """`taker(text)` takes the parts of a long answer from a plugin made for 1.0. The result is then None."""
@@ -226,6 +213,16 @@ class Supervisor:
             if w is not None:
                 w.uninstalling = False
 
+    async def _farewell(self, w, purge):
+        try:
+            return await importlib.import_module("fy_backend_farewell").farewell(self, w, purge)
+        except Exception as e:  # it is uninstalled all the same
+            self.host.log("fy_backend_farewell unavailable:", e)
+            return (
+                "failed",
+                "A part of Framey is missing, so the plugin could not clean up after itself.",
+            )
+
     async def _uninstall(self, pid, w, purge, do_purge):
         hook, error = "skipped", None
         if w is not None and w.lim.get("old") and not (w.state == "ready" and w.inflight == 0):
@@ -233,26 +230,7 @@ class Supervisor:
         elif w is not None:
             self._fail_waiters(w, BackendError("stopped", "module is being uninstalled"))
             try:
-                try:
-                    await self._acquire(w, uninstall=True)
-                except BackendError as e:
-                    error = e.message
-                else:
-                    try:
-                        rep = await self._request(
-                            w, {"op": "uninstall", "purge": bool(purge)}, UNINSTALL_WAIT
-                        )
-                        if rep.get("ok"):
-                            hook = "ran" if (rep.get("result") or {}).get("ran") else "none"
-                        else:
-                            hook, error = "failed", (rep.get("error") or {}).get("message")
-                    except asyncio.TimeoutError:
-                        hook, error = "failed", "uninstall hook timed out"
-                        await self._terminate(w)
-                    except BackendError as e:
-                        hook, error = "failed", e.message
-                    finally:
-                        self._release(w)
+                hook, error = await self._farewell(w, purge)
             finally:
                 w.epoch += 1
                 self._fail_waiters(w, self._stopped())
@@ -438,7 +416,7 @@ class Supervisor:
                 if not w.waiters and w.state == "ready" and w.inflight == 0:
                     self._arm(w)
             elif w.state == "ready":
-                if w.inflight >= (1 if w.uninstalling else w.lim["concurrency"]):
+                if w.held or w.inflight >= (1 if w.uninstalling else w.lim["concurrency"]):
                     return
                 w.waiters.popleft()
                 w.inflight += 1
@@ -487,8 +465,8 @@ class Supervisor:
     def _arm(self, w):
         self._cancel_timer(w)
         if w.renew and w.state == "ready" and not (w.inflight or w.open or w.uninstalling):
-            w.renew = False
-            self._task(self._start_again(w, self._stopper(w, "lru")))
+            if not w.held:
+                w.held = self._task(self._renew(w))
         elif self._quiet(w) and not w.lim["keepalive"]:
             w.timer = self.host.loop().call_later(w.lim["idle"], self._idle, w)
 
@@ -501,7 +479,8 @@ class Supervisor:
         looked = await self._look()
         if not looked or w.program is not None:  # resting would end one a person may still use
             if looked:
-                await self.processes.program_ended(w.program[0])
+                number, _, began = w.program
+                await self.processes.program_ended(number, began)
             w.timer = None
             self._arm(w)
         elif self._quiet(w):
@@ -509,12 +488,30 @@ class Supervisor:
             self._stopper(w, "idle")
 
     async def _look(self):  # for programs of their own; only when somebody may have to rest
-        found = await self.processes.programs({x.os_pid for x in self._running()})
-        if found is None:
-            return False
-        for x in self._running():
-            x.program = found.get(x.pid)
-        return True
+        workers = {x.os_pid: x.pid for x in self._running() if x.os_pid is not None}
+        try:
+            found = await self.processes.programs(workers)
+        except Exception as e:  # nobody rests then, and nobody waits for good because of it
+            self.host.log("Framey could not look for programs of plugins: %s" % e)
+            found = None
+        self._looked = found is not None
+        if found is not None:
+            for x in self._running():
+                x.program = found.get(x.pid)
+        return self._looked
+
+    async def _renew(self, w):
+        """It ran out of memory, and no call is open. Its program may be at work all the same, so it goes on then."""
+        looked = await self._look()
+        w.held = None
+        if w.state == "ready" and not (w.open or w.uninstalling):
+            w.renew = False
+            if looked and w.program is None:
+                return await self._start_again(w, self._stopper(w, "lru"))
+            w.short = None
+            self.memory.share(self._running())
+            self._arm(w)
+        self._pump(w)
 
     async def _boot_task(self, w):
         try:
@@ -551,15 +548,15 @@ class Supervisor:
     def _live(self):
         return sum(not x.lim.get("old") for x in self._running())
 
-    def _memory(self):
-        return sum(x.lim["memory_mb"] for x in self._running())
-
     def _victim(self, w, waited=False):
+        """Never one with a call or a program that runs: that may be putting a person's files back."""
+        if not self._looked:
+            return None, None
         return self.memory.victim(
             [
                 x
                 for x in self._ws.values()
-                if x is not w and self._quiet(x) and not x.lim.get("old")
+                if x is not w and self._quiet(x) and x.program is None and not x.lim.get("old")
             ],
             waited,
         )
@@ -604,6 +601,7 @@ class Supervisor:
             if victim is None:
                 break
             await self._rest(victim, w)
+            await self._look()  # that took a moment, and the next one may have started a program
         self.memory.share(self._running())
 
     async def _room(self, w, epoch):
@@ -642,6 +640,7 @@ class Supervisor:
                 victim.evicted = True
                 evicted.append(victim)
                 await self._rest(victim, w, waited and not crowded)
+                looked = False
                 continue
             error, may_wait = refusal or (
                 BackendError("busy_workers", "too many modules running; try again shortly"),

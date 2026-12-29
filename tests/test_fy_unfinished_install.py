@@ -464,7 +464,7 @@ class UploadTests(Case):
         self.assertEqual((own / "framey.py").read_text(), "half an upload")
 
     def package(self):
-        self.loader.net.archive("chaosfox26", "framey", "c" * 40, H.mkzip(H.full_tree(), top="framey-" + "c" * 40))
+        self.loader.net.archive("chaosfox26", "framey", "c" * 40, H.whole_package("framey-" + "c" * 40))
         return self.fy.install_loader("v2.0.0", "c" * 40)
 
     async def test_framey_does_not_update_itself_while_the_app_works(self):

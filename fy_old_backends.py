@@ -122,13 +122,18 @@ class Shared:
     async def _begin(self):
         self.end()
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        tunables = [os.environ.get("GLIBC_TUNABLES"), fy_old_plugins.SMALL_STEPS]
         with theirs:
             ours.setblocking(False)
             try:
                 self.program = await asyncio.create_subprocess_exec(
                     sys.executable, "-I", "-B", str(Path(self.root) / "fy_old_worker.py"),
                     stdin=theirs,
-                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},  # 1.0 gave them all of Framey's own.
+                    env={  # 1.0 gave them all of Framey's own. The last one goes before a plugin starts.
+                        **os.environ,
+                        "PYTHONDONTWRITEBYTECODE": "1",
+                        "GLIBC_TUNABLES": ":".join(filter(None, tunables)),
+                    },
                     start_new_session=True,
                 )  # fmt: skip
             except BaseException:

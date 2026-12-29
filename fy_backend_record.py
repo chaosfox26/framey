@@ -20,12 +20,13 @@ class Record:
         self.replaced = False  # its plugin gets a new program, which takes the calls that wait
         self.checks = set()  # waiters that are only Framey's own check
         self.told = 0  # jobs no call waits for, as the worker reports
-        self.program = None  # (number, name) of a program it runs, as last looked up
+        self.program = None  # (number, name, when it began) of a program it runs, as last looked up
         self.open = 0  # jobs that run on after their call has answered, as the worker reports
         self.errors = self.short = None  # its error output; what was said when memory ran out
         self.grown = collections.deque()  # when it was given more memory lately
         self.start = None
         self.renew = False  # to be started again, because it ran out of memory
+        self.held = None  # the task that finds out whether it can be, while its calls wait
         self.starting = self.stopping = False
         self.uninstalling = False
         self.epoch = 0
@@ -42,3 +43,20 @@ class Record:
     @property
     def jobs(self):
         return self.told + (self.program is not None)  # what no call waits for: it rests last
+
+    def status(self, rss_kb):
+        """What the window and the diagnosis show of it."""
+        return {
+            "state": "starting" if self.starting and self.proc is None else self.state,
+            "os_pid": self.os_pid,
+            "rss_kb": rss_kb,
+            "calls": self.calls,
+            "crashes": self.crash_total,
+            "last_error": dict(self.last_error) if self.last_error else None,
+            "note": self.note,
+            "last_used": self.last_used,
+            "limits_applied": self.limits_applied,
+            "limits_warning": "memory cap not applied: %s" % (self.limits_reason or "unknown")
+            if self.limits_applied is False
+            else None,
+        }

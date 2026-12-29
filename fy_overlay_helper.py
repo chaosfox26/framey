@@ -19,6 +19,8 @@ import fy_overlay
 COMMAND = (sys.executable, "-E", "-s", "-S", "-B", os.path.abspath(__file__))
 START = 2.5  # Seconds for the first answer, which includes starting and connecting.
 REPLY = 0.8  # Seconds for any other answer.
+# On this processor the C library takes memory by 2 MB at once. In small steps this program needs 1.5 MB less.
+SMALL_STEPS = "glibc.malloc.hugetlb=0"
 ANSWER_MAX = 4096
 FAILED = {  # What each call returns when there is no answer. The reason is in `problem`.
     "probe": {"available": False, "error": fy_overlay.SILENT},
@@ -79,8 +81,10 @@ class Helper:
         try:
             if self._process is None:
                 limit = START
+                tunables = filter(None, (os.environ.get("GLIBC_TUNABLES"), SMALL_STEPS))
                 self._process = subprocess.Popen(
                     self._command,
+                    env={**os.environ, "GLIBC_TUNABLES": ":".join(tunables)},
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,

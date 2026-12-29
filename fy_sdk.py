@@ -5,7 +5,6 @@ import os
 import re
 import sys
 import threading
-import time
 import types
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,7 +13,7 @@ import fy_store
 
 EVENT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 COMPANION_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
-EVENT_MAX = 16384
+EVENT_MAX = 786432
 EVENT_WORDS_MAX = 20
 TOKENS_MAX = 32
 API_GENERATION = 1
@@ -184,7 +183,7 @@ class _LazyDirs:
     logs = property(lambda self: fy_store.ensure(self._paths.logs))
 
 
-def build(pid, meta, dirs, runtime, rpc, max_events=50):
+def build(pid, meta, dirs, runtime, rpc):
     meta = meta if isinstance(meta, dict) else {}
     runtime_metadata = runtime if isinstance(runtime, dict) else {}
     raw_paths = (
@@ -208,15 +207,12 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
     settings = fy_store.Settings(paths.config / "settings.json")
     log = fy_store.Log(pid, paths.logs, sys.stderr)
 
-    event_window = [0.0, 0]
-    window_lock = threading.Lock()
+    said, said_lock = set(), threading.Lock()
 
-    said = set()
-
-    def event_dropped(name, reason):
+    def say_dropped(name, reason):
         name = json.dumps(name[:60]) if isinstance(name, str) else type(name).__name__
         try:
-            with window_lock:
+            with said_lock:
                 new = (name, reason) not in said and len(said) < EVENT_WORDS_MAX
                 if new:
                     said.add((name, reason))
@@ -224,36 +220,49 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
                 log.warning("Event %s was not sent: %s", name, reason)
         except Exception:
             pass
+        return False
+
+    def event_dropped(name, reason):
         try:
             hook = getattr(rpc, "event_dropped", None)
             if callable(hook):
                 hook(1)
         except Exception:
             pass
-        return False
+        return say_dropped(name, reason)
 
-    def emit(name, payload=None):
+    def unfit(name, payload):
         if not isinstance(name, str) or not EVENT_NAME.fullmatch(name):
-            return event_dropped(
-                name,
-                "a name has 1 to 40 characters, only A-Z, a-z, 0-9, dot, dash and underscore",
+            return "name", (
+                "a name has 1 to 40 characters, only A-Z, a-z, 0-9, dot, dash and underscore"
             )
         try:
             size = len(json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8"))
         except (TypeError, ValueError, RecursionError) as e:
-            return event_dropped(name, "its data does not fit into JSON (%s)" % str(e)[:80])
+            return "json", "its data does not fit into JSON (%s)" % str(e)[:80]
         if size > EVENT_MAX:
-            return event_dropped(name, "its data is over the limit of %d bytes" % EVENT_MAX)
-        now = time.monotonic()
-        with window_lock:
-            if not 0 <= now - event_window[0] < 1.0:
-                event_window[0], event_window[1] = now, 0
-            accepted = event_window[1] < max_events
-            if accepted:
-                event_window[1] += 1
-        if not accepted:
-            return event_dropped(name, "more than %d a second. Send fewer" % max_events)
-        return bool(rpc.emit(name, payload))
+            return "too_large", "its data is over the limit of %d KB" % (EVENT_MAX >> 10)
+        return None
+
+    def accepted(name, sent):
+        return bool(sent) or say_dropped(name, "too many wait to be sent already. Send fewer")
+
+    def emit(name, payload=None):
+        wrong = unfit(name, payload)
+        if wrong:
+            return event_dropped(name, wrong[1])
+        return accepted(name, rpc.emit(name, payload))
+
+    async def emit_in_turn(name, payload=None):
+        wrong = unfit(name, payload)
+        if wrong:
+            event_dropped(name, wrong[1])
+            if wrong[0] == "too_large":
+                raise FrameyApiError("too_large", "This was not sent to the page: " + wrong[1])
+            return False
+        in_turn = getattr(rpc, "emit_in_turn", None)
+        sent = rpc.emit(name, payload) if in_turn is None else await in_turn(name, payload)
+        return accepted(name, sent)
 
     async def host(op, arg):
         try:
@@ -403,6 +412,7 @@ def build(pid, meta, dirs, runtime, rpc, max_events=50):
         settings=settings,
         log=log,
         events=types.SimpleNamespace(emit=emit),
+        _emit=emit_in_turn,
         _busy=getattr(rpc, "busy", None),
         _jobs=getattr(rpc, "jobs", None),
         fetch=fetch,

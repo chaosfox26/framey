@@ -326,7 +326,7 @@ test("a closing page may send its last calls, from onDismount and from React cle
 		return null;
 	};
 	await s.host.load(
-		"(api=>({content:null,onDismount(){window.dismount();window.save('dismount');}}))",
+		"(api=>({content:null,onDismount(){window.dismount();for(let i=1;i<=12;i++)window.save('dismount '+i);}}))",
 		"iife",
 		s.container,
 	);
@@ -338,14 +338,12 @@ test("a closing page may send its last calls, from onDismount and from React cle
 	s.realm.save = from => modern.call("save", from).catch(error => refused.push(error.message));
 	s.onUnmount = () => s.realm.save("clean-up");
 	s.host.dispose();
-	assert.deepEqual(sent, [
-		["save", "dismount"],
-		["save", "clean-up"],
-	]);
+	const all = [...Array.from({ length: 12 }, (_, i) => ["save", "dismount " + (i + 1)]), ["save", "clean-up"]];
+	assert.deepEqual(sent, all, "all in order, though only eight are asked at once");
 	await new Promise(setImmediate);
-	assert.equal(refused.length, 2, "Nobody is left to hear the answers");
+	assert.equal(refused.length, 13, "Nobody is left to hear the answers");
 	await s.realm.save("too late");
-	assert.equal(sent.length, 2);
+	assert.equal(sent.length, 13);
 	assert.equal(s.counts.dismount, 1);
 	assert.equal(s.counts.rootUnmount, 1);
 });

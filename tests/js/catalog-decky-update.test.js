@@ -55,7 +55,7 @@ t("a newer version is offered in the list and updates in place", async () => {
 	assert.match(c.text(), /Version 2\.0 is on this headset\. Its settings stay when you change it\./);
 	await c.click("Review update");
 	assert.match(c.text(), /Update this plugin\?/);
-	assert.match(c.text(), /You have version 2\.0\. Its settings stay, and Framey keeps it so that you can go back\./);
+	assert.match(c.text(), /You have version 2\.0\. Its settings stay, and you can go back to it\./);
 	assert.match(c.text(), /75 MB · 9\.0 GB free/);
 	await c.click("Update to this version");
 	assert.equal(sent.length, 1);

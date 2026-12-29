@@ -62,10 +62,9 @@ class BridgeTests(unittest.TestCase):
             )._asdict(),
             {},
             self.transport,
-            max_events=50,
         )
         self.adapter = backend.DeckyBackend.__new__(backend.DeckyBackend)
-        self.adapter.emit = self.api.events.emit
+        self.adapter.emit = self.api._emit  # As decky_runtime/runtime.py gives it.
 
     def emit(self, name, *args):
         return asyncio.run(self.adapter._emit(name, *args))
@@ -121,28 +120,18 @@ class BridgeTests(unittest.TestCase):
         overhead = len(fy_proto.dumps({"v": 1, "name": NAME, "args": [""]}))
         size = fy_proto.EVENT_MAX - overhead
         self.assertTrue(self.emit(NAME, "x" * size))
-        self.assertFalse(self.emit(NAME, "x" * (size + 1)))
+        # Outside a call nobody could catch an error. In one it is raised: see test_fy_events_whole.
+        self.assertIs(self.emit(NAME, "x" * (size + 1)), False)
         self.assertTrue(self.emit(NAME, "after drop"))
         self.assertEqual(self.transport.packets[-1]["dropped"], 1)
         self.assertEqual(self.transport.dropped, 1)
 
-    def test_sdk_rate_cap_unchanged_and_nonfinite_payload_drops(self):
-        self.api = fy_sdk.build(
-            "terminal65",
-            {},
-            fy_store.dirs(
-                "terminal65", home=self.root / "other", runtime_base=self.root / "other-run"
-            )._asdict(),
-            {},
-            self.transport,
-            max_events=2,
-        )
-        self.adapter.emit = self.api.events.emit
+    def test_nonfinite_payload_and_a_full_queue_answer_false(self):
         self.assertFalse(self.emit(NAME, float("nan")))
+        self.assertEqual(self.transport.dropped, 1)
         self.assertTrue(self.emit(NAME, "one"))
-        self.assertTrue(self.emit(NAME, "two"))
-        self.assertFalse(self.emit(NAME, "three"))
-        self.assertEqual(self.transport.dropped, 2)
+        self.transport.emit = lambda name, payload: False
+        self.assertFalse(self.emit(NAME, "two"))
 
     def test_two_plugin_queues_keep_owner_identity(self):
         payload = {"v": 1, "name": NAME, "args": ["owner A"]}

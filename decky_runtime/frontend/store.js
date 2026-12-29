@@ -386,7 +386,7 @@ function createFrameyDeckyStore(context) {
 		const kept = changing
 			? "You have version " +
 				(text(item.installed_version, 100) || "unknown") +
-				". Its settings stay, and Framey keeps it so that you can go back."
+				". Its settings stay, and you can go back to it."
 			: "";
 		/* What the person once said yes to, so that it is not forgotten. */
 		const still = (changing && Array.isArray(item.still_allowed) ? item.still_allowed : [])

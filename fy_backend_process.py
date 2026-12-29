@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+import fy_backend_kin
 import fy_proto
 
 TERM_WAIT = 3.0
@@ -293,32 +294,37 @@ class Processes:
         """End what plugin `pid` started and left running, once its own process has ended."""
         await self._search(self._end_programs, pid, self.count, time.monotonic() + END_WAIT)
 
-    def _programs(self, but):
+    def _programs(self, workers):
+        """Two ways to know one: by who started it, whatever environment it was given, and by its mark, once
+        everything between it and the plugin has ended. What resting would end is always among these."""
+        kin = {
+            int(name): fy_backend_kin.of(int(name))
+            for name in os.listdir("/proc")
+            if name.isdigit()
+        }
+        whose = {number: pid for number, (pid, _) in self._marked() if number not in workers}
+        whose.update(fy_backend_kin.descended(workers, kin))
         found = {}
-        for number, (pid, _) in self._marked():
-            if number not in but:
-                try:
-                    with open("/proc/%d/comm" % number, errors="replace") as f:
-                        name = "".join(c for c in f.read() if c.isprintable())
-                except OSError:
-                    continue
-                found.setdefault(pid, (number, name))
+        for number, pid in whose.items():
+            one = kin.get(number) or fy_backend_kin.of(number)
+            if not one.ended:
+                found.setdefault(pid, (number, one.name, one.began))
         return found
 
-    async def programs(self, but):
-        """{plugin: (number, name) of a program it runs}, without the workers `but`.
+    async def programs(self, workers):
+        """{plugin: (number, name, when it began) of a program it runs}. `workers`: {number: plugin}.
 
         None when it could not look in time.
         """
-        return await self._search(self._programs, but) if self._searches else {}
+        return await self._search(self._programs, workers) if self._searches else {}
 
-    async def program_ended(self, number):
+    async def program_ended(self, number, began):
         """Wait until this program of a plugin has ended, without asking again and again."""
         try:
             fd = os.pidfd_open(number)
         except OSError:
             return
-        if self.mark(number) is None:
+        if fy_backend_kin.of(number).began != began:  # its number belongs to another one by now
             os.close(fd)
         else:
             await self._closed(fd)

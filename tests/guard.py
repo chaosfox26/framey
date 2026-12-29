@@ -3,6 +3,8 @@
 `install()` adds a Python audit hook. It refuses, and remembers, any attempt to:
 - reach another computer, look up a name, or connect to Steam's debugger on port 8080;
 - write outside the temporary folder, or read the real home folder;
+- use the throwaway home that `tests/run.py` gives a file: a test that needs a home makes
+  its own. Only so does it also pass where nobody gives it one, as with plain `unittest`;
 - run a program that changes the system, such as sudo or systemctl.
 
 Remembering matters because Framey catches most errors: a refused call alone
@@ -85,22 +87,31 @@ def _loopback(host):
 
 
 class _Rules:
-    def __init__(self, folder):
+    def __init__(self, folder, lent):
         home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
         self.home = (home,) if home != "/" else ()
+        self.lent = (os.path.realpath(lent),) if lent else ()
         self.writable = (os.path.realpath(folder), "/dev", "/proc")
-        tools = (sys.prefix, sys.base_prefix, sys.exec_prefix, *filter(os.path.isabs, sys.path))
+        tools = [sys.prefix, sys.base_prefix, sys.exec_prefix, *filter(os.path.isabs, sys.path)]
+        # The test browser, jsdom and React are often in somebody's home.
+        tools += filter(None, map(os.environ.get, ("PLAYWRIGHT_BROWSERS_PATH", "FRAMEY_JSDOM")))
         self.readable = self.writable + tuple(map(os.path.realpath, (ROOT, *tools)))
 
     def write(self, path, dir_fd=None):
         place = _locate(path, dir_fd)
+        self.use_lent_home(place)
         if place and not _inside(place, self.writable):
             _refuse("change " + place)
 
     def read(self, path):
         place = _locate(path)
+        self.use_lent_home(place)
         if place and _inside(place, self.home) and not _inside(place, self.readable):
             _refuse("read the real home folder: " + place)
+
+    def use_lent_home(self, place):
+        if place and _inside(place, self.lent):
+            _refuse("use a home folder, and needs its own: " + place)
 
     def address(self, connection, address):
         if connection.family not in (socket.AF_INET, socket.AF_INET6):
@@ -142,13 +153,20 @@ class _Rules:
             self.program(args[0])
 
 
-def install(folder=None):
-    """Guard this process until it ends. Only `folder`, or the temporary folder, may be written."""
+def install(folder=None, lent=None):
+    """Guard this process until it ends. Only `folder`, or the temporary folder, may be written.
+
+    `lent` is a home inside it that no test may use.
+    """
     global _installed
     if not _installed:
         _installed = True
         sys.dont_write_bytecode = True  # Python's cache lies next to the code, so it would be refused.
-        sys.addaudithook(_Rules(folder or tempfile.gettempdir()).hook)
+        sys.addaudithook(_Rules(folder or tempfile.gettempdir(), lent).hook)
+
+
+def active():
+    return _installed
 
 
 def take():

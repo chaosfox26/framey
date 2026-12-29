@@ -112,9 +112,8 @@ class EventTests(Base):
         page.bind(id=4, gen="g", plugin="a", method="burst", arg=200)
         self.assertTrue(await H.settle(lambda: page.replies()))
         await asyncio.sleep(0.6)
-        delivered = len(page.events())
-        self.assertLessEqual(delivered, 64)
-        self.assertGreaterEqual(delivered, 10)
+        self.assertLessEqual(len(page.events()), 100)
+        self.assertTrue(await H.settle(lambda: len(page.events()) == 200), "the others come later, none is lost")
 
 
 class PagePushTests(Base):

@@ -183,6 +183,24 @@ class PythonGuard(Temporary):
         )
         self.assertEqual(run.returncode, 0, run.stdout)
 
+    def test_a_test_that_needs_a_home_makes_its_own(self):
+        """The runner's home is as closed as a real one, as it is where only `unittest` is used."""
+        self.refused("open(pathlib.Path.home() / '.config/framey/settings.json')", "needs its own")
+        self.refused("(pathlib.Path.home() / 'left').mkdir()", "needs its own")
+        run = self.result("""
+            import tempfile
+            from unittest import mock
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, HOME=folder):
+                (pathlib.Path.home() / "a").write_text("a")
+                self.assertEqual((pathlib.Path.home() / "a").read_text(), "a")
+        """)
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_what_another_program_leaves_in_the_lent_home_is_noticed(self):
+        run = self.result("subprocess.run(['sh', '-c', 'echo a > ~/left'], check=True)")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("left in this one: left", run.stdout)
+
     def test_programs_that_change_the_system_are_refused(self):
         self.refused(
             "subprocess.run(['systemctl', '--user', 'status'])", "system program systemctl"
@@ -221,6 +239,30 @@ class PythonGuard(Temporary):
         path = self.write("test_empty.py", "")
         run = self.run_command(sys.executable, "-I", "tests/run.py", str(path))
         self.assertEqual(run.returncode, 1)
+
+    def test_a_file_that_does_not_load_alone_is_named(self):
+        """The second one works only after the first, which gives it the path it needs."""
+        case = "import unittest\nclass Sample(unittest.TestCase):\n    def test_it(self):\n        pass\n"
+        (self.folder / "parts").mkdir()
+        self.write("parts/shared_part.py", "")
+        path = "import sys\nsys.path.append(%r)\n" % str(self.folder / "parts")
+        files = [
+            str(self.write(name, text))
+            for name, text in (
+                ("test_a.py", path + "import shared_part\n" + case),
+                ("test_b.py", "import shared_part\n" + case),
+                ("test_c.py", "raise SystemExit(0)\n"),
+                ("test_d.py", ""),
+            )
+        ]
+        run = self.run_command(sys.executable, "-I", "tests/loads.py", *files)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        said = run.stdout.strip().splitlines()
+        self.assertIn("test_b.py does not load alone: ModuleNotFoundError", said[0])
+        self.assertIn("test_c.py does not load alone", said[1])
+        self.assertIn("test_d.py does not load alone: it holds no tests", said[2])
+        self.assertEqual(said[3:], ["1 of 4 Python test files load alone"])
+        self.assertEqual(self.run_command(sys.executable, "-I", "tests/loads.py", files[0]).returncode, 0)
 
 
 class Runner(Temporary):
@@ -515,7 +557,11 @@ class Outside(Temporary):
         """Add a name here only when the room cannot be made to fit the test, and say why there."""
         self.assertEqual(
             [test.name for test in outside.TESTS],
-            ["outside/fan/test_every_failure", "outside/test_fy_supervisor_sudo"],
+            [
+                "outside/fan/test_every_failure",
+                "outside/test_fy_supervisor_sudo",
+                "outside/test_decky_steam_page",
+            ],
         )
         for test in outside.TESTS:
             self.assertGreater(len(test.reason.split()), 5, test.name)

@@ -86,11 +86,13 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 | `fy_plugins.py` | Reads the plugins folder: each plugin's description, source, version and data folders. | `fy_old_plugins`, `fy_pkg`, `fy_store` |
 | `fy_old_plugins.py` | Plugins made for Framey 1.0: says which ones they are, and what 1.0 gave their page and their backend. | `fy_plugins`, `fy_surface` |
 | `fy_backends.py` | The front door to the workers for the rest of Framey: start, call, check and stop. | `fy_access`, `fy_calls`, `fy_config`, `fy_decky_runtime`, `fy_frontend`, `fy_plugins`, `fy_startup`, `fy_store`, `fy_supervisor`, `fy_surface` |
-| `fy_supervisor.py` | Looks after all workers: queues calls, notices crashes and decides when each one rests. | `fy_backend_events`, `fy_backend_process`, `fy_backend_record`, `fy_backend_requests`, `fy_backend_room`, `fy_backend_rules`, `fy_backend_start`, `fy_config`, `fy_old_backends`, `fy_plugins`, `fy_proto`, `fy_store` |
+| `fy_supervisor.py` | Looks after all workers: queues calls, notices crashes and decides when each one rests. | `fy_backend_events`, `fy_backend_farewell`, `fy_backend_process`, `fy_backend_record`, `fy_backend_requests`, `fy_backend_room`, `fy_backend_rules`, `fy_backend_start`, `fy_config`, `fy_old_backends`, `fy_plugins`, `fy_proto`, `fy_store` |
+| `fy_backend_farewell.py` | Lets a plugin clean up after itself when it is uninstalled. | `fy_backend_rules` |
 | `fy_backend_start.py` | Brings one backend up, and first updates its saved settings when its version changed. | `fy_backend_rules`, `fy_config`, `fy_plugins`, `fy_store` |
-| `fy_backend_process.py` | Starts and ends the worker process itself, and keeps what it printed when it failed. | `fy_proto` |
+| `fy_backend_process.py` | Starts and ends the worker process itself, and keeps what it printed when it failed. | `fy_backend_kin`, `fy_proto` |
 | `fy_backend_room.py` | Decides whether one more backend fits in memory, and explains it when none does. | `fy_backend_memory`, `fy_backend_rules` |
-| `fy_backend_memory.py` | Measures how much memory each backend really uses and shares what is left. | - |
+| `fy_backend_memory.py` | Measures how much memory each backend really uses and shares what is left. | `fy_backend_kin` |
+| `fy_backend_kin.py` | Finds out which programs a plugin started, by who started whom. | - |
 | `fy_backend_rules.py` | What a plugin may ask for its backend, such as time and memory, and the most it can get. | `fy_old_plugins` |
 | `fy_backend_record.py` | What the supervisor knows about one plugin backend: its process, its calls and why it stopped. | - |
 | `fy_old_backends.py` | Backends of plugins made for Framey 1.0: starts them with Framey, keeps them running, takes their large answers. | `fy_backend_room`, `fy_backend_rules`, `fy_calls`, `fy_old_plugins` |

@@ -175,9 +175,10 @@ The page has no storage API. Keep saved state in the backend (`framey_api.settin
 
 The backend calls `framey_api.events.emit(name, payload)`. The page receives it with `api.events.on(name, (payload, info) => ...)`. `info` is `{name, dropped, open, tab}`; `dropped` counts events lost since the last delivery. `on` and `once` return a function that unsubscribes.
 
-- Names match `[A-Za-z0-9_.-]{1,40}`, and `Status` and `status` are two different names. A name with a slash or a space never arrives. Payloads are JSON of at most 16 KiB.
+- Names match `[A-Za-z0-9_.-]{1,40}`, and `Status` and `status` are two different names. A name with a slash or a space never arrives. Payloads are JSON of at most 768 KiB, as large as an answer to a call.
 - An event that is not sent says why, once for each name, in your plugin's log. `emit` then returns `False`; it never raises. Listening for a name that can never arrive also puts a line there, once for each name.
-- The backend may emit 50 events per second. Each plugin queues up to 64 events for delivery. Events beyond that are dropped and counted.
+- Up to 100 events a second are sent on. What comes faster waits and arrives in order: up to 500 events, or 2 MB. Only what comes beyond that is dropped and counted, and your plugin's log says so once.
+- While no page is open, nobody hears events, and none is kept for later. Let a page ask for the present state when it opens.
 - A page holds at most 64 subscriptions.
 - Only events from your own backend reach `api.events`. Loader events (update results, progress) are never delivered to plugins.
 
@@ -584,10 +585,10 @@ When a call times out, the caller gets `backend call timed out after N s; module
 
 ### Sharing memory
 
-Framey and all backends together should stay under 120 MB, because the system slows down and then ends Framey as a whole when it uses too much. So the backends share what is free. Programs you start each have an allowance of their own on top, so keep them few and small.
+Framey and all backends together should stay under 120 MB, because the system slows down and then ends Framey as a whole when it uses too much. So the backends share what is free. Programs you start have no limit of their own. Framey, all backends and all programs together may use 150 MB; Linux moves what nobody used for longest to swap, so a large program is slow rather than stopped. If swap is full too, Linux ends a program first, then a backend, and Framey last. So keep programs few and small.
 
-- **A new backend needs room.** Framey stops an idle one (reason `lru`), the one unused for longest first. It keeps a backend that has run for less than 30 seconds. Those with `keepalive` come after ordinary ones, and those with threads or programs of their own come last. If there is still no room, the call waits up to 5 seconds. Then Framey may also stop a backend that has only just started, if it has no job of its own. If that does not help either, the call fails with a message that says who is busy.
-- **Your backend runs out of memory.** The call fails with "This plugin ran out of memory. Framey is making more room for it: try again." Framey then starts your backend again with more room, so what it held only in memory is lost. This happens at most 5 times in 5 minutes, and does not count as a crash. If there is no more room to give, the message is "This plugin needs more memory than the N MB it may use."
+- **A new backend needs room.** Framey stops an idle one (reason `lru`), the one unused for longest first. It keeps a backend that has run for less than 30 seconds. Those with `keepalive` come after ordinary ones, and those with threads or jobs of their own come last. One that answers a call or has a program running is never stopped for another plugin. If there is still no room, the call waits up to 5 seconds. Then Framey may also stop a backend that has only just started, if it has no job of its own. If that does not help either, the call fails with a message that says who is busy.
+- **Your backend runs out of memory.** The call fails with "This plugin ran out of memory. Framey is making more room for it: try again." Framey then starts your backend again with more room once nothing is running, so what it held only in memory is lost. While a program of yours runs, it gets the room without a new start. This happens at most 5 times in 5 minutes, and does not count as a crash. If there is no more room to give, the message is "This plugin needs more memory than the N MB it may use."
 - **So save what matters** with `fy.settings` or in your data folder, and be ready to be started again at any time. `keepalive` stops the idle timer. It does not promise that your backend is never stopped.
 
 Protocol, for tool authors only: the loader and the worker exchange one JSON object per line on stdin and stdout. The loader sends `startup`, `migrate`, `call`, `uninstall`, `unload`, `ping`, `cancel` and `host_reply` with an integer `id`; the worker answers with `{"re": id, "ok": true, "result": ...}` or `{"re": id, "ok": false, "error": {...}}`, and sends `emit` and `host` messages of its own.

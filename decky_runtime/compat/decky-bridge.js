@@ -12,7 +12,8 @@ const createFrameyDeckyBridge = function ({
 }) {
 	const subscriptions = new Map(),
 		pending = new Set(),
-		TELL_AFTER = 1000;
+		TELL_AFTER = 1000,
+		AT_ONCE = 8;
 	// The plugin's Python part starts with the first call and may have to wait for room. Decky
 	// pages show nothing meanwhile and often hide a failure, so `onBackend` is told of both.
 	let told = "ready",
@@ -34,6 +35,24 @@ const createFrameyDeckyBridge = function ({
 			tell("ready");
 		} else if (told === "starting" || told === "waiting") tell("failed", problem);
 	};
+	// Framey refuses a plugin that asks too much at once, and a backend answers eight. The others wait here.
+	const queue = [];
+	let asking = 0;
+	const inTurn = ask =>
+		new Promise((resolve, reject) => {
+			const go = () =>
+				ask()
+					.then(resolve, reject)
+					.then(() => {
+						const next = queue.shift();
+						if (next) next();
+						else asking--;
+					});
+			if (asking < AT_ONCE) {
+				asking++;
+				go();
+			} else queue.push(go);
+		});
 	const reach = async (method, envelope) => {
 		if (onBackend && !slow && told !== "starting" && told !== "waiting")
 			slow = realm()?.setTimeout?.(() => tell(answered ? "waiting" : "starting"), TELL_AFTER) ?? 0;
@@ -88,9 +107,9 @@ const createFrameyDeckyBridge = function ({
 		return keys.length === 1 && Number.isSafeInteger(ticket) && ticket > 0 ? ticket : null;
 	};
 	const collect = async (method, envelope, item) => {
-		let value = await reach(method, envelope);
+		let value = await inTurn(() => reach(method, envelope));
 		for (let ticket; pending.has(item) && (ticket = pendingTicket(value)) !== null;)
-			value = await api.call(method, { ticket });
+			value = await inTurn(async () => api.call(method, { ticket }));
 		return value;
 	};
 	const request = (method, args, legacy) => {
@@ -210,6 +229,8 @@ const createFrameyDeckyBridge = function ({
 		}
 	};
 	const dispose = () => {
+		// Whoever still waits is sent now: a page may save many things as it closes, and it has no later moment.
+		for (const go of queue.splice(0)) go();
 		stopTimer();
 		for (const entries of subscriptions.values()) for (const off of entries.values()) safely(off);
 		subscriptions.clear();
@@ -223,8 +244,8 @@ const createFrameyDeckyBridge = function ({
 		removeEventListener,
 		fetchNoCors,
 		legacyFetchNoCors,
-		askFiles: question => reach("framey_files", { files: question }), // decky_files.py answers.
-		askStreams: () => reach("framey_streams", { streams: true }), // decky_streams.py answers.
+		askFiles: question => inTurn(() => reach("framey_files", { files: question })), // decky_files.py answers.
+		askStreams: () => inTurn(() => reach("framey_streams", { streams: true })), // decky_streams.py answers.
 		dispose,
 	});
 };

@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guard  # noqa: E402
 import steam_standin as standin  # noqa: E402
 
 STEAM = Path(__file__).resolve().parents[1] / "decky_runtime/steam"
@@ -114,6 +115,7 @@ INSTALLED = (
 )  # Read only, also in a sealed room.
 
 
+@unittest.skipIf(guard.active(), "the test guard keeps the real Steam's files closed")
 @unittest.skipIf(standin.missing(), "NOT RUN: " + standin.missing())
 @unittest.skipUnless((INSTALLED / "library.js").is_file(), "NOT RUN: Steam is not installed here")
 class LayoutOnSteamsOwnFiles(unittest.TestCase):

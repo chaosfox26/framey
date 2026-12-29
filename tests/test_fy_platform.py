@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 import fy_dev
 import fy_overlay_browser
 import fy_platform as platform
+from home_fixture import own_home
 
 
 def page(title="SharedJSContext", path="/routes/", identifier="PAGE1"):
@@ -304,6 +305,7 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
     """Plugin reads and links report to the same record."""
 
     def setUp(self):
+        own_home(self)
         self.host = types.SimpleNamespace(
             log=mock.Mock(), steam_caller=lambda pid: ("fixture", pid)
         )

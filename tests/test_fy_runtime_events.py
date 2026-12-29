@@ -28,20 +28,23 @@ class RealSdkEventTests(unittest.IsolatedAsyncioTestCase):
         plugin, meta = harness.make_plugin(self.root, "p", "emit_flood")
         self.sup.register("p", plugin, meta)
 
-    async def test_rate_drops_reach_delivery_after_next_accepted_event(self):
-        accepted = await self.sup.call("p", "flood", 500)
-        initial = self.sup.events.take(100)
-        self.assertEqual(len(initial), accepted)
-        await asyncio.sleep(1.1)
+    async def test_drops_of_a_full_queue_reach_delivery_after_next_accepted_event(self):
+        accepted = await self.sup.call("p", "flood", 20000)
+        got = []
+
+        async def take(count):
+            end = asyncio.get_running_loop().time() + 30
+            while len(got) < count and asyncio.get_running_loop().time() < end:
+                got.extend(self.sup.events.take(100))
+                await asyncio.sleep(0.05)
+
+        await take(accepted)
         self.assertEqual(await self.sup.call("p", "flood", 1), 1)
-        following = self.sup.events.take(100)
-        self.assertEqual(
-            sum(e["dropped"] for e in initial + following),
-            500 - accepted,
-        )
-        await asyncio.sleep(1.1)
+        await take(accepted + 1)
+        self.assertEqual((len(got), sum(e["dropped"] for e in got)), (accepted + 1, 20000 - accepted))
         self.assertEqual(await self.sup.call("p", "flood", 1), 1)
-        self.assertEqual(sum(e["dropped"] for e in self.sup.events.take(100)), 0)
+        await take(accepted + 2)
+        self.assertEqual(got[-1]["dropped"], 0)
 
     async def test_sdk_validation_drops_are_reported_once(self):
         self.assertEqual(await self.sup.call("p", "bad", None), [False, False, True])

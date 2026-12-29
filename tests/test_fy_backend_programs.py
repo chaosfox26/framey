@@ -12,18 +12,31 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from supervisor_fixture import LINUX, SupCase
+import fy_backend_memory
 import fy_backend_process
+import fy_supervisor
 from fy_backend_process import Processes
 from fy_backend_rules import BackendError
 
 PLUGIN = """import os, subprocess, sys
 SLEEP = [sys.executable, "-c", "import time; time.sleep(60)"]
 THROUGH = "import subprocess, sys; p = subprocess.Popen(%r, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid, flush=True)" % SLEEP
+kept = []
 def call(method, arg):
     if method == "session":
         return subprocess.Popen(SLEEP, start_new_session=True).pid
+    if method in ("own_env", "own_env_and_session"):
+        return subprocess.Popen(SLEEP, env={"PATH": os.environ["PATH"]}, start_new_session=method != "own_env").pid
+    if method == "own_env_through":
+        return int(subprocess.run([sys.executable, "-c", THROUGH.replace("start_new_session=True, ", "")], capture_output=True, env={}).stdout.split()[0])
+    if method == "ended":
+        kept.append(subprocess.Popen([sys.executable, "-c", ""], env={}))
+        os.waitid(os.P_PID, kept[0].pid, os.WEXITED | os.WNOWAIT)
+        return kept[0].pid
     if method == "through":
         return int(subprocess.run([sys.executable, "-c", THROUGH], capture_output=True, start_new_session=True).stdout.split()[0])
+    if method == "memory":
+        raise MemoryError()
     if method == "exit":
         os._exit(1)
     return method
@@ -117,9 +130,9 @@ class ProgramTests(SupCase):
         self.plugin("a", idle=0.2)
         looks, real = [], self.sup.processes.programs
 
-        async def programs(but):
+        async def programs(workers):
             looks.append(1)
-            return await real(but)
+            return await real(workers)
 
         self.sup.processes.programs = programs
         started = await self.started("a")
@@ -167,8 +180,8 @@ class ProgramTests(SupCase):
                 return not others
 
             def rests_first(self, idle, waited=False):
-                seen.extend(bool(w.jobs) for w in idle)
-                return None, "Still at work: a."
+                seen.extend(idle)
+                return None, None
 
             def share(self, running):
                 pass
@@ -184,8 +197,149 @@ class ProgramTests(SupCase):
             name = f.read().strip()
         with self.assertRaises(BackendError) as refused:
             await self.sup.call("b", "x", None)
-        self.assertRegex(refused.exception.message, r"^Still at work: a\. .+ program.+" + name)
-        self.assertTrue(seen and all(seen))  # the sharing module takes it for a job of its own
+        self.assertRegex(refused.exception.message, r"others are busy: a\. .+ a runs a program of its own .+" + name)
+        self.assertEqual(seen, [], "nobody may rest it")
+
+    async def test_a_plugin_whose_program_runs_is_never_ended_to_make_room(self):
+        """It may be putting a person's saves back. Whoever wants the place waits, and then says so."""
+        self.host.prefs["workers_max"] = 1
+        self.plugin("a")
+        self.plugin("b")
+        programs = await self.started("a")
+        with (
+            mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.5),
+            self.assertRaisesRegex(BackendError, "a runs a program of its own"),
+        ):
+            await self.sup.call("b", "x", None)
+        self.assertEqual(self.state("a"), "ready")
+        self.assertTrue(all(map(alive, programs)))
+        with mock.patch.object(fy_backend_memory, "WORK_FIRST", 0):  # As half a minute later.
+            waits = asyncio.create_task(self.sup.call("b", "x", None))
+            await asyncio.sleep(0.5)
+            self.assertRegex(self.sup.status()["b"]["note"], "^Waiting for room")
+            for program in programs:
+                self.end(program)
+            self.assertEqual(await waits, "x")
+        self.assertEqual(self.state("a"), "stopped")
+
+    async def test_nobody_is_ended_for_room_when_nobody_could_look_for_programs(self):
+        self.host.prefs["workers_max"] = 1
+        self.plugin("a")
+        self.plugin("b")
+        programs = await self.started("a")
+
+        async def programs_unknown(workers):
+            return None
+
+        with (
+            mock.patch.object(self.sup.processes, "programs", programs_unknown),
+            mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.3),
+            mock.patch.object(fy_backend_memory, "WORK_FIRST", 0),
+            self.assertRaises(BackendError),
+        ):
+            await self.sup.call("b", "x", None)
+        self.assertEqual(self.state("a"), "ready")
+        self.assertTrue(all(map(alive, programs)))
+
+    async def test_a_plugin_that_ran_out_of_memory_goes_on_while_its_program_runs(self):
+        self.plugin("a")
+        programs, number = await self.started("a"), self.sup.status()["a"]["os_pid"]
+        for _ in range(2):
+            with self.assertRaisesRegex(BackendError, "memory"):
+                await self.sup.call("a", "memory", None)
+            await asyncio.sleep(0.4)
+            self.assertEqual(await self.sup.call("a", "x", None), "x")
+        self.assertEqual(self.sup.status()["a"]["os_pid"], number)
+        self.assertTrue(all(map(alive, programs)))
+        for program in programs:
+            self.end(program)
+        with self.assertRaises(BackendError):
+            await self.sup.call("a", "memory", None)
+        await self.until(lambda: self.sup.status()["a"]["os_pid"] != number)
+
+    async def one(self, pid, how):
+        program = await self.sup.call(pid, how, None)
+        self.addCleanup(self.end, program)
+        self.assertTrue(alive(program))
+        return program
+
+    async def test_a_program_with_an_environment_of_its_own_protects_its_plugin_too(self):
+        """Many start one with a short, clean environment, so nothing in there may be needed to know it."""
+        self.host.prefs["workers_max"] = 1
+        self.plugin("b")
+        for how in ("own_env", "own_env_and_session", "own_env_through"):
+            with self.subTest(how):
+                self.plugin("a")
+                program, number = await self.one("a", how), self.worker("a").os_pid
+                with (
+                    mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.3),
+                    mock.patch.object(fy_backend_memory, "WORK_FIRST", 0),
+                    self.assertRaisesRegex(BackendError, "a runs a program of its own"),
+                ):
+                    await self.sup.call("b", "x", None)
+                with self.assertRaisesRegex(BackendError, "memory"):
+                    await self.sup.call("a", "memory", None)
+                self.assertEqual(await self.sup.call("a", "x", None), "x")
+                self.assertTrue(alive(program))
+                self.assertEqual(self.worker("a").os_pid, number)
+                self.end(program)
+                await self.sup.stop("a", "disable")
+
+    async def test_an_idle_plugin_rests_when_its_program_with_an_environment_of_its_own_ended(self):
+        self.plugin("a", idle=0.2)
+        program = await self.one("a", "own_env")
+        await asyncio.sleep(0.8)
+        self.assertEqual(self.state("a"), "ready")
+        self.assertTrue(alive(program))
+        self.end(program)
+        await self.until(lambda: self.state("a") == "stopped")
+
+    async def test_a_program_that_has_ended_holds_nobody_up(self):
+        """Its plugin may never ask how it ended, and Linux keeps its number until then."""
+        self.plugin("a", idle=0.2)
+        self.assertFalse(alive(await self.sup.call("a", "ended", None)))
+        await self.until(lambda: self.state("a") == "stopped")
+
+    async def test_calls_go_on_when_looking_for_programs_fails(self):
+        self.plugin("a", idle=0.3)
+        await self.sup.call("a", "x", None)
+
+        async def fails(workers):
+            raise RuntimeError("can't start new thread")
+
+        with (
+            mock.patch.object(self.sup.processes, "programs", fails),
+            mock.patch.object(self.host, "log") as log,
+        ):
+            with self.assertRaisesRegex(BackendError, "memory"):
+                await self.sup.call("a", "memory", None)
+            await asyncio.sleep(0.2)
+            self.assertEqual(await asyncio.wait_for(self.sup.call("a", "x", None), 3), "x")
+        self.assertIn("can't start new thread", str(log.call_args_list))
+        await self.until(lambda: self.state("a") == "stopped")
+
+    async def test_a_program_started_while_another_plugin_rests_is_seen(self):
+        """Resting takes a moment. Whoever is next in line may have begun something meanwhile."""
+        for pid in "abc":
+            self.plugin(pid)
+            await self.sup.call(pid, "x", None)
+        a, rested, programs = self.worker("a"), [], []
+        real = self.sup._rest
+
+        async def rest(victim, w, waited=False):
+            rested.append(victim.pid)
+            if len(rested) == 1:
+                programs.append(await self.one("c" if victim.pid == "b" else "b", "own_env"))
+            await real(victim, w, waited)
+
+        with (
+            mock.patch.object(self.sup, "_rest", rest),
+            mock.patch.object(self.sup.memory, "refusal", lambda running, w: ("full", True)),
+            mock.patch.object(self.sup.memory, "victim", lambda idle, waited=False: (idle[0] if idle else None, None)),
+        ):
+            await self.sup._grow(a)
+        self.assertEqual(len(rested), 1)
+        self.assertTrue(alive(programs[0]))
 
     async def test_a_search_that_hangs_never_ends_the_new_copy(self):
         self.plugin("a")
@@ -229,7 +383,7 @@ class ProgramTests(SupCase):
         ):
             try:
                 for _ in range(4):
-                    self.assertIsNone(await processes.programs(set()))
+                    self.assertIsNone(await processes.programs({}))
                 self.assertEqual(len(stuck), 1)
                 await asyncio.wait_for(asyncio.to_thread(int), 1)
                 await asyncio.wait_for(self.sup.stop("a", "disable"), 5)

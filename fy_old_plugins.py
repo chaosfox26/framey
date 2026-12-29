@@ -14,6 +14,9 @@ NAMES = frozenset("modules settings store discover developer dev decky-store".sp
 PART = (
     384 << 10
 )  # A longer answer comes in parts of this size, so that Framey never holds all of it.
+# On this processor the C library (2.43) lets its store grow only by 2 MB at once, and the rest lies free at its end.
+# Every backend split off inherits that and may fill it without its size growing, which is all that Linux limits.
+SMALL_STEPS = "glibc.malloc.hugetlb=0"
 FAREWELL = 5.0  # Seconds the tasks of a backend may go on after its plugin is turned off. 1.0 never ended them.
 LINE_MAX = (8 << 20) + 4096  # One line to a backend, which holds such a message.
 MESSAGE_MAX = (
@@ -44,7 +47,6 @@ def limits():
         "concurrency": 32,
         "waiting": 32,  # As many may come while it still starts.
         "memory_mb": 64,  # The most it may be promised of what is free. In 1.0 there was no such limit.
-        "top_mb": 512,  # How far Framey may ever let it grow, most of that in swap. See PAST_MB in fy_backend_memory.
         "startup_timeout": 60,
         "arg_max": MESSAGE_MAX,
         "line_max": LINE_MAX,

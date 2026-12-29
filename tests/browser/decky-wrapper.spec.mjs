@@ -121,14 +121,18 @@ function Panel() {
  return SP_REACT.createElement(DFL.TextField, {label: 'Name', value: text,
   onChange: event => setText(event.target.value), onBlur: event => tell('typed', event.target.value)});
 }
-export default () => ({content: SP_REACT.createElement(Panel), onDismount() { tell('dismount'); }});
+export default () => ({content: SP_REACT.createElement(Panel), onDismount() {
+ tell('dismount');
+ for (let i = 1; i <= 12; i++) tell('last-' + i);
+}});
 `;
 	await withPlugin(page, source, async () => {
 		const field = page.frameLocator('iframe[title="Route Probe compatibility panel"]').getByRole("textbox");
 		const notes = () =>
 			page.evaluate(() =>
 				window.sent.flatMap(
-					raw => /"(typed|clean-up|dismount|tick)"(?:,"([^"]*)")?/.exec(raw)?.slice(1, 3).join(" ").trim() ?? [],
+					raw =>
+						/"(typed|clean-up|dismount|tick|last-\d+)"(?:,"([^"]*)")?/.exec(raw)?.slice(1, 3).join(" ").trim() ?? [],
 				),
 			);
 		await field.click();
@@ -136,7 +140,12 @@ export default () => ({content: SP_REACT.createElement(Panel), onDismount() { te
 		await expect.poll(notes).toContain("tick");
 		await page.evaluate(() => Framey.open("#modules"));
 		await expect(field).toHaveCount(0);
-		expect((await notes()).filter(note => note !== "tick")).toEqual(["typed Example", "dismount", "clean-up"]);
+		expect((await notes()).filter(note => note !== "tick")).toEqual([
+			"typed Example",
+			"dismount",
+			...Array.from({ length: 12 }, (_, i) => "last-" + (i + 1)), // More than are asked at once.
+			"clean-up",
+		]);
 		const before = (await notes()).length;
 		await page.waitForTimeout(200);
 		expect((await notes()).length).toBe(before);

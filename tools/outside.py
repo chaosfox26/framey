@@ -19,6 +19,7 @@ from check_runner import Job, is_headset
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FAN = ROOT / "modules/fan"
+STEAM = pathlib.Path.home() / ".local/share/Steam/steamui/library.js"
 UNITTEST = (sys.executable, "-B", "-m", "unittest", "discover", "-v", "-s", "tests")
 ASKS_NO_PASSWORD = """
 sudo -n true || { echo "sudo asks for a password here, so this test would prove nothing"; exit 1; }
@@ -66,6 +67,15 @@ TESTS = (
             *("sh", "-c", ASKS_NO_PASSWORD, "sh", *UNITTEST),
             *("-p", "test_fy_supervisor_sudo.py"),
         ),
+        180,
+    ),
+    Outside(
+        "outside/test_decky_steam_page",
+        "It finds Steam's drawing library in the files of the Steam that is installed. It only "
+        "reads them and shows them to a test browser, but the test guard keeps them closed.",
+        "an installed Steam",
+        STEAM.is_file,
+        (*UNITTEST, "-p", "test_decky_steam_page.py", "-k", "LayoutOnSteamsOwnFiles"),
         180,
     ),
 )

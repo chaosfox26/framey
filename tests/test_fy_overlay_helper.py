@@ -53,6 +53,17 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(adapter.position_above_bar(0.5, 5000)["ok"])
         self.assertEqual(len(self.told("started")), 1)
 
+    def test_it_takes_its_memory_in_small_steps_and_keeps_the_rest_of_the_environment(self):
+        for had, wanted in ((None, ""), ("glibc.malloc.top_pad=65536", "glibc.malloc.top_pad=65536:")):
+            told = {"FRAMEY_MADE_UP": "yes", **({"GLIBC_TUNABLES": had} if had else {})}
+            with mock.patch.dict(os.environ, told):
+                adapter = self.adapter()
+                adapter.probe()
+            pid = self.told("started")[-1]
+            lines = Path("/proc/%d/environ" % pid).read_text().split("\0")
+            self.assertIn("GLIBC_TUNABLES=" + wanted + "glibc.malloc.hugetlb=0", lines)
+            self.assertIn("FRAMEY_MADE_UP=yes", lines)
+
     def test_a_failure_keeps_its_code(self):
         adapter = self.adapter("barless")
         for place in (adapter.window_above_bar, lambda: adapter.position_above_bar(0.5)):

@@ -90,7 +90,7 @@ def run_and_watch(files, box):
     if not child:
         # Say where a stuck test is waiting, just before the room ends it.
         faulthandler.dump_traceback_later(float(os.environ["FRAMEY_TEST_LIMIT"]), exit=True)
-        guard.install(box)
+        guard.install(box, os.environ["HOME"])
         passed = run(files)
         os.write(finish, b"finished")
         sys.stdout.flush()
@@ -104,7 +104,11 @@ def run_and_watch(files, box):
         said = b""
     if not said:
         print("ERROR: the program ended before its tests did, with code %d" % code)
-    return code == 0 and bool(said)
+    # The guard sees this program only. What a program that a test started left there is seen here.
+    strays = sorted(os.listdir(os.environ["HOME"]))
+    if strays:
+        print("ERROR: a test needs a home of its own, and left in this one: " + ", ".join(strays))
+    return code == 0 and bool(said) and not strays
 
 
 def main(names):

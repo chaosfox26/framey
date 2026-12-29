@@ -55,7 +55,7 @@ MANIFEST = (
     "core-files.txt", "fy_core_layout.py", "fy_names.py", "fy_startup.py", "fy_give_back.py", "fy_setup.py", "fy_way_in.py", "fy_way_out.py", "fy_rescue.py", "fy-rescue.js", "fy_doubt.py",
     "fy_cdp.py", "fy_session.py", "fy_surface.py", "fy_frontend.py", "fy_access.py", "fy_calls.py",
     "fy_config.py", "fy_state.py", "fy_plugins.py", "fy_old_plugins.py", "fy_old_backends.py", "fy_old_worker.py", "fy_install.py", "fy_jobs.py", "fy_store.py", "fy_files.py",
-    "fy_backend_events.py", "fy_backend_memory.py", "fy_backend_process.py", "fy_backend_record.py", "fy_backend_requests.py", "fy_backend_room.py",
+    "fy_backend_events.py", "fy_backend_farewell.py", "fy_backend_kin.py", "fy_backend_memory.py", "fy_backend_process.py", "fy_backend_record.py", "fy_backend_requests.py", "fy_backend_room.py",
     "fy_backend_rules.py", "fy_backend_start.py",
     "fy_backends.py", "fy_supervisor.py", "fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_iso.py",
     "fy_net.py", "fy_home_net.py", "fy_home_search.py", "fy_devices.py", "fy_home_ask.py", "fy_home_fetch.py", "fy_fetch.py", "fy_github.py", "fy_pkg.py", "fy_updates.py", "fy_protected.py", "fy_maint.py", "fy_catalog.py",

@@ -210,13 +210,50 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertIn("Framey", result[8])
-        self.assertEqual(result[9:], [before.get("HOME"), before.get("USER")])
+        # Decky sets both for every plugin, also where the service itself has no USER.
+        self.assertEqual(result[9:], [before.get("HOME"), pwd.getpwuid(os.getuid()).pw_name])
         self.assertEqual(events, [("updated", [4, {"ok": True}])])
         await backend.stop()
         self.assertEqual(dict(os.environ), before)
         self.assertEqual(sys.path, path_before)
         self.assertNotIn("decky_plugin", sys.modules)
         self.assertNotIn("decky", sys.modules)
+
+    async def test_every_name_of_deckys_own_module_is_there(self):
+        """The names and what they mean, read in Decky Loader on 2026-12-29. Two plugins sync saves with one of them."""
+        names = """HOME USER DECKY_VERSION DECKY_USER DECKY_USER_HOME DECKY_HOME DECKY_PLUGIN_SETTINGS_DIR
+            DECKY_PLUGIN_RUNTIME_DIR DECKY_PLUGIN_LOG_DIR DECKY_PLUGIN_DIR DECKY_PLUGIN_NAME DECKY_PLUGIN_VERSION
+            DECKY_PLUGIN_AUTHOR DECKY_PLUGIN_LOG migrate_any migrate_settings migrate_runtime migrate_logs
+            logger emit __version__""".split()
+        root = self.plugin(
+            """
+            import decky, os
+            class Plugin:
+                async def known(self, names):
+                    return [name for name in names if not hasattr(decky, name)]
+                async def variables(self, names):
+                    return {name: [os.environ.get(name), getattr(decky, name)] for name in names}
+                async def log(self, words):
+                    decky.logger.info(words)
+                    with open(decky.DECKY_PLUGIN_LOG) as file:
+                        return file.read()
+        """
+        )
+        manifest = json.loads((root / "plugin.json").read_text())
+        (root / "plugin.json").write_text(json.dumps({**manifest, "author": "Somebody"}))
+        logs = root.parent / "logs"
+        decky_log = importlib.import_module("decky_runtime.compat.decky_log")
+        fy_store = importlib.import_module("fy_store")
+        logger = decky_log.plugin_logger("fixture", fy_store.Log("fixture", logs))
+        backend = self.backend(root, logger=logger)
+        await backend.start()
+        self.assertEqual(await backend.call("known", [names]), [])
+        told = await backend.call("variables", [names[:14]])
+        self.assertEqual([n for n, (variable, name) in told.items() if variable != name], [])
+        self.assertEqual(told["DECKY_PLUGIN_AUTHOR"][1], "Somebody")
+        self.assertEqual(Path(told["DECKY_PLUGIN_LOG"][1]).parent, logs)
+        self.assertTrue(Path(told["DECKY_PLUGIN_LOG"][1]).is_file(), "there before the first line")
+        self.assertIn("a made-up line", await backend.call("log", ["a made-up line"]))
 
     async def test_logger_and_user_match_what_decky_plugins_expect(self):
         # Framey's own log object has neither setLevel nor exception, so use the real one here.

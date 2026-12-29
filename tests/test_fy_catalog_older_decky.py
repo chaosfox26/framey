@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fy_catalog
 import test_fy_decky_import_flow as decky
 
-COMMIT, NAME = "69b4b5d", "older_decky_runtime"
+COMMIT = "142bd52"  # Published on GitHub on 25 November 2026, so that every copy of the project has it.
+NAME = "older_decky_runtime"
 
 
 def older_package(folder):
