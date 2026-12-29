@@ -2,6 +2,10 @@
 
 # Framey
 
+> **Happy New Year from Framey!** 🎉
+>
+> Thank you to everyone who tried Framey, starred it or built something for it. We're back, and something huge is in the works.
+
 > **Framey is an AI-made project, developed by ChaosFox using AI coding tools.**
 >
 > **Framey was inspired by [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) and its contributors’ work making Steam Deck customization accessible through plugins. We gratefully acknowledge that inspiration. Framey is an independent project for Steam Frame, with no claimed affiliation or endorsement.**
