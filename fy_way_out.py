@@ -7,9 +7,9 @@ Three bad ones in a row turn all plugins off, by the same switch a person has in
 A page that went silent, or whose connection closed, is in doubt: it may only be slow. It broke if
 another page takes its place, or if what Framey had put into it is gone once it answers again.
 
-Front door: opened, same, answered and ended for the page, starting for the plugins, breaks for the
-count, whom for the plugin to name, tell and on_icon for the words. All but breaks and whom keep
-their own errors to themselves.
+Front door: opened, same, answered and ended for the page, starting for the plugins, breaks and calm
+for the count, whom for the plugin to name, tell and on_icon for the words. All but
+breaks and whom keep their own errors to themselves.
 """
 
 import asyncio
@@ -73,7 +73,6 @@ class State:
         self.running, self.seen = {}, {}
         self.page = self.life = self.doubt = None
         self.look = self.written = None  # The last look at the world, and what the file holds.
-        self.telling = False
 
     def saved(self):
         return {
@@ -305,6 +304,13 @@ def starting(host, pids, every=False):
     save(host, s)
 
 
+@quietly
+def calm(host):
+    """Steam's page is there, and no start with plugins went badly since the last good one."""
+    s = state(host)
+    return bool(s.page and not s.doubt and not s.bad)
+
+
 def breaks(host, since):
     """How often Steam's page broke with plugins in it since this time.time(), for ten minutes back."""
     return sum(t >= since for t in state(host).broken)
@@ -317,34 +323,32 @@ def untold(host):
 
 @quietly
 def tell(host):
-    """The window is open: say it there once, as soon as it can show it."""
-    s, window = untold(host), host.ui_sender()
-    if not s or s.telling or not getattr(window, "core", None):
+    """The window is open: say it there until somebody has read it."""
+    s = untold(host)
+    if not s:
         return
     changed, only = s.off.get("changed"), s.off.get("only")
     who = LAST % changed if changed else ONLY % only if only else UNSURE
-    s.telling = True
     host.spawn(say(host, s, {"title": TITLE, "body": BROKE + who + BACK, "duration": 0}))
 
 
 async def say(host, s, notice):
+    def read():
+        if s.off is not None:  # None: plugins were started again meanwhile.
+            s.off["told"] = True
+            save(host, s)
+        host.spawn(host.send("bar", "window.FYBar&&FYBar.news&&FYBar.news('')"))
+
     try:
-        await host.notify_page("_core", "notice", notice)
+        await host.say_note("way-out|", notice, read)
     except Exception as e:  # The next opening of the window says it.
         host.log("way out: the window could not say it:", str(e) or type(e).__name__)
-        return
-    finally:
-        s.telling = False
-    if s.off is not None:  # None: plugins were started again meanwhile.
-        s.off["told"] = True
-        save(host, s)
-    await host.send("bar", "window.FYBar&&FYBar.news&&FYBar.news('')")
 
 
 def on_icon(host):
     """For Framey's icon, each time Steam's bar loads until the window has said it."""
     try:
-        words = json.dumps(ON_ICON) if untold(host) else ""
+        words = json.dumps(host.spoken(ON_ICON)) if untold(host) else ""
     except Exception as e:
         host.log("way out: the icon stays silent:", str(e) or type(e).__name__)
         words = ""

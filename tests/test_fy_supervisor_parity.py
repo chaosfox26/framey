@@ -132,7 +132,7 @@ async def call(method, arg):
         with self.assertRaises(BackendError) as cm:
             await asyncio.wait_for(active, 1)
         self.assertEqual(cm.exception.code, "stopped")
-        self.assertEqual((self.state("a"), self.worker("a").proc, self.sup._live()), ("stopped", None, 0))
+        self.assertEqual((self.state("a"), self.worker("a").proc, self.sup.places.taken()), ("stopped", None, 0))
         resume.set()
         self.assertEqual(await self.sup.call("a", "echo", "new"), {"echo": "new"})
 

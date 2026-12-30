@@ -158,7 +158,7 @@
 					{ back: page.support },
 				);
 			panelSection.replaceChildren(
-				...(page.plain ? [...pages.flatMap(part => part()), row(k.btn(T("c.back"), page.support))] : pages[at]()),
+				...(page.plain ? [...pages.flatMap(part => part()), row(k.btn("c.back", page.support))] : pages[at]()),
 			);
 			page.setNavigation(
 				pages.length,

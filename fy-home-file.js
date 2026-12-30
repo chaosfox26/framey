@@ -5,28 +5,33 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { add, call, failure, fit, node, text } = core.homeKit;
+	const { add, brief, call, failure, fit, node, text } = core.homeKit;
+	const T = core.word;
 	/* What a person can do about it, for each reason why a plugin cannot go in. */
 	const MANAGED = ["linked", "checkout", "pending", "frozen"];
 	const short = (value, most) => (value.length > most ? value.slice(0, most - 1).trimEnd() + "…" : value);
 	/* What it brings, what it may do, and who it says it is by, in one paragraph. A name takes at most "most" letters. */
 	const trust = (seen, most) => {
-		const named = value => '"' + short(text(value, 200).replaceAll('"', ""), most) + '"';
-		const has = [seen.page && "a page", seen.program && "a program", seen.downloads > 0 && "downloads"]
-			.filter(Boolean)
-			.join(", ")
-			.replace(/, (?=[^,]*$)/, " and ");
+		const named = value => ({ name: short(text(value, 200).replaceAll('"', ""), most) });
+		const parts = [
+			seen.page && T("hi.a_page"),
+			seen.program && T("hi.a_program"),
+			seen.downloads > 0 && T("hi.downloads"),
+		];
+		const has = parts.filter(Boolean),
+			last = has.pop(),
+			what = has.length ? T("hi.and", { list: has.join(", "), last }) : last;
 		const brings =
 			seen.page || seen.program
-				? "It has " + has + "."
-				: "It has " + (has && has + ", but ") + "no page of its own. Another plugin can use it.";
+				? T("hi.it_has", { what })
+				: what
+					? T("hi.it_has_but_no_page", { what })
+					: T("hi.it_has_no_page");
 		if (seen.eligible !== true) return brings;
 		return [
-			seen.replaces ? "It replaces " + named(seen.replaces) + " and gets its settings." : brings,
-			"It can do anything you can do on this headset.",
-			seen.maker
-				? "It says it is by " + named(seen.maker) + ". Nobody has checked that."
-				: "It does not say who made it.",
+			seen.replaces ? T("hi.it_replaces", named(seen.replaces)) : brings,
+			T("hi.it_can_do_anything_you_can_do_on_this_headset"),
+			seen.maker ? T("hi.it_says_it_is_by", named(seen.maker)) : T("hi.it_does_not_say_who_made_it"),
 		].join(" ");
 	};
 	/* The last words about the maker must be seen, so names give way until everything is above the buttons. */
@@ -34,11 +39,6 @@
 	const makeRoom = (words, seen) => {
 		const over = () => words.getBoundingClientRect().bottom > words.parentNode.getBoundingClientRect().bottom;
 		for (let most = NAMES; most > 6 && over(); most--) words.textContent = trust(seen, most);
-	};
-	/* There is little room, and the card's title already says what the line left out says. */
-	const brief = result => {
-		const leave = { ask: 2, likely: 0 }[result.status];
-		return { ...result, lines: result.lines.filter((_, at) => at !== leave) };
 	};
 	/* Whose address it is. When there is no room, the start goes: anybody can write that part of a name, and
 	   only the end had to be registered. */
@@ -65,7 +65,7 @@
 	core.homeFile = ui => {
 		if (!ui.pages.store || !ui.pages.store.install) return null;
 		const { about, act, alive, card, foot, onLeave, row, rows, show, tab, top } = ui;
-		const TITLE = "Add a plugin";
+		const TITLE = T("hi.add_a_plugin");
 		const start = back => {
 			const here = () => start(back);
 			show(
@@ -73,10 +73,17 @@
 					top(back, TITLE),
 					rows(
 						core.pickFile &&
-							row({ name: "From a file", sub: "A ZIP on this headset", icon: "down" }, 0, () => choose(here)),
-						row({ name: "From a link", sub: "A web address from its maker", icon: "link" }, 1, () => typed(here)),
+							row({ name: T("hi.from_a_file"), sub: T("hi.a_zip_on_this_headset"), icon: "down" }, 0, () =>
+								choose(here),
+							),
+						row({ name: T("hi.from_a_link"), sub: T("hi.a_web_address_from_its_maker"), icon: "link" }, 1, () =>
+							typed(here),
+						),
 					),
-					add(node("fyh-about"), node("fyh-text fyh-soft", "Framey shows what is inside before it adds anything.")),
+					add(
+						node("fyh-about"),
+						node("fyh-text fyh-soft", T("hi.framey_shows_what_is_inside_before_it_adds_anything")),
+					),
 				],
 				back,
 			);
@@ -84,14 +91,14 @@
 		const choose = back =>
 			core
 				.pickFile({
-					title: "Choose a plugin's ZIP",
+					title: T("hi.choose_a_plugins_zip"),
 					exts: ["zip"],
 					list: (root, path) => core.call("file_places", { root, path }),
 					onLeave,
 				})
 				.then(file => {
 					if (!file) return;
-					const another = () => act("Another file", () => choose(back));
+					const another = () => act(T("hi.another_file"), () => choose(back));
 					look({
 						method: "file_look",
 						arg: { place: file.root, path: file.path },
@@ -104,7 +111,7 @@
 			const field = document.createElement("input");
 			field.className = "fyh-field";
 			field.dataset.fy = "";
-			field.setAttribute("aria-label", "The plugin's link");
+			field.setAttribute("aria-label", T("hi.the_plugins_link"));
 			field.placeholder = "https://";
 			field.maxLength = 2000;
 			field.value = value;
@@ -119,14 +126,14 @@
 			say(message, "bad");
 			const go = () => {
 				const link = field.value.trim();
-				if (!link) return say("Type or paste the link first.", "ask");
+				if (!link) return say(T("hi.type_or_paste_the_link_first"), "ask");
 				if (!/^https:\/\//i.test(link) || !URL.canParse(link))
-					return say("Framey needs a whole web address that begins with https://", "ask");
+					return say(T("hi.framey_needs_a_whole_web_address_that_begins_with_https"), "ask");
 				look({
 					method: "link_look",
 					arg: { link },
 					back: () => typed(back, link),
-					another: () => act("Another link", () => typed(back)),
+					another: () => act(T("hi.another_link"), () => typed(back)),
 					wrong: why => typed(back, link, why),
 				});
 			};
@@ -135,10 +142,10 @@
 			});
 			const at = show(
 				[
-					top(back, "From a link"),
+					top(back, T("hi.from_a_link")),
 					line,
-					add(node("fyh-about"), node("fyh-text", "The link to a plugin's ZIP, or its project page on GitHub."), note),
-					foot(act("Look inside", go, "fyh-go"), act("Cancel", back)),
+					add(node("fyh-about"), node("fyh-text", T("hi.the_link_to_a_plugins_zip_or_its_project_page")), note),
+					foot(act(T("hi.look_inside"), go, "fyh-go"), act(T("c.cancel"), back)),
 				],
 				back,
 			);
@@ -148,7 +155,7 @@
 				link => {
 					if (!link || !alive(at) || field.value) return;
 					field.value = link;
-					say("This link is from your clipboard.", "soft");
+					say(T("hi.this_link_is_from_your_clipboard"), "soft");
 				},
 				() => {},
 			);
@@ -163,7 +170,7 @@
 		/* "wanted" says what to look at, where Back leads, how to choose another, and what to do when it cannot be read. */
 		const look = wanted => {
 			const { arg, method } = wanted;
-			const at = present(wanted, [node("fyh-none fyh-late", "Looking inside…")]);
+			const at = present(wanted, [node("fyh-none fyh-late", T("hi.looking_inside"))]);
 			return call(method, arg).then(seen => {
 				if (!alive(at)) return;
 				if (seen.error) return wanted.wrong(failure(seen));
@@ -175,30 +182,31 @@
 			show(
 				[
 					top(back, TITLE),
-					about({ name: text(name, 80), icon: "ask" }, 0, "Not added", "ask", node("fyh-text fyh-why", why)),
-					foot(another(), act("Cancel", back)),
+					about({ name: text(name, 80), icon: "ask" }, 0, T("hi.not_added"), "ask", node("fyh-text fyh-why", why)),
+					foot(another(), act(T("c.cancel"), back)),
 				],
 				back,
 			);
 		const decky = (seen, wanted) =>
 			present(wanted, [
 				about(
-					{ name: text(seen.name, 80) || "Decky plugin", icon: "layers" },
+					{ name: text(seen.name, 80) || T("hi.decky_plugin"), icon: "layers" },
 					0,
-					seen.version && "Version " + text(seen.version, 40),
+					seen.version && T("hi.version", { v: text(seen.version, 40) }),
 					"soft",
 					node("fyh-text fyh-why", text(seen.reason, 300)),
 				),
 				foot(
-					act("Open Decky Store", () => framey.open("#decky-store"), "fyh-go"),
+					act(T("hi.open_decky_store"), () => framey.open("#decky-store"), "fyh-go"),
 					wanted.another(),
 				),
 			]);
 		const details = (seen, wanted) => {
 			const { another, arg, back } = wanted;
 			const item = { name: text(seen.name, 80) || seen.id },
-				version = seen.version ? "Version " + text(seen.version, 40) : "No version",
-				yours = seen.installed && (seen.older ? "Older than your " : "You have ") + text(seen.installed, 16),
+				version = seen.version ? T("hi.version", { v: text(seen.version, 40) }) : T("hi.no_version"),
+				yours =
+					seen.installed && T(seen.older ? "hi.older_than_yours" : "hi.you_have", { v: text(seen.installed, 16) }),
 				words = node("fyh-text fyh-why", trust(seen, NAMES));
 			const sure = fit(seen, false),
 				unfit = seen.code === "incompatible",
@@ -213,12 +221,18 @@
 			let main;
 			if (seen.eligible === true)
 				main = act(
-					seen.replaces ? "Replace" : !seen.installed ? "Install" : seen.older ? "Install older" : "Update",
+					seen.replaces
+						? T("hi.replace")
+						: !seen.installed
+							? T("hi.install")
+							: seen.older
+								? T("hi.install_older")
+								: T("hi.update"),
 					install,
 					"fyh-go",
 				);
-			else if (unfit && sure.wantsNewer) main = act("Update Framey", () => tab("settings", "check"), "fyh-go");
-			else if (MANAGED.includes(seen.code)) main = act("Manage", () => ui.pages.plugins.find(seen.id), "fyh-go");
+			else if (unfit && sure.wantsNewer) main = act(T("hi.update_framey"), () => tab("settings", "check"), "fyh-go");
+			else if (MANAGED.includes(seen.code)) main = act(T("hi.manage"), () => ui.pages.plugins.find(seen.id), "fyh-go");
 			present(wanted, [
 				about(
 					item,
@@ -230,7 +244,7 @@
 						: card(seen.eligible === true ? brief(sure) : sure),
 					words,
 				),
-				foot(main, main ? act("Cancel", back) : another()),
+				foot(main, main ? act(T("c.cancel"), back) : another()),
 			]);
 			makeRoom(words, seen);
 		};

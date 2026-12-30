@@ -8,7 +8,7 @@ const test = require("node:test"),
 const { JSDOM } = require(
 	process.env.FRAMEY_JSDOM ? require.resolve("jsdom", { paths: [process.env.FRAMEY_JSDOM] }) : "jsdom",
 );
-const folder = path.resolve(__dirname, "../../decky_runtime/steam");
+const folder = path.resolve(__dirname, "../../inside_steam");
 const createFrameyLayout = new Function(
 	fs.readFileSync(path.join(folder, "layout.js"), "utf8") + "\nreturn createFrameyLayout;",
 )();
@@ -206,6 +206,24 @@ test("nothing it meets can make it fail: a getter that throws, a file that canno
 	const broken = createFrameyLayout({ window: s.w, table: TABLE, importFile: async () => { throw new Error("made up"); }, wait: () => () => {} });
 	assert.equal((await broken.find("react")).answer, "not found");
 	assert.equal((await broken.find("no such part")).answer, "not found");
+});
+
+test("now answers at once for a part with a name in the page, and tells a window that is late from one that changed", () => {
+	const s = steam();
+	assert.equal(s.layout.now("games").answer, "found");
+	assert.equal(s.layout.now("main-window").value.m_history, s.way);
+	assert.equal(s.layout.now("react").answer, "not found", "a part that a file hands out needs find()");
+	assert.equal(s.layout.now("no such part").answer, "not found");
+	delete s.w.appStore.GetAppOverviewByAppID;
+	assert.equal(s.layout.now("games").answer, "not found");
+	s.w.SteamUIStore.WindowStore = {};
+	assert.equal(s.layout.now("main-window").answer, "not loaded yet");
+	s.w.SteamUIStore.WindowStore = { GamepadUIMainWindowInstance: { BrowserWindow: {} } };
+	assert.equal(s.layout.now("main-window").answer, "not found");
+	Object.defineProperty(s.w, "appStore", { get() { throw new Error("made up"); } });
+	assert.equal(s.layout.now("games").value, undefined);
+	s.layout.dispose();
+	assert.equal(s.layout.now("main-window").answer, "not found");
 });
 
 test("every feature names parts of the table", () => {

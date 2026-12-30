@@ -1,6 +1,6 @@
 # Decky plugins
 
-Framey can run some plugins made for [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader). Most were made for the Steam Deck, so today expect a mixed result. This support is an experiment and is off until you turn it on.
+Framey can run some plugins made for [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader). Most were made for the Steam Deck, so today expect a mixed result. Framey's own plugins come first; support for these is fetched only when you open their list.
 
 Framey is independent of Decky Loader and is not affiliated with or endorsed by it.
 
@@ -8,18 +8,19 @@ Framey is independent of Decky Loader and is not affiliated with or endorsed by 
 
 ## Try one
 
-1. Open **Settings > Decky plugins** and turn on **Use Decky plugins**. The first time, Framey downloads its Decky support, which can take a minute. "Decky support is not available for download yet" means what it says: nothing is wrong with your headset.
-2. Press **Decky Store** and pick a plugin and a version.
-3. Optional: **Inspect compatibility** downloads that version and looks inside without running it.
-4. Press **Review experimental import**, read the notice, then **Import experimental profile**.
+1. Open the **Store** and press **Decky plugins**, the last row of its first page. The first time, Framey downloads its Decky support by itself, which can take a minute. "Decky support is not available for download yet" means what it says: nothing is wrong with your headset.
+2. Pick a plugin. Its card says what is known about it.
+3. Press **Install**.
 
-It then appears under **Plugins** like any other. Turning Decky support off stops these plugins and keeps them installed.
+It then appears under **Plugins** like any other. **All details** on the card has older versions, the checksum, and **See what it needs**, which downloads the package and looks inside without running it.
+
+**Settings > Decky plugins** turns these plugins off and keeps them installed. The same goes for **Remove support package**: the plugins you kept start again only after you press **Turn on**. While you have none, Framey does not load its Decky support, so it takes no memory.
 
 "Installed" means Framey accepted the package and its background part started. It does not mean every button works.
 
 If a plugin takes more than a second to start or to answer, its page says so. If the start then fails, the page says why.
 
-**To get another version**, open the plugin in the Decky Store again. The page offers **Update** when a newer one is out, and any older one under **Version**. Your settings stay, and Framey keeps the version you had, so that you can go back under **Plugins**. If the new one does not start, the former version and its settings come back by themselves. Other files that the plugin changed do not. A plugin you imported with an older Framey gets the newer Framey's own files by itself; the plugin's files stay as they are.
+**To get another version**, open the plugin in the Decky Store again. Its card offers **Update** when a newer one is out, and any older one is under **All details > Version**. **Update** under **Plugins** brings the newer one too, together with all other updates. If the plugin has another maker than before, or now needs a program from elsewhere or administrator rights that you did not agree to, Framey asks you first. Your settings stay, and Framey keeps the version you had, so that you can go back under **Plugins**. If the new one does not start, the former version and its settings come back by themselves. Other files that the plugin changed do not. A plugin you installed with an older Framey gets the newer Framey's own files by itself; the plugin's files stay as they are.
 
 Please report problems to [Framey](https://github.com/chaosfox26/framey/issues), not to Decky or the plugin's author.
 
@@ -28,18 +29,22 @@ Please report problems to [Framey](https://github.com/chaosfox26/framey/issues),
 Framey refuses a package before running anything if it:
 
 - asks to run as administrator, except four whose code we read: nearly all their work needs no such rights here, and they run without them,
-- contains programs built for a particular processor, as far as Framey can see,
-- downloads more programs later,
+- needs a program made for PC processors, as far as Framey can see. A program made for the headset's processor (ARM64) comes in, a few PC programs are replaced (see below), and a few PC parts that a plugin works without stay off,
+- fetches files that are not programs for this headset, such as Windows programs, or names more than three programs to fetch,
 - seems to change Steam's own pages from its Python part, because Framey cannot ask you about that yet, or
 - is over 100 MB, over 150 MB when unpacked, has more than 2,000 files or a page of over 5 MB, or has unusual paths or links.
 
-Before an import, and before a check that downloads more than 5 MB, the page says how large the download is and how much space is free. A running check shows how far it is and can be stopped, also after you left the page and came back. Framey stops if the headset would be left with less than 200 MB, and keeps nothing of a download that failed.
+Before you change to another version, and before a check that downloads more than 5 MB, the page says how large the download is and how much space is free. A running install or check shows how far it is and can be stopped, also after you left the page and came back. Framey stops if the headset would be left with less than 200 MB, and keeps nothing of a download that failed.
 
-For some plugins there is something you should know first, for example a part that cannot work here. Then the plugin's page in the Decky Store says it before you import it, and its page under Plugins keeps saying it.
+For some plugins there is something you should know first, for example a part that cannot work here. Then the plugin's page in the Decky Store says it before you install it, and its page under Plugins keeps saying it.
 
-Framey finds programs and changes to Steam's pages by reading the package's files. A plugin that hides them is not found, so import only what you trust.
+Some plugins need a program from elsewhere, such as `rclone` for cloud saves. Framey fetches it only after you said yes. The question names each program, where it comes from and how large it is, or that its size is not known. Then Framey checks that it is exactly the file that was named, by its fingerprint, and otherwise keeps nothing. Such a program can read and change your files, as you can. It never runs as administrator, and it goes when you remove the plugin.
 
-A plugin may run scripts of its own, and the page before an import says so. That means files its package marks as programs, and scripts for an interpreter of the system, such as `/bin/sh`. They run as you, never as administrator. Framey gives this right only during the import, to the files it has just checked. A script that arrives later does not get it. If the plugin changes one of the checked scripts afterwards, that script keeps the right: the plugin runs as you too and could give it the right itself.
+Such a program shares the memory that Framey and all plugins have together. Linux would end Framey itself at 150 MB, so what a fetched program takes counts in full: another plugin may have to wait until it is done, or rest meanwhile. If all together would pass 145 MB, Framey ends the program and its log says so. The plugin and Framey go on. We measured `rclone` in our test room with made-up files. With 200 small files it took up to 23 MB, about 77 MB together with Framey and its plugin. With eight large files it took 71 MB, about 125 MB together. Those are the limits that Framey sets for `rclone`; a real cloud may need more or less.
+
+Framey finds programs and changes to Steam's pages by reading the package's files. A plugin that hides them is not found, so install only what you trust.
+
+A plugin may run scripts of its own, and **All details** says so. That means files its package marks as programs, and scripts for an interpreter of the system, such as `/bin/sh`. They run as you, never as administrator. Framey gives this right only during the install, to the files it has just checked. A script that arrives later does not get it. If the plugin changes one of the checked scripts afterwards, that script keeps the right: the plugin runs as you too and could give it the right itself.
 
 On 28 December 2026 the Decky Store had 121 plugins. We tried each one once, three of them a day later, in a closed test room with a stand-in for Steam and without internet, sound or Bluetooth:
 
@@ -60,7 +65,7 @@ These things do not work in any converted plugin today:
 - Working before you first open the plugin. Its page starts when you open it.
 - Steam Deck hardware, such as its fan, power limits and screen settings.
 
-**What is contacted.** Opening the Decky Store reads [its public list](https://plugins.deckbrew.xyz/plugins). The pictures of the plugins you are looking at come from Decky's file server, `cdn.tzatzikiweeb.moe`, and from nowhere else. Inspecting or importing downloads that one version, and checks it against the list's SHA-256. Framey says it is Framey, does not send download counts, and waits when the server asks it to slow down.
+**What is contacted.** Opening the Decky Store reads [its public list](https://plugins.deckbrew.xyz/plugins). The pictures of the plugins you are looking at come from Decky's file server, `cdn.tzatzikiweeb.moe`, and from nowhere else. Installing one, or looking what it needs, downloads that one version, and checks it against the list's SHA-256. Framey says it is Framey, does not send download counts, and waits when the server asks it to slow down.
 
 ## What works in a converted plugin
 
@@ -88,6 +93,8 @@ A plugin that uses something missing says which feature it needed.
 - **Long jobs.** A download or scan goes on when the page is closed, and Framey does not rest the plugin meanwhile. If the plugin is turned off or removed, its jobs end.
 - **Large files** come from the plugin's own Python part, piece by piece, so a film is never held in memory whole. Eight of them at once took about 7 MB of the 120 MB that all plugins share. While one is being read, Framey counts the plugin as at work and does not rest it to make room for another. Its page waits for that part to start, and says so when it takes longer than a second. An address from `getExternalResourceURL` ends when that part stops, so ask for it again when the page opens.
 - **Between uses.** The Python part starts when you first open the plugin, then keeps running. When Framey needs [room for another plugin](plugins.md#worker-limits), it may stop one and start it again later. Plugins with jobs of their own, such as a timer, a thread or a `_main` that never ends, are stopped last.
+- **A plugin's own code in Steam's windows.** Some plugins, such as those for themes, run code of their own in Steam's windows. Framey asks you about that separately, when the plugin first needs it, and its card has a button to take the yes back. Framey cannot see or undo what such code does, and it can reach your login. What it changed stays until the headset restarts.
+- **Objects on Steam's window.** A plugin that runs in Steam's pages and puts an object of its own on Steam's window keeps its hidden frame in memory until Steam restarts, also after it is turned off: about half a megabyte, plus whatever the plugin itself holds. Putting it there again under the same name does not add to that, but one more object each time does. So take away in `onDismount` what you put there.
 - **One built-in fix.** Storage Cleaner's delete function has a known fault. Framey replaces it, only in the exact version it recognises. The original file is not changed.
 - **Original files** stay under `vendor/decky` in the plugin's folder, with their licences. `decky-provenance.json` records where they came from and the checksum of each file.
 

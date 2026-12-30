@@ -147,6 +147,8 @@ def _entry(raw):
     if not isinstance(pid, str) or not fy_pkg.ID.fullmatch(pid) or pid in ("_core", "_loader"):
         raise CatalogError("bad_catalog", "Catalog plugin ID is not valid")
     kind = raw.get("kind", "plugin")
+    if "administrator" in raw and (kind != "plugin" or pid.startswith("decky-")):
+        raise CatalogError("bad_catalog", "This entry cannot name administrator rights")
     if kind not in ("plugin", "setup"):
         raise CatalogError("bad_catalog", "Catalog entry kind is not valid")
     source = raw.get("source")
@@ -182,6 +184,8 @@ def _entry(raw):
     manifest = {
         k: raw[k] for k in ("id", "name", "version", "platform", "api", "framey") if k in raw
     }
+    if "administrator" in raw:
+        manifest["backend"] = {"administrator": raw["administrator"] or "unknown"}
     if isinstance(raw.get("framey"), dict) and set(raw["framey"]) - {"min", "max"}:
         raise CatalogError("bad_catalog", "Framey compatibility has unknown fields")
     checked = fy_pkg.normalize_manifest(manifest)
@@ -203,7 +207,7 @@ def _entry(raw):
     }
     if out["homepage"]:
         out["homepage"] = validate_source_url(out["homepage"])
-    for key in ("platform", "api", "framey"):
+    for key in ("platform", "api", "framey", "administrator"):
         if key in raw:
             out[key] = raw[key]
     if "artifact" in raw:

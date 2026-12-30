@@ -187,7 +187,8 @@
 
 	const review = (item, view) => {
 		if (blocked(item, view)) return;
-		const from = object(item.source);
+		const from = object(item.source),
+			rights = core.rightsOf ? core.rightsOf(item) : {};
 		view.review({
 			title: "Review installation",
 			question: "Install this plugin?",
@@ -204,7 +205,9 @@
 				...copy("Compatibility", compat(item, view)),
 				...copy("Catalog source", item._catalogSource === "custom" && FROM_CUSTOM, "warn"),
 			],
-			confirm: "Install",
+			risk: rights.asks ? rights.warning : undefined,
+			hand: rights.asks === true, // Only a person can say yes to this.
+			confirm: rights.asks ? core.word("rights.install") : "Install",
 			confirmLabel: "Confirm installation",
 			cancelLabel: "Cancel installation",
 			blocked: () => blocked(item, view),
@@ -220,7 +223,11 @@
 			update: item.installed === true,
 			send: view.data.call,
 			method: "catalog_install",
-			request: Object.assign({ id: item.id, identity: item.identity, confirm: true }, view.data.sourceArgs(item)),
+			request: Object.assign(
+				{ id: item.id, identity: item.identity, confirm: true },
+				core.rightsOf && core.rightsOf(item).sends,
+				view.data.sourceArgs(item),
+			),
 			busy: INSTALLING,
 			unsure: "The installation result could not be confirmed. Refresh the catalog to check its state.",
 		});

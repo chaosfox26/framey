@@ -18,7 +18,7 @@ const PAGES = {
 			"list state_get status check enable disable uninstall update retry rollback reload_one mod_quiet batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
 	},
 	"#modules": {
-		way: ["Settings", "Advanced", "Plugin tools"],
+		way: ["Settings", "Advanced", "Next page", "Plugin tools"],
 		calls:
 			"list store state_get status maint_get maint_prefs mod_order mod_sort mod_hide mod_quiet mod_freeze enable disable uninstall reload_one check update finish retry rollback repair notes ver_list ver_install companion_fetch batch_plan batch_apply maint_refresh install add",
 	},
@@ -45,6 +45,8 @@ const PAGES = {
 const MAKERS = "Add-on dev? Check here";
 const WALKS = {
 	"add a plugin from a file or a link": { way: ["Settings", "Advanced", "Add a plugin", "From a file"], calls: "file_places" },
+	"turn remote access on": { way: ["Settings", "Advanced", "Remote access", "Turn on", "Turn on"], calls: "remote_state remote_on" },
+	"see the languages": { way: ["Settings", "Language"], calls: "language_list" },
 	"start without plugins": { way: ["Settings", "Advanced", "Start without plugins", "Turn on"], calls: "start_plain" },
 	"turn developer mode off": { way: ["Settings", "Advanced", "Developer mode", "Turn off"], calls: "dev_mode" },
 	"try an example and leave it": {
@@ -58,6 +60,11 @@ const WALKS = {
 	},
 	"see the line with a mistake": { way: [MAKERS, "Broken lamp", "Try it"], calls: "own_start own_line" },
 	"move a plugin to the others": { way: [MAKERS, "My lamp", "Try it", "It's ready", "Move it"], calls: "own_ready" },
+	"read how a plugin gets into the Store": {
+		way: [MAKERS, "My lamp", "Try it", "It's ready", "Get it into the Store"],
+		calls: "own_guide",
+	},
+	"read about the Store on the page for makers": { way: [MAKERS, "Get it into the Store"], calls: "own_guide" },
 	"take a device at home back from a plugin": {
 		way: ["Plugins", "Desk Lamp", "Devices at home", "Remove Desk light"],
 		calls: "home_list home_forget",
@@ -67,14 +74,17 @@ const WALKS = {
 /* Calls no control of these pages makes. Each is made by the part named here, which has tests of its own. */
 const ELSEWHERE = {
 	"a plugin, through its API": "fetch files_list resource steam_read open_url target_add target_remove log catalog_assess catalog_import",
-	"the window itself": "panel panel_launch panel_mode fail asset locale toggle badge",
+	"the window itself": "panel panel_launch panel_mode fail asset locale toggle badge note_read",
 	"the settings file when it is damaged": "settings_repair",
 	"a report": "report_link report_open",
 	"Developer tools, in developer mode": "dev_set dev_status devtools_info diag",
 	"an install that is running": "catalog_job catalog_cancel",
 	"the tile of a plugin": "picture",
-	"the question whether to tell about updates, in home-news.test.js": "update_ask update_news",
+	"the dot on the tile, in home-news.test.js": "update_news",
 	"a plugin that asks for a device at home, in home-devices.test.js": "home_ask home_search home_look home_answer",
+	"administrator rights of plugins, in home-rights.test.js": "admin_cancel admin_give admin_take_back",
+	"the news about remote access, in home-remote.test.js": "remote_seen",
+	"a plugin's own code in Steam's windows, in home-question.test.js": "decky_scripts",
 	"a chosen file or a link, in home-file.test.js": "file_look file_install",
 	"Decky plugins": "decky_code_issue decky_code_touch decky_code_revoke decky_runtime_frontend",
 };
@@ -150,6 +160,8 @@ const ANSWERS = {
 	maint_prefs: { "maint.enabled_background": true, "maint.window_days": 365 },
 	maint_get: { records: {} },
 	loader: { commit: "1234567", kept: true },
+	remote_state: { state: "off", can: true },
+	remote_on: { state: "on", can: true },
 	loader_check: {
 		loader: { state: "update", latest: "9.0.0", notes: "Made-up notes", candidate },
 		candidate,

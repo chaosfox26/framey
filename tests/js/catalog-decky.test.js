@@ -384,7 +384,7 @@ test("compatibility inspection sends both reviewed identities for the selected v
 	const options = [...c.find("Version").options];
 	await c.set("Version", options[1].value);
 	assert.equal(c.sent("catalog_assess").length, 0);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.equal(c.sent("catalog_assess").length, 1);
 	assert.deepEqual(c.last("catalog_assess").arg, {
 		id: "decky-41",
@@ -412,7 +412,7 @@ test("older-version architecture evidence is labeled with that selected version 
 	await c.open();
 	await c.click("Details: Palette helper");
 	await c.set("Version", VERSIONS[1].identity);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.equal(c.last("catalog_assess").arg.version_identity, VERSIONS[1].identity);
 	const finding = [...c.box.querySelectorAll("div")].find(
 		node => node.childElementCount === 0 && node.textContent === "Needs an ARM64 build",
@@ -450,7 +450,7 @@ test("a different archive with the same version name cannot supply the default b
 	await c.click("Details: Palette helper");
 	assert.equal(c.find("Version").value, VERSIONS[0].identity);
 	await c.set("Version", otherBuild.identity);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.equal(c.last("catalog_assess").arg.version_identity, otherBuild.identity);
 	assert.ok(c.text().includes("Needs an ARM64 build"));
 	assert.ok(c.text().includes("bin/alternate-build"));
@@ -473,17 +473,17 @@ test("a selected version marked uninspectable disables inspection and explains t
 	const c = boot({ catalog_details: response });
 	await c.open();
 	await c.click("Details: Palette helper");
-	assert.equal(c.find("Inspect compatibility").getAttribute("aria-disabled"), "false");
+	assert.equal(c.find("See what it needs").getAttribute("aria-disabled"), "false");
 	await c.set("Version", VERSIONS[1].identity);
-	const inspect = c.find("Inspect compatibility");
+	const inspect = c.find("See what it needs");
 	assert.equal(inspect.getAttribute("aria-disabled"), "true");
 	assert.ok(c.text().includes("No supported package link is available for this version."));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	inspect.dispatchEvent(new c.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 	await settle();
 	assert.equal(c.sent("catalog_assess").length, 0);
 	await c.set("Version", VERSIONS[0].identity);
-	assert.equal(c.find("Inspect compatibility").getAttribute("aria-disabled"), "false");
+	assert.equal(c.find("See what it needs").getAttribute("aria-disabled"), "false");
 	assert.ok(!c.text().includes("No supported package link is available for this version."));
 	assert.equal(c.sent("catalog_assess").length, 0);
 	c.noInstall();
@@ -515,7 +515,7 @@ for (const evidence of [
 		});
 		await c.open();
 		await c.click("Details: Palette helper");
-		await c.click("Inspect compatibility");
+		await c.click("See what it needs");
 		assert.ok(c.text().includes(evidence.reason));
 		if (evidence.architecture === "x86_64") assert.match(c.text(), /Needs an ARM64 build/i);
 		if (evidence.binaries.length) {
@@ -544,9 +544,9 @@ for (const condition of ["no versions", "no entry identity", "no version identit
 		const c = boot({ catalog_details: response });
 		await c.open();
 		await c.click("Details: Palette helper");
-		if (c.has("Inspect compatibility")) {
-			assert.equal(c.find("Inspect compatibility").getAttribute("aria-disabled"), "true");
-			await c.click("Inspect compatibility");
+		if (c.has("See what it needs")) {
+			assert.equal(c.find("See what it needs").getAttribute("aria-disabled"), "true");
+			await c.click("See what it needs");
 		}
 		assert.equal(c.sent("catalog_assess").length, 0);
 		c.noInstall();
@@ -562,7 +562,7 @@ for (const field of ["verified_sha256", "not_executed"]) {
 		const c = boot({ catalog_assess: response });
 		await c.open();
 		await c.click("Details: Palette helper");
-		await c.click("Inspect compatibility");
+		await c.click("See what it needs");
 		assert.match(c.text(), /inspection failed/i);
 		assert.match(c.text(), /could not be confirmed|invalid|unverified/i);
 		assert.ok(!c.text().includes("unconfirmed/bin/helper"));

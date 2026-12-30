@@ -25,7 +25,14 @@ from fy_catalog_feed import (
     transport_access,
     user_agent,
 )
-from fy_catalog_install import install_package, installed_state, naming_full_storage, work_folder
+from fy_catalog_install import (
+    agree,
+    install_package,
+    installed_state,
+    naming_full_storage,
+    with_rights,
+    work_folder,
+)
 from fy_catalog_job import CheckDesk, JobDesk, current_job
 from fy_catalog_format import (
     CATALOG_MAX,
@@ -127,6 +134,11 @@ def decky_import_available(host):
     import fy_decky_runtime
 
     return fy_decky_runtime.status(host).get("enabled") is True
+
+
+RIGHTS_FROM_OTHERS = (
+    "It needs administrator rights, and Framey gives those only to plugins on its own list"
+)
 
 
 class Catalog(CatalogFeed):
@@ -396,9 +408,17 @@ class Catalog(CatalogFeed):
     def _row(self, entry, source):
         decision = fy_catalog_compat.decide(entry, self.host)
         declared = bool(entry.get("platform"))
+        state = installed_state(self.host, entry, decision)
+        if entry.get("administrator"):
+            if source == "custom":
+                state.update(eligible=False, reason=RIGHTS_FROM_OTHERS)
+            # An update that needs no more than this is not asked about again.
+            admin = with_rights(self.host)
+            has = admin.has(self.host, entry["id"]) if admin else ""
+            state["installed_right"] = has
         return {
             **entry,
-            **installed_state(self.host, entry, decision),
+            **state,
             "identity": fingerprint(source, entry),
             "picture": entry["kind"] == "plugin",
             "maker": entry["source"]["repository"]
@@ -496,6 +516,7 @@ class Catalog(CatalogFeed):
             # Asked before the first wait: the person may remove the plugin at any time after it.
             update = bool(job.pid) and os.path.lexists(Path(self.host.PLUGINS) / job.pid)
             row = self._reviewed(await job.wait(self.details(arg)), arg["identity"])
+            await job.wait(agree(self.host, row.get("administrator", ""), arg))
             result = await install_package(self.host, row, job, update)
         return {**result, "job": job.number}
 
@@ -559,7 +580,12 @@ def jobs(host):
 def _method(name):
     async def invoke(host, arg):
         try:
-            return await getattr(_service(host), name)(arg)
+            reply = await getattr(_service(host), name)(arg)
+            if reply.get("code") == "administrator_missing" and hasattr(host, "use"):
+                part = host.use("fy_admin") and host.use("fy_admin_window")
+                method = "catalog_import" if name == "import_decky" else "catalog_install"
+                return part.wait_for_app(host, method, arg, reply) if part else reply
+            return reply
         except CatalogError as error:
             return {"error": error.message, "code": error.code}
         except Exception as error:

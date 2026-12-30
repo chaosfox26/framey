@@ -385,7 +385,7 @@
 						k.show(
 							tx(TITLE, selected.name),
 							row(
-								btn(T("c.back"), () => {
+								btn("c.back", () => {
 									selection = "";
 									home();
 								}),
@@ -398,7 +398,7 @@
 					const tools = () =>
 						k.show(
 							tx(TITLE, "Manage plugins"),
-							row(btn(T("c.back"), home)),
+							row(btn("c.back", home)),
 							dmg(k, page.data.ss, back),
 							st.safe && banner(),
 							btn(T(custom ? "m.sort_custom" : "m.sort_name"), () => quick("mod_sort", custom ? "name" : "custom")),

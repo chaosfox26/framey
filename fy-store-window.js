@@ -5,7 +5,12 @@
 	if (!core || !core.storeView || core.storeWindow) return;
 	const { text } = core.storeView;
 	const T = (key, vars) => framey.i18n.t("core", key, vars);
+	/* What the Store's files and the service say is English inside, because screens and buttons are found by it. It is put
+	   into the chosen language here, where it is drawn. What a plugin's maker wrote stays as it is: raw(). */
+	const say = words => core.say(words);
 	const ROWS = 4;
+	/* What stands under these is the maker's own. */
+	const THEIRS = ["Name", "Description", "Tags"];
 	const LINE = 30;
 	const RING = ["#4f79ea", "#7565dd", "#9b52cc", "#bb41b0"];
 	const ICONS = {
@@ -35,7 +40,7 @@
 	style.dataset.fy = "core";
 	style.textContent = `
 ${W}{background:#101018!important;border-radius:32px!important;box-shadow:0 12px 36px #0006!important;padding:12px!important;box-sizing:border-box!important}
-${W}>.fy-panel-header,${W}>[role="tablist"],${W}>[aria-label="Page navigation"]{display:none!important}
+${W}>.fy-panel-header,${W}>[role="tablist"],${W}>.fy-turn{display:none!important}
 ${W}>[role="tabpanel"]{padding:0!important;overflow:hidden!important;display:flex}
 ${W}>[role="tabpanel"]>div{flex:1;min-width:0}
 .fys{height:100%;max-width:100%;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;background:#101018;font:400 20px/1.3 "Motiva Sans","Noto Sans",system-ui,sans-serif;color:#fff}
@@ -97,6 +102,9 @@ ${S} .fys-look{flex:none;margin:-3px}
 .fys-card b{display:block;font-size:22px;line-height:30px;font-weight:600}
 .fys-tight .fys-text{margin-top:6px}
 .fys-tight .fys-card{margin-top:8px;padding:6px 18px 8px}
+.fys-close.fys-about{padding-top:0}
+.fys-close .fys-text,.fys-close .fys-line{margin-top:2px}
+.fys-close .fys-card{margin-top:4px;padding:2px 18px 4px}
 .fys-line{display:flex;align-items:center;gap:12px;margin-top:4px;line-height:28px;color:#fff}
 .fys-line svg{width:22px}
 .fys-line span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -115,7 +123,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 @media(prefers-reduced-motion:reduce){.fys-bar i{animation:none;width:100%}}`;
 	document.head.append(style);
 
-	const node = (cls, value) => {
+	const node = (cls, value) => raw(cls, say(value));
+	const raw = (cls, value) => {
 		const e = framey.el("", value);
 		e.className = cls;
 		return e;
@@ -169,7 +178,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 	const bar = share => {
 		const e = node("fys-bar");
 		e.setAttribute("role", "progressbar");
-		e.setAttribute("aria-label", "Working");
+		e.setAttribute("aria-label", say("Working"));
 		e.append(document.createElement("i"));
 		fill(e, share);
 		return e;
@@ -185,7 +194,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 	const card = ({ tone, label, lines, whole }) => {
 		const title = document.createElement("b");
 		title.className = "fys-" + tone;
-		title.textContent = label;
+		title.textContent = say(label);
 		return add(
 			node("fys-card" + (whole ? " fys-wrap" : "")),
 			title,
@@ -193,19 +202,19 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				const mark = node("fys-" + kind);
 				mark.append(icon(kind));
 				const words = document.createElement("span");
-				words.textContent = line;
+				words.textContent = say(line);
 				return add(node("fys-line"), mark, words);
 			}),
 		);
 	};
 
 	/* The lines beside a tile: the name, the maker when it is known, and one more. */
-	const lines = (name, maker, sub) =>
+	const lines = (name, maker, sub, theirs) =>
 		add(
 			node("fys-words" + (maker ? " fys-made" : "")),
-			node("fys-name", name),
+			(theirs ? raw : node)("fys-name", name),
 			maker && node("fys-maker", "By " + maker),
-			sub && node("fys-sub", sub),
+			sub && (theirs ? raw : node)("fys-sub", sub),
 		);
 
 	const create = (view, env) => {
@@ -213,7 +222,10 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			{ page, data } = view;
 		let start = 0,
 			closed = false,
-			waited = false;
+			waited = false,
+			/* Which screen is there, and since when: a new one can open right under the pointer. */
+			shown = "",
+			since = 0;
 		/* Screens opened on top of the list or the details, newest last. "typing" ones are never redrawn under the person. */
 		const above = [];
 
@@ -222,29 +234,33 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		const make = (forPerson, cls, name, run, ...kids) => {
 			const e = framey.button("", "", event => {
 				if (forPerson && !__byPerson(event, framey.toast)) return;
+				if (e.dataset.fySlow && core.kit?.tooSoon(event, since)) return;
 				if (view.alive() && !e.hidden && e.getAttribute("aria-disabled") !== "true") run();
 			});
 			e.removeAttribute("style");
 			e.className = "fys-b " + cls;
-			e.setAttribute("aria-label", name);
+			e.setAttribute("aria-label", say(name));
 			return add(e, ...kids);
 		};
 		const iconButton = (kind, name, run) => button("fys-icon", name, run, icon(kind));
-		const act = (name, run, { short = name, go = false, disabled = false, hand = false } = {}) => {
+		const act = (name, run, { short = name, go = false, disabled = false, hand = false, slow = false } = {}) => {
 			const e = make(!!hand, "fys-act" + (go ? " fys-go" : ""), name, run, node("", short));
 			e.setAttribute("aria-disabled", String(disabled));
+			if (slow) e.dataset.fySlow = "1";
 			return e;
 		};
-		const row = (name, sub, run, { tag, mark, maker, label = name } = {}) => {
+		const row = (name, sub, run, { tag, mark, maker, label = name, theirs } = {}) => {
 			const e = button(
 				"fys-row",
 				label,
 				run,
 				mark,
-				lines(name, maker, sub),
+				lines(name, maker, sub, theirs),
 				tag && node("fys-tag fys-" + tag[0], tag[1]),
 			);
-			const more = [maker && "By " + maker, sub, tag && tag[1]].filter(Boolean).join(", ");
+			const more = [maker && say("By " + maker), theirs ? sub : say(sub), tag && say(tag[1])]
+				.filter(Boolean)
+				.join(", ");
 			if (more) e.setAttribute("aria-description", more);
 			return e;
 		};
@@ -252,7 +268,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			add(
 				node("fys-top"),
 				iconButton("back", "Back", back),
-				node("fys-title", title),
+				(view.selected && title === view.selected.name ? raw : node)("fys-title", title),
 				...extra,
 				core.closePanel && iconButton("close", "Close", () => core.closePanel()),
 			);
@@ -281,7 +297,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			[...box.querySelectorAll(".fys-b,.fys-field")].filter(
 				e => !e.hidden && e.getAttribute("aria-disabled") !== "true",
 			);
-		const named = name => controls().find(e => e.getAttribute("aria-label") === name);
+		const named = name => controls().find(e => [name, say(name)].includes(e.getAttribute("aria-label")));
 		const paint = (focus = "", keep = true) => {
 			if (closed || !view.alive()) return;
 			const held = box.contains(document.activeElement),
@@ -293,13 +309,15 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					: view.at === "confirm"
 						? review()
 						: details();
+			const now = [view.at, view.opening, above.length].join();
+			if (now !== shown) [shown, since] = [now, performance.now()];
 			const root = add(node("fys"), ...screen);
 			root.dataset.catalogWindow = "true";
 			box.replaceChildren(root);
 			core.kit?.fillLines(box, ".fys-maker");
 			if (screen.after) screen.after();
 			/* While the details loaded there was only Back to hold on to. Now the main button is there. */
-			const loaded = waited && !view.opening && was === "Back";
+			const loaded = waited && !view.opening && was === say("Back");
 			waited = view.opening && view.at === "details";
 			const target =
 				(focus && named(focus)) ||
@@ -372,12 +390,12 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		const reader = (title, words) => {
 			const state = { at: 0 };
 			return () => {
-				const full = node("fys-read", words),
+				const full = raw("fys-read", words),
 					end = foot();
 				full.tabIndex = -1;
 				full.dataset.catalogReader = "true";
 				full.setAttribute("role", "document");
-				full.setAttribute("aria-label", title);
+				full.setAttribute("aria-label", say(title));
 				const screen = [top(title, goBack), full, end];
 				screen.after = () => {
 					const height = LINE * 11,
@@ -400,8 +418,10 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		const sections = pieces => {
 			const found = new Map();
 			for (const piece of pieces)
-				if (piece && piece.copy)
-					found.set(piece.label, (found.has(piece.label) ? found.get(piece.label) + "\n\n" : "") + piece.copy);
+				if (piece && piece.copy) {
+					const words = THEIRS.includes(piece.label) ? piece.copy : say(piece.copy);
+					found.set(piece.label, (found.has(piece.label) ? found.get(piece.label) + "\n\n" : "") + words);
+				}
 			return found;
 		};
 		const sectionRows = pieces =>
@@ -418,11 +438,13 @@ ${S} .fys-field:focus{border-color:#5585ff}
 							},
 						),
 			);
-		const actionRow = (piece, sub, kind) => () => {
-			const e = row(piece.button, sub, piece.run, { mark: tile("", 0, kind) });
-			if (piece.report ? view.reportPending : piece.disabled) e.setAttribute("aria-disabled", "true");
-			return e;
-		};
+		const actionRow =
+			(piece, sub, kind, run = piece.run) =>
+			() => {
+				const e = row(piece.button, sub, run, { mark: tile("", 0, kind) });
+				if (piece.report ? view.reportPending : piece.disabled) e.setAttribute("aria-disabled", "true");
+				return e;
+			};
 		const reportNote = () => view.reportError && { tone: "bad", copy: view.reportError };
 
 		const choose = piece => {
@@ -464,8 +486,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				field.type = type;
 				field.className = "fys-field";
 				field.dataset.fy = "core";
-				field.setAttribute("aria-label", name);
-				field.placeholder = name;
+				field.setAttribute("aria-label", say(name));
+				field.placeholder = say(name);
 				field.maxLength = max;
 				field.value = draft;
 				field.addEventListener("input", () => {
@@ -567,6 +589,12 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		);
 
 		const sourceShort = id => (page.sources.find(source => source.id === id) || { short: "" }).short;
+		const savedOn = () => {
+			const at = Number(data.facts.downloaded_at);
+			return at > 0
+				? T("decks.seen_on", { date: new Date(at * 1000).toLocaleDateString(core.dates && core.dates()) })
+				: "It may be out of date. Refresh to look again.";
+		};
 		const list = () => {
 			const heading = top(
 				data.form.source === page.sources[0].id ? page.title : page.title + ": " + sourceShort(data.form.source),
@@ -625,12 +653,13 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					now = [].concat((page.state && page.state(item, view)) || []).find(Boolean);
 				const e = row(
 					item.name,
-					text(item.description, 120).replace(/\s+/g, " ") || view.summary(item),
+					text(item.description, 120).replace(/\s+/g, " ") || say(view.summary(item)),
 					() => view.open(item),
 					{
 						label: "Details: " + item.name,
 						mark: plugin(item, index, data),
 						maker: madeBy(item),
+						theirs: true,
 						tag: now ? [now.tone === "up" ? "good" : now.tone, now.copy] : [known.tone, known.short],
 					},
 				);
@@ -642,12 +671,12 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				add(
 					node("fys-rows"),
 					old &&
-						row("Saved list", "It may be out of date. Refresh to look again.", data.refresh, {
+						row("Saved list", savedOn(), data.refresh, {
 							label: "Refresh",
 							mark: tile("", 0, "update"),
 						}),
 					said &&
-						row("About this list", said, () => push(reader("About this list", said)), {
+						row("About this list", said, () => push(reader("About this list", say(said))), {
 							label: "Read: About this list",
 							mark: tile("", 0, "list"),
 						}),
@@ -675,7 +704,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				if (!address) return frame.replaceChildren(status("fys-none", "The picture could not be loaded."));
 				const image = document.createElement("img");
 				image.className = "fys-shot";
-				image.alt = "Picture of " + item.name;
+				image.alt = say("Picture of " + item.name);
 				image.src = address;
 				frame.replaceChildren(image);
 			});
@@ -690,10 +719,18 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				notice = page.notice(item, view) || page.why(item, view),
 				actions = pieces.filter(piece => piece.button),
 				main = !(notice && notice.busy) && actions.find(piece => piece.primary),
-				extra = actions.filter(piece => piece !== main && !piece.primary && !piece.report);
-			/* A long reason gets the room of the card. All of it, however long, is under "Read details". */
-			const said = trouble ? (notice ? notice.copy + " " : "") + trouble.message : notice ? notice.copy : "",
-				long = said.length > 95,
+				/* What is seldom needed stands under "All details", above everything else that is known. */
+				extra = actions.filter(piece => piece !== main && !piece.primary && !piece.report && !piece.aside),
+				trust = !(notice && notice.busy) && actions.some(piece => piece.trust);
+			/* A long reason gets the room of the card. All of it, however long, is under "All details". */
+			const said = trouble
+					? (notice ? say(notice.copy) + " " : "") + say(trouble.message)
+					: notice
+						? say(notice.copy)
+						: "",
+				/* What a person has to know before the press, such as keys written into a log, never goes for a sentence. */
+				warns = !trouble && known.warns === true,
+				long = said.length > 95 && !warns,
 				room = long ? " fys-full" : " fys-whole";
 			const words =
 				notice && notice.busy
@@ -709,9 +746,9 @@ ${S} .fys-field:focus{border-color:#5585ff}
 							: known.whole
 								? []
 								: [
-										node(
+										raw(
 											"fys-text",
-											text(item.description, 400).replace(/\s+/g, " ") || "No description is available.",
+											text(item.description, 400).replace(/\s+/g, " ") || say("No description is available."),
 										),
 									];
 			const more = menu(
@@ -720,6 +757,14 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					const now = view.detailPieces();
 					return [
 						...now.filter(piece => piece.choice).map(choiceRow),
+						...now
+							.filter(piece => piece.button && piece.aside)
+							.map(piece =>
+								actionRow(piece, "", "next", () => {
+									above.length = 0;
+									piece.run();
+								}),
+							),
 						...sectionRows(now),
 						...now
 							.filter(piece => piece.report)
@@ -734,15 +779,23 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				wide(item) && item.picture === true && core.pictures
 					? button("fys-look", "See the picture", () => push(shot(item)), mark)
 					: mark,
-				lines(item.name, madeBy(item), [!madeBy(item) && page.maker, view.summary(item)].filter(Boolean).join(" · ")),
-			);
-			const about = add(node("fys-about"), head, ...words, !(notice && notice.busy) && !long && card(known));
-			const screen = [
-				top(
-					"",
-					goBack,
-					iconButton("more", "Read details", () => push(more)),
+				lines(
+					item.name,
+					madeBy(item),
+					[!madeBy(item) && say(page.maker), say(view.summary(item))].filter(Boolean).join(" · "),
+					true,
 				),
+			);
+			const verdict = !(notice && notice.busy) && !long && card(known);
+			const about = add(
+				node("fys-about"),
+				head,
+				...words,
+				verdict,
+				trust && node("fys-text fys-whole fys-soft", T("press.trust")),
+			);
+			const screen = [
+				top("", goBack),
 				about,
 				foot(
 					...(main ? [main] : []).concat(extra).map(piece =>
@@ -750,21 +803,28 @@ ${S} .fys-field:focus{border-color:#5585ff}
 							short: piece.short || piece.button,
 							go: piece === main,
 							disabled: piece.disabled,
+							hand: piece.hand,
+							slow: piece.trust,
 						}),
 					),
+					act(T("decks.details"), () => push(more)),
 				),
 			];
-			/* No line of the card is cut off: it wraps, and the description, also under "Read details", makes room. Below a
+			/* No line of the card is cut off: it wraps, and the description, also under "All details", makes room. Below a
 			   message it has none to give, so the lines between the first reason and the last one, who tried it, go. */
 			screen.after = () => {
 				const lines = [...about.querySelectorAll(".fys-line")],
 					tooTall = () => about.scrollHeight > about.clientHeight + 1;
 				if (lines.some(line => line.lastChild.scrollWidth > line.lastChild.clientWidth))
-					about.lastChild.classList.add("fys-wrap");
+					verdict.classList.add("fys-wrap");
 				if (!said && tooTall()) words.forEach(each => each.remove());
 				while (lines.length > 2 && tooTall()) lines.splice(-2, 1)[0].remove();
 				/* Two long reasons can still be too much. Then the page moves closer together. */
 				if (tooTall()) about.classList.add("fys-tight");
+				/* After a failed install, so that what one press means is still there before the next one. */
+				if (tooTall()) about.classList.add("fys-close");
+				/* What is still too much is the sentence above the warning. All of it is under "All details". */
+				if (warns && said && tooTall()) words.forEach(each => each.classList.remove("fys-whole"));
 			};
 			return screen;
 		};
@@ -774,36 +834,49 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				go = pieces.find(piece => piece.primary),
 				cancel = pieces.find(piece => piece.button === "Cancel"),
 				still = (plan.still || []).slice(),
-				line = still.length && node("fys-text fys-whole", still.shift());
+				line = still.length && node("fys-text fys-whole", still.shift()),
+				fetches = (plan.fetches || []).slice(),
+				fetched = fetches.length && node("fys-text fys-full fys-ask", fetches.shift()),
+				warning = plan.warning && node("fys-text fys-full fys-ask", plan.warning),
+				risk = node("fys-text fys-whole", plan.risk || core.storeView.RISK);
 			const about = add(
 				node("fys-about"),
 				node("fys-text fys-whole", plan.subtitle),
 				node("fys-from fys-soft", plan.from),
-				plan.warning && node("fys-text fys-full fys-ask", plan.warning),
+				fetched,
+				warning,
 				line,
-				node("fys-text fys-whole", core.storeView.RISK),
+				risk,
 			);
 			const screen = [
 				top(
 					plan.question,
 					goBack,
-					iconButton("more", "Read details", () => push(menu(plan.title, () => sectionRows(pieces)))),
+					iconButton("more", T("decks.details"), () => push(menu(plan.title, () => sectionRows(pieces)))),
 				),
 				about,
 				foot(
 					act(cancel.button, cancel.run),
-					act(go.button, go.run, { short: plan.confirmShort || go.button, go: true, hand: go.hand }),
+					act(go.button, go.run, { short: plan.confirmShort || go.button, go: true, hand: go.hand, slow: true }),
 				),
 			];
-			/* The longest sentence that has room about what stays allowed; all of it is under Read details. Everything moves
+			/* The longest sentence that has room about what stays allowed; all of it is under All details. Everything moves
 			   closer together before the last one, which no longer names it all. */
 			screen.after = () => {
 				const tooTall = () => about.scrollHeight > about.clientHeight + 1;
 				const shorter = left => {
-					while (still.length > left && tooTall()) line.textContent = still.shift();
+					while (still.length > left && tooTall()) line.textContent = say(still.shift());
 				};
 				shorter(1);
+				/* What is fetched from elsewhere stays named to its end. The page before said the rest already. */
+				if (fetches.length && (tooTall() || fetched.scrollHeight > fetched.clientHeight + 1))
+					fetched.textContent = say(fetches.shift());
 				if (tooTall()) about.classList.add("fys-tight");
+				if (fetched && tooTall()) {
+					if (plan.brief) warning.textContent = say(plan.brief);
+					else if (warning) warning.remove();
+				}
+				if (!plan.risk && tooTall()) risk.textContent = say(core.storeView.RISK_BRIEF);
 				shorter(0);
 			};
 			return screen;
@@ -872,8 +945,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			tick(notice) {
 				const step = box.querySelector(".fys-step");
 				if (!step || !notice || !notice.busy) return;
-				step.textContent = notice.copy;
-				box.querySelector(".fys-more").textContent = notice.more || "";
+				step.textContent = say(notice.copy);
+				box.querySelector(".fys-more").textContent = say(notice.more || "");
 				fill(box.querySelector(".fys-bar"), notice.share);
 			},
 			say() {},

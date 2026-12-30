@@ -153,26 +153,23 @@ for (const cap of [null, { profile: 2, import: true }, { profile: 1, import: fal
 		const c = boot({ cap });
 		await c.open();
 		await c.details();
-		assert.ok(!c.has("Review experimental import"));
+		assert.ok(!c.has("Install"));
 		assert.match(c.text(), /cannot be installed in Framey/);
 		assert.equal(c.sent("catalog_import").length, 0);
 	});
 
-// Importing another version, installing before confirmation, or losing the partial-profile disclosure breaks this test.
-test("review cancel and confirm bind the exact selected original package", async () => {
+// Importing another version, installing before confirmation, or losing the words about what may not work breaks this test.
+test("one press installs exactly the chosen version of the original package", async () => {
 	const c = boot();
 	await c.open();
 	await c.details();
 	await c.set("Version", VERSIONS[1].identity);
-	await c.click("Review experimental import");
 	assert.match(c.text(), /1\.5\.0/);
 	assert.ok(c.text().includes(VERSIONS[1].hash));
-	assert.match(c.text(), /partial|does not mean.*Steam|not.*full.*Steam/i);
+	assert.match(c.text(), /some of what a plugin does may not work/);
+	assert.match(c.text(), /can do anything you can do on this headset/);
 	assert.equal(c.sent("catalog_import").length, 0);
-	await c.click("Cancel");
-	assert.equal(c.find("Version").value, VERSIONS[1].identity);
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
+	await c.click("Install");
 	assert.deepEqual(
 		c.sent("catalog_import").map(c => c.arg),
 		[
@@ -187,27 +184,22 @@ test("review cancel and confirm bind the exact selected original package", async
 		],
 	);
 	assert.equal(c.sent("catalog_install").length, 0);
-	assert.match(c.text(), /Import complete|Imported experimental profile/);
-	assert.match(c.text(), /partial|does not mean.*Steam|not.*full.*Steam/i);
+	assert.match(c.text(), /Installation complete/);
+	assert.match(c.text(), /some of what a plugin does may not work/);
 });
 
 // Retained controls from a previous review cannot authorize a newly selected archive.
-test("changing the selected version invalidates old review and confirm controls", async () => {
+test("changing the selected version invalidates the old Install button", async () => {
 	const c = boot();
 	await c.open();
 	await c.details();
-	const oldReview = c.find("Review experimental import");
-	await c.click("Review experimental import");
-	const oldConfirm = c.find("Import experimental profile");
-	await c.click("Cancel");
+	const old = c.find("Install");
 	await c.set("Version", VERSIONS[1].identity);
-	oldReview.click();
-	oldConfirm.click();
+	old.click();
 	await settle();
 	assert.equal(c.sent("catalog_import").length, 0);
 	assert.equal(c.find("Version").value, VERSIONS[1].identity);
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
+	await c.click("Install");
 	assert.equal(c.sent("catalog_import")[0].arg.version_identity, VERSIONS[1].identity);
 });
 
@@ -216,37 +208,34 @@ for (const outcome of [{ ok: "decky-41" }, { error: "Old import failed", code: "
 		const c = boot({ importReply: DEFER });
 		await c.open();
 		await c.details();
-		await c.click("Review experimental import");
-		await c.click("Import experimental profile");
+		await c.click("Install");
 		const request = c.sent("catalog_import")[0];
 		await c.set("Version", VERSIONS[1].identity);
 		const detailsCalls = c.sent("catalog_details").length;
 		await c.answer(request, outcome);
 		assert.equal(c.find("Version").value, VERSIONS[1].identity);
 		assert.equal(c.sent("catalog_details").length, detailsCalls);
-		assert.ok(!/Import complete|Imported experimental profile|Old import failed/.test(c.text()));
-		assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "false");
+		assert.ok(!/Installation complete|Old import failed/.test(c.text()));
+		assert.equal(c.find("Install").getAttribute("aria-disabled"), "false");
 	});
 
-test("source change ignores a pending import failure and invalidates its confirmation", async () => {
+test("source change ignores a pending import failure and invalidates its button", async () => {
 	const c = boot({ importReply: DEFER });
 	await c.open();
 	await c.details();
-	await c.click("Review experimental import");
-	const oldConfirm = c.find("Import experimental profile");
-	await c.click("Import experimental profile");
+	const old = c.find("Install");
+	await c.click("Install");
 	const request = c.sent("catalog_import")[0];
 	await c.click("Back");
 	await c.click("Filters");
 	await c.set("Source", "decky_testing");
 	await c.answer(request, { error: "Stale source import failure", code: "stale_import" });
-	oldConfirm.click();
+	old.click();
 	await settle();
 	assert.equal(c.sent("catalog_import").length, 1);
 	assert.ok(!c.text().includes("Stale source import failure"));
 	await c.click("Details: Palette helper");
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
+	await c.click("Install");
 	assert.equal(c.sent("catalog_import")[1].arg.source, "decky_testing");
 });
 
@@ -259,26 +248,26 @@ for (const detailsExtra of [
 		const c = boot({ detailsExtra });
 		await c.open();
 		await c.details();
-		if (c.has("Review experimental import")) {
-			assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "true");
-			await c.click("Review experimental import");
+		if (c.has("Install")) {
+			assert.equal(c.find("Install").getAttribute("aria-disabled"), "true");
+			await c.click("Install");
 		}
 		assert.equal(c.sent("catalog_import").length, 0);
 	});
 
-test("window confirmation visibly identifies the chosen version rather than the latest listing", async () => {
+test("the window's details are those of the chosen version, not of the latest one", async () => {
 	const c = boot({ layout: "window" });
 	await c.open();
 	await c.details();
-	await c.click("Read details");
+	await c.click("All details");
 	await c.click("Version");
 	await c.click(VERSIONS[1].name);
-	await c.click("Review experimental import");
-	assert.match(c.box.textContent, /version 1\.5\.0/);
-	assert.ok(!c.box.textContent.includes("v2.0.0"));
-	await c.click("Read details");
-	await c.click("Read: Review");
+	await c.click("All details");
+	await c.click("Next page");
+	await c.click("Read: Version");
+	assert.match(c.text(), /1\.5\.0/);
 	assert.ok(c.text().includes(VERSIONS[1].hash));
+	assert.ok(!c.text().includes(VERSIONS[0].hash));
 });
 
 for (const reply of [{ error: "Hash changed", code: "hash_mismatch" }, { ok: "another-package" }])
@@ -286,16 +275,15 @@ for (const reply of [{ error: "Hash changed", code: "hash_mismatch" }, { ok: "an
 		const c = boot({ importReply: reply });
 		await c.open();
 		await c.details();
-		await c.click("Review experimental import");
-		await c.click("Import experimental profile");
+		await c.click("Install");
 		/* An answer that cannot be trusted is unknown, and nobody may call that a failure. */
-		assert.match(c.text(), reply.error ? /Import failed/ : /Not confirmed/);
-		assert.equal(c.text().includes("Import failed"), !!reply.error);
-		assert.ok(!c.text().includes("Import complete"));
-		assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "false");
+		assert.match(c.text(), reply.error ? /Installation failed/ : /Not confirmed/);
+		assert.equal(c.text().includes("Installation failed"), !!reply.error);
+		assert.ok(!c.text().includes("Installation complete"));
+		assert.equal(c.find("Install").getAttribute("aria-disabled"), "false");
 	});
 
-test("capable hosts explain static Decky inspection without contradicting experimental import", async () => {
+test("capable hosts explain static Decky inspection and it can still be installed", async () => {
 	const c = boot();
 	c.replies.catalog_assess = arg => ({
 		id: arg.id,
@@ -318,9 +306,9 @@ test("capable hosts explain static Decky inspection without contradicting experi
 	});
 	await c.open();
 	await c.details();
-	await c.click("Inspect compatibility");
-	assert.ok(c.has("Review experimental import"));
-	assert.match(c.text(), /experimental profile support.*unverified/i);
+	await c.click("See what it needs");
+	assert.ok(c.has("Install"));
+	assert.match(c.text(), /Nobody confirmed that all of it works here/);
 	assert.ok(
 		!/needs a Framey version before it can run|cannot be installed in Framey|cannot install or run/.test(c.text()),
 	);
@@ -334,14 +322,13 @@ for (const outcome of [{ error: "Backend start failed", code: "load_failed" }, {
 			const c = boot({ importReply: DEFER });
 			await c.open();
 			await c.details();
-			await c.click("Review experimental import");
-			await c.click("Import experimental profile");
+			await c.click("Install");
 			const request = c.sent("catalog_import")[0];
 			await c.open();
 			await c.details();
-			assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "true");
-			assert.match(c.text(), /Importing/);
-			await c.click("Review experimental import");
+			assert.equal(c.find("Install").getAttribute("aria-disabled"), "true");
+			assert.match(c.text(), /Installing/);
+			await c.click("Install");
 			assert.equal(c.sent("catalog_import").length, 1);
 			const sentinel = c.env.document.createElement("button");
 			sentinel.textContent = "Other task";
@@ -352,13 +339,13 @@ for (const outcome of [{ error: "Backend start failed", code: "load_failed" }, {
 			assert.equal(c.env.document.activeElement, sentinel, "background completion must not steal external focus");
 			assert.equal(c.sent("catalog_details").length, detailCalls, "completion must not reopen or refetch details");
 			if (outcome.error) {
-				assert.match(c.text(), /Import failed/);
+				assert.match(c.text(), /Installation failed/);
 				assert.ok(c.text().includes("Backend start failed"));
-				assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "false");
+				assert.equal(c.find("Install").getAttribute("aria-disabled"), "false");
 			} else {
-				assert.match(c.text(), /Import complete/);
-				assert.match(c.text(), /partial/i);
-				assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "true");
+				assert.match(c.text(), /Installation complete/);
+				assert.match(c.text(), /may not work/);
+				assert.equal(c.find("Install").getAttribute("aria-disabled"), "true");
 			}
 			assert.equal(c.sent("catalog_import").length, 1);
 		},
@@ -370,8 +357,7 @@ for (const change of ["source", "listing", "entry", "version"])
 		const c = boot({ importReply: DEFER });
 		await c.open();
 		await c.details();
-		await c.click("Review experimental import");
-		await c.click("Import experimental profile");
+		await c.click("Install");
 		const request = c.sent("catalog_import")[0];
 		if (change === "listing" || change === "entry") {
 			const current = {
@@ -409,10 +395,10 @@ for (const change of ["source", "listing", "entry", "version"])
 		assert.equal(c.env.document.activeElement, focused);
 		assert.equal(c.sent("catalog_details").length, detailCalls);
 		assert.ok(!c.text().includes("Prior render import failed"));
-		assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), "false");
+		assert.equal(c.find("Install").getAttribute("aria-disabled"), "false");
 	});
 
-test("Import complete goes away once the plugin was there and is gone again", async () => {
+test("Installation complete goes away once the plugin was there and is gone again", async () => {
 	const c = boot();
 	const answer = installed => arg => ({
 		source: source(arg.source),
@@ -422,9 +408,8 @@ test("Import complete goes away once the plugin was there and is gone again", as
 	});
 	await c.open();
 	await c.details();
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
-	assert.match(c.text(), /Import complete/);
+	await c.click("Install");
+	assert.match(c.text(), /Installation complete/);
 	for (const [installed, blocked] of [
 		[true, "true"],
 		[false, "false"],
@@ -432,9 +417,9 @@ test("Import complete goes away once the plugin was there and is gone again", as
 		c.replies.catalog_details = answer(installed);
 		await c.click("Back");
 		await c.details();
-		assert.equal(c.find("Review experimental import").getAttribute("aria-disabled"), blocked);
+		assert.equal(c.find("Install").getAttribute("aria-disabled"), blocked);
 	}
-	assert.ok(!c.text().includes("Import complete"));
+	assert.ok(!c.text().includes("Installation complete"));
 });
 
 // Completed receipts may be evicted to bound module memory; live imports must survive receipt churn and rerenders.
@@ -457,21 +442,19 @@ test("persisted import receipts stay bounded without evicting pending jobs or ac
 	});
 	await c.open();
 	await c.details();
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
+	await c.click("Install");
 	const pending = c.sent("catalog_import")[0];
 	for (let index = 1; index <= 129; index++) {
 		current = { ...entry(), identity: index.toString(16).padStart(64, "0") };
 		await c.open();
 		await c.details();
-		await c.click("Review experimental import");
-		await c.click("Import experimental profile");
+		await c.click("Install");
 	}
 	current = { ...entry(), identity: "1".padStart(64, "0") };
 	await c.open();
 	await c.details();
 	assert.equal(
-		c.find("Review experimental import").getAttribute("aria-disabled"),
+		c.find("Install").getAttribute("aria-disabled"),
 		"false",
 		"old completed receipt should be evicted",
 	);
@@ -479,15 +462,15 @@ test("persisted import receipts stay bounded without evicting pending jobs or ac
 	await c.open();
 	await c.details();
 	assert.equal(
-		c.find("Review experimental import").getAttribute("aria-disabled"),
+		c.find("Install").getAttribute("aria-disabled"),
 		"true",
 		"latest receipt should survive rerender",
 	);
 	current = entry();
 	await c.open();
 	await c.details();
-	assert.match(c.text(), /Importing…/, "pending import must not be evicted");
-	assert.ok(!c.has("Review experimental import"), "and cannot be started a second time");
+	assert.match(c.text(), /Installing…/, "pending import must not be evicted");
+	assert.ok(!c.has("Install"), "and cannot be started a second time");
 	assert.equal(c.env.window.Framey.diag().subs, baseline + 1, "one listener follows the running import");
 	await c.answer(pending, { error: "Pending job finished", code: "load_failed" });
 	assert.ok(c.text().includes("Pending job finished"));

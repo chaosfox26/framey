@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -10,6 +11,14 @@ import check_steam as tool
 
 NAMES = "Names inside Steam's pages"
 ROOMS = "Names that rooms for Decky plugins need"
+STYLES = "Style names for Decky plugins"
+NUMBERS = "Numbers of Steam's sounds"
+SOUNDS = "".join(
+    "e[e.%s=%d]=`x`;" % (name, n)
+    for n, name in enumerate(json.loads(tool.LAYOUT.read_text())["sounds"])
+)
+SIGNS = json.loads(tool.LAYOUT.read_text())["styles"].values()
+LISTS = ";".join("r({%s:()=>`made-up`,default:()=>x})" % sign for sign in SIGNS)
 INDEX = '<link href="/chunk~aa.js?contenthash=x"><script type="module" src="/library.js?contenthash=y"></script>'
 
 
@@ -24,13 +33,16 @@ class CheckSteamTests(unittest.TestCase):
         self.pages = self.steam / "steamui"
         self.write(self.pages / "index.html", INDEX)
         self.write(self.pages / "library.js", 'import("./chunk~bb.js");var a="SharedJSContext"')
-        self.write(self.pages / "chunk~aa.js", "var unrelated=1")
+        self.write(self.pages / "chunk~aa.js", LISTS + SOUNDS + ';"/css/a.css"')
+        self.write(self.pages / "css/a.css", ".made-up{}")
         self.write(self.pages / "chunk~bb.js", self.script())
         self.write(self.steam / ".cef-enable-remote-debugging", "")
         vr = self.root / "opt/steamvr/bin/linuxarm64"
         self.write(vr / "libopenvr_api.so", "")
         self.write(vr / "vrclient.so", "FnTable:IVROverlay_026\0FnTable:IVROverlay_027\0")
         self.write(self.root / "usr/bin/xdg-open", "")
+        self.write(self.root / "usr/lib/systemd/system/sshd.service", "")
+        self.write(self.root / "usr/bin/steamos-polkit-helpers/steamos-enable-sshd", "")
 
     def script(self):
         return (
@@ -83,6 +95,22 @@ class CheckSteamTests(unittest.TestCase):
                 self.write(self.pages / "chunk~bb.js", ";".join(names) + ';className:"avatar"')
                 self.assertEqual(self.failed(), {ROOMS: name})
 
+    def test_a_list_of_style_names_that_is_gone_or_there_twice_is_noticed(self):
+        (sign, *_) = SIGNS
+        twice = ";r({%s:()=>`made-up`,Other:()=>`1px`,default:()=>x})" % sign
+        for text in (LISTS.replace(sign, "Renamed"), LISTS + twice):
+            self.write(self.pages / "chunk~aa.js", text + SOUNDS + ';"/css/a.css"')
+            self.assertEqual(self.failed(), {STYLES: sign})
+
+    def test_a_sound_with_another_number_is_noticed(self):
+        for old, new, said in (
+            ("ToastMisc=6]", "ToastMisc=7]", "ToastMisc"),
+            ("LaunchGame=0]", "Start=0]", "LaunchGame"),
+        ):
+            sounds = SOUNDS.replace(old, new)
+            self.write(self.pages / "chunk~aa.js", LISTS + sounds + ';"/css/a.css"')
+            self.assertEqual(self.failed(), {NUMBERS: said})
+
     def test_dates_do_not_matter(self):
         os.utime(self.pages / "chunk~bb.js", (1, 1))
         self.write(self.pages / "newer.js", "small")
@@ -105,6 +133,11 @@ class CheckSteamTests(unittest.TestCase):
         )
         (self.root / "usr/bin/xdg-open").unlink()
         self.assertEqual(set(self.failed()), {"SteamVR's window interface", "Link opener"})
+
+    def test_remote_access_that_moved_is_noticed(self):
+        (self.root / "usr/lib/systemd/system/sshd.service").rename(self.root / "ssh.service")
+        (self.root / "usr/bin/steamos-polkit-helpers/steamos-enable-sshd").unlink()
+        self.assertEqual(set(self.failed()), {"Remote access", "Turning remote access on"})
 
     def test_nothing_installed(self):
         with tempfile.TemporaryDirectory() as empty:

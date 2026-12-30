@@ -9,4 +9,5 @@ interface FrameyBarControls {
 
 interface Window {
   FYBar?: FrameyBarControls;
+  FY_SAID?: Record<string, string>;
 }

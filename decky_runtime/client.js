@@ -263,9 +263,25 @@ const createFrameyDeckyProvider = function () {
 			host?.dispose();
 			host = null;
 			if (FRAMEY_DECKY_ROOMS && context.rooms === true) {
-				const inSteam = createFrameyDeckyPlace(context, container);
+				let here = null, // Once it has turned out that it has no room after all.
+					left = false;
+				const inSteam = createFrameyDeckyPlace(context, container, () => {
+					if (!alive() || epoch !== mountEpoch) return;
+					mount(container, descriptor).then(
+						handle => (left ? handle.dispose() : (here = handle)),
+						error => alive() && !left && context.broke?.(error),
+					);
+				});
 				host = inSteam;
-				if (await inSteam.open()) return Object.freeze({ status: inSteam.status, dispose: inSteam.dispose });
+				if (await inSteam.open())
+					return Object.freeze({
+						status: () => (here ?? inSteam).status(),
+						dispose() {
+							left = true;
+							inSteam.dispose();
+							here?.dispose();
+						},
+					});
 				inSteam.dispose();
 				if (!alive() || epoch !== mountEpoch) throw disposed();
 				host = null;

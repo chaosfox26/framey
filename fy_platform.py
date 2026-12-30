@@ -63,9 +63,12 @@ PAGE_NAMES = {
     "VR_WINDOW": "VRGamepadUIMainWindowInstance",
     "FLAT_WINDOW": "GamepadUIMainWindowInstance",
     "WINDOW_PAGES": "m_history",
+    "PAGE_ADDRESS": "state?.url",  # The web page that is on show there.
     "MESSAGE_STORE": "NotificationStore",
     "SHOW_MESSAGE": "ProcessNotification",
     "ERROR_BOX": "ErrorBoundary",
+    "SETTINGS_STORE": "settingsStore",
+    "VALVE_FLAG": "bIsValveEmail",
 }
 # Steam's numbers for a general message: in its own list of kinds, and in the one its servers use.
 MESSAGE_KIND, MESSAGE_TYPE = 31, 10
@@ -85,6 +88,9 @@ PLACES = {
     "downloads": Place("steam://open/downloads", r"^/library/downloads(/|$)"),
     "settings": Place("steam://open/settings", r"^/settings(/|$)"),
 }
+
+# A web page, whose address follows. Steam shows its own sites in the first place and all others in the second.
+WEB_PAGE = Place("steam://openurl/", r"^/(steamweb|externalweb)(/|$)")
 
 OVERLAY_LIBRARY = "/opt/steamvr/bin/linuxarm64/libopenvr_api.so"
 # The slot numbers belong to exactly this version. Never change one without the other.
@@ -106,6 +112,29 @@ OVERLAY_SLOTS = {
 STEAMVR_PROGRAM = "vrserver"  # The program that runs for as long as SteamVR does.
 
 LINK_OPENER = "/usr/bin/xdg-open"
+# Where programs say what they open. SteamOS's own entry for web links only installs a browser: it leads to APP_SHOP.
+PROGRAMS = (
+    "/usr/share/applications",
+    "/usr/local/share/applications",
+    "/var/lib/flatpak/exports/share/applications",
+    "~/.local/share/flatpak/exports/share/applications",
+    "~/.local/share/applications",
+)
+OPENS_WEB, APP_SHOP = "x-scheme-handler/https", "appstream://"
+
+# Remote access, which is SSH. fy_remote.py looks at these and starts the last one.
+SSH_SERVICE = "/usr/lib/systemd/system/sshd.service"
+SSH_STARTS = (
+    "/etc/systemd/system/multi-user.target.wants/sshd.service"  # It starts with the headset.
+)
+SSH_RUNS = (
+    "/run/systemd/units/invocation:sshd.service"  # systemd keeps one such link for all that runs.
+)
+SYSTEMCTL = "/usr/bin/systemctl"
+DEVELOPER_MODE = (
+    "/etc/steamos-devkit-enabled"  # Steam's switch was turned on some day, and not off since.
+)
+SSH_TURN_ON = "/usr/bin/steamos-polkit-helpers/steamos-enable-sshd"
 
 
 def page_script(source):
@@ -113,6 +142,23 @@ def page_script(source):
     for name, value in PAGE_NAMES.items():
         source = source.replace("@" + name + "@", value)
     return source
+
+
+def has_browser(folders=PROGRAMS):
+    """Is there a program on this headset that opens web pages?"""
+    for folder in folders:
+        try:
+            entries = list(Path(folder).expanduser().glob("*.desktop"))
+        except (OSError, RuntimeError):
+            continue
+        for entry in entries:
+            try:
+                text = entry.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if OPENS_WEB in text and APP_SHOP not in text:
+                return True
+    return False
 
 
 class Check(typing.NamedTuple):

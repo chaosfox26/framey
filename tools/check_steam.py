@@ -14,9 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import fy_platform as platform  # noqa: E402
+from decky_runtime.steam import style_names  # noqa: E402
 
 FILE_MAX = 64 * 1024 * 1024
-FILES_MAX = 4000
 PAGE_NAMES = (
     *(
         # "Close" alone is an ordinary word; Steam's scripts name this one in full.
@@ -38,7 +38,6 @@ PAGE_NAMES = (
     platform.MAIN_OVERLAY,
     platform.BAR_OVERLAY,
 )
-SCRIPT = re.compile(rb"""["'`/]([\w~.-]{1,80}\.js)["'`?]""")
 NEXT = """
 Something Framey needs has changed. Framey still opens inside Steam in most cases, and nothing
 here needs repairing by hand. What to do now:
@@ -48,7 +47,7 @@ here needs repairing by hand. What to do now:
   3. To fix it yourself, see "Where to fix it" in docs/steamos-updates.md."""
 
 
-LAYOUT = ROOT / "decky_runtime/steam/layout-table.json"
+LAYOUT = ROOT / "inside_steam/layout-table.json"
 
 
 def layout_names(table=None):
@@ -58,8 +57,32 @@ def layout_names(table=None):
     for part in table["parts"].values():
         places = part.get("in_files") or part.get("path", "").split(".")
         texts = part.get("text", {}).values()
-        names |= {*places, *part.get("first_of", ()), *part.get("has", ()), *texts} - {""}
+        names |= {
+            *places,
+            *part.get("first_of", ()),
+            *part.get("has", ()),
+            *part.get("code", ()),
+            *texts,
+        } - {""}
     return tuple(sorted(names))
+
+
+def style_lists(folder, table=None):
+    """The signs of the lists of style names that Decky has ready, if exactly one list does not have them now."""
+    table = table or json.loads(LAYOUT.read_text(encoding="utf-8"))
+    lists = style_names.read(folder)
+    return [sign for sign in table["styles"].values() if sum(sign in names for names in lists) != 1]
+
+
+def sound_numbers(folder, table=None):
+    """The first of Steam's sounds that has another number now. Plugins play them by number."""
+    names = (table or json.loads(LAYOUT.read_text(encoding="utf-8")))["sounds"]
+    for data in style_names.loaded(folder):
+        if b".%s=0]" % names[0].encode() in data:
+            return [
+                name for n, name in enumerate(names) if b".%s=%d]" % (name.encode(), n) not in data
+            ][:1]
+    return names[:1]
 
 
 def whole(name):
@@ -74,21 +97,6 @@ def read(path):
         return b""
 
 
-def loaded_scripts(folder):
-    """What Steam's page loads: index.html, the scripts it names, those they name, and so on.
-
-    Updates leave old scripts behind in the same folder, so the folder and its dates prove nothing.
-    """
-    waiting, seen = ["index.html"], {"index.html"}
-    while waiting and len(seen) <= FILES_MAX:
-        data = read(folder / waiting.pop(0))
-        yield data
-        for name in sorted({found.decode() for found in SCRIPT.findall(data)} - seen):
-            if (folder / name).is_file():
-                seen.add(name)
-                waiting.append(name)
-
-
 def pages(folder):
     """Return (number of scripts read, names not found). Stops once every name is found."""
     left = {name: whole(name) for name in (*PAGE_NAMES, *layout_names())}
@@ -96,7 +104,7 @@ def pages(folder):
         rb"""className:[^{};]{0,120}["'`]%s["'`]""" % platform.BAR_PICTURE.encode()
     )
     count = -1  # index.html is not a script.
-    for data in loaded_scripts(folder):
+    for data in style_names.loaded(folder):
         count += 1
         # The plain look first: the exact one alone takes many times longer on 98 MB of scripts.
         left = {
@@ -119,6 +127,8 @@ def check(root="/", home=None):
     groups = (
         ("Names inside Steam's pages", [name for name in gone if name in own]),
         ("Names that rooms for Decky plugins need", [n for n in gone if n in layout_names()]),
+        ("Style names for Decky plugins", style_lists(steam / "steamui")),
+        ("Numbers of Steam's sounds", sound_numbers(steam / "steamui")),
     )
     library = root / platform.OVERLAY_LIBRARY.lstrip("/")
     interface = "FnTable:" + platform.OVERLAY_INTERFACE.decode()
@@ -136,7 +146,14 @@ def check(root="/", home=None):
         ),
         ("SteamVR's library", library.is_file(), library.name),
         ("SteamVR's window interface", bool(has_interface), interface),
-        ("Link opener", (root / platform.LINK_OPENER.lstrip("/")).is_file(), platform.LINK_OPENER),
+        *(
+            (what, (root / place.lstrip("/")).is_file(), place)
+            for what, place in (
+                ("Link opener", platform.LINK_OPENER),
+                ("Remote access", platform.SSH_SERVICE),
+                ("Turning remote access on", platform.SSH_TURN_ON),
+            )
+        ),
     ]
 
 

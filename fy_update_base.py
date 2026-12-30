@@ -18,6 +18,7 @@ from fy_update_words import (
     PANEL_CHANGING,
     RESTARTING,
     REMOVED,
+    RIGHT_UNKNOWN,
     UNKNOWN_PLUGIN,
     UpdateError,
     explain,
@@ -106,6 +107,16 @@ def clean_text(s, n):
 
 def is_link(p):
     return p.is_symlink() or getattr(p, "is_junction", lambda: False)()
+
+
+def right_reason(*metas):
+    """Why a plugin that wants an administrator right is not updated here, or "". When nobody can tell, it is not."""
+    try:
+        import fy_pkg  # Not above: a damaged fy_pkg.py must not stop an update of Framey, which mends it.
+
+        return fy_pkg.RIGHTS_BY_STORE if any(map(fy_pkg.right, metas)) else ""
+    except Exception:
+        return RIGHT_UNKNOWN
 
 
 def is_protected(m):
@@ -272,8 +283,12 @@ class Context:
         return "prerelease" if c == "prerelease" and self.dev() else "stable"
 
     def tests_framey(self):
-        """The choice in Settings > Updates. It is about Framey only; plugins follow channel()."""
+        """The choice in Settings > Updates. It is about Framey only; plugins follow plugin_channel()."""
         return self.pref("test_versions") is True
+
+    def plugin_channel(self):
+        """For plugins: their own switch in Settings > Updates, or what a maker wrote in the files."""
+        return "prerelease" if self.pref("test_plugins") is True else self.channel()
 
     def loader_channel(self, c=None):
         return "prerelease" if c is None and self.tests_framey() else self.channel(c)

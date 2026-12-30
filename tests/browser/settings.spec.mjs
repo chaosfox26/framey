@@ -291,7 +291,7 @@ test("launcher-owned Options routes render directly in the real shared window", 
 	await expect(content.getByRole("switch", { name: "Check automatically", exact: true })).toBeVisible();
 });
 
-test("Decky download failure stays off and the disabled Store points directly to Settings", async ({
+test("Decky download failure stays off, and the Store says why, with another try and the way to Settings", async ({
 	page,
 }, testInfo) => {
 	await openSettings(page, "decky", 488, 493);
@@ -304,7 +304,10 @@ test("Decky download failure stays off and the disabled Store points directly to
 		path: testInfo.outputPath("decky-download-unavailable.png"),
 	});
 	await page.evaluate(() => window.Framey.open("#decky-store"));
-	await expect(box).toContainText("Decky support is off");
+	/* The Store gets the support by itself and says why it could not (design/easy-decky.md, section 1). */
+	await expect(box).toContainText("Decky Store is unavailable");
+	await expect(box).toContainText("No runtime release has been published");
+	await expect(box.getByRole("button", { name: "Try again" })).toBeVisible();
 	await expect(box.getByRole("button", { name: "Decky settings" })).toBeVisible();
 	await fits(page);
 	await expect

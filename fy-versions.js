@@ -20,7 +20,7 @@
 		const list = () =>
 			k.show(
 				tx(TITLE, title),
-				row(k.btn(T("c.back"), back)),
+				row(k.btn("c.back", back)),
 				info && col(GREY, info),
 				err && col(BAD, err),
 				err &&
@@ -56,7 +56,7 @@
 					}),
 					k.btn(T("v.notes"), () => k.notes(id, v.tag, vlabel(v), () => detail(v))),
 				),
-				row(k.btn(T("c.back"), list)),
+				row(k.btn("c.back", list)),
 			);
 		};
 		const install = (v, ok) => {
@@ -124,7 +124,7 @@
 					}),
 				);
 		};
-		k.show(tx(TITLE, title), row(k.btn(T("c.back"), back)), col(GREY, T("c.loading")));
+		k.show(tx(TITLE, title), row(k.btn("c.back", back)), col(GREY, T("c.loading")));
 		return load(1);
 	};
 })();

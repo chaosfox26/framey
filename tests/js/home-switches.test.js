@@ -142,9 +142,9 @@ test("starting without plugins says that Framey starts again", async t => {
 	assert.match(env.said(), /Framey is starting again…/);
 });
 
-test("starting without plugins says that the window closes, and how to open it again", async t => {
+test("starting without plugins says that the window closes and opens again", async t => {
 	const env = await advanced(t, { start_plain: { ok: true, on: true, restart: true } });
-	const how = /This window closes\. Framey's button opens it again/;
+	const how = /This window closes and opens again/;
 	await env.press(/^Start without plugins,/);
 	assert.match(env.said(), how, "before");
 	await byHand(env, "Turn on");

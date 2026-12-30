@@ -181,6 +181,32 @@ test("a current plugin render rejection is contained and reported as a render fa
   assert.deepEqual(failure.arg, { id: "a", what: "render", msg: "render failed" });
 });
 
+test("a page that failed and is opened again no longer counts as stopped, unless it fails again", async t => {
+  const e = cleanup(t, fresh()), said = () => e.sent("fail").map(it => [it.arg.id, it.arg.msg]);
+  const next = () => new Promise(resolve => setImmediate(resolve));
+  let well = false;
+  e.window.__bindFramey("a", "tok-a-0000", { name: "a" }).register({
+    render(box) { box.textContent = "page a"; return well ? Promise.resolve() : Promise.reject(new Error("not ready")); },
+  });
+  modulePage(e, "b");
+  e.window.Framey.open("a");
+  await next();
+  e.window.Framey.open("b");
+  assert.deepEqual(said(), [["a", "render failed"]], "another plugin's page changes nothing");
+  e.window.Framey.open("a");
+  await next();
+  assert.deepEqual(said().slice(1), [["a", ""], ["a", "render failed"]], "it failed again");
+  well = true;
+  e.window.Framey.open("b");
+  e.window.Framey.open("a");
+  await next();
+  assert.deepEqual(said().slice(3), [["a", ""]]);
+  e.window.Framey.open("b");
+  e.window.Framey.open("a");
+  await next();
+  assert.equal(said().length, 4, "said once");
+});
+
 test("a late render rejection from a previous view cannot replace or report against the current view", async t => {
   const e = cleanup(t, fresh());
   let reject;

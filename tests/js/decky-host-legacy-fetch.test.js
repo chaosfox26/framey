@@ -7,7 +7,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
 // Execute the unchanged owned host and load only this test's synthetic factory.
 // The realm/DOM and transport are in memory; no browser, vendor or network runs.
-async function setup(t, fetchProvider) {
+// With "world" the plugin runs inside Steam, where nothing is drawn until its panel is opened.
+async function setup(t, fetchProvider, world) {
 	class Target {
 		addEventListener() {}
 		removeEventListener() {}
@@ -98,14 +99,18 @@ async function setup(t, fetchProvider) {
 			calls.push({ url, init });
 			return fetchProvider(url, init);
 		};
-	const host = createFrameyDeckyHost(api, { name: "Owned fetch fixture", createViewRuntime: () => view });
+	const host = createFrameyDeckyHost(api, {
+		name: "Owned fetch fixture",
+		createViewRuntime: () => view,
+		...(world && { world: world(realm) }),
+	});
 	t.after(() => {
 		host.dispose();
-		assert.equal(framesRemoved, 1);
-		assert.equal(unmounted, 1);
+		assert.equal(framesRemoved, world ? 0 : 1);
+		assert.equal(unmounted, world ? 0 : 1);
 	});
 	await host.load("(api => { window.ownLegacy = api; return { content: null }; })", "iife", container);
-	assert.equal(host.status().panel, "mounted");
+	assert.equal(host.status().panel, world ? "closed" : "mounted");
 	const modern = realm.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(
 		2,
 		"Owned fetch fixture",
@@ -171,6 +176,17 @@ test("completed404 and503 remain legacy transport successes and204 has no body",
 		assert.equal(result.result.status, code);
 		assert.equal(result.result.body, code === 204 ? "" : "own response");
 	}
+});
+
+test("inside Steam a plugin's fetch and fetchNoCors are one function too, and answer with its own promise", async t => {
+	class Own extends Promise {}
+	const inSteam = realm => ({
+		window: Object.assign(realm, { Promise: Own }),
+		load: async () => ({ default: () => ({ content: null }) }),
+	});
+	const e = await setup(t, async () => ({ status: 200, text: "own" }), inSteam);
+	assert.equal(e.modern.fetchNoCors, e.realm.fetch);
+	assert.ok(e.realm.fetch("https://example.invalid/") instanceof Own);
 });
 
 test("modern and realm fetch remain Response functions with unchanged options", async t => {

@@ -8,13 +8,13 @@ const root = resolve(import.meta.dirname, "../..");
 /* What the service really says, for the smallest and the largest question. */
 const LEFT = execFileSync(
 	process.env.FRAMEY_PYTHON || "python3",
-	["-B", "-c", "from decky_runtime.steam import words; print(words.LEFT, end='')"],
+	["-B", "-c", "from inside_steam import words; print(words.LEFT, end='')"],
 	{ cwd: root, encoding: "utf8" },
 );
 const WAITING = JSON.parse(
 	execFileSync(
 		process.env.FRAMEY_PYTHON || "python3",
-		["-B", "-c", "import json; from decky_runtime.steam import words; print(json.dumps(words.WAITING))"],
+		["-B", "-c", "import json; from inside_steam import words; print(json.dumps(words.WAITING))"],
 		{ cwd: root, encoding: "utf8" },
 	),
 );
@@ -25,7 +25,7 @@ const question = (name, uses, helper) =>
 			[
 				"-B",
 				"-c",
-				"import json, sys; from decky_runtime.steam import home, words; from types import SimpleNamespace as S; " +
+				"import json, sys; from inside_steam import home, words; from types import SimpleNamespace as S; " +
 					"name, uses, helper = json.loads(sys.argv[1]); " +
 					"print(json.dumps(words.question(S(name=name, uses=uses or home.ORDER, helper=helper, code='c0de'))))",
 				JSON.stringify([name, uses, helper]),
@@ -124,5 +124,48 @@ test("a plugin that waits for an answer says why in the list and on its own scre
 		await fits(page);
 		await shot(page, "waiting-" + kind);
 		await press(page, "Back"); // Asked for its home again, Framey stays on the screen that is shown.
+	}
+});
+
+test("the fullest screen of a plugin that goes on in the background fits", async ({ page }) => {
+	const late = JSON.parse(
+		execFileSync(
+			process.env.FRAMEY_PYTHON || "python3",
+			[
+				"-B",
+				"-c",
+				"import json; from decky_runtime import early as e; print(json.dumps([e.UNCHECKED, e.FAILED, e._waits(['A made-up lamp with a rather long name', 'A made-up shelf with a very long name', 'Radio', 'Clock'])]))",
+			],
+			{ cwd: root, encoding: "utf8" },
+		),
+	);
+	await open(page);
+	await build(page);
+	const clock = (await backend.call("list")).find(x => x.id === "clock");
+	for (const why of [...late, ""]) {
+		const more = {
+			id: "no-page", // With a page of its own, a press on it would open that instead.
+			has_page: false,
+			background: true,
+			late: why,
+			version: "12.10.3",
+			name: "Night Clock with a long name of its own",
+			decky_compat: { note: "It cannot do this part of its work. ".repeat(4) }, // The longest note there is has 123 letters.
+		};
+		instead.list = () => [{ ...clock, ...more }];
+		await page.evaluate(() => window.Framey.open("#home"));
+		const waits = "Its helper waits for room",
+			full = why.startsWith(waits);
+		await expect(page.getByText(full ? waits : "Keeps running in the background", { exact: true })).toBeVisible();
+		await page.getByRole("button", { name: /^Night Clock/ }).click();
+		const lines = [page.getByText("Turn it off to end all of it.")];
+		if (why) lines.push(page.getByText(full ? why.slice(waits.length + 2) : why, { exact: true }));
+		for (const line of lines) {
+			await expect(line).toBeVisible();
+			expect(await line.evaluate(e => e.scrollHeight - e.clientHeight)).toBe(0);
+		}
+		await fits(page);
+		await shot(page, "late-" + (late.indexOf(why) + 1));
+		await press(page, "Back");
 	}
 });

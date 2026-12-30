@@ -361,6 +361,7 @@ class WhoNeedsIt(unittest.TestCase):
             "frontend_format": "esm",
             "module_graph": {},
             "has_backend": backend,
+            "administrator": "",
         }
         page = wrapper.texts(report, files, "made", {})["main.js"]
         return json.loads(page.partition("mount(container, ")[2].partition(");\n")[0]).get("streams")

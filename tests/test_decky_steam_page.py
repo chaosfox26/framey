@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard  # noqa: E402
 import steam_standin as standin  # noqa: E402
 
-STEAM = Path(__file__).resolve().parents[1] / "decky_runtime/steam"
+STEAM = Path(__file__).resolve().parents[1] / "inside_steam"
 LAYOUT = (STEAM / "layout.js").read_text(encoding="utf-8")
 TABLE = json.loads((STEAM / "layout-table.json").read_text(encoding="utf-8"))
 ALL = "(async () => { const said = {}; for (const name of Object.keys(table.parts)) said[name] = (await layout.find(name)).answer; return said; })()"

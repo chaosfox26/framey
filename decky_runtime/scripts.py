@@ -26,6 +26,12 @@ def is_script(start):
     return start.startswith(b"#!")
 
 
+def for_an_interpreter(start):
+    """Whether its first line names an interpreter of the system, and nothing else."""
+    whole = len(start) < START or b"\n" in start  # A line cut off here may name more behind it.
+    return whole and _FIRST_LINE.match(start) is not None
+
+
 def counts(name, info, start):
     """Whether the page before an import counts this file among the scripts that may run.
 
@@ -39,5 +45,4 @@ def may_run(info, start):
     """info: the file's entry in the archive. start: its first START bytes."""
     if info.create_system == 3 and (info.external_attr >> 16) & stat.S_IXUSR:
         return True
-    whole = len(start) < START or b"\n" in start  # A line cut off here may name more behind it.
-    return whole and _FIRST_LINE.match(start) is not None
+    return for_an_interpreter(start)

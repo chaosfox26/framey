@@ -36,7 +36,7 @@
 		bar.setAttribute("aria-valuemax", "100");
 		const show = () => {
 			label.textContent = t.txt(o.label);
-			bar.setAttribute("aria-label", t.txt(o.label) || "Progress");
+			bar.setAttribute("aria-label", t.txt(o.label) || core.say("Progress"));
 			note.textContent = t.txt(o.note);
 			const max = t.num(o.max, 100),
 				value = max > 0 ? t.num(o.value, null) : null;
@@ -69,7 +69,7 @@
 		const show = () => {
 			words.textContent = t.txt(o.label);
 			if (words.textContent) box.removeAttribute("aria-label");
-			else box.setAttribute("aria-label", "Working");
+			else box.setAttribute("aria-label", core.say("Working"));
 		};
 		box.append(t.node("fy-sp-r"), words);
 		show();

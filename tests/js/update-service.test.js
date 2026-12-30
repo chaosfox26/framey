@@ -149,29 +149,22 @@ test("Keep this version asks, and only then deletes the older Framey", async t =
 });
 
 /* The way from Framey's first screen: Settings, Check for updates, Update Framey. */
-const fromHome = async (t, offer) => {
+const fromHome = async (t, offer, before = "") => {
 	const w = await open(t, "#home", offer);
+	if (before) await w.real.ask(before);
 	await w.press("Settings");
 	await w.press("Check for updates");
 	await w.press(w.control("Use the older one") ? "Use the older one" : "Update Framey");
 	return w;
 };
-/* Presses on until the update has started, whatever is asked first. */
-const goOn = async w => {
-	for (const label of ["Update", "Use older", "Continue"]) if (!w.sent("loader_update").length && w.control(label)) await w.press(label);
-};
-
 test("from the first screen too, a failed update leaves both versions", async t => {
-	const w = await fromHome(t);
-	await w.real.ask("fixture_break");
-	await goOn(w);
+	const w = await fromHome(t, undefined, "fixture_break");
 	assert.equal(w.sent("loader_update").length, 1);
 	assert.deepEqual(await w.versions(), BEFORE);
 });
 
 test("from the first screen too, Cancel at the question about an older version leaves both versions", async t => {
 	const w = await fromHome(t, "v0.0.1");
-	await goOn(w);
 	await w.press("Cancel");
 	assert.deepEqual(await w.versions(), BEFORE);
 });

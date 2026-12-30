@@ -116,6 +116,11 @@ async def main():
         return store()
 
     catalog.fetcher = download
+
+    async def no_browser(*_):  # A test never opens the real one.
+        return "browser"
+
+    fy.use("fy_report").browse = no_browser
     fy.load_backends()
     await fy.core("fail", {"id": "timer", "what": "render", "msg": "TypeError: made-up problem"})
     out = sys.stdout
@@ -138,6 +143,19 @@ async def main():
             if request["method"] == "fixture_offline":
                 online, catalog.state, reply = False, None, {}
                 catalog.path.unlink(missing_ok=True)
+            elif request["method"] == "fixture_language":  # a file in words/, from [code, text]
+                code, text = request["arg"]
+                (loader.root / "words").mkdir(exist_ok=True)
+                (loader.root / "words" / (code + ".json")).write_text(text)
+                reply = {}
+            elif (
+                request["method"] == "fixture_words"
+            ):  # what the window gets for the chosen language
+                chosen = fy.pref("lang", "")
+                found = (
+                    fy.use("fy_language").script(fy, chosen) if chosen not in ("", "en") else None
+                )
+                reply = {"lang": chosen, "script": found[1] if found else ""}
             elif request["method"] == "fixture_holds":
                 reply = fy.use("fy_catalog").HOLDS
             elif request["method"] == "fixture_home":
@@ -145,11 +163,15 @@ async def main():
                 reply = {}
             elif request["method"] == "fixture_example":
                 light, reply = example(loader), {}
-            elif request["method"] == "fixture_light":  # is it on? With an argument: is the lamp in reach
+            elif (
+                request["method"] == "fixture_light"
+            ):  # is it on? With an argument: is the lamp in reach
                 if request.get("arg") is not None:
                     light.on_the_net = request["arg"]
                 reply = {"on": light.on}
-            elif request["method"] == "fixture_news":  # what the daily look would have found, {id: version}
+            elif (
+                request["method"] == "fixture_news"
+            ):  # what the daily look would have found, {id: version}
                 found = {k: {"state": "update", "latest": v} for k, v in request["arg"].items()}
                 state = fy.settings()
                 state["prefs"] = {**state.get("prefs", {}), "autocheck": True}
@@ -160,7 +182,9 @@ async def main():
                 fy.use("fy_net")._gai = lambda *_: ["93.184.216.34"]
                 loader.net.routes[link] = H.mkzip(files)
                 reply = {}
-            elif request["method"] == "fixture_zip":  # a ZIP in the Downloads folder, from {name: text}
+            elif (
+                request["method"] == "fixture_zip"
+            ):  # a ZIP in the Downloads folder, from {name: text}
                 name, files = request["arg"]
                 reply, folder = {}, pathlib.Path(fy.HOME) / "Downloads"
                 folder.mkdir(exist_ok=True)
@@ -170,8 +194,13 @@ async def main():
                     if request["method"] == "fixture_backend":
                         ask = request["arg"]
                         reply = await fy.backend(ask["plugin"], ask["method"], ask.get("arg"))
-                    elif request["method"] == "fixture_guest":  # what the service sends to the window
-                        reply = {"source": (fy.GUEST.folder / "main.js").read_text() + "\n//# sourceURL=main.js"}
+                    elif (
+                        request["method"] == "fixture_guest"
+                    ):  # what the service sends to the window
+                        reply = {
+                            "source": (fy.GUEST.folder / "main.js").read_text()
+                            + "\n//# sourceURL=main.js"
+                        }
                     elif request["method"] == "fixture_surface":
                         fy.UI_SURFACE = request["arg"]
                         reply = {}
@@ -179,7 +208,9 @@ async def main():
                         (loader.plugins / "TEST" / request["arg"][0]).write_text(request["arg"][1])
                         reply = {}
                     else:
-                        fy.RESTART_AT = None  # Framey has restarted by the time of the next request.
+                        fy.RESTART_AT = (
+                            None  # Framey has restarted by the time of the next request.
+                        )
                         reply = await fy.core(request["method"], request.get("arg"))
                 except Exception as error:
                     reply = {"error": str(error) or type(error).__name__}

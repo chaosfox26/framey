@@ -6,6 +6,7 @@ const bundle = ["inject.js", "fy-registry.js", "fy-shell.js", "fy-launcher.js", 
 	.map(f => readFileSync(resolve(root, f), "utf8"))
 	.join("\n");
 const fanSource = readFileSync(resolve(root, "modules/fan/main.js"), "utf8");
+const german = JSON.parse(readFileSync(resolve(root, "modules/fan/locales/de.json"), "utf8"));
 const COOL = [
 	[40, 32],
 	[50, 38],
@@ -35,13 +36,17 @@ const well = {
 };
 
 /* Opens the real Fan Control page in Framey's window, against a pretend headset. */
-async function openFan(page, change = {}, { layout = "window", navigation = "launcher", size = [800, 720] } = {}) {
+async function openFan(
+	page,
+	change = {},
+	{ layout = "window", navigation = "launcher", size = [800, 720], lang = "" } = {},
+) {
 	page.problems = [];
 	page.on("pageerror", error => page.problems.push(error.message));
 	await page.setViewportSize({ width: size[0], height: size[1] });
 	await page.setContent('<body style="margin:0;background:#080c11"></body>');
 	await page.evaluate(
-		([state, runtime]) => {
+		([state, runtime, strings]) => {
 			window.FY_RUNTIME = { ...runtime, trusted_input: "require" };
 			window.fan = { state, sent: [], reply: null, obey: true };
 			window.fyCall = function (raw) {
@@ -56,14 +61,13 @@ async function openFan(page, change = {}, { layout = "window", navigation = "lau
 						? { order: [], hidden: [] }
 						: ["get", "set", "save", "delete"].includes(req.method)
 							? fan.reply || fan.state
-							: {};
+							: req.method === "locale"
+								? { strings }
+								: {};
 				if (req.id) queueMicrotask(() => window.Framey._reply(req.gen, req.id, reply));
 			}.bind(null);
 		},
-		[
-			{ ...well, ...change },
-			{ panel_navigation: navigation, panel_layout: layout },
-		],
+		[{ ...well, ...change }, { panel_navigation: navigation, panel_layout: layout, lang }, german],
 	);
 	await page.addScriptTag({ content: "(function(__fyt){" + bundle + '\n})("fan-window-fixture");' });
 	await page.addScriptTag({
@@ -271,6 +275,50 @@ test("every warning from the backend has words that fit", async ({ page }) => {
 	}
 });
 
+test("in German every page and every warning is whole", async ({ page }) => {
+	await page.clock.install();
+	const { panel, content } = await openFan(page, {}, { lang: "de" });
+	const press = name => content.getByRole("button", { name, exact: true }).click();
+	const alert = content.getByRole("alert");
+	const whole = async what => {
+		await fits(content);
+		const cut = await content.evaluate(node =>
+			[...node.querySelectorAll(".fan-words>div,.fan-label *,.fan-said,.fan-notice,.fan-notice *,.fan-turns,.fan-b")]
+				.filter(e => e.scrollHeight > e.clientHeight + 2 || e.scrollWidth > e.clientWidth + 1)
+				.map(e => [e.textContent, e.scrollWidth, e.clientWidth, e.scrollHeight, e.clientHeight].join(" ")),
+		);
+		expect(cut, what).toEqual([]);
+	};
+	const shot = name =>
+		process.env.FRAMEY_SHOTS &&
+		panel.screenshot({ path: resolve(process.env.FRAMEY_SHOTS, "fan-de-" + name + ".png") });
+	await expect(content).toContainText("Lüfter bei 50%");
+	await whole("the profiles");
+	await shot("profiles");
+	await press("Eigenes Profil");
+	for (const kind of ["Fest", "Steigend", "Kurve"]) {
+		await press(kind);
+		await whole(kind);
+		await shot(kind);
+	}
+	await press("Zurück zu den Profilen");
+	const say = async (what, change) => {
+		await page.evaluate(c => (window.fan.state = { ...window.fan.state, ...c }), change);
+		await page.clock.runFor(2100);
+		await expect(alert).toContainText(what);
+		await whole(what);
+	};
+	for (const key of Object.keys(german).filter(key => german[key + ".do"] && !key.startsWith("why.")))
+		if (key !== "silent") await say(german[key], { notices: [key] });
+	for (const key of Object.keys(german).filter(key => /^why\.(?!do$)\w+$/.test(key)))
+		await say(german[key], {
+			notices: ["fallback", "max"],
+			applied: { stock: true, fallback: true, reason: key.slice(4) },
+		});
+	await shot("warning");
+	expect(page.problems).toEqual([]);
+});
+
 test("choosing a profile shows it as switching until the fan really changed", async ({ page }) => {
 	const { content } = await openFan(page);
 	await page.evaluate(() => (window.fan.obey = false));
@@ -306,7 +354,7 @@ test("a fallback ends the switch at once and says so", async ({ page }) => {
 });
 
 test("every reason for going back to Valve's control is told in words that fit", async ({ page }) => {
-	const codes = [...fanSource.match(/^const WHY = \{([^]*?)^\};/m)[1].matchAll(/^\t(\w+):/gm)].map(m => m[1]);
+	const codes = [...fanSource.matchAll(/^\t"why\.(\w+)":/gm)].map(m => m[1]).filter(code => code !== "do");
 	expect(codes.length).toBeGreaterThan(5);
 	await page.clock.install();
 	const { content } = await openFan(page);

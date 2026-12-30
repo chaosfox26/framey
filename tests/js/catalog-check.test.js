@@ -59,7 +59,7 @@ const slow = async (replies = {}) => {
 	});
 	await c.open();
 	await c.click("Details: Module first");
-	await c.click("Inspect compatibility");
+	await c.look();
 	await tell(c, step());
 	return { c, done, asked };
 };
@@ -130,7 +130,7 @@ test("an ending without a result is told once: also when nobody looked, and neve
 		await c.open();
 		await c.click("Details: Module first");
 		assert.equal(c.text().includes("Example: the line was cut."), told);
-		assert.ok(c.has("Inspect compatibility"));
+		assert.ok((await c.offers("See what it needs")));
 		c.box.replaceChildren();
 	}
 });
@@ -163,7 +163,7 @@ test("the check stops when asked, also before the first step was heard", async (
 		});
 		await c.open();
 		await c.click("Details: Module first");
-		await c.click("Inspect compatibility");
+		await c.look();
 		if (heard) await tell(c, step());
 		await c.click("Stop the check");
 		assert.deepEqual(stops, [{ job: 4, action: "check" }]);
@@ -191,8 +191,7 @@ test("the steps of an install of the same plugin are not taken for the check's, 
 	going.w.FY_RUNTIME.decky_compat = { profile: 1, import: true };
 	await going.open();
 	await going.click("Details: Module first");
-	await going.click("Review experimental import");
-	await going.click("Import experimental profile");
+	await going.click("Install");
 	await tell(going, step({ action: "import", total: 5, measured: { done: 1, total: 4 } }));
 	await tell(going, step({ measured: { done: 9, total: 10 } }));
 	assert.match(going.text(), /Downloading, 25%/);

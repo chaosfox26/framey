@@ -16,6 +16,7 @@ const createFrameyDeckyControls = function ({
 	buttons,
 }) {
 	const h = R.createElement;
+	const { addSearch, ...own } = parts || {};
 	const children = p => p.children;
 	const reported = new Set();
 	const reportOnce = name => {
@@ -235,7 +236,7 @@ const createFrameyDeckyControls = function ({
 		DialogButton: button,
 		DialogButtonPrimary: button,
 		DialogButtonSecondary: button,
-		...parts,
+		...own,
 		...(menus
 			? {
 					Menu: menus.Menu,
@@ -360,6 +361,7 @@ const createFrameyDeckyControls = function ({
 		},
 		...options.pages?.parts, // Inside Steam: what changes Steam's own pages.
 	};
+	addSearch?.(dfl);
 	const asTheyAre = [
 		menus?.Menu,
 		menus?.MenuGroup,

@@ -4,11 +4,12 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	const kit = core && core.homeKit;
 	if (!kit || !framey.pages || framey.pages.home) return;
-	const { add, node, obj } = kit;
+	const { add, node, obj } = kit,
+		T = core.word;
 	const TABS = [
-		["plugins", "Plugins"],
-		["store", "Store"],
-		["settings", "Settings"],
+		["plugins", "h.plugins"],
+		["store", "h.store"],
+		["settings", "h.settings"],
 	];
 	let live = null;
 	const leave = () => {
@@ -74,27 +75,27 @@
 				logo.src = window.FY_ICON_URL;
 				bar.append(logo);
 			}
-			TABS.forEach(([id, label]) => {
-				const e = button("fyh-tab fyh-way", label, () => tab(id), node("", label));
+			TABS.forEach(([id, key]) => {
+				const e = button("fyh-tab fyh-way", T(key), () => tab(id), node("", T(key)));
 				e.setAttribute("aria-current", id === current ? "page" : "false");
 				e.setAttribute("aria-selected", String(id === current));
 				bar.append(e);
 			});
 			return add(bar, closer());
 		};
-		const loading = id => show([tabsBar(id), node("fyh-none fyh-late", "Loading…")]);
+		const loading = id => show([tabsBar(id), node("fyh-none fyh-late", T("h.loading"))]);
 		const unavailable = (id, message) =>
 			show([
 				tabsBar(id),
 				node("fyh-none", message),
 				foot(
-					act("Try again", () => tab(id), "fyh-go"),
-					act("Report", () => reportProblem(message, "home_load_failed")),
+					act(T("h.try_again"), () => tab(id), "fyh-go"),
+					act(T("h.report"), () => reportProblem(message, "home_load_failed")),
 				),
 			]);
 		const tab = (id, at, message, tone) => {
 			const page = ui.pages[id];
-			if (!page) return unavailable(id, "This page did not load. Update or reinstall Framey.");
+			if (!page) return unavailable(id, T("h.this_page_did_not_load"));
 			return page.open(at, message, tone);
 		};
 
@@ -120,13 +121,16 @@
 		if (core.homePages && core.homePages.dev) ui.pages.dev = core.homePages.dev(ui);
 		if (core.homePages && core.homePages.devices) ui.pages.devices = core.homePages.devices(ui);
 		const past = recall(),
-			wanted = core.homePlugin || past.plugin;
+			dots = core.homePlugin,
+			wanted = dots || past.plugin;
 		core.homePlugin = "";
 		const land = () => {
 			if (ui.pages.devices && ui.pages.devices.wanted()) return ui.pages.devices.open();
 			if (news.left && ui.pages.plugins) return ui.pages.plugins.leftBehind(obj(news.left));
 			if ((wanted || past.added) && ui.pages.plugins) {
 				ui.loading("plugins");
+				/* The dots on a plugin's page lead to its list, unless there is something to say about it first. */
+				if (dots && !news.message) return ui.pages.plugins.menu(dots);
 				return wanted ? ui.pages.plugins.find(wanted, news.message, news.tone) : ui.pages.plugins.added(past.added);
 			}
 			if (past.arrived && ui.pages.plugins) return ui.pages.plugins.arrived(past.arrived, news.message);
@@ -136,6 +140,7 @@
 			return tab("plugins", past.page, news.message, news.tone);
 		};
 		const landed = land();
+		if (core.remoteNews) core.remoteNews();
 		forgetNews();
 		return landed;
 	};

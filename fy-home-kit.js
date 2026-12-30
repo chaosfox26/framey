@@ -4,11 +4,12 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || core.homeKit) return;
+	const T = core.word;
 	const PER_PAGE = 4,
-		UNCHANGED = "That did not change. Try again.",
-		/* So many letters fit beside a button at the bottom, on two lines. */
-		BESIDE = 45;
+		UNCHANGED = T("h.that_did_not_change");
 	const { icon } = core.tools;
+	/* How many letters fit depends on the language and the font, so what is on screen is measured. */
+	const cutOff = e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1;
 
 	/* Taken before any plugin starts, because a script can replace what all texts share. */
 	const { apply } = Reflect,
@@ -23,12 +24,23 @@
 	const fit = (plugin, installed) =>
 		core.fit
 			? core.fit(plugin, installed)
-			: { status: "ask", label: "Framey could not check this plugin", short: "Not checked", lines: [] };
-	const failure = reply => plain(text(reply.error, 600) || text(obj(reply.error).message, 600)) || "That did not work.";
+			: { status: "ask", label: T("h.could_not_check"), short: T("f.not_checked"), lines: [] };
+	/* Above an Install that says what it means there is less room, and the card's title already says what the line left out says. */
+	const brief = result => {
+		const leave = { ask: 2, likely: 0 }[result.status];
+		return { ...result, lines: result.lines.filter((_, at) => at !== leave) };
+	};
+	/* The English word for this one, or nothing when it is English already. Somebody who is lost in a language can read it. */
+	const inEnglish = key => {
+		const english = core.listIn("en").get(key);
+		return english === T(key) ? "" : english;
+	};
+	const failure = reply =>
+		plain(text(reply.error, 600) || text(obj(reply.error).message, 600)) || T("h.that_did_not_work");
 	const call = (method, arg) =>
 		core.call(method, arg).then(
 			reply => (reply && typeof reply === "object" ? reply : {}),
-			error => ({ error: text(error && error.message) || "Framey did not answer. Try again." }),
+			error => ({ error: text(error && error.message) || T("h.framey_did_not_answer") }),
 		);
 
 	const style = document.createElement("style");
@@ -36,7 +48,7 @@
 	const P = '.fy-panel[data-fy-home="true"]';
 	style.textContent = `
 ${P}{background:#101018!important;border-radius:32px!important;box-shadow:0 12px 36px #0006!important;padding:12px!important}
-${P}>.fy-panel-header,${P}>[role="tablist"],${P}>[aria-label="Page navigation"]{display:none!important}
+${P}>.fy-panel-header,${P}>[role="tablist"],${P}>.fy-turn{display:none!important}
 ${P}>[role="tabpanel"]{padding:0!important;overflow:hidden!important;display:flex}
 ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column;font:400 20px/1.3 "Motiva Sans","Noto Sans",system-ui,sans-serif;color:#fff}
 .fyh svg{display:block;flex:none}
@@ -51,11 +63,14 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-b[hidden]{display:flex;visibility:hidden}
 .fyh-top{display:flex;align-items:center;flex:none;height:72px;padding-left:14px}
 .fyh-logo{width:56px;height:56px;flex:none;margin-right:5px}
-.fyh-tab{padding:0 13px;font-size:24px;font-weight:600;color:#a9a9bd}
+.fyh-tab{flex:none;padding:0 13px;font-size:24px;font-weight:600;white-space:nowrap;color:#a9a9bd}
 .fyh-tab[aria-selected="true"]{color:#fff}
+.fyh-tight>.fyh-logo{display:none}
+.fyh-tight>.fyh-tab{padding:0 8px;font-size:19px}
 .fyh-tab[aria-selected="true"]::after{content:"";position:absolute;left:13px;right:13px;bottom:6px;height:4px;border-radius:2px;background:linear-gradient(135deg,#5585ff,#d940b8)}
 .fyh-icon{width:72px;flex:none;justify-content:center;color:#a9a9bd}
 .fyh-icon svg{width:28px}
+.fyh-globe{width:auto;min-width:72px;gap:8px;padding:0 10px;font-size:19px}
 .fyh-back{margin:0 4px 0 -8px}
 .fyh-end{margin-left:auto}
 .fyh-title{flex:1;min-width:0;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -88,6 +103,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-foot{margin-top:auto;flex:none;height:68px;display:flex;align-items:center;gap:12px;padding:0 2px 0 14px}
 .fyh-act{flex:none;padding:0 23px;font-size:22px;font-weight:600;background:#1d1d2b;white-space:nowrap}
 .fyh-foot>.fyh-icon~.fyh-act{padding:0 13px}
+.fyh-foot.fyh-tight{gap:8px}
+.fyh-tight>.fyh-act{padding:0 11px;font-size:19px}
 [data-by] .fyh-act:hover,[data-by] .fyh-act:focus{background-color:#1d1d2b}
 [data-by] .fyh-b.fyh-go{background:#4168d8}
 [data-by] .fyh-b.fyh-stop{background:#b93449}
@@ -102,6 +119,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-head .fyh-name{font-size:28px;line-height:36px}
 .fyh-text{margin:14px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .fyh-why{-webkit-line-clamp:7}
+.fyh-whole{-webkit-line-clamp:5}
 .fyh-long{margin:0;font-size:22px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 .fyh-card{margin-top:14px;padding:12px 18px 14px;border-radius:22px;background:#1d1d2b}
 .fyh-bare{margin-top:4px;padding:0;background:none}
@@ -157,7 +175,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		add(
 			node("fyh-words" + (item.maker ? " fyh-made" : "")),
 			node("fyh-name", item.name),
-			item.maker && node("fyh-maker", "By " + item.maker),
+			item.maker && node("fyh-maker", T("h.by", { maker: item.maker })),
 			sub && node("fyh-sub " + (tone ? "fyh-" + tone : ""), sub),
 		);
 
@@ -189,7 +207,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 	const say = ({ message, why }, lasting) => {
 		/* A long reason, and one that waited, stays until it is dismissed, so it can be read to its end. */
 		if (why && framey.notify && (lasting || why.length > 90)) framey.notify({ title: message, body: why, duration: 0 });
-		else framey.toast(why ? message + ": " + why : message, SHOWN);
+		else framey.toast(why ? T("h.because", { message, why }) : message, SHOWN);
 		setTimeout(() => keep(late()), SHOWN + 100);
 	};
 	/* The strip of tiles is no place for news: it would cover the tiles, and nobody would read it there. */
@@ -236,12 +254,18 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			endings.splice(0).forEach(stop => stop());
 		};
 		/* Each screen gets a turn. A reply for an older screen is dropped. */
+		/* In other languages the names of tabs and buttons can be longer. A row that is too wide gets smaller letters. */
+		const tighten = () =>
+			box.querySelectorAll(".fyh-top,.fyh-foot").forEach(e => {
+				if (e.scrollWidth > e.clientWidth) e.classList.add("fyh-tight");
+			});
 		const show = (nodes, back = null) => {
 			left();
 			goBack = back;
 			pressed = null;
 			setBusy(false);
 			keepFocus(() => box.replaceChildren(...[...nodes, line()].filter(Boolean)));
+			tighten();
 			return turn;
 		};
 		/* Runs change, which draws a part again. The focus goes to the same control, or to the first if that is gone. */
@@ -298,11 +322,11 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			if (disabled) e.setAttribute("aria-disabled", "true");
 			return e;
 		};
-		const closer = () => iconButton("close", "Close", () => core.closePanel(), "fyh-end fyh-way");
+		const closer = () => iconButton("close", T("c.close"), () => core.closePanel(), "fyh-end fyh-way");
 		const top = (back, title, extra) =>
 			add(
 				node("fyh-top"),
-				iconButton("back", "Back", back, "fyh-back fyh-way"),
+				iconButton("back", T("c.back"), back, "fyh-back fyh-way"),
 				typeof title === "string" ? node("fyh-title", title) : title,
 				extra,
 				closer(),
@@ -319,7 +343,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 				node("fyh-row" + (item.off ? " fyh-off" : "")),
 				button(
 					"fyh-open" + (item.byHand ? " fyh-hand" : ""),
-					[item.name, item.maker && "By " + item.maker, item.sub, item.tag].filter(Boolean).join(", "),
+					[item.name, item.maker && T("h.by", { maker: item.maker }), item.sub, item.tag].filter(Boolean).join(", "),
 					run,
 					tile(item, index, item.off || item.plain),
 					words(item, item.sub, item.tone),
@@ -349,25 +373,39 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		/* quiet leaves out "1 of 2", to give a message that room. */
 		const pager = (at, count, go, quiet) => {
 			if (count < 2) return null;
-			const before = iconButton("back", "Previous page", () => go(at - 1)),
-				after = iconButton("next", "Next page", () => go(at + 1));
+			const before = iconButton("back", T("h.previous_page"), () => go(at - 1)),
+				after = iconButton("next", T("h.next_page"), () => go(at + 1));
 			before.hidden = at === 0;
 			after.hidden = at === count - 1;
-			return add(node("fyh-pages"), before, !quiet && node("", at + 1 + " of " + count), after);
+			return add(node("fyh-pages"), before, !quiet && node("", T("h.page_of", { page: at + 1, total: count })), after);
 		};
 		/* Long text turns pages, because nothing in Framey scrolls. */
 		const reader = (title, value, back, more = null, at = 0) => {
 			const pieces = [];
 			let rest = text(value, 20000);
+			/* A page holds ten lines. English fills them with 380 letters, others with fewer. */
+			const probe = node("fyh-long"),
+				room = add(node("fyh-about"), probe);
+			room.style.cssText = "position:absolute;visibility:hidden;box-sizing:border-box;width:" + box.clientWidth + "px";
+			box.append(room);
+			const tooTall = end => {
+				probe.textContent = rest.slice(0, end).trim();
+				return probe.offsetHeight > 320;
+			};
+			const upTo = most => {
+				const space = rest.lastIndexOf(" ", most);
+				return space < most / 2 ? most : space;
+			};
 			while (rest) {
-				let end = rest.length <= 380 ? rest.length : rest.lastIndexOf(" ", 380);
-				if (end < 200) end = Math.min(380, rest.length);
+				let end = rest.length <= 380 ? rest.length : upTo(380);
+				while (end > 40 && tooTall(end)) end = upTo(Math.floor(end * 0.9));
 				const lines = rest.slice(0, end).split("\n");
 				if (lines.length > 10) end = lines.slice(0, 10).join("\n").length;
 				pieces.push(rest.slice(0, end).trim());
 				rest = rest.slice(end).trim();
 			}
-			const page = pieces[at] || "Nothing to show.";
+			room.remove();
+			const page = pieces[at] || T("h.nothing_to_show");
 			show(
 				[
 					top(back, title),
@@ -382,7 +420,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		};
 		const working = (title, item, index, line, back) => {
 			const bar = node("fyh-bar"),
-				said = node("fyh-text fyh-soft", "You can close Framey. This will carry on."),
+				said = node("fyh-text fyh-soft", T("h.you_can_close_framey")),
 				under = foot();
 			bar.append(document.createElement("i"));
 			bar.setAttribute("role", "progressbar");
@@ -423,25 +461,48 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 				context.plugin = { name: text(plugin.name, 120), version: text(plugin.version, 120), source: "local" };
 			return core.report(context);
 		};
-		const problem = (title, message, back, again, plugin, code = "home_action_failed") =>
-			show(
+		const problem = (title, message, back, again, plugin, code = "home_action_failed") => {
+			const why = node("fyh-text fyh-why", message),
+				report = act(T("h.report"), () => reportProblem(message, code, plugin));
+			const at = show(
 				[
 					top(back, title),
-					add(node("fyh-about"), node("fyh-long fyh-bad", "That did not work."), node("fyh-text fyh-why", message)),
-					foot(
-						again && act("Try again", again, "fyh-go"),
-						message.length > 240 &&
-							act("Read all", () => reader(title, message, () => problem(title, message, back, again, plugin, code))),
-						act("Report", () => reportProblem(message, code, plugin)),
-					),
+					add(node("fyh-about"), node("fyh-long fyh-bad", T("h.that_did_not_work")), why),
+					foot(again && act(T("h.try_again"), again, "fyh-go"), report),
 				],
 				back,
 			);
+			const all = () => reader(title, message, () => problem(title, message, back, again, plugin, code));
+			if (cutOff(why)) report.before(act(T("h.read_all"), all));
+			tighten();
+			return at;
+		};
 
-		/* A short failure fits beside the buttons, or on a plugin's page, which has a line for it. A long one gets a screen of
-		   its own instead of being cut off. */
-		const failedOn = (title, redraw, back, plugin) => error =>
-			error.length > (plugin ? 50 : BESIDE) ? problem(title, error, back, null, plugin) : redraw(error);
+		/* A message must be readable to its end. If it is cut off, these controls give it their room, one after the other. */
+		const makeRoom = (line, ...others) =>
+			others.filter(Boolean).forEach(e => cutOff(line) && keepFocus(() => e.remove()));
+
+		/* Where the message is cut off beside a button that has a shorter word for itself, the button says that. */
+		const shorten = (line, button, label) => {
+			if (!cutOff(line)) return;
+			button.setAttribute("aria-label", label);
+			button.lastChild.textContent = label;
+		};
+
+		/* A failure is said where the person is looking. One that is cut off there gets a screen of its own. redraw gives a
+		   promise if it has to ask the service first. */
+		/* The line that shows this failure now, or only its beginning. */
+		const failedLine = error =>
+			[...box.querySelectorAll(".fyh-said,.fyh-text,.fyh-who")].find(
+				e => e.textContent && error.startsWith(e.textContent),
+			);
+		const failedOn =
+			(title, redraw, back, plugin, again = null, code) =>
+			error =>
+				Promise.resolve(redraw(error)).then(() => {
+					const line = failedLine(error);
+					if (line && (cutOff(line) || line.textContent !== error)) problem(title, error, back, again, plugin, code);
+				});
 
 		/* Arrow keys go to the nearest control that way, so a controller works as well as a pointer. */
 		box.onkeydown = ev => {
@@ -517,6 +578,9 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			report: reportProblem,
 			problem,
 			failedOn,
+			failedLine,
+			makeRoom,
+			shorten,
 			tell,
 			onScreen,
 		};
@@ -525,12 +589,14 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		tellLate,
 		PER_PAGE,
 		UNCHANGED,
-		BESIDE,
+		cutOff,
 		obj,
 		list,
 		text,
 		plain,
 		fit,
+		brief,
+		inEnglish,
 		failure,
 		call,
 		node,

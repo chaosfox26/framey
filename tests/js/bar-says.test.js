@@ -215,21 +215,39 @@ test("on a full bar the reason is still shown, inside the bar", () => {
   } finally { env.close(); }
 });
 
-test("what a restart was for is said once, by the next button in the same page", () => {
+/* The next Framey's button, in a page where this was left "ago" milliseconds before. */
+const nextButton = ago => {
   const env = boot();
+  const calls = [];
+  env.onCall(raw => calls.push(JSON.parse(raw)));
+  if (ago !== null) env.window.sessionStorage.fyReopen = env.window.Date.now() - ago;
+  env.bar.dispose();
+  env.load("bar.js");
+  env.asked = () => calls.filter(call => call.method === "toggle" && call.arg.again);
+  return env;
+};
+test("after a restart from its window, Framey is asked once to open again", () => {
+  const env = nextButton(8000);
   try {
-    assert.equal(env.button.textContent, "Framey", "nothing to say");
-    env.window.sessionStorage.fyAfter = WHY;
-    env.bar.dispose();
-    env.load("bar.js");
-    const { button } = env.window.FYBar;
-    assert.equal(button.textContent, WHY);
-    assert.equal(button.getAttribute("aria-label"), WHY);
+    assert.equal(env.asked().length, 1);
+    assert.ok(env.asked()[0].arg.anchor_x > 0 && env.asked()[0].arg.anchor_x < 0.2, "above the button");
     env.window.FYBar.dispose();
     env.load("bar.js");
-    assert.equal(env.window.FYBar.button.textContent, "Framey", "not a second time");
+    assert.equal(env.asked().length, 1, "not a second time");
   } finally {
     env.window.FYBar.dispose();
     env.window.close();
+  }
+});
+test("nothing opens by itself after an ordinary start, or long after such a restart", () => {
+  for (const ago of [null, 180000, -5000]) {
+    const env = nextButton(ago);
+    try {
+      assert.equal(env.asked().length, 0);
+      assert.equal(env.window.sessionStorage.fyReopen, undefined);
+    } finally {
+      env.window.FYBar.dispose();
+      env.window.close();
+    }
   }
 });

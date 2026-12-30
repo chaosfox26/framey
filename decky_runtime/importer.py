@@ -16,7 +16,7 @@ from collections.abc import Mapping
 import fy_pkg
 from fy_catalog import CatalogError
 from .catalog import inspect_archive, package_entries
-from . import scripts, wrapper
+from . import headers, programs, scripts, wrapper
 from .package import Saved, need_room, opened, pieces
 from .compat import decky_flags, steam_door
 
@@ -75,7 +75,8 @@ class _Files(Mapping):
     def runnable(self, name):
         info = self._entries[name]
         with self._archive.open(info) as source:
-            return scripts.may_run(info, source.read(scripts.START))
+            start = source.read(scripts.START)
+        return headers.made_for(start) == programs.HERE or scripts.may_run(info, start)
 
     def copy(self, name, output):
         """Write one file to disk in pieces; returns its SHA-256."""
@@ -132,10 +133,8 @@ def _report(contents, expected_hash):
         reasons.append(decision["note"])
     if assessment["steam_door"]:
         reasons.append(steam_door.NOTE)
-    if assessment["native_binary_count"]:
-        reasons.append("Native binaries need a separately verified compatibility profile")
-    if package.get("remote_binary"):
-        reasons.append("Remote binary downloads are not supported by the initial profile")
+    if assessment["programs"]["why"]:
+        reasons.append(assessment["programs"]["why"])
     if not assessment["has_frontend"]:
         reasons.append("An original dist/index.js frontend is required")
     elif files.size("dist/index.js") > PAGE_MAX:
@@ -158,6 +157,7 @@ def _report(contents, expected_hash):
         "state": "experimental" if not reasons else "unsupported",
         "reasons": reasons,
         "note": decision["note"] if decision["allowed"] else "",
+        "administrator": decision["right"],
         "runtime_verified": False,
         "native_binary_count": assessment["native_binary_count"],
         "architecture": assessment["architecture"],
@@ -226,8 +226,11 @@ def let_run(root, name):
     path.chmod(0o755)
 
 
-def import_plugin(data, expected_hash, destination, pid):
-    """Wrap a verified original archive as an explicit experimental Framey module."""
+def import_plugin(data, expected_hash, destination, pid, brought=None):
+    """Wrap a verified original archive as an explicit experimental Framey module.
+
+    brought: the files that programs.fetch returned, by path; each takes its place in the plugin.
+    """
     if (
         not isinstance(pid, str)
         or not fy_pkg.ID.fullmatch(pid)
@@ -244,13 +247,15 @@ def import_plugin(data, expected_hash, destination, pid):
     with opened(data) as file:
         contents = _contents(file, expected_hash)
         need_room(dest.parent, contents[0]["unpacked_bytes"], "unpack")
-        return _put(contents, expected_hash, dest, pid)
+        return _put(contents, expected_hash, dest, pid, brought or {})
 
 
-def _put(contents, expected_hash, dest, pid):
-    report, files = _report(contents, expected_hash), contents[1]
+def _put(contents, expected_hash, dest, pid, brought):
+    report, files, here = _report(contents, expected_hash), contents[1], contents[0]["programs"]
     if not report["eligible"]:
         raise ImportError("; ".join(report["reasons"]), "unsupported_profile")
+    if {need["path"] for need in here["needs"]} != set(brought):
+        raise ImportError("Its programs have to be fetched first", "programs_missing")
     try:
         files["dist/index.js"].decode("utf-8")
     except UnicodeError as error:
@@ -261,11 +266,16 @@ def _put(contents, expected_hash, dest, pid):
         original.mkdir(parents=True)
         copied = {"original_files": {}, "left_out": files.left_out}
         for name in files:
+            if name in brought:
+                continue
             output = original.joinpath(*name.split("/"))
             output.parent.mkdir(parents=True, exist_ok=True)
             copied["original_files"][name] = files.copy(name, output)
-            if files.runnable(name):
+            if name not in here["left"] and files.runnable(name):
                 let_run(original, name)
+        if brought:
+            copied["programs"] = programs.place(original, here["needs"], brought)
+            copied["original_files"].update({x["path"]: x["sha256"] for x in copied["programs"]})
         wrapper.write(stage, report, files, pid, copied)
         # Reserve rather than replacing any preexisting destination, including empty directories.
         try:
@@ -278,7 +288,12 @@ def _put(contents, expected_hash, dest, pid):
         except BaseException:
             shutil.rmtree(dest)
             raise
-    return {**report, "id": pid, "destination": str(dest)}
+    return {
+        **report,
+        "id": pid,
+        "destination": str(dest),
+        "programs": copied.get("programs", []),
+    }
 
 
 def main(argv=None):

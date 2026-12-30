@@ -36,6 +36,7 @@ Each plugin has a switch to turn it on or off. Pick a plugin to see its card, wh
 | More tools | Versions, order, hiding, freezing and repair. |
 | Go back a version | Undoes the last update. It takes the place of **More tools** while the older version is still kept. |
 | Messages in Steam | Turns off the messages this plugin shows while Framey is closed. The switch is here once the plugin has sent one, and always in **More tools** under **More options**. |
+| Take back rights | Only for a plugin with administrator rights. They are gone at once, its settings stay, and it does not run until you press **Give rights**. If it also has code of its own in Steam, look under **What it may do**. |
 | Remove | Takes it off. Its settings are kept unless you also choose **Delete its settings too**. A plugin can tidy up after itself only while it is on. If it had something to tidy up and could not, Framey says so. |
 
 The same tools are always under **Settings > Advanced > Plugin tools**. Some words there:
@@ -89,16 +90,20 @@ For plugins made for Decky Loader, see [Decky plugins](decky.md).
 
 ## Updates
 
-**Plugins.** Press **Check for updates** at the bottom of the Plugins tab, then **Update**. Framey unpacks and checks the new version before it touches the old one. If the new one will not start, the old one is put back.
+**Plugins.** Press **Check for updates** at the bottom of the Plugins tab, then **Update 3**, or however many there are: one press updates all of them, wherever they came from. If one cannot be updated, the others still are, and the page says which one and why. Framey unpacks and checks the new version before it touches the old one. If the new one will not start, the old one is put back.
 
-**Framey.** Go to **Settings > Updates**. The new version is tried before it replaces yours, then Framey restarts. If the copy from before your last update is still there, Framey asks before it deletes it. To read what is new, open **Versions and notes** there. To undo an update, choose **Roll back** on that page. If no copy of a newer version is kept, the page offers **Use Framey 1.0.1**, the version from before the new Framey. Your plugins and settings stay. Plugins made for the new Framey do not work there, nor does the page of the new Fan Control, so choose Stock there first. Only the Framey App brings the new Framey back.
+**Framey.** Go to **Settings > Updates**. The new version is tried before it replaces yours, then Framey restarts. Your Framey from before is kept, so you can go back to it. To read what is new, open **Versions and notes** there. To undo an update, choose **Roll back** on that page. If no copy of a newer version is kept, the page offers **Use Framey 1.0.1**, the version from before the new Framey. Your plugins and settings stay. Plugins made for the new Framey do not work there, nor does the page of the new Fan Control, so choose Stock in Fan Control first. Only the Framey App brings the new Framey back.
 
-After you add a plugin, Framey asks once whether it may look for updates every day. Without your yes it looks only when you ask. You can change this at any time in **Settings > Updates**:
+Framey looks for updates once a day, from the start. It only looks and tells you: nothing is installed until you press **Update**. The first look comes a few minutes after Framey started, and without internet Framey works the same. If you turned the look off before, or said no to it, it stays off.
 
-- **Check every day** looks once a day. It never installs anything.
+Framey asks GitHub for the newest versions of itself and of your plugins, and sends nothing about you. As with every website, GitHub sees your internet address and what was asked for. Plugins from Decky's store are looked up at that store.
+
+You can change this at any time in **Settings > Updates**:
+
+- **Check every day** turns the look on or off. Off, Framey looks only when you ask.
 - **Framey updates** and **Plugin updates** show a message when one is ready. They need the daily check. Everything found comes in one message, once for each version.
 - A dot on Framey's button in Steam's bar and on its tile means something is ready. **Settings** shows how many. Turning the daily check off takes the dot away.
-- Plugins from the Decky Store are looked up too, while Decky plugins are turned on. Their update opens in the Decky Store.
+- Plugins from the Decky Store are looked up too, while Decky plugins are turned on. They are updated with the others.
 
 **SteamOS and Steam.** Framey and your plugins are in your home folder, which a SteamOS update does not replace, so there is nothing to prepare or reinstall. If an update changes a part of Steam that Framey needs, Framey opens inside Steam where it can and says why. [After an update](steamos-updates.md) has the details.
 
@@ -106,7 +111,7 @@ One exception, for your headset's cooling: **Fan Control 1.0.2 or older** can le
 
 **Test versions.** A test version of Framey has new things early, but it is tried less and can go wrong. To get them, turn on **Settings > Updates > Test versions** (on the second page), then check for updates. Turning it on or off installs nothing by itself, and your choice stays after an update. To go back, turn it off and check again: Framey offers the newest finished version, and asks first if that one is older than yours. Finished versions from before 1.0.2 cannot be put in this way; **Versions and notes** has the way back to those.
 
-This is about Framey only. For test versions of plugins, set `"channel": "prerelease"` in `loader.json` and create the `developer` file. Both are described under [Files Framey keeps](#files-framey-keeps).
+This is about Framey only. **Plugin test versions**, below it on the same page, does the same for plugins whose makers offer such versions. A plugin that went wrong goes back from its own list, with **Go back a version**.
 
 **What is checked.** All downloads use `https`. A plugin from the Store must match the exact copy that was listed. An ordinary plugin update comes from the plugin's own GitHub project, and has no checksum to compare. Neither proves who made it. Only Fan Control's releases carry a signature that is checked. Framey's own updates do not.
 
@@ -115,7 +120,8 @@ This is about Framey only. For test versions of plugins, set `"channel": "prerel
 | Page | What is there |
 |---|---|
 | Updates | See above. |
-| Decky plugins | Turns support for Decky plugins on or off. Off by default. See [Decky plugins](decky.md). |
+| Decky plugins | Turns support for Decky plugins on or off. The first look at their list in the Store turns it on. See [Decky plugins](decky.md). |
+| Advanced > Remote access | Whether computers in your network can sign in to this headset (SSH), which the Framey App needs. You can turn it on here. You turn it off in Steam, with **Enable Developer Mode**, which also ends remote desktop and Steam's other tools for developers. If something else turns it on, Framey says so when you next open its window. There is no message when it was turned on before you first opened Framey's window. |
 | Advanced > Plugin tools | The detailed plugin list. |
 | Advanced > Memory | How many plugins may run their background part at once, 1 to 3. |
 | Advanced > Upkeep checks | Whether to look up if a plugin's project is still active. |
@@ -250,19 +256,22 @@ By hand:
 
 ```sh
 systemctl --user disable --now framey.service
+python3 -I -B ~/framey/fy_admin.py leave
 rm -r ~/.config/systemd/user/framey.service ~/framey
 rm -rf ~/framey.bak ~/framey.bak.prev ~/framey.broken ~/framey.new ~/framey.next
 rm -rf ~/.config/framey ~/.local/share/framey ~/.local/state/framey
 ```
 
-The last line deletes every plugin's settings and files. Skip it to keep them.
+The second line takes away the part for administrator rights, with every plugin that has such rights and the settings of those plugins. Without that part it does nothing. If it says that something went wrong, run it again before you delete the folders: afterwards only the App's **Remove** can do it.
+
+The last line deletes the settings and files of all other plugins. Skip it to keep them.
 
 Folders called `~/framey.kept-` and eight more characters are older copies that were set aside. Plugins can be in them, so look inside before you delete them.
 
 ## Privacy and safety
 
 - **Plugins are trusted code.** A plugin can read your files and change what Steam shows. Framey keeps a crash in one plugin from stopping the others. That is not a sandbox, and it does not stop a harmful plugin.
-- **Who Framey talks to.** GitHub, for the Store, updates and upkeep checks. Decky's public store, only when you open it. The pictures on Store cards come from the same places: GitHub (`raw.githubusercontent.com`) for Framey's list, and Decky's own file server (`cdn.tzatzikiweeb.moe`) for Decky's. They see your IP address, that Framey asks, and which file was asked for, so also which cards you looked at. Nothing else is sent, and a picture is not asked for again while it is saved on the headset. Framey collects no statistics about you.
+- **Who Framey talks to.** GitHub, for the Store, updates and upkeep checks. Decky's public store, when you open it, and in the daily look for updates while Decky plugins are on and you have one from there. The pictures on Store cards come from the same places: GitHub (`raw.githubusercontent.com`) for Framey's list, and Decky's own file server (`cdn.tzatzikiweeb.moe`) for Decky's. They see your IP address, that Framey asks, and which file was asked for, so also which cards you looked at. Nothing else is sent, and a picture is not asked for again while it is saved on the headset. Framey collects no statistics about you.
 - **Reports and diagnostics** hide the private details Framey recognises. Read them before you share them.
 - **Steam's debug port** (`127.0.0.1:8080`) is how Framey reaches Steam. Framey does not open it.
 

@@ -101,7 +101,7 @@ class FactTests(unittest.TestCase):
     """Some files keep their own copy of a fact. Every copy must match fy_platform."""
 
     def sources(self):
-        files = [*ROOT.glob("*.py"), *(ROOT / "decky_runtime").rglob("*.py")]
+        files = [*ROOT.glob("*.py"), *(ROOT / "inside_steam").glob("*.py"), *(ROOT / "decky_runtime").rglob("*.py")]
         names = [path.relative_to(ROOT).as_posix() for path in files]
         return {name: constants(name) for name in names if name != "fy_platform.py"}
 
@@ -160,7 +160,7 @@ class FactTests(unittest.TestCase):
 
     def test_the_decky_table_calls_steams_windows_the_same(self):
         """The Decky package carries its own table, because it is updated by itself."""
-        table = ROOT / "decky_runtime/steam/layout-table.json"
+        table = ROOT / "inside_steam/layout-table.json"
         if not table.is_file():
             self.skipTest("this copy has no such table yet")
         parts = json.loads(table.read_text(encoding="utf-8"))["parts"]
@@ -357,7 +357,10 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
             manifest = staticmethod(lambda folder: {"id": folder.name})
 
         host = Host()
-        with mock.patch.object(platform, "LINK_OPENER", "/nonexistent/opener"):
+        with (
+            mock.patch.object(platform, "LINK_OPENER", "/nonexistent/opener"),
+            mock.patch.object(platform, "has_browser", lambda: True),
+        ):
             result = await fy_browser.open_url(
                 host, {"pid": "sample", "url": "https://example.com/"}
             )

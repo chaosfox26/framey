@@ -6,6 +6,8 @@
 	try {
 		Object.defineProperty(window, "fyCall", { value: fyCall, writable: false, configurable: true });
 	} catch (error) {}
+	/* The service puts these few words here in the chosen language. */
+	const say = words => (window.FY_SAID || {})[words] || words;
 	let mountTimer = 0;
 	let disposed = false;
 	let mountAttempts = 0;
@@ -48,7 +50,7 @@
 			if (on) button.setAttribute("aria-busy", "true");
 			else button.removeAttribute("aria-busy");
 			endNote();
-			label.textContent = on ? "Opening Framey" : "Framey";
+			label.textContent = on ? say("Opening Framey") : "Framey";
 			positionLabel();
 		},
 		// Why a press did not open Framey. Nothing else is on screen to say it.
@@ -157,8 +159,9 @@
 		);
 		label.style.setProperty("--y", Math.min(0, innerHeight - 2 - (buttonBounds.top + 44 + label.offsetHeight)) + "px");
 	};
-	const togglePanel = () => {
-		if (disposed) return;
+	const ask = arg => fyCall(stringify({ id: 0, plugin: "_core", method: "toggle", arg }));
+	// Where the button is in the bar, from 0 to 1. Framey's window opens above it.
+	const anchor = () => {
 		const bounds = button.getBoundingClientRect();
 		const viewportWidth = innerWidth;
 		let anchorX = 0.5;
@@ -172,7 +175,10 @@
 			const position = (bounds.left + bounds.width / 2) / viewportWidth;
 			if (Number.isFinite(position)) anchorX = Math.max(0, Math.min(1, position));
 		}
-		fyCall(stringify({ id: 0, plugin: "_core", method: "toggle", arg: { anchor_x: anchorX } }));
+		return anchorX;
+	};
+	const togglePanel = () => {
+		if (!disposed) ask({ anchor_x: anchor() });
 	};
 	button.addEventListener("mouseenter", positionLabel);
 	button.addEventListener("focus", positionLabel);
@@ -217,7 +223,7 @@
 	const tellPlace = found => {
 		if (place === found) return;
 		place = found;
-		fyCall(stringify({ id: 0, plugin: "_core", method: "toggle", arg: { place } }));
+		ask({ place });
 	};
 	// Steam's bar has a new shape: show the button in a free spot of the same page instead.
 	const floatButton = () => {
@@ -251,7 +257,7 @@
 			return;
 		}
 		if (place) return;
-		showNote(MOVED);
+		showNote(say(MOVED));
 		tellPlace("moved");
 	};
 	// Steam may keep redrawing its bar. Never answer it more than 20 times in 10 seconds.
@@ -295,10 +301,10 @@
 	window.FYObs = observer;
 	mountButton();
 	observer.observe(document.body, { childList: true, subtree: true });
-	// Left here by the Framey before this one: why it started again (leave_word in fy_switches.py).
+	// Left here by the Framey before this one, whose window was open when it was asked to restart (fy_reopen.py).
 	try {
-		const after = sessionStorage.fyAfter;
-		delete sessionStorage.fyAfter;
-		if (after) bar.say(after);
+		const ago = Date.now() - Number(sessionStorage.fyReopen);
+		delete sessionStorage.fyReopen;
+		if (ago >= 0 && ago < 120000) ask({ again: true, anchor_x: anchor() });
 	} catch (error) {}
 })();

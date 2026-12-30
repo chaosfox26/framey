@@ -10,6 +10,7 @@
     "fy_backend_start.py",
     "fy_files.py",
     "fy_iso.py",
+    "fy_language.py",
     "fy_overlay.py",
     "fy_overlay_browser.py",
     "fy_panel.py",

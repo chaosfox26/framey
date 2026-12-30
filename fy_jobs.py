@@ -190,5 +190,11 @@ async def do_rollback(host, pid):
         host.restore(d)
     except OSError as e:
         return {"error": "roll back failed: " + (str(e) or "error")}
+    admin = host.use("fy_admin")
+    if admin:
+        try:
+            await admin.settle(host, pid)
+        except Exception as e:
+            host.log("plugin", pid, "its part with administrator rights did not go back:", e)
     await host.reload(pid)
     return {"ok": pid}

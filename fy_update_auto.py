@@ -63,7 +63,10 @@ class AutoCheck:
         self.arm(DAY)
 
     async def on_panel_open(self):
-        await self.cycle(DAY)
+        """The very first look is left to the timer, so whoever does not want it can turn it off before."""
+        u = normalise(self.host.settings().get("updates"))
+        if u["last"] or u["fails"]:
+            await self.cycle(DAY)
 
     async def cycle(self, floor):
         host = self.host

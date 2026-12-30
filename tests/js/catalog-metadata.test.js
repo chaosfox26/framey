@@ -434,7 +434,7 @@ t("Decky archive inspection is explicit and its assessment text remains literal"
 	await c.open();
 	await c.details(item.name);
 	assert.equal(c.sent("catalog_assess").length, 0);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.equal(c.sent("catalog_assess").length, 1);
 	assert.deepEqual(c.sent("catalog_assess")[0].arg, {
 		id: item.id,
@@ -458,7 +458,7 @@ t("Decky inspection errors stay literal and never trigger automatic retries", as
 	await c.open();
 	await c.details(item.name);
 	assert.equal(c.sent("catalog_assess").length, 0);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.ok(c.text().includes(error));
 	assert.equal(c.sent("catalog_assess").length, 1);
 	await settle();
@@ -514,7 +514,7 @@ t("unverified Decky ARM64 support stays unknown before and after inspection", as
 		assert.equal(c.sent("catalog_install").length, 0);
 	};
 	assertUnknown();
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assertUnknown();
 	assertPassive(c);
 });
@@ -607,7 +607,7 @@ t("mixed architecture evidence preserves ARM64 findings and readable manual revi
 	});
 	await c.open();
 	await c.details(item.name);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.ok(c.text().includes("Not compatible"));
 	assert.ok(c.text().includes(reason));
 	assert.ok(/manual review|evidence only/i.test(c.text()));
@@ -634,7 +634,7 @@ t("Mach-O x86 evidence is described without claiming it is a Linux program", asy
 	});
 	await c.open();
 	await c.details(item.name);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.ok(c.text().includes("Not compatible"));
 	assert.ok(c.text().includes("Mach-O"));
 	assert.ok(
@@ -660,7 +660,7 @@ t("archive inspection report exposes its heading hierarchy for navigation", asyn
 	});
 	await c.open();
 	await c.details(item.name);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const heading = label => [...c.box.querySelectorAll('[role="heading"]')].find(e => e.textContent === label);
 	assert.ok(heading("Archive inspection"), "The inspection report needs a navigable heading");
 	assert.equal(heading("Archive inspection").getAttribute("aria-level"), "3");
@@ -750,7 +750,7 @@ t("Decky report uses the selected version and source with a bounded literal insp
 	await settle();
 	assert.equal(reports.length, 0);
 	assert.equal(c.sent("catalog_assess").length, 0);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.equal(reports.length, 0);
 	assert.ok(c.text().includes(error.slice(0, 600)));
 	assertPassive(c);

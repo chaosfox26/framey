@@ -6,6 +6,8 @@ import unittest
 from unittest import mock
 
 from supervisor_fixture import SupCase
+import fy_backend_places
+import fy_backend_room
 import fy_supervisor
 from fy_supervisor import BackendError
 
@@ -28,6 +30,88 @@ class CapTests(SupCase):
         await self.sup.call("b", "echo", 1)
         self.assertEqual(self.live(), ["b", "c"])
         self.assertIn("unload lru", self.hooks("a"))
+
+    async def test_an_early_start_makes_nobody_rest_and_leaves_a_place_free(self):
+        for pid in "abcd":
+            self.reg(pid, "ok")
+        self.assertIs(await self.sup.early("a"), True)
+        self.assertIs(await self.sup.early("a"), True, "it runs already")
+        self.assertIs(await self.sup.early("b"), True)
+        self.assertIs(await self.sup.early("c"), False, "the third place is for whoever is called")
+        self.assertEqual(self.live(), ["a", "b"])
+        await self.sup.call("d", "echo", 1)
+        self.assertEqual(self.live(), ["a", "b", "d"])
+        self.assertIs(await self.sup.early("c"), False)
+        self.assertEqual(self.live(), ["a", "b", "d"])
+
+    async def test_early_ones_that_nobody_used_give_way_to_a_person_at_once(self):
+        """Also while they run programs of their own, and before one that a person has used."""
+
+        async def programs(workers):
+            return {pid: (1, "made-up", 0) for pid in workers.values() if pid.startswith("early")}
+
+        for pid in ("early1", "early2", "a", "b", "c"):
+            self.reg(pid, "ok")
+        with mock.patch.object(self.sup.processes, "programs", programs):
+            for pid in ("early1", "early2"):
+                self.assertIs(await self.sup.early(pid), True)
+            began = time.monotonic()
+            for pid in "abc":
+                await self.sup.call(pid, "echo", 1)
+            self.assertLess(time.monotonic() - began, 10)
+            self.assertEqual(self.live(), ["a", "b", "c"])
+
+    async def test_an_early_one_that_a_person_has_used_gets_room_like_any_other(self):
+        for pid in "ab":
+            self.reg(pid, "ok")
+        self.assertIs(await self.sup.early("a"), True)
+        await self.sup.call("b", "echo", 1)
+        with mock.patch.object(self.sup.memory, "gives", lambda w: 50):
+            self.assertIs(await self.sup.places.rest_for(self.worker("a"), 10), False)
+            self.assertEqual(self.live(), ["a", "b"], "nobody rests for one that nobody has used")
+            await self.sup.call("a", "echo", 1)
+            self.assertIs(await self.sup.places.rest_for(self.worker("a"), 10), True)
+        self.assertEqual(self.live(), ["a"])
+
+    async def test_nobody_rests_for_an_early_start_of_one_that_was_used_before(self):
+        self.opened_minutes_apart()  # so that each of them may have to rest
+        for pid in "abcd":
+            self.reg(pid, "ok")
+        await self.sup.early("a")
+        await self.sup.call("a", "echo", 1)
+        await self.sup.stop("a", "lru")
+        for pid in "bcd":
+            await self.sup.call(pid, "echo", 1)
+        with mock.patch.object(self.sup.places, "holders", lambda w: None):  # It was free a moment ago.
+            with self.assertRaises(BackendError):
+                await self.sup.early("a")
+        self.assertEqual(self.live(), ["b", "c", "d"])
+
+    async def test_an_early_start_takes_only_memory_that_is_free(self):
+        self.declared_sizes_only()
+        self.reg("a", "ok", memory_mb=64)
+        await self.sup.call("a", "echo", 1)
+        self.reg("b", "ok", memory_mb=64)
+        self.assertIs(await self.sup.early("b"), False)
+        self.assertEqual(self.live(), ["a"], "it is idle, and stays all the same")
+
+    async def test_who_uses_the_room_that_an_early_start_waits_for(self):
+        for pid in "abc":
+            self.reg(pid, "ok")
+        self.assertIsNone(self.sup.holders("c"), "there is room")
+        for pid in "ab":
+            await self.sup.early(pid)
+        names = [fy_backend_room.title(self.worker(pid)) for pid in "ab"]
+        self.assertEqual(sorted(self.sup.holders("c")), sorted(names))
+        await self.sup.stop("a", "disable")
+        self.assertIsNone(self.sup.holders("c"))
+
+    async def test_who_uses_the_memory_that_an_early_start_waits_for(self):
+        self.declared_sizes_only()
+        for pid in "ab":
+            self.reg(pid, "ok", memory_mb=64)
+        await self.sup.call("a", "echo", 1)
+        self.assertEqual(self.sup.holders("b"), [fy_backend_room.title(self.worker("a"))])
 
     async def test_keepalive_is_evicted_last(self):
         self.host.prefs["workers_max"] = 2
@@ -83,7 +167,7 @@ class CapTests(SupCase):
             self.host.prefs.clear()
             if value is not None:
                 self.host.prefs["workers_max"] = value
-            self.assertEqual(self.sup._cap(), expect, value)
+            self.assertEqual(self.sup.places.most(), expect, value)
 
     async def test_hard_cap_three_never_exceeded(self):
         self.host.prefs["workers_max"] = 4
@@ -112,7 +196,7 @@ class CapTests(SupCase):
         self.host.prefs["workers_max"] = 1
         self.reg("a", "slow", timeout=30)
         self.reg("b", "ok")
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 8.0):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 8.0):
             running = asyncio.ensure_future(self.sup.call("a", "x", 1.0))
             await self.until(lambda: self.worker("a").inflight == 1)
             self.assertEqual(await self.sup.call("b", "echo", 1), {"echo": 1})
@@ -279,7 +363,7 @@ async def unload(reason):
         self.reg_slow("a")
         self.reg("b", "ok")
         await self.sup.call("a", "x", 1)
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 20):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 20):
             newcomer = asyncio.ensure_future(self.sup.call("b", "echo", 1))
             await self.stopping("a", "lru")
             call = asyncio.ensure_future(self.sup.call("a", "x", 2))

@@ -34,7 +34,7 @@ host = SimpleNamespace(
 )
 host.upd = lambda: fy_updates.shared(host)
 async def ask():
-    return [await fy_update_news.METHODS[name](host, None) for name in ("update_ask", "update_news")]
+    return await fy_update_news.METHODS["update_news"](host, None)
 found = asyncio.run(ask())
 host.upd().disarm()
 print(json.dumps([found, sorted(sys.modules)]))
@@ -42,7 +42,7 @@ print(json.dumps([found, sorted(sys.modules)]))
 
 
 class Light(unittest.TestCase):
-    def test_the_questions_of_an_opening_window_load_nothing_for_downloads_or_installs(self):
+    def test_the_question_of_an_opening_window_loads_nothing_for_downloads_or_installs(self):
         with tempfile.TemporaryDirectory() as folder:
             plugin = Path(folder) / "sample"
             plugin.mkdir()
@@ -61,8 +61,7 @@ class Light(unittest.TestCase):
                 timeout=60,
             )
         self.assertEqual(done.returncode, 0, done.stderr)
-        (ask, news), loaded = json.loads(done.stdout.splitlines()[-1])
-        self.assertEqual(ask, {"ask": True})
+        news, loaded = json.loads(done.stdout.splitlines()[-1])
         self.assertEqual((news["n"], news["plugins"], news["store"]), (1, ["sample"], ["sample"]))
         self.assertEqual(HEAVY & set(loaded), set())
 

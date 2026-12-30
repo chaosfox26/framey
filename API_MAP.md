@@ -81,7 +81,7 @@ def call(method, arg):
 | `onVisible(fn)` | Tells you when Framey is opened or closed. |
 | `onShown(fn)` | Tells you when your own page goes on or off the screen. Stop refreshing while it is off. |
 | `t(key, vars?)` | Gives the words for a key in the person's language. |
-| `openURL(url)` | Opens an `https` link in the headset's browser. |
+| `openURL(url)` | Opens an `https` page in Steam's window, or in a browser that the person has installed. |
 | `fetch(url, options?)` | Downloads from a public `https` address, or from a device at home that the person allowed (`home://`). |
 | `home.choose(key)` | Asks the person which device at home your plugin may use. Gives its name, or `null` for "Not now". |
 | `home.state(key)` | Says how the last request to that device ended, or that it is not allowed or far away. |
@@ -199,7 +199,10 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `loader_done` | Keeps this version of Framey: deletes the older copy. | `framey` | Framey |
 | `loader_roll` | Goes back to the Framey you had before, or to 1.0.1 when asked for `first`. | `framey` | Framey |
 | `loader_update` | Updates or repairs Framey itself. | `framey` | Framey |
-| `open_url` | Opens a web link. | `fy_browser` | plugins |
+| `admin_cancel` | Forgets the plugin that waits for the Framey App. | `fy_admin_window` | Framey |
+| `admin_give` | Gives an installed plugin its administrator right again, after a yes that names it. | `fy_admin_window` | Framey |
+| `admin_take_back` | Takes the administrator right of a plugin away. Its settings stay. | `fy_admin_window` | Framey |
+| `open_url` | Opens a web page in Steam, else in an installed browser. | `fy_browser` | plugins |
 | `add` | Installs a plugin from the headset's own `store` folder. | `fy_calls` | Framey |
 | `asset` | Does nothing now. Kept for older pages. | `fy_calls` | Framey |
 | `disable` | Turns a plugin off. | `fy_calls` | Framey |
@@ -210,6 +213,7 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `loader` | Which Framey is running, and whether an older copy is kept. | `fy_calls` | Framey |
 | `locale` | A plugin's words in one language. | `fy_calls` | plugins |
 | `log` | Writes a line to a plugin's log. | `fy_calls` | plugins |
+| `note_read` | Says that a person has read a note, so that it is not said again. | `fy_calls` | Framey |
 | `panel` | Tells the service that the window opened or closed. | `fy_calls` | Framey |
 | `reload` | Restarts all plugins. | `fy_calls` | Framey |
 | `reload_one` | Restarts one plugin. | `fy_calls` | Framey |
@@ -233,8 +237,9 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `decky_runtime_enable` | Turns Decky support on or off, and downloads it the first time. | `fy_decky_runtime` | Framey |
 | `decky_runtime_frontend` | The page half of Decky support. | `fy_decky_runtime` | Framey, plugins |
 | `decky_runtime_remove` | Removes the Decky support download. | `fy_decky_runtime` | Framey |
-| `decky_runtime_status` | Whether Decky support is on, and which version. | `fy_decky_runtime` | Framey |
+| `decky_runtime_status` | Whether Decky support is on, which version, and whether plugins that were kept wait for it. | `fy_decky_runtime` | Framey |
 | `decky_runtime_update` | Checks for newer Decky support, installs it, or goes back. | `fy_decky_runtime` | Framey |
+| `decky_scripts` | A Decky plugin asked to run its own code in Steam's windows: the question about it, or the person's answer. | `fy_decky_runtime` | Framey |
 | `dev_set` | Turns reloading by itself on or off for one plugin. | `fy_dev` | Framey |
 | `dev_status` | Whether developer mode is on, and what it watches. | `fy_dev` | Framey |
 | `devtools_info` | The list of Steam's pages. | `fy_dev` | Framey |
@@ -255,19 +260,22 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `home_look` | Looks once at a chosen or typed device and prepares the question. Sends it nothing | `fy_home_ask` | Framey |
 | `home_search` | Looks for 3 seconds which devices announce themselves in the home network. With `stop` it ends the search that runs | `fy_home_ask` | Framey |
 | `home_state` | How the last request to the plugin's device ended, or that it is not allowed or far away. Asks the device nothing | `fy_home_ask` | plugins |
-| `inside_look` | Whether Valve's own menus and `FrameyReact` are on in Steam's page now. Only in developer mode. | `fy_inside` | Framey |
-| `inside_set` | Turns either of them on or off, until Steam's page loads again. Only in developer mode. | `fy_inside` | Framey |
+| `inside_look` | Whether Valve's own menus and `FrameyReact` are on in Steam's pages now; `tools` for React's own tools once they are offered. A page that does not answer is left out, with `error`. Only in developer mode. | `fy_inside` | Framey |
+| `inside_set` | Turns them on or off, until Framey ends, developer mode is turned off or Steam's page loads again. Only in developer mode. | `fy_inside` | Framey |
 | `check` | Looks for updates of all plugins. | `fy_jobs` | Framey |
 | `finish` | Keeps this version of a plugin: deletes the older copy. | `fy_jobs` | Framey |
 | `retry` | Tries the signed step of a protected update again. | `fy_jobs` | Framey |
 | `rollback` | Goes back to a plugin's older copy. | `fy_jobs` | Framey |
 | `update` | Updates one plugin. | `fy_jobs` | Framey |
+| `language_list` | The languages Framey can speak, who has read them, and which one is chosen. | `fy_language` | Framey |
+| `language_set` | Chooses Framey's language and draws the window again. | `fy_language` | Framey |
 | `maint_get` | What is known about whether a plugin's project is still active. | `fy_maint` | Framey |
 | `maint_prefs` | Whether to look that up by itself, and how long a project may be quiet. | `fy_maint` | Framey |
 | `maint_refresh` | Looks it up again now. | `fy_maint` | Framey |
 | `resource` | A link to a plugin's file. | `fy_media` | plugins |
 | `fetch` | A download for a plugin. | `fy_net` | plugins |
 | `own_fresh` | Empties the settings of a plugin in the test room, and starts it. | `fy_own` | Framey |
+| `own_guide` | Opens the page that says how a plugin gets into the Store, and gives its address. | `fy_own` | Framey |
 | `own_line` | One line of a plugin in the test room, to show a mistake. | `fy_own` | Framey |
 | `own_list` | The plugins in the test room. | `fy_own` | Framey |
 | `own_log` | What a plugin in the test room wrote, and its mistakes. | `fy_own` | Framey |
@@ -281,6 +289,9 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `panel_status` | Where the window is now, and what is wrong with Steam or SteamVR. | `fy_panel` | Framey |
 | `decky_icon` | From the open page of a converted plugin: whether Framey still wants a picture of its icon, or the picture itself, a PNG of 152 by 152 points. | `fy_pictures` | plugins |
 | `picture` | The picture of an installed or listed plugin, or why there is none. The page names the plugin, never an address. | `fy_pictures` | Framey |
+| `remote_on` | Turns remote access on with SteamOS's own program, after a yes. | `fy_remote` | Framey |
+| `remote_seen` | The person has read that remote access was turned on. | `fy_remote` | Framey |
+| `remote_state` | Whether computers in the network can sign in to this headset, and whether something else turned that on. | `fy_remote` | Framey |
 | `report_draft` | Writes a draft of a problem report. | `fy_report` | Framey |
 | `report_link` | Makes the link that opens the report on GitHub. | `fy_report` | Framey |
 | `report_open` | Opens that link. You still press send yourself. | `fy_report` | Framey |
@@ -300,11 +311,10 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `target_remove` | Takes them out again. | `fy_targets` | plugins |
 | `build_look` | Finds one open pull request of Framey and its exact commit. Only in developer mode. | `fy_try_build` | Framey |
 | `build_try` | Installs exactly that commit, after a yes, and keeps the version from before. Only in developer mode. | `fy_try_build` | Framey |
-| `update_ask` | Whether to ask now if Framey may look for updates. Yes until `{answered: true}` was sent, once ever, and only when nobody chose yet. | `fy_update_news` | Framey |
-| `update_news` | What the last look found, without looking: `{n, loader, plugins, store, decky}`. `store` names the plugins whose updates come from the Store. `decky` gives, for each plugin from the Decky Store, the list it came from. | `fy_update_news` | Framey |
+| `update_news` | What the last look found, without looking: `{n, loader, plugins, store, decky}`, and `batch`, how the last "Update" ended, until a window says `{heard: id}`. `store` names the plugins whose updates come from the Store. `decky` gives, for each plugin from the Decky Store, the list it came from. | `fy_update_news` | Framey |
 | `autocheck_status` | Whether the daily check is on, and when it last ran. | `fy_updates` | Framey |
 | `badge` | How many updates are waiting, for the dot on the icon. | `fy_updates` | Framey |
-| `batch_apply` | Updates several plugins, one after another. | `fy_updates` | Framey |
+| `batch_apply` | Updates several plugins, one after another. With `keep`, `update_news` can say later how it ended. | `fy_updates` | Framey |
 | `batch_plan` | What Update all would do, before it does it. | `fy_updates` | Framey |
 | `companion_fetch` | Downloads the helper program that a plugin needs. | `fy_updates` | Framey |
 | `loader_check` | Looks for a newer Framey. | `fy_updates` | Framey |

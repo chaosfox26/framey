@@ -61,10 +61,10 @@ class ImportedFiles(unittest.TestCase):
         self.assertEqual(sorted(notes["original_files"]), sorted(files))
         self.assertEqual(notes["left_out"], 1)
 
-    def test_the_same_program_under_its_own_name_is_still_refused(self):
-        with self.assertRaisesRegex(importer.ImportError, "Native binaries"):
-            self.bring_in((runnable("sample/dist/tool"), PROGRAM))
-        self.assertFalse(self.plugin.exists())
+    def test_the_same_program_under_its_own_name_is_installed_and_may_run(self):
+        files, notes = self.bring_in((runnable("sample/dist/tool"), PROGRAM))
+        self.assertTrue(files["dist/tool"].stat().st_mode & 0o100)
+        self.assertEqual(notes["left_out"], 0)
 
     def test_a_huge_map_is_never_unpacked(self):
         data = packed((MAP, b"\0" * 40_000_000))

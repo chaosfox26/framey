@@ -31,6 +31,11 @@ NOTICES = (
     "NOTICE.md",
     "THIRD_PARTY_NOTICES",
 )
+RIGHTS_FIRST = "Nothing was changed. This plugin needs administrator rights. Open its page again and read what it can do first."
+RIGHTS_OLD = "Nothing was changed. This plugin needs administrator rights, and this Framey cannot give them. Update Framey first."
+OTHER_RIGHTS = (
+    "The package asks for other administrator rights than the Store names, so nothing was changed"
+)
 NOT_RESTORED = (
     "The new version could not start, and the version you had could not be put back. "
     "Restart Framey, then choose Restore previous version in Plugins."
@@ -225,6 +230,8 @@ async def _unpack(host, row, data, extracted):
         raise CatalogError("bad_package", "The package manifest is not valid")
     if "privileged" in manifest or pid == "fan":
         raise CatalogError("protected", "Use Framey App for protected components")
+    if fy_pkg.right(manifest) != row.get("administrator", ""):
+        raise CatalogError("identity_mismatch", OTHER_RIGHTS)
     decision = fy_catalog_compat.decide(manifest, host)
     if decision["state"] == "incompatible":
         raise CatalogError("incompatible", decision["msg"])
@@ -402,10 +409,34 @@ async def _put_in_place(host, row, data, job, update):
         return await asyncio.to_thread(swap_in, host, row["id"], copy, job)
 
 
+async def agree(host, right, arg):
+    """Before anything is fetched: the person said yes to exactly this right, and Framey can give it."""
+    if not right:
+        return
+    if arg.get("administrator") != right:
+        raise CatalogError("administrator_first", RIGHTS_FIRST)
+    admin = with_rights(host)
+    if admin is None:
+        raise CatalogError("administrator_missing", RIGHTS_OLD)
+    await admin.ready(host)
+
+
+def with_rights(host):
+    """The part that gives plugins administrator rights and takes them away, or None."""
+    return host.use("fy_admin") if hasattr(host, "use") else None
+
+
+def moved_along(host, pid, right):
+    """Around a change of a plugin's files: its part with administrator rights changes along."""
+    admin = with_rights(host)
+    return admin.swap(host, pid, right) if admin else contextlib.nullcontext()
+
+
 async def _change(host, row, data, job, update):
-    with naming_full_storage():
-        swapped = await _put_in_place(host, row, data, job, update)
-    return await start_swapped(host, row["id"], swapped, job)
+    async with moved_along(host, row["id"], row.get("administrator", "")):
+        with naming_full_storage():
+            swapped = await _put_in_place(host, row, data, job, update)
+        return await start_swapped(host, row["id"], swapped, job)
 
 
 async def install_package(host, row, job, update):
@@ -420,6 +451,8 @@ async def install_package(host, row, job, update):
     pid = row["id"]
     job.stage("download")
     data = await _download(host, row, job)
+    if row.get("administrator"):
+        await job.wait(with_rights(host).fetch(host, pid, row["source"]["commit"], job.measure))
     job.stage("verify")
     async with job.changing():
         updated = await finish(_change(host, row, data, job, update))

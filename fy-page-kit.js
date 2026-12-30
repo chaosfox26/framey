@@ -13,6 +13,10 @@
 	const TITLE = "font-size:28px;font-weight:700;margin-bottom:12px;overflow-wrap:anywhere";
 	const DANGER = { css: "flex:1;background:#b93449", danger: true };
 	const T = (key, vars) => framey.i18n.t("core", key, vars);
+	const WAYS = new Map([
+		["c.back", "back"],
+		["c.cancel", "cancel"],
+	]);
 	const recordDiagnostic = code => {
 		if (typeof privateApi.diagnostic === "function") privateApi.diagnostic(code);
 	};
@@ -348,8 +352,11 @@
 			ev.preventDefault();
 			b.click();
 		};
+		/* The two ways out are asked for by key, k.btn("c.back", fn), and carry a mark. */
+		/* Their word says nothing: another language may call two buttons the same. */
 		k.btn = (label, fn, o) => {
-			const nav = label === T("c.back") || label === T("c.cancel");
+			const nav = WAYS.get(label);
+			if (nav) label = T(label);
 			/* byHand: only a person may choose this, never a script in the page, not even before the first real press. */
 			const careful = !!o && (o.danger || o.asked),
 				forPerson = !!o && o.byHand,
@@ -359,7 +366,7 @@
 					{
 						label,
 						css: "flex:1",
-						nav,
+						nav: !!nav,
 						onclick: event => {
 							if (!k.alive() || !e.isConnected || (held && !nav)) return;
 							if (forPerson && !__byPerson(event, framey.toast)) return;
@@ -372,7 +379,7 @@
 				),
 			);
 			if (nav) {
-				e.dataset.fyEsc = "1";
+				e.dataset.fyEsc = nav;
 				navigation.set(e, fn);
 			}
 			if (o && o.danger) e.dataset.fyDanger = "1";
@@ -381,10 +388,11 @@
 		/* Where a Back button leads, for layouts that show Back themselves. */
 		k.backOf = e => navigation.get(e);
 		k.reportButton = context => k.btn(T("c.report"), () => openReport(context));
-		k.sw = (label, value, fn) => {
+		k.sw = (label, value, fn, { byHand } = {}) => {
 			const e = ui().toggle({
 				label,
 				value,
+				may: byHand && (event => __byPerson(event, framey.toast)),
 				onchange: v => {
 					if (!k.alive()) return;
 					if (held) e.value = !v;
@@ -394,7 +402,7 @@
 			return e;
 		};
 		k.ask = (title, text, acts, cancel) => {
-			const c = k.btn(T("c.cancel"), cancel);
+			const c = k.btn("c.cancel", cancel);
 			want = null;
 			asking = true;
 			k.show(
@@ -485,7 +493,7 @@
 			k.hold(false);
 			const nav =
 				typeof k.back === "function"
-					? put(tx(""), col(GREY, T("c.work_background"), 18), row(k.btn(T("c.back"), k.back)))
+					? put(tx(""), col(GREY, T("c.work_background"), 18), row(k.btn("c.back", k.back)))
 					: null;
 			if (k.bounded) {
 				const progressScreen = (preserve = false) =>
@@ -530,7 +538,7 @@
 		k.result = (out, r, okText, back, context) => {
 			const saved = privateApi.results;
 			if (saved && !r.error && okText && ("ok" in r || "staged" in r)) saved.keep(saved.pack(true, okText, []));
-			const b = k.btn(T("c.back"), () => {
+			const b = k.btn("c.back", () => {
 				if (saved) saved.keep(null);
 				back();
 			});
@@ -551,13 +559,13 @@
 			return out;
 		};
 		k.notes = (id, tag, title, back) => {
-			k.show(heading(title, "notes " + tag), row(k.btn(T("c.back"), back)), col(GREY, T("c.loading")));
+			k.show(heading(title, "notes " + tag), row(k.btn("c.back", back)), col(GREY, T("c.loading")));
 			return call("notes", { id, tag })
 				.then(
 					k.guard(r =>
 						k.show(
 							heading(title, "notes " + tag),
-							row(k.btn(T("c.back"), back)),
+							row(k.btn("c.back", back)),
 							col(r.error ? BAD : "#fff", r.error || r.notes || T("v.nonotes")),
 						),
 					),
@@ -571,7 +579,7 @@
 		k.versions = (id, title, back, ...rest) =>
 			typeof privateApi.versions === "function"
 				? privateApi.versions(k, id, title, back, ...rest)
-				: k.show(tx(TITLE, title), col(GREY, T("c.unavailable")), row(k.btn(T("c.back"), back)));
+				: k.show(tx(TITLE, title), col(GREY, T("c.unavailable")), row(k.btn("c.back", back)));
 		return k;
 	};
 	const version = x => (x ? (/^\d/.test(x) ? T("c.ver", { v: x }) : x) : T("c.unknown"));

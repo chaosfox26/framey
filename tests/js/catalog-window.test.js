@@ -82,7 +82,7 @@ t("long words are complete in the reader, and Escape leads back one screen at a 
 	const c = boot();
 	await c.open();
 	await c.click("Details: Module first");
-	await c.click("Read details");
+	await c.click("All details");
 	assert.ok(c.has("Read: Name"));
 	while (!c.has("Read: Description")) await c.click("Next page");
 	c.find("Read: Description").focus();
@@ -102,7 +102,7 @@ t("a report names the plugin on screen, and a preview that fails is said", async
 	const c = boot(false, { report: () => Promise.reject(new Error("preview failed")) });
 	await c.open();
 	await c.click("Details: Module first");
-	await c.click("Read details");
+	await c.click("All details");
 	while (!c.has("Report to Framey")) await c.click("Next page");
 	await c.click("Report to Framey");
 	assert.equal(c.reports[0].plugin.name, "Module first");
@@ -222,7 +222,7 @@ t("the Decky Store says what is known, and checking a package never installs it"
 	await c.click("Details: Module first");
 	assert.match(c.text(), /Nobody has recorded a test in VR/);
 	assert.ok(c.filled() <= 1);
-	await c.click("Inspect compatibility");
+	await c.look();
 	assert.match(c.text(), /Checking the package/);
 	assert.equal(c.last("catalog_assess").id, "first");
 	assert.equal(c.sent("catalog_install").length + c.sent("catalog_import").length, 0);
@@ -232,11 +232,11 @@ t("a checked Decky package made for PC chips is never called fine", async () => 
 	const c = boot(true);
 	await c.open();
 	await c.click("Details: Module first");
-	await c.click("Inspect compatibility");
+	await c.look();
 	assert.match(c.text(), /made for PC chips/);
 	assert.match(c.text(), /Unlikely to work|Won't work/);
 	assert.ok(!/Should work|Tested/.test(c.text()));
-	await c.click("Read details");
+	await c.click("All details");
 	while (!c.has("Read: Archive inspection")) await c.click("Next page");
 	await c.click("Read: Archive inspection");
 	assert.match(c.text(), /No code was executed/);

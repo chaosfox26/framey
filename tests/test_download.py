@@ -225,8 +225,28 @@ class Download(unittest.TestCase):
         for name in ("tests/", ".github/", "package.json", "tools/check.py", "tools/maps.py"):
             self.assertNotIn(name, self.names)
 
-    def test_it_leaves_out_decky_support_which_is_a_package_of_its_own(self):
-        self.assertEqual([name for name in self.names if name.startswith("decky_runtime")], [])
+    def test_of_decky_support_it_has_only_what_the_part_for_administrator_rights_needs(self):
+        """The rest is a package of its own. This part runs with what the download holds, and nothing else."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder).resolve()
+            with zipfile.ZipFile(io.BytesIO(download.zip_of(ROOT, "framey"))) as archive:
+                archive.extractall(folder)
+            place = [sys.executable, "-I", "-B", "modules/administrator/place.py", "--list"]
+            there, here = (
+                json.loads(subprocess.run(place, cwd=at, capture_output=True, check=True).stdout)
+                for at in (folder / "framey", ROOT)
+            )
+            self.assertEqual(sorted(there), sorted(here))
+            decky = {x for x in self.names if x.startswith("decky_runtime") and not x.endswith("/")}
+            self.assertEqual(sorted(decky - set(there)), [])
+            for name, file in there.items():
+                (folder / "part" / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, folder / "part" / name)
+            for name in ("door", "fetch", "launch"):
+                look = "import runpy; runpy.run_path('part/%s.py', run_name='looked_at')" % name
+                command = [sys.executable, "-I", "-B", "-c", look]
+                run = subprocess.run(command, cwd=folder, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_it_leaves_out_the_tests_of_modules_and_nothing_in_it_needs_them(self):
         self.assertEqual([name for name in self.names if TESTS_OF_A_MODULE.match(name)], [])

@@ -19,6 +19,8 @@ class SlowStartTests(WayInCase):
         self.own_window()
         program = "async def call(m, a):\n    return 1\n"
         self.loader.plugin("sample", {"api": 1}, main=None, backend=program)
+        # Without a plugin of Decky its support would rest, and take no time at all.
+        self.loader.plugin("deck-lamp", {"api": 1, "decky_compat": {"profile": 1}}, main="")
         self.pages.append(dict(BAR, id="bar", webSocketDebuggerUrl="ws://made-up/bar"))
         self.cut = []
 
@@ -60,21 +62,41 @@ class SlowStartTests(WayInCase):
         self.assertFalse(reply.get("error"), reply)
         self.assertEqual((self.fy.UI_SURFACE, self.fy.PANEL), ("panel", True))
 
-    async def test_a_broken_decky_keeps_no_event_from_the_window(self):
+    async def test_after_a_restart_from_the_window_it_opens_again_by_itself(self):
+        self.assertTrue(await H.settle(self.bar, 2))
+        with mock.patch.object(self.fy.use("fy_reopen"), "PATIENCE", 0.3):  # Decky never ends here.
+            reply = await asyncio.wait_for(self.fy.core("toggle", {"again": True, "anchor_x": 0.5}), 10)
+        self.assertFalse(reply.get("error"), reply)
+        self.assertEqual((self.fy.UI_SURFACE, self.fy.PANEL), ("panel", True))
+
+    async def test_broken_rooms_keep_no_event_from_the_window(self):
         def broken(*_):
             raise RuntimeError("made up")
 
-        decky = self.fy.MODS["fy_decky_runtime"]
+        rooms = types.SimpleNamespace(shutdown=self.fy.MODS["fy_decky_runtime"].shutdown)
         surface = self.fy.use("fy_surface")
         self.assertTrue(await H.settle(lambda: self.fy.supervisor, 2))
+        self.fy.MODS["fy_rooms"] = rooms
         self.assertEqual(surface.inside_steam(self.fy.host), [], "one that cannot say it at all")
-        decky.in_steam = broken
+        rooms.only_there = broken
         self.assertEqual(surface.inside_steam(self.fy.host), [])
-        decky.in_steam = decky.hearing = lambda host: ["sample"]
-        decky.tell = broken
-        self.fy.supervisor.events.put("sample", "made-up", 1, 0)
-        surface.flush(self.fy.host)
-        self.assertFalse(self.fy.supervisor.events.pending(["sample"]))
+        rooms.only_there = rooms.hearing = lambda host: ["sample"]
+        rooms.tell = broken
+        events, lines = self.fy.supervisor.events, []
+
+        def send(times):
+            for _ in range(times):
+                events.put("sample", "made-up", 1, 0)
+                surface.flush(self.fy.host)
+            self.assertFalse(events.pending(["sample"]))
+            return len([it for it in lines if "do not reach" in it])
+
+        with mock.patch.object(self.fy, "log", lambda *words: lines.append(" ".join(map(str, words)))):
+            self.assertEqual(send(5), 1, "one line, not one for each event")
+            rooms.tell = lambda *_: None
+            send(1)
+            rooms.tell = broken
+            self.assertEqual(send(5), 2, "it had worked again")
 
     async def test_plugin_programs_run_while_decky_is_still_starting(self):
         self.assertTrue(await H.settle(lambda: self.fy.supervisor, 2))

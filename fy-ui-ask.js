@@ -31,9 +31,9 @@
 			const screen = layer.open(from, title, { role: "alertdialog", page, onclose: resolve }, t);
 			const words = t.node("fy-ak"),
 				text = t.node(""),
-				no = t.ui.button({ label: answer(o.no, "No", t), onclick: () => screen.leave() }),
+				no = t.ui.button({ label: answer(o.no, core.say("No"), t), onclick: () => screen.leave() }),
 				yes = t.ui.button({
-					label: answer(o.yes, "Yes", t),
+					label: answer(o.yes, core.say("Yes"), t),
 					primary: !o.danger,
 					onclick: () => screen.close(true),
 				});

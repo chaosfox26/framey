@@ -16,6 +16,12 @@ const createFrameyDeckyNotice = function ({
 		waiting = "",
 		wasOpen = false,
 		isBroken = false;
+	/* What the plugin looked for in Steam and did not find (part-views.js), without its technical word. */
+	const lacking = names => {
+		const parts = names.filter(name => name.startsWith("Steam: ")).map(name => name.slice(7).replace(/ \[.*\]$/, ""));
+		const some = [...new Set(parts)];
+		return some.length ? " Missing here: " + some.slice(0, 2).join(", ") + (some.length > 2 ? " and more." : ".") : "";
+	};
 	const say = () => {
 		if (!line || !current()) return;
 		line.textContent = isBroken ? about : waiting || about; // After a break nobody takes the waiting words back.
@@ -50,7 +56,10 @@ const createFrameyDeckyNotice = function ({
 				overflow = state.unsupported.includes("layout.overflow");
 			if (isBroken) about = wasOpen ? "This page stopped working. " + again : "This page did not open.";
 			else
-				about = [unavailable && "Part of this plugin may not work in Framey.", overflow && "Scroll to see everything."]
+				about = [
+					unavailable && "Part of this plugin may not work in Framey." + lacking(state.unsupported),
+					overflow && "Scroll to see everything.",
+				]
 					.filter(Boolean)
 					.join(" ");
 			say();

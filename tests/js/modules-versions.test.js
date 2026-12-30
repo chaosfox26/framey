@@ -97,7 +97,7 @@ t("a blocked version explains why and its install button is disabled", async () 
   await c.click("More");
   await c.click("Versions");
   await c.click("2.1.0-rc.1  Early test version");
-  assert.ok(c.text().includes("Prerelease: switch the channel to Prerelease first"));
+  assert.ok(c.text().includes("This is a test version. To install it, turn on Plugin test versions in Settings > Updates."));
   assert.equal(c.find("Install this version").getAttribute("aria-disabled"), "true");
   await c.click("Install this version");
   assert.equal(c.sent("ver_install").length, 0);

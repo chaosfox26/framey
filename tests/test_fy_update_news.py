@@ -1,4 +1,4 @@
-"""Update notices: the one question, one message, the dot, and plugins that came from the Store."""
+"""Update notices: one message, the dot, and plugins that came from the Store."""
 
 import json
 import sys
@@ -25,9 +25,6 @@ class News(Base):
     def setUp(self):
         super().setUp()
         self.host.upd = lambda: self.up
-
-    async def ask(self, arg=None):
-        return await fy_update_news.METHODS["update_ask"](self.host, arg)
 
     async def news(self):
         return await fy_update_news.METHODS["update_news"](self.host, None)
@@ -75,39 +72,6 @@ class News(Base):
         (folder / "index.json").write_text(
             json.dumps({"schema": 1, "name": "Made up", "plugins": [entry]})
         )
-
-
-class Question(News):
-    async def test_it_is_asked_until_it_is_answered(self):
-        self.assertEqual(await self.ask(), {"ask": True})
-        self.assertEqual(
-            await self.ask(), {"ask": True}, "an install loads the window again under the question"
-        )
-        self.assertEqual(await self.ask({"answered": True}), {"ask": False})
-        self.assertEqual(await self.ask(), {"ask": False})
-        self.assertIsNot(
-            self.host.settings()["prefs"].get("autocheck"), True, "asking turns nothing on"
-        )
-
-    async def test_it_is_still_answered_after_a_check(self):
-        await self.ask({"answered": True})
-        self.host.prefs(autocheck=True)
-        self.no_new_framey()
-        await self.cycle()
-        self.host.prefs(autocheck=False)
-        self.assertEqual(await self.ask(), {"ask": False})
-
-    async def test_somebody_who_already_chose_is_not_asked(self):
-        for prefs in ({"autocheck": True}, {"autocheck": False, "notify_plugins": True}):
-            self.host.state["prefs"] = prefs
-            self.assertEqual(await self.ask(), {"ask": False})
-
-    async def test_an_answer_that_cannot_be_kept_does_no_harm(self):
-        def full(_):
-            raise OSError(28, "No space left on device")
-
-        self.host.save = full
-        self.assertEqual(await self.ask({"answered": True}), {"ask": False})
 
 
 class Kept(News):

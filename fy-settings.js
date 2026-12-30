@@ -134,7 +134,7 @@
 				onHome: () => settingsHomeVisible,
 				home: () => home(),
 				focusBack() {
-					const button = box.closest(".fy-panel")?.querySelector('[aria-label="Back"]');
+					const button = box.closest(".fy-panel")?.querySelector(".fy-back");
 					if (button && button.isConnected && button.style.display !== "none") button.focus();
 				},
 				support() {

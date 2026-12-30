@@ -1,4 +1,4 @@
-"""Bounded, plugin-scoped requests to the native HTTPS browser handler."""
+"""Bounded, plugin-scoped requests to open a web page: in Steam, else with the native HTTPS browser handler."""
 
 import asyncio
 import json
@@ -8,6 +8,7 @@ from collections import Counter, deque
 from time import monotonic
 
 from fy_net import NetError, PID, _target
+import fy_links
 import fy_platform
 
 PER_PLUGIN = 1
@@ -15,7 +16,7 @@ TOTAL = 4
 PER_PLUGIN_RATE = 4
 TOTAL_RATE = 12
 RATE_WINDOW = 10.0
-REQUEST_TIMEOUT = 3.0
+REQUEST_TIMEOUT = 6.0  # Steam is asked first, for up to 2.5 seconds.
 SHUTDOWN_GRACE = 1.0
 
 _states = weakref.WeakKeyDictionary()
@@ -97,6 +98,15 @@ async def _spawn(host, pid, identity, url, abandoned):
 
 
 async def _request(host, pid, identity, url, abandoned, state):
+    # This runs in its own task: recheck after that scheduling boundary.
+    if _identity(host, pid) != identity:
+        return _error("not_allowed")
+    if await fy_links.in_steam(host, url):
+        return {"requested": True}
+    if abandoned.is_set():
+        return _error("timeout")
+    if not fy_platform.has_browser():
+        return _error("browser_unavailable")
     process = None
     waiter = abandoner = None
     spawn = asyncio.create_task(_spawn(host, pid, identity, url, abandoned))

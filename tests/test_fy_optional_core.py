@@ -18,17 +18,8 @@ class OptionalRuntimeCoreTests(unittest.TestCase):
             core, home, xdg = (base / name for name in ("core", "home", "xdg"))
             for path in (core, home, xdg):
                 path.mkdir(mode=0o700)
-            for pattern in ("*.py", "*.js", "icon.svg"):
-                for source in ROOT.glob(pattern):
-                    if source.name not in {
-                        "fy_decky_catalog.py",
-                        "fy_decky_import.py",
-                        "fy_decky_code.py",
-                        "fy_code_http.py",
-                    }:
-                        shutil.copyfile(source, core / source.name)
-            parts = [f + "/" + p.name for f in ("first", "starters") for p in (ROOT / f).iterdir()]
-            for name in ("core-files.txt", "LICENSE", "catalog/index.json", "catalog/frame-notes.json", *parts):
+            listed = (ROOT / "core-files.txt").read_text().splitlines()[1:]
+            for name in ("core-files.txt", *listed):
                 target = core / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, target)

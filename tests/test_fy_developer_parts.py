@@ -14,6 +14,7 @@ def host(developer):
     return types.SimpleNamespace(
         PANEL_JS=("inject.js", "fy-pages.js", "fy-window-kit.js"),
         safe=lambda: False,
+        pref=lambda key, default=None: default,
         conf_file=lambda name: ROOT / name if developer and name == "developer" else None,
     )
 

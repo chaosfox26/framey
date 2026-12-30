@@ -41,8 +41,8 @@ const service = async t => {
 	};
 };
 
-/* From the first screen to the question about the older copy. What the window asks about Framey reaches the service. */
-const toQuestion = async (t, offer = "v9.0.0", button = "Update Framey") => {
+/* From the first screen to the button that updates Framey. What the window asks about Framey reaches the service. */
+const toUpdate = async (t, offer = "v9.0.0") => {
 	const ask = await service(t);
 	await ask("fixture_offer", offer);
 	const real = ["loader", "loader_check", "loader_update", "loader_done", "loader_roll"];
@@ -68,9 +68,8 @@ const toQuestion = async (t, offer = "v9.0.0", button = "Update Framey") => {
 	await quiet();
 	await press("Settings");
 	await press("Check for updates");
-	await press(button);
-	assert.equal(env.sent("loader_update").length, 0, "it asks first");
-	assert.deepEqual(await versions(), BEFORE, "asking costs nothing");
+	assert.equal(env.sent("loader_update").length, 0);
+	assert.deepEqual(await versions(), BEFORE, "looking costs nothing");
 	return { env, ask, press, versions };
 };
 const stillTheWayBack = async w => {
@@ -81,42 +80,42 @@ const stillTheWayBack = async w => {
 };
 
 test("an update that works leaves the version that ran as the one to go back to", async t => {
-	const w = await toQuestion(t);
-	await w.press("Update");
-	assert.match(w.env.said(), /Updated\. Framey is restarting\./);
+	const w = await toUpdate(t);
+	await w.press("Update Framey");
+	assert.match(w.env.said(), /Installed\. Framey opens again soon/);
 	assert.deepEqual(await w.versions(), AFTER);
 	assert.ok((await w.ask("loader_roll")).ok);
 	assert.equal((await w.versions()).runs, "running");
 });
 
-test("Cancel at the question leaves both versions", async t => {
-	const w = await toQuestion(t);
-	await w.press("Cancel");
-	assert.equal(w.env.sent("loader_update").length, 0);
-	await stillTheWayBack(w);
+test("the button says that the way back stays, and one press updates", async t => {
+	const w = await toUpdate(t);
+	assert.match(w.env.said(), /Framey v9\.0\.0 is ready\. The old one is kept/);
+	await w.press("Update Framey");
+	assert.equal(w.env.sent("loader_update").length, 1);
 });
 
 test("a download that is cut off says so and leaves both versions", async t => {
-	const w = await toQuestion(t);
+	const w = await toUpdate(t);
 	await w.ask("fixture_break");
-	await w.press("Update");
+	await w.press("Update Framey");
 	assert.equal(w.env.sent("loader_update").length, 1);
 	assert.ok(w.env.find("Try again"), w.env.said());
 	await stillTheWayBack(w);
 });
 
 test("Cancel at the service's own question about an older version leaves both versions", async t => {
-	const w = await toQuestion(t, "v0.0.1", "Use the older one");
-	await w.press("Use older");
+	const w = await toUpdate(t, "v0.0.1");
+	await w.press("Use the older one");
 	assert.match(w.env.said(), /Going back to v0\.0\.1/);
 	await w.press("Cancel");
 	await stillTheWayBack(w);
 });
 
 test("an update the service refuses, because another version came out meanwhile, leaves both versions", async t => {
-	const w = await toQuestion(t);
+	const w = await toUpdate(t);
 	await w.ask("fixture_offer", "v9.0.1");
-	await w.press("Update");
+	await w.press("Update Framey");
 	assert.match(w.env.said(), /release changed/);
 	await stillTheWayBack(w);
 });

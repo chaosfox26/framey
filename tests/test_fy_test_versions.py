@@ -13,6 +13,7 @@ from test_fy_integration_update import Base as LoaderBase
 from updates_fixture import LOADER_NEW, SHA_C, Base, rel_json
 
 import fy_state
+import fy_update_words
 
 REPO = "chaosfox26/framey"
 LATEST, LIST = REPO + "/releases/latest", REPO + "/releases?per_page=10"
@@ -38,7 +39,26 @@ class OfferTests(Base):
 
     async def test_plugins_keep_their_own_rule(self):
         self.host.prefs(test_versions=True)
-        self.assertEqual(self.up.ctx.channel(), "stable")
+        self.assertEqual(self.up.ctx.plugin_channel(), "stable")
+
+    async def test_a_choice_for_plugins_is_enough_without_a_file_and_is_not_about_framey(self):
+        self.assertEqual(self.up.ctx.plugin_channel(), "stable")
+        self.host.prefs(test_plugins=True)
+        self.assertEqual(self.up.ctx.plugin_channel(), "prerelease")
+        self.assertEqual(self.up.ctx.loader_channel(), "stable")
+        self.assertEqual((await self.up.loader_candidate())["tag"], "v1.1.0")
+        self.host.prefs(test_plugins=False)
+        self.assertEqual(self.up.ctx.plugin_channel(), "stable")
+
+    async def test_the_file_still_counts_for_makers(self):
+        self.host.prefs(channel="prerelease")
+        self.assertEqual(self.up.ctx.plugin_channel(), "stable")
+        self.host.prefs(dev={"enabled": True})
+        self.assertEqual(self.up.ctx.plugin_channel(), "prerelease")
+
+    def test_what_is_refused_names_the_switch(self):
+        self.assertIn("Settings > Updates", fy_update_words.NEEDS_CHANNEL)
+        self.assertNotIn("developer", fy_update_words.NEEDS_CHANNEL)
 
     async def test_the_list_of_versions_follows_the_choice(self):
         async def reason():
@@ -92,8 +112,9 @@ class KeptTests(LoaderBase):
         loader.plugin("lamp")
         token = loader.fy.new_tok("lamp")
         for asks in ({"t": token}, {"t": token, "plugin": "lamp"}, {}, {"t": "guess"}):
-            request = {"method": "prefs_set", "arg": {"test_versions": True}, **asks}
-            self.assertFalse(loader.fy.authorize(request)[0])
+            for name in ("test_versions", "test_plugins"):
+                request = {"method": "prefs_set", "arg": {name: True}, **asks}
+                self.assertFalse(loader.fy.authorize(request)[0])
 
     async def test_a_version_from_before_1_0_2_says_where_the_way_back_is(self):
         loader = await self.start()
@@ -113,5 +134,6 @@ def made(tag):
 class DamagedChoiceTests(Base):
     def test_a_damaged_choice_means_finished_versions(self):
         for odd in ("yes", 1, None, [True], {}):
-            state, _ = fy_state.validate({"prefs": {"test_versions": odd}})
+            state, _ = fy_state.validate({"prefs": {"test_versions": odd, "test_plugins": odd}})
             self.assertIs(state["prefs"]["test_versions"], False)
+            self.assertIs(state["prefs"]["test_plugins"], False)

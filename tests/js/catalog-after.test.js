@@ -1,5 +1,5 @@
 "use strict";
-// What a person learns after pressing Install or Import: when the window is loaded again, when they have moved on, and
+// What a person learns after pressing Install: when the window is loaded again, when they have moved on, and
 // when news gets lost. And what a page says before that: what is installed, what cannot be added, and what it asks for.
 const assert = require("assert");
 const { boot, entry, rowsFrom, run, settle, wait } = require("./catalog-window-fixture.cjs");
@@ -269,7 +269,7 @@ t("the window says plugin, never module, and asks in words anyone knows", async 
 	await c.click("Back");
 	await c.click("Details: Example");
 	plain("page");
-	await c.click("Read details");
+	await c.click("All details");
 	for (;;) {
 		plain("details");
 		if (c.find("Next page").hidden) break;
@@ -281,16 +281,15 @@ t("the window says plugin, never module, and asks in words anyone knows", async 
 	assert.match(c.text(), /This plugin can do anything you can do on this headset/);
 	const own = await decky();
 	await own.click("Details: Palette helper");
-	assert.match(own.text(), /See what it needs/);
-	await own.click("Review experimental import");
-	assert.match(own.text(), /Palette helper · version 2/);
+	assert.match(own.text(), /It can do anything you can do on this headset\./);
+	assert.ok(await own.offers("See what it needs"));
 });
 
 t("the check is left out while an import is running", async () => {
 	const { c, done } = await importing();
-	assert.ok(!c.has("Inspect compatibility"));
+	assert.ok(!(await c.offers("See what it needs")));
 	await done.answer({ error: REASON });
-	assert.ok(c.has("Inspect compatibility"));
+	assert.ok((await c.offers("See what it needs")));
 });
 
 t("5: administrator rights are said before any question, whether a tag or the check tells", async () => {
@@ -299,7 +298,7 @@ t("5: administrator rights are said before any question, whether a tag or the ch
 	assert.match(c.find("Details: Palette helper").textContent, /Not yet/);
 	await c.click("Details: Palette helper");
 	assert.match(c.text(), /administrator rights/);
-	assert.ok(!c.has("Review experimental import"), "it would certainly be refused");
+	assert.ok(!c.has("Install"), "it would certainly be refused");
 	const checked = await decky(
 		{},
 		{
@@ -315,17 +314,19 @@ t("5: administrator rights are said before any question, whether a tag or the ch
 	);
 	await checked.click("Details: Palette helper");
 	assert.ok(!/administrator rights/.test(checked.text()));
-	await checked.click("Inspect compatibility");
+	await checked.look();
 	assert.match(checked.text(), /administrator rights/);
-	assert.ok(!checked.has("Review experimental import"));
+	assert.ok(!checked.has("Install"));
 });
 
-t("6: each question names the plugin and where it comes from", async () => {
+t("6: the question names the plugin and where it comes from, and so do the details of a Decky plugin", async () => {
 	const c = await decky();
 	await c.click("Details: Palette helper");
-	await c.click("Review experimental import");
 	assert.match(c.text(), /Palette helper/);
-	assert.match(c.text(), /Decky Store/);
+	assert.match(c.text(), /Decky plugin/);
+	assert.equal(c.sent("catalog_import").length, 0);
+	await c.click("All details");
+	while (!c.has("Read: Source")) await c.click("Next page");
 	const own = boot();
 	await own.open();
 	await own.click("Details: Module first");
@@ -335,7 +336,7 @@ t("6: each question names the plugin and where it comes from", async () => {
 });
 
 const pickVersion1 = async c => {
-	await c.click("Read details");
+	await c.click("All details");
 	while (!c.has("Version")) await c.click("Next page");
 	await c.click("Version");
 	await c.click("1");
@@ -345,8 +346,7 @@ const importing = async (extra = {}) => {
 	const c = await decky({}, { catalog_import: () => done.reply, ...extra });
 	await c.click("Details: Palette helper");
 	await pickVersion1(c);
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
+	await c.click("Install");
 	assert.equal(c.last("catalog_import").version_identity, "version-one");
 	return { c, done };
 };
@@ -357,11 +357,11 @@ t("7: opening the plugin again shows the version that is being imported", async 
 	await c.click("Back");
 	await c.click("Details: Palette helper");
 	assert.match(c.text(), /Downloading, 25%/);
-	assert.ok(!c.has("Review experimental import"));
+	assert.ok(!c.has("Install"));
 	await done.answer({ ok: "first" });
-	assert.match(c.text(), /Import complete/);
+	assert.match(c.text(), /Installation complete/);
 	await c.rebuild();
-	assert.match(c.text(), /Import complete/, "also after the window is loaded again");
+	assert.match(c.text(), /Installation complete/, "also after the window is loaded again");
 });
 
 t("7: following an earlier request never calls the chosen version complete", async () => {
@@ -373,11 +373,10 @@ t("7: following an earlier request never calls the chosen version complete", asy
 		},
 	);
 	await c.click("Details: Palette helper");
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
+	await c.click("Install");
 	assert.match(c.text(), /Finishing the last request/);
 	await tell(c, event("first", { action: "import", state: "ok" }));
-	assert.ok(!/Import complete/.test(c.text()));
+	assert.ok(!/Installation complete/.test(c.text()));
 	assert.match(c.text(), /The last request has finished/);
 });
 
@@ -459,9 +458,8 @@ t("A: when it is not there either, the page says that Framey does not know, and 
 t("A: the same for an import whose answer cannot be trusted", async () => {
 	const c = await decky({}, { catalog_import: () => ({ ok: "something-else" }) });
 	await c.click("Details: Palette helper");
-	await c.click("Review experimental import");
-	await c.click("Import experimental profile");
-	assert.match(c.text(), /could not be confirmed/);
+	await c.click("Install");
+	assert.match(c.text(), /could not confirm the result/);
 	assert.ok(!/failed/i.test(c.text()));
 	await c.click("Back");
 	assert.match(c.find("Details: Palette helper").textContent, /Not confirmed/);
@@ -601,7 +599,7 @@ t("12: an installed plugin offers Manage instead of a button that does nothing",
 	const other = await decky({ installed: true });
 	await other.click("Details: Palette helper");
 	assert.ok(other.has("Manage Palette helper"));
-	assert.ok(!other.has("Review experimental import"));
+	assert.ok(!other.has("Install"));
 });
 
 t("13: signs that turn the writing direction around never reach the page", async () => {

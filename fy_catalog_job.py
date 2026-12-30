@@ -36,7 +36,7 @@ EVENT = "catalog_progress"
 NOTIFY_WAIT = 2
 MEASURE_EVERY = 0.25
 CANCELLED = "Installation cancelled. Nothing was changed."
-CANNOT_CANCEL = "This version of Decky support cannot cancel an import, so the import carries on."
+CANNOT_CANCEL = "This version of Decky support cannot cancel an install, so it carries on."
 TOO_LATE = "The plugin is already in place and starting, so it is too late to cancel."
 _CURRENT = ContextVar("framey_catalog_job", default=None)
 

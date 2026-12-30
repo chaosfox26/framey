@@ -116,6 +116,17 @@ Framey's window is a browser popup it creates through Steam and shows as its own
 
 `examples/decky-style/main.js` is generated. Change `source.js` or `compat/decky-source.js`, then run `python3 examples/decky-style/build.py`.
 
+## Words and languages
+
+Every word a person reads in the window belongs in `fy-strings-en.js`, or in `fy-words-home.js` for the pages of Framey's own window, as a whole sentence with gaps: `"{name} was not turned on"`, never `name + " was not turned on"`. A page shows it with `core.word("key", { name })`. `tests/test_loose_words.py` fails when a script gets a new text of its own.
+
+- Another language is one file, `words/de.json`: `{"name": "Deutsch", "read_by": "", "words": {"c.back": "Zurück"}}`. Add it to `MANIFEST` in `framey.py`. It is data and never runs.
+- `read_by` names who speaks the language and has read all of it. While it is empty, Framey says that the language was made by machine and asks for corrections. Fill it in only with that person's yes.
+- Name a new text so that its name can be read: if the list itself does not load, `h.try_again` appears as "Try again".
+- Do not count letters to find out whether a text fits. `ui.failedOn` in `fy-home-kit.js` draws a failure, measures it, and gives it a screen of its own if it was cut off.
+- `python3 tools/words.py` checks the files, and `python3 tools/words.py missing de` prints what is not there yet. A text that is missing appears in English.
+- `python3 tools/words.py pretend FILE` writes a made-up language that is 40% longer and in brackets. A text without brackets was forgotten in the code.
+
 ## Steam's insides
 
 Framey depends on private parts of Steam that can change in any update. The names Framey expects are in one file, `fy_platform.py`. [SteamOS updates](steamos-updates.md) says how to check them after an update.

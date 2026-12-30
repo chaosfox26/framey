@@ -111,7 +111,7 @@ def answers(fn):
         try:
             return await fn(self, arg)
         except CatalogError as error:
-            return {"error": error.message, "code": error.code}
+            return {**error.more, "error": error.message, "code": error.code}
 
     return invoke
 

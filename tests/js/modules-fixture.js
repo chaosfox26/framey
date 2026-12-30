@@ -69,7 +69,7 @@ const versions = () => ({
     { tag: "v2.0.0", version: "2.0.0", commit: "c2", prerelease: false, published: "2026-09-01T10:00:00Z", current: false, compat: { badge: "unknown", msg: "Checked before install" }, downgrade: false, eligible: true, reason: "", label: "" },
     { tag: "v1.0.0", version: "1.0.0", commit: "c1", prerelease: false, published: "2026-08-01T10:00:00Z", current: true, compat: { badge: "ok", msg: "" }, downgrade: false, eligible: false, reason: "Installed: use Repair to reinstall it", label: "" },
     { tag: "v0.9.0", version: "0.9.0", commit: "c0", prerelease: false, published: "2026-07-01T10:00:00Z", current: false, compat: { badge: "unknown", msg: "Checked before install" }, downgrade: true, eligible: true, reason: "", label: "" },
-    { tag: "v2.1.0-rc.1", version: "2.1.0-rc.1", commit: "cr", prerelease: true, published: "", current: false, compat: { badge: "unknown", msg: "" }, downgrade: false, eligible: false, reason: "Prerelease: switch the channel to Prerelease first", label: "Early test version" },
+    { tag: "v2.1.0-rc.1", version: "2.1.0-rc.1", commit: "cr", prerelease: true, published: "", current: false, compat: { badge: "unknown", msg: "" }, downgrade: false, eligible: false, reason: "This is a test version. To install it, turn on Plugin test versions in Settings > Updates.", label: "Early test version" },
   ],
   more: false,
 });

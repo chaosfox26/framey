@@ -88,17 +88,6 @@ class SwitchTests(SwitchCase):
         self.assertEqual(reply, {"ok": True, "on": False, "restart": True})
         self.assertFalse(self.fy.safe())
 
-    async def test_the_button_says_what_happened_once_framey_is_back(self):
-        bar, task = await H.attach(self.loader, "bar")
-        self.addCleanup(task.cancel)
-        for on, words in ((True, "No plugin runs now."), (False, "Your plugins run again.")):
-            before = len(bar.exprs())
-            self.fy.RESTART_AT = None
-            await self.loader.core("start_plain", on)
-            told = [x for x in bar.exprs()[before:] if words in x and "sessionStorage" in x]
-            self.assertEqual(len(told), 1, "left in Steam's page, which outlives the restart")
-        self.assertIn("sessionStorage.fyAfter", self.fy.bar_code()[0][0], "and the next bar.js says it")
-
     async def test_a_lost_bar_does_not_stop_the_switch(self):
         with mock.patch.object(self.fy, "send", side_effect=ConnectionError("gone")):
             reply = await self.loader.core("start_plain", True)

@@ -83,7 +83,12 @@ test("whoever went on to another screen hears that the plugin is still off", asy
 
 test("a plugin that may have left something in Steam says what clears it", async t => {
 	const left = "Restart the headset to clear what it may have left.";
-	const env = await open(t, { list: [plugin("lamp", "Desk Lamp", { enabled: false, left }), plugin("clock", "Night Clock", { enabled: false, left: "" })] });
+	const env = await open(t, {
+		list: [
+			plugin("lamp", "Desk Lamp", { enabled: false, left }),
+			plugin("clock", "Night Clock", { enabled: false, left: "" }),
+		],
+	});
 	await env.press(/^Desk Lamp/);
 	assert.ok(env.said().includes(left));
 	await env.press("Back");
@@ -146,4 +151,63 @@ test("a plugin that waits for an answer says why, and the answer is in the same 
 	await env.press("Not now");
 	assert.ok(env.find("See the question"));
 	assert.deepEqual(asked(env), ["lamp"]);
+});
+
+test("a plugin's own code in Steam's windows has a question of its own on its card, and one press takes the yes back", async t => {
+	const said = [];
+	let state = "asked";
+	const own = { ...ASK, yes: "Yes, allow it", answer: "own code" };
+	const env = await open(t, {
+		list: () => [plugin("lamp", "Desk Lamp", { scripts: { state, text: "Its own code: " + state } })],
+		decky_scripts: arg => {
+			said.push(arg.answer);
+			if (arg.answer !== false && arg.answer !== own.answer) return { ask: own };
+			state = arg.answer === false ? "no" : "yes";
+			return { ok: true };
+		},
+	});
+	assert.ok(env.said().includes("Has a question for you"));
+	await env.press(/^Desk Lamp/);
+	assert.ok(env.said().includes("Its own code: asked"));
+	await env.press("See the question");
+	await env.press("Not now");
+	assert.equal(state, "no");
+	await env.press("See the question");
+	await env.press("Yes, allow it");
+	assert.equal(state, "yes");
+	await env.press("Take it back");
+	assert.equal(state, "no");
+	assert.deepEqual(said, [undefined, false, undefined, "own code", false]);
+});
+
+test("the yes to its own code can be taken back on every card, also of a plugin that is off, stopped or hidden", async t => {
+	const cards = {
+		off: { enabled: false },
+		stopped: { fail: { code: "crash", msg: "made up" } },
+		hidden: { hidden: true },
+		"in safe mode": { paused: true },
+		"not made for this headset": { compat: { state: "incompatible", msg: "made up" } },
+		"it needs a newer Framey": { compat: { state: "incompatible", msg: "needs Framey 9.0" } },
+	};
+	for (const [name, more] of Object.entries(cards))
+		await t.test(name, async t => {
+			const said = [];
+			let state = "yes";
+			const env = await open(t, {
+				list: () => [plugin("lamp", "Desk Lamp", { scripts: { state, text: "Its own code: " + state }, ...more })],
+				...(more.hidden && { state_get: { order: ["lamp"], hidden: ["lamp"], prefs: { dev: true } } }),
+				decky_scripts: arg => {
+					said.push(arg.answer);
+					state = "no";
+					return { ok: true };
+				},
+			});
+			await env.press(/^Desk Lamp/);
+			if (more.hidden) assert.ok(env.find("Show it"), env.said());
+			assert.ok(env.said().includes("Its own code: yes"), env.said());
+			if (more.hidden) await env.press("What it may do");
+			await env.press(more.hidden ? "Take back its code" : "Take it back");
+			assert.deepEqual(said, [false]);
+			assert.ok(!env.find("Take it back"));
+		});
 });

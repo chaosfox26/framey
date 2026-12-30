@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from decky_runtime.steam import home  # noqa: E402
+from decky_runtime.steam import decky_plugins  # noqa: E402
+from inside_steam import home  # noqa: E402
 
 
 def uses(code):
@@ -26,6 +27,38 @@ class ChooseTests(unittest.TestCase):
         self.assertFalse(found.steam)
         self.assertEqual(found.uses, ())
 
+    def test_a_plugin_that_works_while_nobody_looks_needs_a_room_but_no_question(self):
+        for code in (
+            "toaster.toast({ title: 'Done' })",
+            "e.toaster.toast (x)",
+            'addEventListener("tick", f)',
+            "serverApi.addEventListener('tick', f)",
+            "new Audio(url)",
+            "const c = new (window.AudioContext || window.webkitAudioContext)()",
+            'h("audio", { src })',
+            "return { alwaysRender: true, content }",
+            "return { alwaysRender:!0, content }",
+            "new WebSocket('ws://127.0.0.1:5000')",
+        ):
+            with self.subTest(code):
+                found = home.choose(code)
+                self.assertEqual((found.steam, found.stays, found.uses), (True, True, ()))
+
+    def test_what_only_resembles_such_work_does_not_count(self):
+        for code in (
+            "// toaster.toast(x)",
+            "window.addEventListener('resize', f)",
+            "document.addEventListener('keydown', f)",
+            "toaster; toasted(1); AudioBook(); myAudioContextual",
+            "return { alwaysRender: false, content }",
+            "h('b', null, 'audio')",
+        ):
+            with self.subTest(code):
+                self.assertEqual(home.choose(code), home.Home(False))
+
+    def test_the_headset_going_to_sleep_is_steam_s(self):
+        self.assertEqual(uses("SuspendResumeStore[sym].values_"), ("the headset",))
+
     def test_what_a_plugin_asks_of_steam_is_said_in_words(self):
         for code, words in {
             "SteamClient.Apps.RunGame(1)": ("your games",),
@@ -38,6 +71,8 @@ class ChooseTests(unittest.TestCase):
             "SteamClient.Input.RegisterForControllerStateChanges(f)": ("the headset",),
             "SteamClient.Settings.SetSetting(x)": ("settings",),
             "r.addPatch('/library/app/:appid', f)": ("Steam's pages",),
+            "tabsHook.add({ id: 1 })": ("Steam's pages",),
+            "tabsHook$1.add(t)": ("Steam's pages",),
             "r.addGlobalComponent('Bar', Bar)": ("Steam's pages",),
             "DFL.afterPatch(menu, 'type', f)": ("Steam's pages",),
         }.items():
@@ -121,31 +156,31 @@ class LookTests(unittest.TestCase):
         (self.dist / "index.js").write_text("import './part.js'")
         (self.dist / "chunks").mkdir()
         (self.dist / "chunks/part.js").write_text("SteamClient.Apps.a()")
-        self.assertEqual(home.look(self.folder).uses, ("your games",))
+        self.assertEqual(home.look(self.folder, decky_plugins).uses, ("your games",))
 
     def test_a_map_or_a_text_beside_the_code_is_not_code(self):
         (self.dist / "index.js").write_text("run()")
         (self.dist / "index.js.map").write_text("SteamClient.Apps")
-        self.assertFalse(home.look(self.folder).steam)
+        self.assertFalse(home.look(self.folder, decky_plugins).steam)
 
     def test_it_says_whether_the_plugin_has_a_program_of_its_own(self):
         (self.dist / "index.js").write_text("run()")
-        self.assertFalse(home.look(self.folder).helper)
+        self.assertFalse(home.look(self.folder, decky_plugins).helper)
         (self.folder / "vendor/decky/main.py").write_text("")
-        self.assertTrue(home.look(self.folder).helper)
+        self.assertTrue(home.look(self.folder, decky_plugins).helper)
 
     def test_what_cannot_be_read_stays_in_the_window_and_is_asked_about(self):
-        found = home.look(self.folder / "missing")
+        found = home.look(self.folder / "missing", decky_plugins)
         self.assertEqual((found.steam, found.uses), (False, (home.OTHER,)))
         (self.dist / "index.js").symlink_to(self.folder / "elsewhere.js")
-        found = home.look(self.folder)
+        found = home.look(self.folder, decky_plugins)
         self.assertEqual((found.steam, found.uses), (False, (home.OTHER,)))
         (self.folder / "elsewhere.js").write_text("SteamClient.Apps")
-        self.assertEqual(home.look(self.folder).uses, (home.GAMES, home.OTHER))
+        self.assertEqual(home.look(self.folder, decky_plugins).uses, (home.GAMES, home.OTHER))
 
     def test_a_broken_letter_does_not_hide_the_rest(self):
         (self.dist / "index.js").write_bytes(b"'\xff\xfe';SteamClient.Apps.a()")
-        self.assertTrue(home.look(self.folder).steam)
+        self.assertTrue(home.look(self.folder, decky_plugins).steam)
 
 
 if __name__ == "__main__":

@@ -18,8 +18,10 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import steam_standin as standin  # noqa: E402
+import fy_rooms  # noqa: E402
 from decky_runtime import runtime  # noqa: E402
-from decky_runtime.steam import answers, health, line, ready, rooms, words  # noqa: E402
+from decky_runtime.steam import decky_plugins  # noqa: E402
+from inside_steam import answers, health, line, ready, rooms, words  # noqa: E402
 
 
 class Jumping(selectors.DefaultSelector):
@@ -272,6 +274,12 @@ class Watcher(unittest.TestCase):
         )
 
     @jump
+    async def test_steam_that_answers_only_long_after_the_stop_is_asked_the_same(self, clock):
+        page = FakeLine(clock, ["guilty"], (1001, 1042), draws=False, mends=False)
+        heard = [it for it, _, _ in (await self.watch(clock, page))[0]]
+        self.assertEqual((heard[0], heard[-1]), ("stopped", "no drawing"))
+
+    @jump
     async def test_after_waking_and_loading_the_answer_may_take_15_seconds(self, clock):
         for age, sleeps, at in ((0, (), 17), (1e9, (30,), 77)):
             clock.now = 1000.0
@@ -404,7 +412,7 @@ class Refusals(unittest.IsolatedAsyncioTestCase):
             tabs=tabs,
             log=lambda *it: self.log.append(it),
         )
-        return rooms.Rooms(host, **more)
+        return rooms.Rooms(host, kinds=lambda name: decky_plugins, **more)
 
     async def test_no_room_opens_for_anybody_in_this_version(self):
         self.assertIs(ready.READY, False)
@@ -470,40 +478,77 @@ class Refusals(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("{", said)
 
 
+class Bare:
+    """The little of Framey that fy_rooms and Decky's part ask for."""
+
+    MODS = {"fy_rooms": fy_rooms}
+
+    def use(self, name):
+        decky = types.SimpleNamespace(handle_of=lambda host: types.SimpleNamespace(entry=runtime))
+        return {**self.MODS, "fy_decky_runtime": decky}.get(name)
+
+    def manifests(self):
+        return []
+
+
 class TheWayIn(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
 
-        class Host:
-            CONF, MODS, log = Path(folder.name) / "framey.json", {}, mock.Mock()
+        class Host(Bare):
+            CONF, log = Path(folder.name) / "framey.json", mock.Mock()
 
         self.host, self.file = Host(), Path(folder.name) / "decky-rooms.json"
 
     async def test_without_rooms_nothing_of_this_is_loaded(self):
-        code = "import sys, asyncio, types, pathlib; from decky_runtime import runtime\nclass H: CONF = pathlib.Path('/nowhere/framey.json')\nh = H(); asyncio.run(runtime.startup(h)); asyncio.run(runtime.shutdown(h)); print([m for m in sys.modules if '.steam.' in m])"
+        code = (
+            "import asyncio, pathlib, sys, types\n"
+            "import fy_rooms\n"
+            "from decky_runtime import runtime\n"
+            "decky = types.SimpleNamespace(handle_of=lambda host: types.SimpleNamespace(entry=runtime))\n"
+            "class H:\n"
+            "    CONF, MODS = pathlib.Path('/nowhere/framey.json'), {'fy_rooms': fy_rooms}\n"
+            "    use = lambda self, name: {'fy_rooms': fy_rooms, 'fy_decky_runtime': decky}.get(name)\n"
+            "    manifests = lambda self: []\n"
+            "async def main():\n"
+            "    h = H()\n"
+            "    await fy_rooms.startup(h); await runtime.startup(h); await fy_rooms.follow(h)\n"
+            "    await runtime.shutdown(h); await fy_rooms.shutdown(h)\n"
+            "asyncio.run(main())\n"
+            "print([m for m in sys.modules if 'steam.' in m and not m.startswith('fy_')])"
+        )
         done = await asyncio.create_subprocess_exec(
             sys.executable, "-B", "-c", code, cwd=ROOT, stdout=asyncio.subprocess.PIPE
         )
         self.assertEqual(
-            (await done.communicate())[0].decode().strip(), "['decky_runtime.steam.ready']"
+            (await done.communicate())[0].decode().strip(), "['inside_steam.ready']"
         )
 
-    async def test_the_end_of_decky_support_closes_the_rooms_and_goes_on_if_that_fails(self):
-        mine = runtime.rooms(self.host)
-        self.assertIs(runtime.rooms(self.host), mine)
+    async def test_the_end_of_framey_closes_the_rooms_and_goes_on_if_that_fails(self):
+        mine = fy_rooms.rooms(self.host)
+        self.assertIs(fy_rooms.rooms(self.host), mine)
         with mock.patch.object(type(mine), "close", side_effect=OSError) as close:
-            await runtime.shutdown(self.host)
+            await fy_rooms.shutdown(self.host)
         close.assert_called_once()
         self.host.log.assert_called_once()
+
+    async def test_the_end_of_decky_support_takes_only_decky_plugins_out(self):
+        mine = fy_rooms.rooms(self.host)
+        for pid, kind in (("clock", "decky"), ("lamp", "framey")):
+            mine._wanted[pid] = rooms.Plugin(pid, pid, (), False, kind=kind)
+        with mock.patch.object(mine, "turn_off", new=mock.AsyncMock()) as off:
+            await runtime.shutdown(self.host)
+            off.assert_awaited_once_with("clock")
+        await fy_rooms.shutdown(self.host)
 
     async def test_a_crash_before_is_cleared_up_at_the_start_without_waiting(self):
         self.file.write_text('{"in_page": 5}')
         with mock.patch.object(rooms.Rooms, "clear_left", new=mock.AsyncMock()) as clear:
-            await runtime.startup(self.host)
+            await fy_rooms.startup(self.host)
             await asyncio.sleep(0)
             clear.assert_awaited_once()
-        await runtime.shutdown(self.host)
+        await fy_rooms.shutdown(self.host)
 
 
 class ALine(unittest.IsolatedAsyncioTestCase):

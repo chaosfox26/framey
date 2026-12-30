@@ -14,6 +14,7 @@ from unittest import mock
 from supervisor_fixture import LINUX, SupCase
 import fy_backend_memory
 import fy_backend_process
+import fy_backend_places
 import fy_supervisor
 from fy_backend_process import Processes
 from fy_backend_rules import BackendError
@@ -207,7 +208,7 @@ class ProgramTests(SupCase):
         self.plugin("b")
         programs = await self.started("a")
         with (
-            mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.5),
+            mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.5),
             self.assertRaisesRegex(BackendError, "a runs a program of its own"),
         ):
             await self.sup.call("b", "x", None)
@@ -233,7 +234,7 @@ class ProgramTests(SupCase):
 
         with (
             mock.patch.object(self.sup.processes, "programs", programs_unknown),
-            mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.3),
+            mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.3),
             mock.patch.object(fy_backend_memory, "WORK_FIRST", 0),
             self.assertRaises(BackendError),
         ):
@@ -272,7 +273,7 @@ class ProgramTests(SupCase):
                 self.plugin("a")
                 program, number = await self.one("a", how), self.worker("a").os_pid
                 with (
-                    mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.3),
+                    mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.3),
                     mock.patch.object(fy_backend_memory, "WORK_FIRST", 0),
                     self.assertRaisesRegex(BackendError, "a runs a program of its own"),
                 ):
@@ -324,7 +325,10 @@ class ProgramTests(SupCase):
             self.plugin(pid)
             await self.sup.call(pid, "x", None)
         a, rested, programs = self.worker("a"), [], []
-        real = self.sup._rest
+        real = self.sup.places._rest
+
+        def first_without_a_program(quiet, waited=False):
+            return next((x for x in quiet if x.program is None), None), None
 
         async def rest(victim, w, waited=False):
             rested.append(victim.pid)
@@ -333,11 +337,11 @@ class ProgramTests(SupCase):
             await real(victim, w, waited)
 
         with (
-            mock.patch.object(self.sup, "_rest", rest),
+            mock.patch.object(self.sup.places, "_rest", rest),
             mock.patch.object(self.sup.memory, "refusal", lambda running, w: ("full", True)),
-            mock.patch.object(self.sup.memory, "victim", lambda idle, waited=False: (idle[0] if idle else None, None)),
+            mock.patch.object(self.sup.memory, "victim", first_without_a_program),
         ):
-            await self.sup._grow(a)
+            await self.sup.places.grow(a)
         self.assertEqual(len(rested), 1)
         self.assertTrue(alive(programs[0]))
 

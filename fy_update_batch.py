@@ -1,6 +1,8 @@
-"""Plans and runs one update after another for several plugins."""
+"""Plans and runs one update after another for several plugins, wherever each of them came from."""
 
 import asyncio
+import contextlib
+import secrets
 
 from fy_update_base import (
     STAGES,
@@ -9,15 +11,18 @@ from fy_update_base import (
     is_link,
     is_protected,
     parse_version,
+    right_reason,
     safe,
     valid_id,
 )
 from fy_update_words import (
+    NEEDS_CHANNEL,
     UpdateError,
     explain,
 )
 
 BATCH_MAX = 32
+TELL_WAIT = 2
 # Reasons not to update a plugin that are nobody's failure.
 SKIPPED = ("incompatible", "prerelease", "removed", "changed", "frozen", "checkout")
 
@@ -29,13 +34,15 @@ class Batch:
         self.ctx, self.host = ctx, ctx.host
         self.releases, self.installer, self.record = releases, installer, record
 
-    def skip_reason(self, m, dest, s):
+    def skip_reason(self, m, dest, s, from_store=False):
         pid = m["id"]
-        g, _ = self.host.source(m)
-        if not g or not dest:
+        if not dest or not (from_store or self.host.source(m)[0]):
             return "no source"
         if is_protected(m):
             return "protected: updates from its own card"
+        reason = right_reason(m)
+        if reason:
+            return reason
         if is_link(self.host.plugin_dir(pid)):
             return "linked folder"
         if (dest / ".git").exists():
@@ -117,8 +124,8 @@ class Batch:
             row["reason"] = "current"
         elif bad:
             row["reason"] = "incompatible: " + bad
-        elif new and new.prerelease and self.ctx.channel() != "prerelease":
-            row["reason"] = "Prerelease versions need the Prerelease channel (Settings)"
+        elif new and new.prerelease and self.ctx.plugin_channel() != "prerelease":
+            row["reason"] = NEEDS_CHANNEL
         elif meta and new and cur and new < cur:
             row["reason"] = "the newest code is an older version than yours"
         elif meta and (new is None) != (cur is None):
@@ -129,7 +136,8 @@ class Batch:
             row["eligible"] = True
 
     @safe
-    async def apply(self, ids):
+    async def apply(self, ids, keep=False):
+        """keep: the window that asked may be closed before the end, so the next one can ask how it ended."""
         host = self.host
         if not (
             isinstance(ids, list) and 0 < len(ids) <= BATCH_MAX and all(valid_id(x) for x in ids)
@@ -139,8 +147,8 @@ class Batch:
             )
         s = host.settings()
         ms = {m["id"]: m for m in host.manifests()}
-        results = []
-        for pid in dict.fromkeys(ids):
+        results, order, sources = [], list(dict.fromkeys(ids)), self._sources()
+        for place, pid in enumerate(order, 1):
             m = ms.get(pid)
             row = {
                 "id": pid,
@@ -153,10 +161,14 @@ class Batch:
             if not m:
                 row.update(state="skipped", reason="not installed")
                 continue
+            await self._tell(pid, row["name"], place, len(order))
             try:
-                reason = self.skip_reason(m, host.real(pid), s)
+                receipt = sources.came_from(pid) if sources else None
+                reason = self.skip_reason(m, host.real(pid), s, bool(receipt))
                 if reason:
                     row.update(state="skipped", reason=reason)
+                elif receipt:
+                    row.update(await sources.newest(pid, receipt))
                 else:
                     row.update(await self.update_one(m))
             except UpdateError as e:
@@ -167,11 +179,30 @@ class Batch:
             except Exception as e:
                 self.failed(row, *explain(e))
         await self.record.push(host.settings())
+        number = secrets.token_hex(4)
+        if keep:
+            self.record.batch = {"id": number, "results": results}
         return {
+            "batch": number,
             "results": results,
             "ok": sum(r["state"] == "ok" for r in results),
             "failed": sum(r["state"] == "failed" for r in results),
         }
+
+    def _sources(self):
+        """Without this part, plugins from GitHub are updated all the same."""
+        try:
+            from fy_update_sources import Sources
+        except Exception as e:
+            self.host.log("plugins of the Stores cannot be updated:", e)
+            return None
+        return Sources(self.host, self.record)
+
+    async def _tell(self, pid, name, at, of):
+        """The window says which one it is at. Nothing waits for a window that does not listen."""
+        news = {"id": pid, "name": name, "at": at, "of": of}
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(self.host.notify_page("_core", "batch", news), TELL_WAIT)
 
     def failed(self, row, said, detail):
         row.update(state="failed", error=said)

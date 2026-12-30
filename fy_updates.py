@@ -58,7 +58,7 @@ class Updates:
             ),
             "notes": lambda a: self.notes(a.get("id"), a.get("tag")),
             "batch_plan": lambda a: self.batch_plan(a.get("ids")),
-            "batch_apply": lambda a: self.batch_apply(a.get("ids")),
+            "batch_apply": lambda a: self.batch_apply(a.get("ids"), a.get("keep") is True),
             "loader_check": lambda a: self.loader_check(),
             "badge": lambda a: self.badge(),
             "autocheck_status": lambda a: self.autocheck_status(),
@@ -131,8 +131,8 @@ class Updates:
     async def batch_plan(self, ids=None):
         return await self.batch.plan(ids)
 
-    async def batch_apply(self, ids):
-        return await self.batch.apply(ids)
+    async def batch_apply(self, ids, keep=False):
+        return await self.batch.apply(ids, keep)
 
     async def companion_fetch(self, pid, name):
         return await self.companions.fetch(pid, name)
@@ -167,4 +167,5 @@ class Updates:
             self.auto.disarm()
 
     async def on_panel_open(self):
+        await self.record.notify(self.host.settings())
         await self.auto.on_panel_open()

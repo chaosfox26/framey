@@ -33,6 +33,7 @@ def limits(meta):
 
         return fy_old_plugins.limits()
     b = meta.get("backend") if isinstance(meta.get("backend"), dict) else {}
+    decky = meta.get("decky_compat")
     return {
         "timeout": number(b.get("timeout", meta.get("timeout")), "timeout"),
         "idle": number(b.get("idle"), "idle"),
@@ -40,6 +41,8 @@ def limits(meta):
         "concurrency": int(number(b.get("concurrency"), "concurrency")),
         "memory_mb": int(number(b.get("memory_mb"), "memory_mb")),
         "startup_timeout": number(b.get("startup_timeout"), "startup_timeout"),
+        # Framey fetched programs for it, so it answers for the memory they take.
+        "programs_count": isinstance(decky, dict) and decky.get("programs") is True,
     }
 
 
@@ -58,4 +61,7 @@ def identity(meta):
             for key in ("profile", "runtime_abi", "wrapper_version")
             if isinstance(marker, dict) and type(marker.get(key)) is int
         }
+        if isinstance(marker, dict) and marker.get("administrator"):
+            # Such a plugin has a second copy, and the two have to be the same package.
+            out["decky_compat"]["sha256"] = marker.get("sha256")
     return out

@@ -55,9 +55,9 @@ def payload(*, version="0.1.0", extra=None, entry=ENTRY, platform=None, api=1):
 class Host:
     def __init__(self, root):
         self.HOME = root / "home"
-        self.HOME.mkdir()
+        self.HOME.mkdir(exist_ok=True)
         self.ROOT = root / "loader"
-        self.ROOT.mkdir()
+        self.ROOT.mkdir(exist_ok=True)
         self.CONF = self.HOME / ".config/framey/settings.json"
         self.PLATFORM = "linux-x86_64"
         self.API_GENERATION = 1
@@ -65,6 +65,9 @@ class Host:
         self.downloads = []
         self.archive, self.release = payload()
         self.before_fetch = None
+
+    def use(self, name):
+        return None  # No other part of Framey is there, so nothing runs inside Steam.
 
     def fetch(self, url, *args, **kwargs):
         self.downloads.append(url)

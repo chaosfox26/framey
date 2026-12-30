@@ -67,17 +67,28 @@ export default [
 		},
 	},
 	{
-		files: ["decky_runtime/steam/*.js"],
+		files: ["decky_runtime/steam/*.js", "inside_steam/*.js"],
 		languageOptions: {
 			globals: {
 				createFrameyGuards: "readonly",
 				createFrameyLayout: "readonly",
+				createFrameyPartViews: "readonly",
 				createFrameyRoom: "readonly",
 				createFrameyPageChanges: "readonly",
+				createFrameyOwnRoom: "readonly",
+				createFrameySteamTabs: "readonly",
+				frameyChangePart: "readonly",
+				createFrameyOnTop: "readonly",
+				createFrameySteamWindows: "readonly",
+				createFrameyWindowStyles: "readonly",
+				createFrameyWindowScripts: "readonly",
 				createFrameyCareful: "readonly",
+				createFrameyMistakes: "readonly",
+				createFrameyQuietParts: "readonly",
 				createFrameyPatchList: "readonly",
 				createFrameyRoomApi: "readonly",
 				createFrameyRoomPages: "readonly",
+				createFrameyKeptPage: "readonly",
 				frameyFindParts: "readonly",
 				createFrameySteamData: "readonly",
 				createFrameyDeckyAssets: "readonly",
@@ -111,7 +122,9 @@ export default [
 	{
 		files: ["decky_runtime/frontend/known.js"],
 		/* The importer's lists, put before this file. */
-		languageOptions: { globals: { FRAMEY_DECKY_HELD: "readonly", FRAMEY_DECKY_NOTES: "readonly" } },
+		languageOptions: {
+			globals: { FRAMEY_DECKY_HELD: "readonly", FRAMEY_DECKY_NOTES: "readonly", FRAMEY_DECKY_RIGHTS: "readonly" },
+		},
 		rules: {
 			"no-unused-vars": [
 				"error",
@@ -124,9 +137,9 @@ export default [
 		},
 	},
 	{
-		files: ["decky_runtime/frontend/store.js"],
+		files: ["decky_runtime/frontend/{report,check,expect,import,store}.js"],
 		languageOptions: {
-			/* From known.js, which comes before it. */
+			/* One bundle, in this order: known, report, check, expect, import, store. */
 			globals: {
 				FRAMEY_DECKY_BUILT: "readonly",
 				FRAMEY_DECKY_HARMLESS: "readonly",
@@ -134,12 +147,22 @@ export default [
 				FRAMEY_DECKY_STEPS: "readonly",
 				frameyDeckyExpected: "readonly",
 				frameyDeckyNote: "readonly",
+				frameyDeckyRight: "readonly",
+				createFrameyDeckyReport: "writable",
+				createFrameyDeckyCheck: "writable",
+				createFrameyDeckyExpect: "writable",
+				createFrameyDeckyImport: "writable",
 			},
 		},
 		rules: {
+			"no-redeclare": ["error", { builtinGlobals: false }],
 			"no-unused-vars": [
 				"error",
-				{ varsIgnorePattern: "^createFrameyDeckyStore$", args: "none", caughtErrors: "none" },
+				{
+					varsIgnorePattern: "^createFrameyDecky(Report|Check|Expect|Import|Store)$",
+					args: "none",
+					caughtErrors: "none",
+				},
 			],
 		},
 	},

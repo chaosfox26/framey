@@ -19,6 +19,7 @@ PANEL_JS = (
     "fy-pictures.js",
     "fy-pages.js",
     "fy-strings-en.js",
+    "fy-words-home.js",
     "fy-report.js",
     "fy-page-kit.js",
     "fy-window-kit.js",
@@ -40,6 +41,8 @@ PANEL_JS = (
     "fy-home-plugins.js",
     "fy-home-store.js",
     "fy-home-file.js",
+    "fy-home-remote.js",
+    "fy-home-rights.js",
     "fy-news.js",
     "fy-home-settings.js",
     "fy-home-devices.js",
@@ -120,14 +123,77 @@ def panel_js(host, parts, names=()):
 # The controls that are fetched when a page first uses one, each from its own fy-ui-NAME.js.
 FAMILIES = ("base", "layer", "choose", "text", "show", "ask", "order", "color", "menu", "sections")
 
+WORDS = "fy-strings-en.js"
+SAYS = "fy-said.js"
+
 # Runs with the window's private object as `this`. The file gets that and no key.
 FAMILY = "function(){const core=this,__fyt='',__FY={_k:()=>core};\n%s\n}"
 
 
-async def send_family(host, name):
-    source = js(host, f"fy-ui-{name}.js") if name in FAMILIES else ""
+async def send_part(host, file):
+    """Bring one more file into the window that is open, when it is wanted."""
+    source = js(host, file)
     if source.strip():
         await host.call_core(host.ui_sender(), FAMILY % source, [])
+
+
+async def send_family(host, name):
+    if name in FAMILIES:
+        await send_part(host, f"fy-ui-{name}.js")
+
+
+def other_language(host):
+    """The language that was chosen instead of English, or an empty text."""
+    lang = host.pref("lang", "")
+    return "" if lang == "en" else lang
+
+
+def add_language(host, parts):
+    """The words of the chosen language, right after the English ones and the file that reads its sentences.
+    Whoever stays with English pays nothing."""
+    lang = other_language(host)
+    part = host.use("fy_language") if lang else None
+    try:
+        words = part.script(host, lang) if part else None
+    except Exception as e:  # The window opens in English rather than not at all.
+        host.log("the chosen language is not used:", str(e) or type(e).__name__)
+        words = None
+    if not words or SAYS not in parts:
+        return parts
+    items = list(parts.items())
+    at = list(parts).index(SAYS) + 1
+    return dict([*items[:at], words, *items[at:]])
+
+
+def spoken(host, text):
+    """What Framey says outside its window, in the chosen language."""
+    return spoken_all(host, [text]).get(text, text)
+
+
+def spoken_all(host, texts):
+    """{text: chosen} for those of these texts that somebody has translated. English loads nothing."""
+    part = host.use("fy_language") if other_language(host) else None
+    try:
+        return part.said(host, texts) if part else {}
+    except Exception as e:  # English is better than silence.
+        host.log("this stays English:", str(e) or type(e).__name__)
+        return {}
+
+
+# What bar.js and fy-badge.js say by themselves.
+BAR_SAYS = (
+    "Steam's bar has changed. Framey's button is here for now.",
+    "Opening Framey",
+    "Framey, 1 update",
+    "Framey, {n} updates",
+)
+
+
+def bar_words(host):
+    return "window.FY_SAID=%s;window.FYBar&&FYBar.badge&&FYBar.badge(%d);" % (
+        json.dumps(spoken_all(host, BAR_SAYS)),
+        host.badge_n(),
+    )
 
 
 def stamp(host, name):
@@ -140,8 +206,10 @@ def stamp(host, name):
 
 
 def wanted_parts(host):
-    """The window's files in the order they load."""
+    """The window's files in the order they load. A file that is not named here cannot be found when it is damaged."""
     names = [f for f in host.PANEL_JS if not (host.safe() and f == "fy-pages.js")]
+    if other_language(host):
+        names.insert(names.index(WORDS) + 1, SAYS)
     if host.conf_file("developer") is None:
         return names
     return names + ["fy-try-build.js", "fy-dev-window.js", "fy-dev.js"]
@@ -226,6 +294,7 @@ def main_code(host, name=None):
     absent = absent_parts(host)
     parts = {f: "" if f in absent else js(host, f) for f in wanted_parts(host)}
     leave_out(host, [f for f in parts if not parts[f].strip()])
+    parts = add_language(host, parts)
     first = parts.pop(host.PANEL_JS[0])
     out = [(panel_js(host, [prefix, first, *parts.values()], list(parts)), "#core")]
     forget_page_failures(host, list(host.FAILS))
@@ -244,7 +313,7 @@ def main_code(host, name=None):
 def bar_code(host):
     part = host.use("fy_way_out")
     return [
-        (host.prelude() + js(host, "bar.js"), None),
+        (host.prelude() + bar_words(host) + js(host, "bar.js"), None),
         (js(host, "fy-badge.js"), None),
         ("window.FYBar&&FYBar.set(%s)" % json.dumps(host.PANEL), None),
         ("window.FYBar&&FYBar.badge(%d)" % host.badge_n(), None),

@@ -9,7 +9,7 @@
 		const k = make(box);
 		k.bounded = true;
 		const { row, said, show } = privateApi.windowKit(k, box);
-		const back = home => k.btn(T("c.back"), home);
+		const back = home => k.btn("c.back", home);
 		let problem = "developer_diagnostics",
 			status = {};
 		const report = () => k.btn(contexts.label, () => openReport({ code: problem, error: contexts.texts[problem] }));
@@ -157,19 +157,37 @@
 				if (!k.alive()) return;
 				k.hold(false);
 				const line = (key, name, sub) => {
-					const control = k.sw(name, now[key] === true, value => inside({ [key]: value }));
-					return row(name, sub, () => control.click(), { extra: control });
+					if (typeof now[key] !== "boolean") return null;
+					const turn = on => inside({ [key]: on });
+					const extra = k.sw(name, now[key], turn, { byHand: true });
+					return row(name, sub, () => turn(!now[key]), { extra, byHand: true });
 				};
-				const known = typeof now.valve === "boolean";
 				show(T("d.inside"), [
 					now.error && col(BAD, words(now.error)),
-					known && line("valve", T("d.valve"), T("d.valve_sub")),
-					known && line("react", T("d.react"), T("d.react_sub")),
+					col(GREY, T("d.inside_who")),
+					line("valve", T("d.valve"), T("d.valve_sub")),
+					line("react", T("d.react"), T("d.react_sub")),
+					typeof now.tools === "boolean" &&
+						row(
+							T("d.tools"),
+							T(now.tools ? "d.tools_on" : "d.tools_sub"),
+							now.tools ? () => inside({ tools: false }) : reactTools,
+							{
+								byHand: true,
+							},
+						),
 					col(GREY, T("d.inside_text")),
 					back(home),
 				]);
 			});
 		};
+		const reactTools = () =>
+			show(T("d.tools"), [
+				col("#fff", T("d.tools_text")),
+				col(WARN, T("d.tools_warn")),
+				k.btn(T("d.tools_go"), () => inside({ tools: true }), { danger: true, byHand: true }),
+				back(() => inside()),
+			]);
 		show(T("d.title"), [col(GREY, T("c.loading"))]);
 		return load().then(alive => alive && home());
 	};

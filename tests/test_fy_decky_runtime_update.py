@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import threading
+import types
 import unittest
 import urllib.error
 from pathlib import Path
@@ -172,16 +173,18 @@ class RuntimeUpdate(unittest.IsolatedAsyncioTestCase):
 
     async def test_what_runs_inside_steam_goes_while_it_can_still_save(self):
         """Its helper answers nobody any more once Decky support is off, or another version takes over."""
-        entry = ENTRY + (
-            "def in_steam(host): return host.inside\n"
-            "async def leave(host, pid=None):\n"
-            "    host.calls.append('left while on' if host.on() else 'left too late')\n"
-            "    host.inside = []\n"
-            "    await host.pause()\n"
-        )
-        self.host.on = lambda: runtime.status(self.host)["enabled"]
+
+        async def leave(host, pid=None, only=None):
+            self.assertEqual(only, "decky", "one made for Framey stays")
+            on = runtime.status(host)["enabled"]
+            host.calls.append("left while on" if on else "left too late")
+            host.inside = []
+            await host.pause()
+
+        rooms = types.SimpleNamespace(DECKY="decky", only_there=lambda host: host.inside, leave=leave)
+        self.host.use = {"fy_rooms": rooms}.get
         self.host.pause = lambda: asyncio.sleep(0)
-        self.publish("0.1.0", entry=entry)
+        self.publish("0.1.0")
         for name, work, last in (
             ("off", lambda: runtime.set_enabled(self.host, False), "entry-stop"),
             ("update", lambda: self.ask("install"), "core-start"),
@@ -192,14 +195,14 @@ class RuntimeUpdate(unittest.IsolatedAsyncioTestCase):
                 self.host.inside = ["clock"]
                 self.host.calls.clear()
                 if name == "update":
-                    self.publish("0.2.0", entry=entry)
+                    self.publish("0.2.0")
                 await work()
                 self.assertEqual(self.host.calls[:3], ["left while on", "core-stop", "entry-stop"])
                 self.assertEqual(self.host.calls[-1], last)
         # Switched off while they leave for an update: off is the last word.
-        self.publish("0.2.0", entry=entry)
+        self.publish("0.2.0")
         await runtime.set_enabled(self.host, True)
-        self.publish("0.3.0", entry=entry)
+        self.publish("0.3.0")
         self.host.inside, offs = ["clock"], []
 
         async def pause():

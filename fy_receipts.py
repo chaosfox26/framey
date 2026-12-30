@@ -20,6 +20,7 @@ class CatalogError(ValueError):
     def __init__(self, code, message):
         self.code, self.message = code, str(message)[:300]
         self.retry_after = 0
+        self.more = {}  # What a page needs beside the words, such as programs to show first.
         super().__init__(self.message)
 
 
@@ -73,7 +74,9 @@ def _receipt(path):
 
 
 def read_decky_receipt(path):
-    """Which of Decky's lists an imported plugin came from, and its package's checksum, or None."""
+    """Which of Decky's lists an imported plugin came from, its package's checksum, and what was known when somebody
+    agreed to it: its author and its administrator right, or "", and the checksums of the programs that were fetched
+    for it. Or None."""
     raw = _receipt(path) or {}
     source, digest = raw.get("source", {}).get("id"), raw.get("hash")
     if (
@@ -82,7 +85,14 @@ def read_decky_receipt(path):
         or not isinstance(digest, str)
     ):
         return None
-    return {"source": source, "hash": digest}
+    author, programs, right = raw.get("author"), raw.get("programs"), raw.get("administrator")
+    return {
+        "source": source,
+        "hash": digest,
+        "author": author if isinstance(author, str) else "",
+        "administrator": right if isinstance(right, str) else "",
+        "programs": [x for x in programs if isinstance(x, str)] if type(programs) is list else [],
+    }
 
 
 def read_receipt(path):

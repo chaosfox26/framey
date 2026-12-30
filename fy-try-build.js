@@ -6,7 +6,7 @@
 	const { T, col, GREY, GOOD, BAD, WARN } = privateApi.kit;
 	privateApi.tryBuild = ({ k, show, ask, home }) => {
 		let typed = "";
-		const back = to => k.btn(T("c.back"), to);
+		const back = to => k.btn("c.back", to);
 		const wait = (said, method, arg, then) => {
 			k.hold(true, said);
 			return ask(method, arg).then(reply => {
@@ -43,7 +43,7 @@
 							col("#fff", build.kept),
 							build.title && col(GREY, T("d.try_called", { title: build.title })),
 							k.btn(T("d.try_go"), () => put(build), { danger: true, byHand: true }),
-							k.btn(T("c.cancel"), () => start()),
+							k.btn("c.cancel", () => start()),
 						]),
 			);
 		const put = build =>

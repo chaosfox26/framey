@@ -54,7 +54,7 @@ f07f7b74f31d ok Bluetooth
 fd5a090c2e2c later Audio Loader | Changes the sounds inside Steam's own pages, which Framey cannot do yet
 14015d5a652c 13 Decky-Framegen
 ec59fc8aceb4 13 Decky LSFG-VK
-9ce293ab4db2 12567 Game Theme Music
+9ce293ab4db2 2567 Game Theme Music
 f7ad2a0103c8 25 Junk-Store
 bd54a23b0b8e 267 HLTB for Deck
 cbbea485a2cf 2567 TabMaster
@@ -72,7 +72,7 @@ d53d0b406d27 27 PlayCount
 98dcb443e81b 12578 Emuchievements
 23c2a933a688 tried Deck Settings | Cannot see yet which game is running, or where your games are
 9450e54cbf28 18 Controller Tools
-e43ad27e0ecb 12567 MoonDeck
+e43ad27e0ecb 2567 MoonDeck
 11b259ad234d ok Volume Mixer
 91c388d3c1b5 tried Battery Tracker | Reads a Steam Deck's battery file, which this headset does not have
 00a45dd919ab 56 Discord Status
@@ -85,7 +85,7 @@ f7f79c3f5d12 5 Reshadeck
 e0115148305c 67 Picture in Picture
 246b89fd653c ok MusicControl
 d7aaf6481a24 2567 Brightness Bar
-b311d967ddf1 12568 Decky Cloud Save
+b311d967ddf1 256 Decky Cloud Save
 69f4707c2a05 2489 Memory Deck
 647111578aa7 tried RadiYo! | Part of it stops when Framey's window closes
 baed8ba21589 ok BT Wake Control
@@ -150,7 +150,7 @@ d2099f902289 18 Decky-Clipper
 c4f9760724bf d1 Docky
 21c8fb587496 o MagicBlack
 187871a13986 137 Quick User Switcher
-a9c36e78927f 12567 Activity
+a9c36e78927f 2567 Activity
 4b3546170e5f ok Mixer
 2b96cc96ad37 1489 Decky Clash
 2b97b769a49a 1489 ShadowDeck
@@ -178,9 +178,14 @@ function frameyDeckyNote(hash) {
 	const notes = typeof FRAMEY_DECKY_NOTES === "undefined" ? null : FRAMEY_DECKY_NOTES;
 	return (notes && Object.hasOwn(notes, hash) && notes[hash]) || "";
 }
+/* The administrator right that Framey gives exactly this package after a yes, or "". */
+function frameyDeckyRight(hash) {
+	const rights = typeof FRAMEY_DECKY_RIGHTS === "undefined" ? null : FRAMEY_DECKY_RIGHTS;
+	return (rights && Object.hasOwn(rights, hash) && rights[hash]) || "";
+}
 /*
  * Nothing for a package nobody has read. Otherwise what to expect ("should", "tried", "later", "held" or "never"), every
- * reason, heaviest first, whether to leave out Import (refused), and whether the list leaves it out at first (out).
+ * reason, heaviest first, whether to leave out Install (refused), and whether the list leaves it out at first (out).
  */
 function frameyDeckyExpected(hash, name) {
 	/* What the importer refuses by name, in every version, and why. Its own list, set before this file in the bundle. */
@@ -203,7 +208,7 @@ function frameyDeckyExpected(hash, name) {
 			: {
 					status: "later",
 					reasons: ["Framey's list of plugins it holds back is missing"],
-					basis: "Import stays off without it",
+					basis: "Install stays off without it",
 					refused: true,
 				};
 	const { needs, own } = known;
@@ -212,7 +217,8 @@ function frameyDeckyExpected(hash, name) {
 	if (own.length) return { status: needs === "ok" ? "should" : needs, reasons: own, refused: false };
 	/* 8 stands first: nobody should wait for the rights and then find that the program cannot run. */
 	const order = "84109D76523",
-		missing = [...order].filter(step => needs.includes(step) && !FRAMEY_DECKY_BUILT.includes(step)),
+		built = FRAMEY_DECKY_BUILT + (frameyDeckyRight(hash) ? "49" : ""),
+		missing = [...order].filter(step => needs.includes(step) && !built.includes(step)),
 		refuses = missing.filter(step => FRAMEY_DECKY_REFUSED.includes(step)),
 		refused = refuses.length > 0,
 		elsewhere = needs !== "ok" && FRAMEY_DECKY_ELSEWHERE[needs[0]];

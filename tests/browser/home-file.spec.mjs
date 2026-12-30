@@ -28,9 +28,7 @@ const choose = async (page, name) => {
 	await fits(page);
 };
 
-test("a few presses put a plugin from Downloads on the headset, and the question about updates comes once", async ({
-	page,
-}) => {
+test("a few presses put a plugin from Downloads on the headset, and nothing is asked afterwards", async ({ page }) => {
 	await open(page);
 	await zip("lamp.zip", {
 		"plugin.json": manifest(),
@@ -54,19 +52,15 @@ test("a few presses put a plugin from Downloads on the headset, and the question
 	await shot(page, "file-look");
 	expect((await backend.call("list")).some(x => x.id === "desklamp")).toBe(false);
 	await press(page, "Install");
-	await expect(page.getByText("Look for updates?")).toBeVisible();
+	/* No question about updates follows any more (design/no-friction.md, 29 December), so an install ends on the list. */
+	await expect(page.getByText("Desk Lamp is ready")).toBeVisible();
+	await expect(page.getByRole("button", { name: /^Desk Lamp/ })).toBeVisible();
 	await fits(page);
-	expect(await page.locator(".fyh-about .fyh-name").evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
-	await shot(page, "news-question");
 	expect((await backend.call("list")).some(x => x.id === "desklamp")).toBe(true);
-	await press(page, "Yes, look");
-	await expect(page.getByText("Ready to use")).toBeVisible();
 	const { prefs } = await backend.call("state_get");
 	expect([prefs.autocheck, prefs.notify_loader, prefs.notify_plugins]).toEqual([true, true, true]);
-	expect(await backend.call("update_ask")).toEqual({ ask: false });
 
 	await zip("lamp.zip", { "plugin.json": manifest({ version: "1.0.0" }), "main.js": "2" });
-	await press(page, "Back");
 	await press(page, "Store");
 	await choose(page, "lamp\\.zip");
 	await expect(page.getByText(/Older than your 1\.2\.0/)).toBeVisible();
@@ -152,7 +146,6 @@ test("a file that does not start leaves nothing behind", async ({ page }) => {
 
 test("a hidden plugin with a long name still says that it is hidden", async ({ page }) => {
 	await open(page);
-	await backend.call("update_ask", { answered: true });
 	await backend.call("mod_hide", { id: "clock", hidden: true });
 	const name = "A Lamp With A Very Long Name That Never Seems To End At All, Not Even Here";
 	await zip("lamp.zip", {
@@ -260,8 +253,7 @@ test("a link from a maker's page takes the same way, and the clipboard's link is
 	await shot(page, "link-look");
 	expect((await backend.call("list")).some(x => x.id === "desklamp")).toBe(false);
 	await press(page, "Install");
-	await expect(page.getByText("Look for updates?")).toBeVisible();
-	await press(page, "Not now");
-	await expect(page.getByText("Ready to use")).toBeVisible();
-	expect((await backend.call("state_get")).prefs.autocheck).not.toBe(true);
+	await expect(page.getByText("Desk Lamp is ready")).toBeVisible();
+	await expect(page.getByRole("button", { name: /^Desk Lamp/ })).toBeVisible();
+	expect((await backend.call("list")).some(x => x.id === "desklamp")).toBe(true);
 });

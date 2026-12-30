@@ -233,7 +233,7 @@ const disclosure = c => {
 	assert.ok(pages.length, "the Decky independence notice must be reachable in this view");
 	const text = pages.map(node => node.textContent).join("");
 	assert.match(text, /not affiliated with or endorsed by Decky Loader/i);
-	assert.match(text, /Experimental compatibility; results vary/i);
+	assert.match(text, /Decky plugins were not made for Framey, so results vary/i);
 	assert.match(text, /This tab only browses and inspects original packages; it cannot install or run them/i);
 	assert.match(text, /Report Framey issues to Framey, not Decky or plugin authors/i);
 	assert.ok(text.split(/\s+/).length <= 90, "the headset notice should remain concise");
@@ -276,7 +276,7 @@ test("a static archive assessment retains the disclosure and never implies insta
 	const c = boot();
 	await c.open();
 	await c.click("Details: Palette helper");
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	disclosure(c);
 	assert.equal(c.sent("catalog_assess").length, 1);
 	assert.match(c.text(), /No code was executed/);
@@ -303,7 +303,7 @@ for (const failure of [
 		const c = boot({ [failure.method]: { error: failure.message, code: "temporarily_unavailable" } });
 		await c.open();
 		if (failure.details) await c.click("Details: Palette helper");
-		if (failure.inspect) await c.click("Inspect compatibility");
+		if (failure.inspect) await c.click("See what it needs");
 		assert.ok(c.text().includes(failure.message));
 		disclosure(c);
 		noAutomaticReport(c);
@@ -387,7 +387,7 @@ test("inspection failures report the inspected version and preserve static-inspe
 	await c.open();
 	await c.click("Details: Palette helper");
 	await c.set("Version", versions[1].identity);
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	disclosure(c);
 	assert.equal(c.reports.length, 0);
 	await c.click("Report to Framey");

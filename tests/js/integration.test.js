@@ -591,7 +591,7 @@ t("safe mode: only the panel files are injected, no plugins, the Modules page sh
   await settle();
   m.control("Manage plugins").click();
   assert.ok(pagedText(m.panel()).includes("Safe mode is on"));
-  assert.ok(pagedText(m.panel()).includes("~/.config/framey/safe"));
+  assert.ok(pagedText(m.panel()).includes("Start plugins"));
   assert.throws(() => m.control("Turn off safe mode"));
   assert.equal(m.sent("prefs_set").length, 0);
   m.goto("Settings");

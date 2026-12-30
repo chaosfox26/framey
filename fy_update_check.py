@@ -138,7 +138,7 @@ class Releases:
         installed = self.ctx.loader_sha() if pid == "_loader" else self.ctx.sha(pid)
         cur = parse_version(curver)
         own = pid == "_loader"
-        stable = (self.ctx.loader_channel() if own else self.ctx.channel()) != "prerelease"
+        stable = (self.ctx.loader_channel() if own else self.ctx.plugin_channel()) != "prerelease"
         try:
             rows, more = await self.page(g, page)
             missing = page == 1 and not rows
@@ -194,9 +194,7 @@ class Releases:
             elif linked:
                 reason = LINKED
             elif r["prerelease"] and stable:
-                reason = (
-                    TEST_VERSION if own else "Prerelease: switch the channel to Prerelease first"
-                )
+                reason = TEST_VERSION if own else NEEDS_CHANNEL
             compat = {"badge": "unknown", "msg": "Checked before install"}
             if now_ and m is not None:
                 bad = host.gate(m)
@@ -241,7 +239,7 @@ class Releases:
         """The exact commit behind a chosen version, if this channel may install it."""
         if SHA.fullmatch(tag):
             return tag
-        if self.ctx.channel() != "prerelease" and is_prerelease(self.host, g, tag):
+        if self.ctx.plugin_channel() != "prerelease" and is_prerelease(self.host, g, tag):
             raise UpdateError("prerelease", NEEDS_CHANNEL)
         return self.host.latest(g[0], g[1], tag)
 

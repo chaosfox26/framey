@@ -11,6 +11,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import fy_updates
+from fy_update_words import NEEDS_CHANNEL
 from updates_fixture import FakeHost, SHA_A, SHA_B, plugin_zip, rel_json
 
 
@@ -68,13 +69,13 @@ class UpdatePlanningParityTests(unittest.IsolatedAsyncioTestCase):
     async def test_stable_preview_excludes_prerelease_head(self):
         row = await self.plan_version("2.1.0-rc.1")
         self.assertFalse(row["eligible"])
-        self.assertIn("prerelease", row["reason"].lower())
+        self.assertEqual(row["reason"], NEEDS_CHANNEL)
 
     async def test_prerelease_preference_without_developer_mode_stays_stable(self):
         self.host.prefs(channel="prerelease", dev={"enabled": False})
         row = await self.plan_version("2.1.0-rc.1")
         self.assertFalse(row["eligible"])
-        self.assertIn("prerelease", row["reason"].lower())
+        self.assertEqual(row["reason"], NEEDS_CHANNEL)
 
     async def test_testing_preview_allows_prerelease_head(self):
         self.host.prefs(channel="prerelease", dev={"enabled": True})
@@ -86,7 +87,7 @@ class UpdatePlanningParityTests(unittest.IsolatedAsyncioTestCase):
         self.host.archives[SHA_B] = plugin_zip("demo", "2.1.0-rc.1")
         row = (await self.updates.batch_apply(["demo"]))["results"][0]
         self.assertEqual(row["state"], "skipped")
-        self.assertIn("prerelease", row["reason"].lower())
+        self.assertEqual(row["reason"], NEEDS_CHANNEL)
         self.assertEqual(self.host.swaps, [])
         self.assertEqual(self.host.manifest(self.host.plugin_dir("demo"))["version"], "2.0.0")
 

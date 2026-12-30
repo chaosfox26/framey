@@ -68,6 +68,21 @@ class AutoCheckTests(Base):
         self.assertFalse(self.up.auto.due(self.host.clock + 10 ** 9))
         self.assertEqual(self.host.state["updates"], {})
 
+    async def test_an_opening_window_leaves_the_very_first_look_to_the_timer(self):
+        """So whoever does not want it can turn it off before anything was asked."""
+        self.on()
+        await self.up.on_panel_open()
+        self.assertEqual((self.host.api_calls, self.host.latest_calls), ([], []))
+        self.host.state["updates"] = {"last": self.host.clock - fy_update_auto.DAY - 1}
+        await self.up.on_panel_open()
+        self.assertEqual(self.host.state["updates"]["last"], self.host.clock)
+
+    async def test_without_internet_at_the_first_look_an_opening_window_tries_again(self):
+        self.on()
+        self.host.state["updates"] = {"last": 0, "fails": 1, "next_ok": self.host.clock - 1}
+        await self.up.on_panel_open()
+        self.assertEqual(self.host.state["updates"]["last"], self.host.clock)
+
     async def test_arm_schedules_single_jittered_one_shot(self):
         self.on()
         self.host.timer_loop = TimerLoop()
@@ -402,6 +417,17 @@ class NotificationTests(Base):
         self.host.notify_page = real
         await self.up.loader_check()
         self.assertEqual(len(self.host.notices), 1)
+
+    async def test_a_notice_that_nobody_read_is_said_again_when_framey_opens(self):
+        self.host.prefs(notify_loader=True)
+        self.host.reads = False
+        await self.up.loader_check()
+        self.assertEqual(self.host.state["updates"]["seen"]["loader"], "")
+        self.host.reads = True
+        await self.up.on_panel_open()
+        self.assertEqual(self.host.state["updates"]["seen"]["loader"], "v1.1.0")
+        await self.up.on_panel_open()
+        self.assertEqual(len(self.host.notices), 2)
 
     async def test_many_names_are_summarised(self):
         self.host.prefs(notify_plugins=True)

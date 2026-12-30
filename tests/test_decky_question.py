@@ -14,8 +14,9 @@ sys.path.insert(0, str(HERE.parent))
 
 import jharness as H  # noqa: E402
 
+import fy_rooms  # noqa: E402
 from decky_runtime import runtime  # noqa: E402
-from decky_runtime.steam import home, ready, rooms, words  # noqa: E402
+from inside_steam import home, ready, rooms, words  # noqa: E402
 
 GAMES = "SteamClient.Apps.RegisterForAppDetails(1, f)"
 MARK = {"decky_compat": {"profile": 1, "runtime_abi": 1, "wrapper_version": 2}}
@@ -181,11 +182,24 @@ class Asking(Service):
         await self.off()
         self.assertEqual(await self.fy.core("enable", "clock"), {"ok": True})
 
+    async def test_one_that_only_goes_on_by_itself_is_not_asked_about_and_its_card_says_so(self):
+        async def row():
+            return next(it for it in await self.fy.core("list", None) if it["id"] == "clock")
+
+        self.decky("toaster.toast({ title: 'made up' })")
+        await self.off()
+        self.assertEqual(await self.fy.core("enable", "clock"), {"ok": True})
+        self.assertNotIn("background", await row(), "nothing of it runs yet")
+        with mock.patch.object(fy_rooms, "hearing", lambda host: ["clock"]):
+            self.assertIs((await row())["background"], True)
+            await self.off()
+            self.assertNotIn("background", await row())
+
     async def test_framey_s_own_plugins_are_never_asked_about(self):
         folder = self.loader.plugin("lamp")
         (folder / "main.js").write_text(GAMES)
         await self.off("lamp")
-        with mock.patch.object(runtime, "question", side_effect=AssertionError):
+        with mock.patch.object(fy_rooms, "_look", side_effect=AssertionError):
             self.assertEqual(await self.fy.core("enable", "lamp"), {"ok": True})
 
     async def test_while_rooms_are_not_ready_everything_is_as_before(self):
@@ -197,10 +211,16 @@ class Asking(Service):
         ):
             self.assertEqual(await self.fy.core("enable", "clock"), {"ok": True})
 
+    async def test_an_emptied_switch_leaves_decky_plugins_their_page(self):
+        with mock.patch.object(ready, "READY"):
+            del ready.READY
+            self.assertIn("const FRAMEY_DECKY_ROOMS = false;", runtime.frontend_bundle())
+            self.assertEqual(runtime.why_late(self.fy.host, "clock"), "")
+
     async def test_if_framey_cannot_ask_the_plugin_stays_off(self):
         self.decky()
         await self.off()
-        with mock.patch.object(runtime, "question", side_effect=OSError("made up")):
+        with mock.patch.object(fy_rooms, "_look", side_effect=OSError("made up")):
             with self.assertRaises(OSError):  # The page's request then ends as failed.
                 await self.fy.core("enable", "clock")
         self.assertFalse(self.is_on())

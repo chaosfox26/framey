@@ -70,7 +70,7 @@
 					)
 				: [(path || "value") + ": " + (value && typeof value === "object" ? "none" : value == null ? "-" : value)];
 		const details = (title, values, back) =>
-			k.show(tx(TITLE, title), col("#fff", lines(values).join("\n")), button(T("c.back"), back));
+			k.show(tx(TITLE, title), col("#fff", lines(values).join("\n")), button("c.back", back));
 
 		/* The same tile as in the Framey window and the launcher. */
 		const tile = (m, place) => {
@@ -210,7 +210,7 @@
 									: "plugin_failed",
 						),
 					),
-				button(T("c.back"), () => open("")),
+				button("c.back", () => open("")),
 			);
 			tools.shown();
 		};
@@ -268,7 +268,7 @@
 					),
 				),
 				row(T("c.report"), "", () => openReport(reportContext(m, "", "plugin_details"))),
-				button(T("c.back"), () => open(m.id)),
+				button("c.back", () => open(m.id)),
 			];
 			/* The title is the plugin's name on both of its screens, so this one gets a key of its own. */
 			page.window.show(m.name || m.id, rows, { key: "options " + m.id });
@@ -305,7 +305,7 @@
 						more,
 					),
 				),
-				button(T("c.back"), page.home),
+				button("c.back", page.home),
 			);
 		};
 		const link = () => {
@@ -316,7 +316,7 @@
 				field,
 				col(GREY, T("s.trust")),
 				button(T("m.install"), () => tools.installLink(field.value, more), { primary: true }),
-				button(T("c.back"), more),
+				button("c.back", more),
 			);
 		};
 		const folder = () =>
@@ -337,11 +337,11 @@
 									() => (m.installed ? removeChoice(m) : quick("add", m.id, T("m.installed_ok", { name: m.name }))),
 									{ primary: !m.installed },
 								),
-								button(T("c.back"), folder),
+								button("c.back", folder),
 							),
 					),
 				),
-				button(T("c.back"), more),
+				button("c.back", more),
 			);
 		return {
 			home(all) {

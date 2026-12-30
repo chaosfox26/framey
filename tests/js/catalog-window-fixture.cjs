@@ -1,7 +1,7 @@
 "use strict";
 // Opens a Store in the Framey window with made-up replies, for the catalog-window and catalog-reach tests.
 const assert = require("assert");
-const { makeDom } = require("./harness");
+const { byPerson, makeDom } = require("./harness");
 const optionalStore = require("./optional-store-fixture.cjs");
 const settle = async () => {
 	for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
@@ -20,7 +20,15 @@ const entry = (id, extra = {}) => ({
 	permissions: ["filesystem", "network"],
 	...extra,
 });
-const FILES = ["fy-api.js", "fy-ui.js", "fy-pictures.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-catalog.js"];
+const FILES = [
+	"fy-api.js",
+	"fy-ui.js",
+	"fy-pictures.js",
+	"fy-pages.js",
+	"fy-strings-en.js",
+	"fy-modules.js",
+	"fy-catalog.js",
+];
 /* saved: what an earlier window left in localStorage, for a window that is opened later. */
 const boot = (decky = false, replies = {}, saved = {}, trusted = "off", layout = "window") => {
 	const calls = [],
@@ -81,7 +89,10 @@ const boot = (decky = false, replies = {}, saved = {}, trusted = "off", layout =
 	};
 	/* The old panel shows a page in several steps; its driver looks through all of them. */
 	const steps = layout !== "window" && require("./catalog-fixture-driver.test")(env, () => box);
-	const find = label => (steps ? steps.label(label) : [...box.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === label));
+	const find = label =>
+		steps
+			? steps.label(label)
+			: [...box.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === label);
 	const press = async key => {
 		w.document.activeElement.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 		await settle();
@@ -95,6 +106,11 @@ const boot = (decky = false, replies = {}, saved = {}, trusted = "off", layout =
 		assert.ok(find(label), "Missing " + label);
 		find(label).click();
 		await settle();
+	};
+	/* As a person's own hand does it. click() is a press by a script. */
+	const byHand = async label => {
+		w.addEventListener("click", byPerson, { capture: true, once: true });
+		await click(label);
 	};
 	return {
 		w,
@@ -115,6 +131,18 @@ const boot = (decky = false, replies = {}, saved = {}, trusted = "off", layout =
 		},
 		find,
 		click,
+		byHand,
+		/* What is seldom needed stands under "All details". */
+		async look() {
+			await click("All details");
+			await click("See what it needs");
+		},
+		async offers(label) {
+			await click("All details");
+			const there = !!find(label);
+			await click("Back");
+			return there;
+		},
 		saved: () => ({ ...w.localStorage }),
 		/* Everything a person can read, messages over the page included. */
 		all: () => w.document.body.textContent,

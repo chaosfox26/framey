@@ -65,6 +65,8 @@ class Record:
     def __init__(self, ctx):
         self.ctx, self.host = ctx, ctx.host
         self.after = None
+        # How the last "Update 3" ended, {"id", "results"}, until a window says that it has heard it.
+        self.batch = None
 
     def store(self, mutate):
         host = self.host
@@ -102,6 +104,28 @@ class Record:
             self.store(lambda u: u["plugins"].__setitem__(pid, {"latest": latest, "state": state}))
         except Exception as e:
             self.host.log("could not store update state:", e)
+
+    def _judges(self):
+        """Who decides whether a Decky plugin fits. A newer one may take what this one refused."""
+        try:
+            decky = self.host.use("fy_decky_runtime").status(self.host).get("version")
+        except Exception:
+            decky = None
+        return "%s %s" % (self.host.VERSION, decky or "")
+
+    def refused(self, pid, latest):
+        """Framey looked into this version and does not take it, so it is not offered again."""
+        found = {"latest": latest, "state": "refused", "by": self._judges()}
+        try:
+            self.store(lambda u: u["plugins"].__setitem__(pid, found))
+        except Exception as e:
+            self.host.log("could not store update state:", e)
+
+    def refusal(self, pid, latest):
+        """What refused() kept, if it still holds for this version. Else None."""
+        found = normalise(self.host.settings().get("updates"))["plugins"].get(pid, {})
+        holds = {"latest": latest, "state": "refused", "by": self._judges()}
+        return found if found == holds else None
 
     def _news(self, s):
         """The plugins with an update that somebody would want to hear about, as {id: version}."""
@@ -186,7 +210,7 @@ class Record:
         return tag, plugins
 
     async def notify(self, s):
-        """One message for everything new, and never again for the same versions."""
+        """One message for everything new, and never again for the same versions once it was read."""
         host = self.host
         if not host.attached("main"):
             return
@@ -194,11 +218,6 @@ class Record:
         if not tag and not plugins:
             return
         names = {m["id"]: m.get("name", m["id"]) for m in host.manifests()}
-        try:
-            await host.notify_page("_core", "notice", message(tag, [names[p] for p in plugins]))
-        except Exception as e:
-            host.log("notice failed:", e)
-            return
 
         def mark(u):
             seen = u["seen"]
@@ -207,4 +226,9 @@ class Record:
                 k: v for k, v in {**seen["plugins"], **plugins}.items() if k in names
             }
 
-        self.store(mark)
+        which = ",".join([tag, *("%s=%s" % one for one in sorted(plugins.items()))])
+        words = message(tag, [names[p] for p in plugins])
+        try:
+            await host.say_note("updates|" + which, words, lambda: self.store(mark))
+        except Exception as e:
+            host.log("notice failed:", e)

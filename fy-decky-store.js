@@ -1,9 +1,9 @@
-/* Opens the Decky Store: checks that Decky support is on, then hands the page to the installed runtime. */
+/* Opens Decky's list. Decky support is fetched or woken for it when needed; then the page belongs to the runtime. */
 (() => {
 	const framey = __FY;
 	const privateApi = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!privateApi || !privateApi.kit || (framey.pages && framey.pages.decky_store)) return;
-	const { col, make, BAD, WARN } = privateApi.kit;
+	const { col, row, make, BAD, WARN } = privateApi.kit;
 	const MUTED = "#b8b8cc";
 	const text = (v, max = 600) => (typeof v === "string" ? v.slice(0, max) : "");
 	const object = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
@@ -17,7 +17,8 @@
 		if (active) active.dispose();
 		active = null;
 	};
-	const render = box => {
+	/* "opened" is false when the page starts again by itself. What the person just turned off or removed stays so then. */
+	const render = (box, opened = true) => {
 		const straight = wanted;
 		wanted = null;
 		leave();
@@ -38,29 +39,72 @@
 		const alive = () => !dead && active === state && box.isConnected;
 		const k = make(box);
 		const T = privateApi.kit.T;
-		const unavailable = (reason, disabled = false) => {
+		const open = () => {
 			if (!alive()) return;
-			const nodes = [
-				col(WARN, T(disabled ? "s.decky_store_off" : "s.decky_store_unavailable")),
-				col(MUTED, T(disabled ? "s.decky_explain" : "s.decky_store_recover"), 17),
-			];
-			if (reason) nodes.push(col(BAD, String(reason).slice(0, 300)));
-			nodes.push(
-				k.btn(T("s.decky_settings"), () => {
-					framey.open("#settings:decky");
+			wanted = straight;
+			render(box);
+		};
+		const why = reply => text(reply.error, 300) || text(object(reply.error).message, 300);
+		/* Large enough to hit in the headset, and side by side, so that they do not touch. */
+		const choices = (label, go) =>
+			row(
+				...[k.btn(label, go), k.btn(T("s.decky_settings"), () => framey.open("#settings:decky"))].map(button => {
+					button.style.minHeight = "64px";
+					return button;
 				}),
 			);
-			k.show(...nodes);
+		const unavailable = reason => {
+			if (!alive()) return;
+			k.show(
+				col(WARN, T("s.decky_store_unavailable")),
+				reason && col(BAD, String(reason).slice(0, 300)),
+				choices(T("h.try_again"), () => start(true)),
+			);
+		};
+		/* The person turned it off or removed it, and stopped its plugins with it. Only their own press starts them again. */
+		const off = fetched =>
+			k.show(
+				col(WARN, T("decks.is_off")),
+				col(MUTED, T("decks.off_means"), 17),
+				choices(T("decks.turn_on"), () => start(fetched)),
+			);
+		/* Framey's own part, checked by its fingerprint. It is fetched once, and woken after that. */
+		const start = fetched => {
+			const work = document.createElement("div"),
+				bar = document.createElement("div");
+			work.dataset.fyLiveWork = "";
+			bar.className = "fyh-bar";
+			bar.setAttribute("role", "progressbar");
+			bar.setAttribute("aria-label", T("decks.getting"));
+			bar.append(document.createElement("i"));
+			work.append(bar);
+			k.show(
+				col(MUTED, T(fetched ? "decks.opening" : "decks.getting")),
+				work,
+				!fetched && col(MUTED, T("decks.once"), 17),
+			);
+			return call("decky_runtime_enable", { enabled: true }).then(
+				reply => {
+					if (privateApi.optionalRuntime) privateApi.optionalRuntime.invalidate(reply);
+					if (reply.enabled === true) open();
+					else unavailable(why(reply) || T("s.decky_unavailable"));
+				},
+				error => unavailable((error && error.message) || error),
+			);
 		};
 		k.show(col(MUTED, "Loading plugins…"));
 		call("decky_runtime_status", {})
 			.then(async status => {
 				if (!alive()) return;
-				const reason = text(status.error, 300) || text(object(status.error).message, 300);
-				if (status.enabled === false) return unavailable(reason, true);
-				if (status.enabled !== true || status.installed !== true)
-					return unavailable(reason || T("s.decky_unavailable"));
+				if (typeof status.enabled !== "boolean") return unavailable(why(status) || T("s.decky_unavailable"));
+				if (!status.enabled) {
+					if (why(status)) return unavailable(why(status));
+					const here = status.installed === true;
+					const theirs = here ? status.resting !== true : !opened;
+					return theirs || status.plugins_wait === true ? off(here) : start(here);
+				}
 				const manager = privateApi.optionalRuntime;
+				if (status.installed !== true) return unavailable(why(status) || T("s.decky_unavailable"));
 				if (!manager || typeof manager.store !== "function") return unavailable(T("s.decky_unavailable"));
 				const allowed = new Set([
 					"catalog_sources",
@@ -100,7 +144,8 @@
 				if (!value || typeof value.dispose !== "function") throw new Error(T("s.decky_unavailable"));
 				handle = value;
 				/* A replaced or removed runtime leaves a dead page behind, so start again and say what is true now. */
-				if (typeof manager.subscribe === "function") unsubscribe = manager.subscribe(() => alive() && render(box));
+				if (typeof manager.subscribe === "function")
+					unsubscribe = manager.subscribe(() => alive() && render(box, false));
 			})
 			.catch(error => unavailable((error && error.message) || error));
 		return state.dispose;

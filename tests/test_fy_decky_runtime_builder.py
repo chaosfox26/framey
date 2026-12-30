@@ -28,8 +28,13 @@ PAYLOAD = (
     "renewal.py",
     "stand_ins.py",
     "scripts.py",
+    "headers.py",
+    "programs.py",
+    "programs.json",
     "package.py",
     "code.py",
+    "early.py",
+    "own_work.py",
     "http.py",
     "compat/framey-view.js",
     "compat/decky-assets.js",
@@ -64,38 +69,24 @@ PAYLOAD = (
     "compat/steam_door.py",
     "compat/decky_log.py",
     "compat/decky_patches.py",
+    "compat/program_ends.py",
     "compat/parts/click.py",
     "compat/parts/watchdog/__init__.py",
     "compat/parts/watchdog/events.py",
     "compat/parts/watchdog/observers.py",
     "compat/reviewed.json",
-    "steam/answers.py",
-    "steam/health.py",
-    "steam/home.py",
-    "steam/in_step.py",
-    "steam/shown.py",
-    "steam/layout.js",
-    "steam/layout-table.json",
-    "steam/line.py",
-    "steam/ready.py",
-    "steam/calls.py",
-    "steam/room-api.js",
-    "steam/find-parts.js",
-    "steam/page-changes.js",
-    "steam/careful.js",
-    "steam/patch-list.js",
     "steam/room-pages.js",
-    "steam/page_code.py",
-    "steam/served.py",
-    "steam/room-guards.js",
-    "steam/room-host.js",
-    "steam/room.js",
-    "steam/rooms.py",
-    "steam/steam-data.js",
-    "steam/whose.py",
-    "steam/words.py",
+    "steam/kept-page.js",
+    "steam/part-views.js",
+    "steam/style_names.py",
+    "steam/decky-room.js",
+    "steam/decky_plugins.py",
     "client.js",
     "frontend/known.js",
+    "frontend/report.js",
+    "frontend/check.js",
+    "frontend/expect.js",
+    "frontend/import.js",
     "frontend/store.js",
 )
 
@@ -353,12 +344,18 @@ class RuntimeBuilderTests(unittest.TestCase):
         builder = self.builder()
         self.assertEqual(set(builder.PAYLOAD_FILES), set(PAYLOAD))
         output = self.root / "real"
-        builder.build_runtime(ROOT / "decky_runtime", output, tag="decky-runtime-v0.1.0")
-        with zipfile.ZipFile(output / "decky-runtime-0.1.0.zip") as archive:
+        version = json.loads((ROOT / "decky_runtime/runtime-version.json").read_text())["version"]
+        builder.build_runtime(ROOT / "decky_runtime", output, tag="decky-runtime-v" + version)
+        with zipfile.ZipFile(output / ("decky-runtime-%s.zip" % version)) as archive:
             for name in archive.namelist():
                 self.assertNotRegex(name, r"(^|/)(react|scheduler|node_modules)")
                 for mark in (b"@license React", b"_CLIENT_INTERNALS_DO_NOT_USE", b"Meta Platforms"):
                     self.assertNotIn(mark, archive.read(name), name)
+
+    def test_the_real_number_is_higher_than_that_of_the_first(self):
+        """0.1.0 opens no rooms inside Steam, and an installed one is only replaced by a higher number."""
+        about = json.loads((ROOT / "decky_runtime/runtime-version.json").read_text())
+        self.assertGreater([int(it) for it in about["version"].split(".")], [0, 1, 0])
 
     def test_failed_cli_does_not_claim_a_release(self):
         (self.source / "client.js").unlink()

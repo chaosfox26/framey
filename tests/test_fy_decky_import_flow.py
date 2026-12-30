@@ -20,19 +20,25 @@ import fy_catalog
 from decky_runtime import catalog as decky
 from decky_runtime import runtime as provider
 from types import SimpleNamespace
+
 SPEC = importlib.util.spec_from_file_location("framey_decky_import_flow", ROOT / "framey.py")
 FRAMEY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(FRAMEY)
 RUNTIME_FILES = (
-    "decky_runtime/catalog.py", "decky_runtime/importer.py", "decky_runtime/code.py",
-    "decky_runtime/http.py", "decky_runtime/runtime.py", "decky_runtime/compat/decky-host.js",
+    "decky_runtime/catalog.py",
+    "decky_runtime/importer.py",
+    "decky_runtime/code.py",
+    "decky_runtime/http.py",
+    "decky_runtime/runtime.py",
+    "decky_runtime/compat/decky-host.js",
 )
-
 
 
 def original_package(version="1.0.0", flags=None, extra=None):
     files = {
-        "plugin.json": json.dumps({"name": "Original fixture", "flags": flags or [], "api_version": 2}),
+        "plugin.json": json.dumps(
+            {"name": "Original fixture", "flags": flags or [], "api_version": 2}
+        ),
         "package.json": json.dumps({"version": version, "type": "module"}),
         "dist/index.js": 'export default () => ({content: "Original panel"});',
         "main.py": 'raise AssertionError("Import inspection must not execute the backend")\n',
@@ -58,6 +64,7 @@ class ImportHost:
         self.state = {"prefs": {"dev": {"enabled": True}}}
         self.waiting, self.reloads, self.swaps = set(), [], []
         self.health, self.on_reload, self.on_swap = "", None, None
+        self.MODS, self.use = {}, lambda name: None  # No other part of Framey is there.
 
     def now(self):
         return self.clock
@@ -74,6 +81,9 @@ class ImportHost:
         if self.on_swap:
             self.on_swap(pid)
         return result
+
+    def manifest(self, folder):
+        return FRAMEY.manifest(folder)
 
     async def reload(self, pid):
         self.reloads.append(pid)
@@ -95,18 +105,31 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.temporary.name)
         self.host = ImportHost(self.root)
         self.patches = mock.patch.multiple(
-            FRAMEY, ROOT=self.host.ROOT, HOME=self.host.HOME, CONF=self.host.CONF,
-            PLUGINS=self.host.PLUGINS, pending=self.host.pending,
+            FRAMEY,
+            ROOT=self.host.ROOT,
+            HOME=self.host.HOME,
+            CONF=self.host.CONF,
+            PLUGINS=self.host.PLUGINS,
+            pending=self.host.pending,
         )
         self.patches.start()
         self.addCleanup(self.patches.stop)
         self.payloads = {name: original_package(name) for name in ("2.0.0", "1.0.0")}
-        self.hashes = {name: hashlib.sha256(data).hexdigest() for name, data in self.payloads.items()}
-        self.feed = [{"id": 31, "name": "Original fixture", "versions": [
-            {"name": name, "hash": self.hashes[name]} for name in ("2.0.0", "1.0.0")
-        ]}]
-        self.archives = {decky.CDN + self.hashes[name] + ".zip": data
-                         for name, data in self.payloads.items()}
+        self.hashes = {
+            name: hashlib.sha256(data).hexdigest() for name, data in self.payloads.items()
+        }
+        self.feed = [
+            {
+                "id": 31,
+                "name": "Original fixture",
+                "versions": [
+                    {"name": name, "hash": self.hashes[name]} for name in ("2.0.0", "1.0.0")
+                ],
+            }
+        ]
+        self.archives = {
+            decky.CDN + self.hashes[name] + ".zip": data for name, data in self.payloads.items()
+        }
         self.downloads, self.before_download = [], None
 
         async def metadata(url, limit):
@@ -125,7 +148,11 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
         self.runtime_enabled = True
         self.lease = SimpleNamespace(entry=provider)
         manager = SimpleNamespace(
-            acquire=lambda host: self.lease if self.runtime_enabled else (_ for _ in ()).throw(RuntimeError("disabled")),
+            acquire=lambda host: (
+                self.lease
+                if self.runtime_enabled
+                else (_ for _ in ()).throw(RuntimeError("disabled"))
+            ),
             current=lambda host, lease: self.runtime_enabled and lease is self.lease,
             status=lambda host: {"enabled": self.runtime_enabled},
         )
@@ -140,12 +167,21 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
         reply = await self.catalog.details({"source": source, "id": "decky-31"})
         entry = reply["entry"]
         selected = next(value for value in entry["versions"] if value["name"] == version)
-        return {"source": source, "id": "decky-31", "identity": entry["identity"],
-                "version_identity": selected["identity"], "profile": 1, "confirm": True}
+        return {
+            "source": source,
+            "id": "decky-31",
+            "identity": entry["identity"],
+            "version_identity": selected["identity"],
+            "profile": 1,
+            "confirm": True,
+        }
 
     async def invoke(self, request):
-        self.assertIn("catalog_import", fy_catalog.METHODS,
-                      "The loader must expose a separate confirmed experimental import")
+        self.assertIn(
+            "catalog_import",
+            fy_catalog.METHODS,
+            "The loader must expose a separate confirmed experimental import",
+        )
         return await fy_catalog.METHODS["catalog_import"](self.host, request)
 
     def destination(self):
@@ -168,8 +204,10 @@ class DeckyImportFlow(ImportCase):
         destination = self.destination()
         self.assertTrue((destination / "main.js").is_file())
         self.assertTrue((destination / "backend.py").is_file())
-        self.assertEqual((destination / "vendor/decky/main.py").read_text(),
-                         'raise AssertionError("Import inspection must not execute the backend")\n')
+        self.assertEqual(
+            (destination / "vendor/decky/main.py").read_text(),
+            'raise AssertionError("Import inspection must not execute the backend")\n',
+        )
         self.assertEqual((destination / "vendor/decky/LICENSE").read_text(), "Fixture license\n")
         receipt = json.loads((destination / ".catalog.json").read_text())
         for field in ("identity", "version_identity", "profile"):
@@ -211,16 +249,30 @@ class DeckyImportFlow(ImportCase):
         older = await self.catalog.list({"source": "decky_stable"})
         self.assertIn("refresh failed", older["warning"])
         self.assertIn(line, older["warning"])
-        self.feed = [{"id": 31, "name": "Original fixture", "versions": [
-            {"name": "1.0.0", "hash": self.hashes["1.0.0"]}]}, {"id": 40}]
+        self.feed = [
+            {
+                "id": 31,
+                "name": "Original fixture",
+                "versions": [{"name": "1.0.0", "hash": self.hashes["1.0.0"]}],
+            },
+            {"id": 40},
+        ]
         self.host.clock += 901
-        self.assertIn("1 entry in the Decky list could not be read, so it is left out.", (await self.catalog.list({"source": "decky_stable"}))["warning"])
+        self.assertIn(
+            "1 entry in the Decky list could not be read, so it is left out.",
+            (await self.catalog.list({"source": "decky_stable"}))["warning"],
+        )
         self.assertEqual((await self.invoke(await self.selection()))["ok"], "decky-31")
 
     async def test_unconfirmed_or_wrong_profile_never_downloads_or_installs(self):
         selected = await self.selection()
-        for change in ({"confirm": False}, {"profile": 2}, {"profile": True},
-                       {"identity": "bad"}, {"version_identity": "bad"}):
+        for change in (
+            {"confirm": False},
+            {"profile": 2},
+            {"profile": True},
+            {"identity": "bad"},
+            {"version_identity": "bad"},
+        ):
             result = await self.invoke(selected | change)
             self.assertIn("code", result)
             self.assertNotIn("ok", result)
@@ -230,15 +282,23 @@ class DeckyImportFlow(ImportCase):
     async def test_official_source_and_testing_developer_guard_are_enforced(self):
         selected = await self.selection()
         for source in ("custom", "stable", "unknown"):
-            self.assertEqual((await self.invoke(selected | {"source": source}))["code"], "bad_source")
+            self.assertEqual(
+                (await self.invoke(selected | {"source": source}))["code"], "bad_source"
+            )
         self.host.state["prefs"]["dev"]["enabled"] = False
-        self.assertEqual((await self.invoke(selected | {"source": "decky_testing"}))["code"], "dev_off")
+        self.assertEqual(
+            (await self.invoke(selected | {"source": "decky_testing"}))["code"], "dev_off"
+        )
         self.assertEqual(self.downloads, [])
 
     async def test_cross_source_and_stale_listing_or_version_never_fetch_package(self):
         selected = await self.selection()
-        self.assertEqual((await self.invoke(selected | {"source": "decky_testing"}))["code"], "stale_catalog")
-        self.assertEqual((await self.invoke(selected | {"version_identity": "0" * 64}))["code"], "stale_catalog")
+        self.assertEqual(
+            (await self.invoke(selected | {"source": "decky_testing"}))["code"], "stale_catalog"
+        )
+        self.assertEqual(
+            (await self.invoke(selected | {"version_identity": "0" * 64}))["code"], "stale_catalog"
+        )
         self.feed[0]["versions"].pop()
         await self.catalog.list({"source": "decky_stable", "refresh": True})
         self.assertEqual((await self.invoke(selected))["code"], "stale_catalog")
@@ -275,13 +335,22 @@ class DeckyImportFlow(ImportCase):
 
     async def test_a_listed_package_from_the_store_may_run_its_scripts_and_nothing_else(self):
         self.payloads["1.0.0"] = original_package(
-            flags=["root"], extra={"assets/on.sh": "#!/bin/sh\n", "assets/other.sh": "#!./on.sh\n"})
+            flags=["root"], extra={"assets/on.sh": "#!/bin/sh\n", "assets/other.sh": "#!./on.sh\n"}
+        )
         self.hashes["1.0.0"] = hashlib.sha256(self.payloads["1.0.0"]).hexdigest()
         self.feed[0]["versions"][1]["hash"] = self.hashes["1.0.0"]
         self.archives[decky.CDN + self.hashes["1.0.0"] + ".zip"] = self.payloads["1.0.0"]
         listed = self.root / "reviewed.json"
-        listed.write_text(json.dumps({"schema": 1, "packages": {self.hashes["1.0.0"]: {
-            "note": "Runs without administrator rights."}}}))
+        listed.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "packages": {
+                        self.hashes["1.0.0"]: {"note": "Runs without administrator rights."}
+                    },
+                }
+            )
+        )
         with mock.patch("decky_runtime.compat.decky_flags.LIST", listed):
             result = await self.invoke(await self.selection())
         self.assertEqual(result.get("ok"), "decky-31", result)
@@ -295,7 +364,9 @@ class DeckyImportFlow(ImportCase):
         self.assertEqual(result["code"], "identity_mismatch")
         self.assertFalse(self.destination().exists())
 
-    async def test_existing_destination_backup_stage_and_pending_are_preserved_before_download(self):
+    async def test_existing_destination_backup_stage_and_pending_are_preserved_before_download(
+        self,
+    ):
         selected = await self.selection()
         for name in ("decky-31", ".old-decky-31", ".stage-decky-31"):
             path = self.host.PLUGINS / name
@@ -327,6 +398,7 @@ class DeckyImportFlow(ImportCase):
                 shutil.copytree(self.host.ROOT, copy / "loader")
                 for path in self.host.ROOT.parent.glob(".*"):
                     shutil.copytree(path, copy / path.name)
+
             return FRAMEY.stage_swap(pid, filled, **options)
 
         self.host.stage_swap = cut_during_swap
@@ -415,7 +487,9 @@ class DeckyImportFlow(ImportCase):
 
         def replace_during_capture(path, target):
             target = Path(target)
-            if path == self.destination() and target.parent.name.startswith(".framey-decky-rollback-"):
+            if path == self.destination() and target.parent.name.startswith(
+                ".framey-decky-rollback-"
+            ):
                 rename(path, saved)
                 path.mkdir()
                 (path / "user.txt").write_text("captured foreign files")
@@ -430,7 +504,9 @@ class DeckyImportFlow(ImportCase):
         with mock.patch.object(Path, "rename", replace_during_capture):
             result = await self.invoke(await self.selection())
         self.assertEqual(result.get("code"), "load_failed", result)
-        self.assertEqual(replaced, [True], "Rollback did not atomically capture its deletion candidate")
+        self.assertEqual(
+            replaced, [True], "Rollback did not atomically capture its deletion candidate"
+        )
         self.assertEqual((self.destination() / "newer.txt").read_text(), "newer destination")
         self.assertEqual((captured_paths[0] / "user.txt").read_text(), "captured foreign files")
         self.assertEqual(captured_paths[0].parent.stat().st_mode & 0o777, 0o700)
@@ -495,7 +571,9 @@ class DeckyImportFlow(ImportCase):
         self.host.on_swap = replace
         self.host.health = "failed"
         self.assertEqual((await self.invoke(await self.selection()))["code"], "load_failed")
-        self.assertTrue((self.destination() / "user.txt").exists(), "External replacement was removed")
+        self.assertTrue(
+            (self.destination() / "user.txt").exists(), "External replacement was removed"
+        )
         self.assertEqual((self.destination() / "user.txt").read_text(), "replacement after swap")
         self.assertEqual(self.host.reloads, [])
 
@@ -539,7 +617,9 @@ class DeckyImportFlow(ImportCase):
 
     async def test_import_can_be_cancelled_until_it_is_in_place(self):
         selected = await self.selection()
-        clean = sorted(p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents)
+        clean = sorted(
+            p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents
+        )
 
         def cancel():
             self.catalog.jobs.job.cancel()
@@ -558,7 +638,9 @@ class DeckyImportFlow(ImportCase):
                 result = await self.invoke(selected)
             self.assertEqual(result.get("code"), "cancelled", (stage, result))
             self.assertEqual(moved[-1], stage)
-            left = sorted(p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents)
+            left = sorted(
+                p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents
+            )
             self.assertEqual(left, clean, stage)
             self.assertEqual(self.host.reloads, [])
         late = []
@@ -581,7 +663,9 @@ class DeckyImportFlow(ImportCase):
             raise OSError(errno.ENOSPC, "No space left on device")
 
         def files():
-            return sorted(p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents)
+            return sorted(
+                p.name for p in self.host.ROOT.parent.rglob("*") if self.host.HOME not in p.parents
+            )
 
         before = files()
         for target in ("tempfile.mkdtemp", "decky_runtime.importer._Files.copy", "shutil.copyfile"):
@@ -691,10 +775,11 @@ class ImportLoaderCapability(unittest.TestCase):
         for name in RUNTIME_FILES:
             self.assertNotIn(name, FRAMEY.MANIFEST)
         self.assertEqual(FRAMEY.OWNER.get("catalog_import"), "fy_catalog")
-        self.assertNotIn("catalog_import", FRAMEY.LOCKED)  # The Store takes the lock itself, only while files change.
+        self.assertNotIn(
+            "catalog_import", FRAMEY.LOCKED
+        )  # The Store takes the lock itself, only while files change.
         self.assertIn("catalog_import", FRAMEY.RELOAD)
         self.assertIn("fy_decky_runtime.py", FRAMEY.MANIFEST)
-
 
 
 if __name__ == "__main__":

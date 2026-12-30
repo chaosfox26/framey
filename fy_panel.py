@@ -321,8 +321,9 @@ class Controller:
         await self._say(fy_panel_trouble.at_button(reason))
 
     async def _say(self, words):
-        script = "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(words)
         try:
+            spoken = self.host.spoken(words)
+            script = "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(spoken)
             await self._call("send", "bar", script)
         except Exception:
             pass

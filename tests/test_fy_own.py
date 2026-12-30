@@ -9,7 +9,10 @@ sys.path[:0] = [str(HERE), str(HERE / "fixtures" / "j")]
 sys.path.insert(0, str(HERE.parent))
 
 import unittest
+from unittest import mock
 
+import fy_catalog
+import fy_own
 import jharness as H
 from test_fy_guest import GuestCase
 
@@ -293,6 +296,29 @@ class ReadyTests(OwnCase):
         await self.make("Drum")
         self.assertEqual(await self.loader.core("own_remove", "lamp"), {"ok": True})
         self.assertEqual([p.name for p in (self.loader.plugins / HOME).iterdir()], ["drum"])
+
+
+class GuideTests(OwnCase):
+    async def test_it_opens_one_fixed_page_and_gives_its_address(self):
+        asked = []
+
+        async def browse(host, url):
+            asked.append(url)
+            return "steam"
+
+        with mock.patch.object(self.fy.host.use("fy_report"), "browse", browse):
+            reply = await self.loader.core("own_guide", {"url": "https://example.test/other"})
+        self.assertEqual(asked, [fy_own.GUIDE])
+        self.assertEqual(reply, {"address": fy_own.GUIDE, "opened": True, "in_steam": True})
+
+    async def test_without_a_browser_the_address_is_still_there(self):
+        with mock.patch.object(self.fy.host.use("fy_report"), "browse", mock.AsyncMock(return_value="browser_unavailable")):
+            self.assertEqual(await self.loader.core("own_guide"), {"address": fy_own.GUIDE, "opened": False, "in_steam": False})
+        self.fy.MODS["fy_report"] = None  # Missing or damaged.
+        self.assertEqual(await self.loader.core("own_guide"), {"address": fy_own.GUIDE, "opened": False, "in_steam": False})
+
+    def test_the_page_and_the_store_s_list_are_on_the_same_branch(self):
+        self.assertEqual(fy_own.GUIDE.split("/")[6], fy_catalog.DEFAULT_URL.split("/")[5])
 
 
 if __name__ == "__main__":

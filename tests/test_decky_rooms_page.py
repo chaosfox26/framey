@@ -9,12 +9,11 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import steam_standin as standin  # noqa: E402
-from decky_runtime.steam import page_code  # noqa: E402
 
 WAIT = "await new Promise(done => setTimeout(done, %d));"
 
 
-install = page_code.install
+install = standin.with_decky
 
 
 def plugin(body, head=""):
@@ -77,9 +76,10 @@ class Rooms(unittest.TestCase):
             + "return drawn(spot).textContent;"
         )
         self.assertEqual(text, "pressed 1")
+        # It is Steam's own React. The other hooks are Steam's too, with a count around them (quiet-parts.js).
         self.assertTrue(
             self.steam.ask(
-                "document.querySelector('iframe').contentWindow.SP_REACT.useState === steam.React.useState"
+                "document.querySelector('iframe').contentWindow.SP_REACT.useContext === steam.React.useContext"
             )
         )
         self.js("await __frameyRooms.close('panel')")

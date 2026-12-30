@@ -178,6 +178,17 @@ class PartFailureTests(InstallBase):
         self.assertEqual((await self.up.companion_fetch("demo", "tool"))["code"], "unavailable")
         self.assertEqual((await self.up.update("demo"))["version"], "1.3.0")
 
+    async def test_without_the_package_rules_no_plugin_is_updated_and_the_reason_is_said(self):
+        """Nobody can tell then whether a plugin wants administrator rights. Framey itself can still be updated."""
+        self.without("fy_pkg")
+        for module in ("fy_update_apply", "fy_update_batch"):
+            sys.modules.pop(module, None)
+        r = await self.up.update("demo")
+        self.assertEqual((r["code"], r["error"]), ("administrator", fy_update_words.RIGHT_UNKNOWN))
+        row = (await self.up.METHODS["batch_plan"](self.host, {}))["items"][0]
+        self.assertEqual((row["eligible"], row["reason"]), (False, fy_update_words.RIGHT_UNKNOWN))
+        self.assertEqual(self.plugin_version(), "1.2.0")
+
     def test_a_broken_essential_part_leaves_the_loader_its_own_fallback(self):
         import importlib
 

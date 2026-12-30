@@ -291,6 +291,13 @@ test("browser-opening failures retain sanitized fallback without submission clai
   assert.equal(h.sent("report_open").length, 1);
 });
 
+test("a draft that Steam has opened is said to be there, never submitted", async t => {
+  const h = boot(t, { handlers: { report_open: payload => Object.assign(link(payload), { requested: true, in_steam: true }) } });
+  await h.open();
+  await h.click("Open GitHub draft");
+  assert.match(h.status(), /^The draft is open in Steam\..*Framey has not created an issue\.$/);
+});
+
 test("double click holds editable controls and launches at most one browser request", async t => {
   const pending = deferred();
   const h = boot(t, { handlers: { report_link: () => pending.promise } });

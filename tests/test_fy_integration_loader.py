@@ -88,7 +88,7 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(have - set(fy.MANIFEST), set())
             self.assertEqual(set(fy.MANIFEST) - have - set(fy.LEGACY), {
                 "catalog/index.json", "catalog/frame-notes.json", "core-files.txt", *("first/%s.txt" % name for name in fy.LEGACY),
-                *("starters/" + f.name for f in (REPO / "starters").iterdir()),
+                *(folder + "/" + f.name for folder in ("starters", "inside_steam", "words") for f in (REPO / folder).iterdir() if f.is_file()),
             })
             self.assertIn("fy_decky_runtime.py", fy.MANIFEST)
             self.assertIn("fy-optional.js", fy.MANIFEST)
@@ -658,6 +658,7 @@ class MethodTests(unittest.IsolatedAsyncioTestCase):
         await loader.core("list")
         self.assertIsNone(fy.updates)
         self.assertEqual(len(loop._scheduled), before)
+        self.assertIs((await loader.core("state_get"))["prefs"]["autocheck"], True, "on from the start")
         await loader.core("prefs_set", {"autocheck": True})
         self.assertIsNotNone(fy.updates.auto.timer)
         self.assertEqual(len(loop._scheduled), before + 1)

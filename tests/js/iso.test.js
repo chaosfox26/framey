@@ -5,7 +5,7 @@ const path = require("path");
 const { ROOT, makeDom, TOK } = require("./harness");
 
 const FILES = ["inject.js", "bar.js", "fy-api.js", "fy-ui.js", "fy-pages.js", "fy-modules.js", "fy-settings.js", "fy-badge.js", "fy-picker.js", "fy-dev.js", "fy-strings-en.js", "fy-catalog.js"];
-const OWN = new Set(["Framey", "FYBar", "FYObs", "FY_ICON_URL", "FY_RUNTIME", "fyCall", "__fyBye", "performance", "navigator", "addEventListener", "removeEventListener"]);
+const OWN = new Set(["Framey", "FYBar", "FYObs", "FY_ICON_URL", "FY_SAID", "FY_RUNTIME", "fyCall", "__fyBye", "performance", "navigator", "addEventListener", "removeEventListener"]);
 const PAGE = /\b(SteamClient|opener|wrappedJSObject|g_PopupManager|MainWindowBrowserManager)\b|window\.(parent|top|frames)\b/;
 
 const queue = [];

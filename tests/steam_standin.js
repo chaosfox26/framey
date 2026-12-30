@@ -68,30 +68,120 @@ const Routes = () => {
 	steam.lists?.push(made.props.children); // Also those that React throws away again.
 	return made;
 };
+/* Steam's bar, which stands in a window of its own, and the button on it that opens a card with the quick access tabs.
+ * As in Steam: the card remembers its list of tabs, chooses the open one from it before it draws, and falls back to the
+ * first. What a tab shows stays for a while after another one was chosen. */
+const HERE = "quick-access-menu";
+const ownTab = (key, name, vrLocation = HERE) =>
+	({ key, title: e("h1", null, name), strTitle: name, tab: name[0], panel: e(SteamPanel, { name }), vrPopupSize: "fit-content", vrLocation });
+function SteamPanel({ name }) {
+	React.useEffect(() => { steam.panels = (steam.panels || 0) + 1; }, []);
+	return name.toLowerCase() + " of Steam";
+}
+const useTabs = (place, seen) => React.useMemo(() => (steam.tabLists ||= []).push([ownTab(4, "Settings"), ownTab(7, "Music", "dashboard-bar"), ownTab(6, "Help")].filter(t => t.vrLocation === place)) && steam.tabLists.at(-1), steam.tabsAnew ? [{}] : [place, seen]);
+const TabButton = ({ tab, selected }) => tab.vrLocation !== HERE ? null : e("button", { id: "quickaccess_tab_" + tab.key, "aria-label": tab.strTitle, "aria-selected": selected, onClick: () => bar.choose(tab.key) }, tab.tab);
+const TabButtons = ({ tabs, activeTab }) => tabs.map(tab => e(TabButton, { tab, selected: tab.key == activeTab, key: tab.key.toString() }));
+const TabPanel = React.memo(function ({ tab, activeTab }) {
+	const active = tab.key == activeTab, [was, stay] = React.useState(false);
+	React.useEffect(() => { if (active) stay(true); }, [active]);
+	return e("section", { hidden: !active }, tab.title, (active || was) && tab.panel);
+});
+const TabPanels = ({ tabs, activeTab }) => tabs.map(tab => e(TabPanel, { tab, activeTab, key: tab.key.toString() }));
+const bar = { key: 4, ears: new Set(), seen: 0, choose(key) { bar.key = key; for (const fn of [...bar.ears]) fn(); }, renew() { bar.seen++; for (const fn of [...bar.ears]) fn(); } };
+function Card() {
+	const [, again] = React.useReducer(n => n + 1, 0);
+	React.useEffect(() => { bar.begun = (bar.begun || 0) + 1; bar.ears.add(again); return () => bar.ears.delete(again); }, []);
+	const tabs = useTabs(HERE, bar.seen), activeTab = tabs.some(t => t.key === bar.key) ? bar.key : tabs[0].key;
+	return e("div", { id: "card" }, e("div", null, e(TabButtons, { tabs, activeTab })), e("div", null, e(TabPanels, { tabs, activeTab, bMenuVisible: true })));
+}
+function BarPopup({ popupContents, children }) {
+	const [open, set] = React.useState(false);
+	bar.open = set;
+	return e(React.Fragment, null, children(), open && e("div", null, popupContents));
+}
+const BarButton = () => e(BarPopup, { popupContents: e(Card, { vr: true, active: true, visible: true, showHeaderAndFooter: false }), interactionType: "manual", children: () => e("button", null, "=") });
+const Bar = React.memo(() => e("nav", null, e(BarButton), shape === "two cards" && e(BarButton)));
+function BarWindow() {
+	const [there, set] = React.useState(shape !== "no card");
+	bar.stands = set;
+	return there ? domPart().createPortal(e(Bar), bar.box) : null;
+}
+Object.assign(bar, {
+	buttons: () => [...bar.box.querySelectorAll("#card button")].filter(it => it.id.startsWith("quickaccess_tab_")).map(it => it.textContent + (it.getAttribute("aria-selected") === "true" ? "*" : "")).join(" "),
+	press: words => [...bar.box.querySelectorAll("button")].find(it => it.textContent.includes(words))?.click(),
+	shows: () => [...bar.box.querySelectorAll("#card section")].filter(it => !it.hidden).map(it => it.textContent).join("|"),
+	/* Whatever of all the lists that Steam ever made is not Steam's own now. */
+	strange: () => (steam.tabLists ?? []).filter(list => list.length !== 2 || list.some(it => ![4, 6].includes(it.key) || it.panel.type !== SteamPanel || it.title.type !== "h1")).length,
+});
 function Main() {
 	const [now, set] = React.useState(way.location);
 	React.useEffect(() => way.listen(set), []);
-	return e(SteamGuard, null, e(Place.Provider, { value: now }, steam.keeps ? (steam.kept ||= e(Routes)) : e(Routes), shape === "two routers" ? e("aside", null, e(Routes)) : null));
+	return e(SteamGuard, null, e(Place.Provider, { value: now }, steam.keeps ? (steam.kept ||= e(Routes)) : e(Routes), shape === "two routers" ? e("aside", null, e(Routes)) : null), e(BarWindow));
 }
 
 function start() {
 	const win = window.open("about:blank", "main", "width=800,height=500");
 	win.document.title = "Stand-in main window";
 	const box = win.document.createElement("div");
-	win.document.body.append(box);
-	window.SteamClient = { Apps: {} };
+	bar.box = win.document.createElement("div");
+	win.document.body.append(box, bar.box);
+	const hears = () => ({ unregister() {} });
+	window.SteamClient = {
+		Apps: {},
+		System: {},
+		User: { RegisterForPrepareForSystemSuspendProgress: hears, RegisterForResumeSuspendedGamesProgress: hears },
+	};
 	window.appStore = shape === "renamed store" ? { everyApp: games } : { allApps: games, GetAppOverviewByAppID: id => games.find(g => g.appid === id) };
-	window.SteamUIStore = { WindowStore: { VRGamepadUIMainWindowInstance: { BrowserWindow: win, m_history: way } } };
+	window.SteamUIStore = {
+		WindowStore: { VRGamepadUIMainWindowInstance: { BrowserWindow: win, m_history: way } },
+		GamepadUIAudio: { PlayNavSound() {}, AudioPlaybackManager: { PlayAudioURL() {} } },
+	};
 	Client.createRoot(box).render(e(Main));
 	addEventListener("pagehide", () => win.close());
 	steam.text = () => box.textContent;
 	steam.ready = true;
 }
+/* Steam's page has put its error reporter in these places, and React writes each mistake it catches to the first. What
+ * arrives here would go out to Valve. */
+steam.reports = [];
+for (const [name, bad] of [["error", () => true], ["assert", right => !right]]) {
+	const real = console[name];
+	console[name] = (...words) => { if (bad(...words)) steam.reports.push(name + ": " + words.map(String).join(" ")); real.apply(console, words); };
+}
 steam.heard = [];
 addEventListener("error", x => steam.heard.push(String(x.message)));
 addEventListener("unhandledrejection", () => steam.heard.push("promise"));
 steam.changed = () => steam.lists.filter(list => list.some(it => it.props.path === game && it.props.children.props.renderFunc !== drawGame)).length;
-Object.assign(steam, { way, start, React, listeners: () => ears.size });
+/* In the form of Steam's own, which is known by its three parameters and by words in its text. */
+const watched = new Set();
+/* Like Steam's own it counts how deep it is inside a change, and while it is inside, nobody is told of anything. Code
+ * that the browser ends there leaves the count up for good. */
+const change = { deep: 0, due: new Set() };
+steam.inside = fn => {
+	change.deep++;
+	try {
+		return fn();
+	} finally {
+		change.deep--;
+		if (!change.deep) for (const again of [...change.due]) if (change.due.delete(again)) again();
+	}
+};
+function watch(look, tell, options) {
+	const about = { requiresObservable: true };
+	let old,
+		first = true;
+	const again = () => {
+		if (change.deep) return void change.due.add(again);
+		const was = old;
+		steam.inside(() => { old = look(about); });
+		if (first ? options.fireImmediately : !Object.is(was, old)) steam.inside(() => tell(old, was, about));
+		first = false;
+	};
+	watched.add(again);
+	again();
+	return () => { change.due.delete(again); watched.delete(again); };
+}
+Object.assign(steam, { bar, watched, way, start, React, listeners: () => ears.size });
 window.steam = steam;
 if (shape !== "slow start") start();
-export { clientPart as ct };
+export { clientPart as ct, watch as wa };

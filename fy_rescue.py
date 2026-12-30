@@ -10,12 +10,14 @@ import hmac
 import json
 import os
 import pathlib
+import re
 import urllib.parse
 
 CARD = "fy-rescue.js"
 PAGE = "vrOverlayKey=valve.steam.gamepadui.main"
 REDRAW = 5
 PATIENCE = 90
+SAYS = re.compile(r'\bT\(\s*"([^"]+)"')
 BUTTONS = {
     "loader_update": ("loader_update", {"repair": True, "confirm": True}),
     "loader_roll": ("loader_roll", None),
@@ -24,8 +26,10 @@ BUTTONS = {
 }
 # These answer an error of Steam's. fy_steam_error knows which plugin it named; the page never says it.
 ABOUT_STEAM = {"steam_again", "suspect_off", "suspect_remove"}
+# Done and Later: they put the card away in every window. They change nothing else, so they wait for nothing.
+AWAY = {"card_done", "card_later"}
 # Only a Framey that runs has plugins to do without. The card can turn them off, never on.
-WHILE_RUNNING = {"start_plain", *ABOUT_STEAM}
+WHILE_RUNNING = {"start_plain", *ABOUT_STEAM, *AWAY}
 
 
 def source(host):
@@ -49,6 +53,18 @@ def expression(host, **options):
     return "%s(%s)" % (source(host), json.dumps(options))
 
 
+def known(host, texts):
+    """{text: the same in the chosen language}. Empty for English, and when a part that knows the others is damaged."""
+    try:
+        return host.spoken_all(texts)
+    except Exception:  # The card is there for the time when anything may be missing.
+        return {}
+
+
+def in_language(host, text):
+    return known(host, [text]).get(text, text)
+
+
 def problem(names):
     return "Its window cannot open because this part of it is damaged: %s." % ", ".join(names)
 
@@ -70,8 +86,12 @@ def show(host, text, token, plain=False, doubt=False, steam=None):
     """plain: offer to start without plugins. doubt: nothing is damaged, a plugin may be in the way.
     steam: what fy_steam_error adds when Steam shows an error of its own."""
     first = host.first()
+    title = [steam["title"]] if steam else []
+    words = known(host, [text, *title, *SAYS.findall(source(host))])
+    if title:
+        steam = {**steam, "title": words.pop(title[0], title[0])}
     card = {
-        "problem": text,
+        "problem": words.pop(text, text),
         "token": token,
         "previous": host.kept_works(),
         "first": first.VERSION if first else "",
@@ -79,6 +99,7 @@ def show(host, text, token, plain=False, doubt=False, steam=None):
         "plain": plain,
         "doubt": doubt,
         **({"steam": steam} if steam else {}),
+        **({"words": words} if words else {}),
     }
     # The page may read the mark, which says whether a card is the same one. It does not give the token away.
     mark = hashlib.sha256(json.dumps(card, sort_keys=True).encode()).hexdigest()[:16]
@@ -94,7 +115,7 @@ def outcome(reply):
 def draw(host, status=None):
     """The card for a Framey that runs. Damage is named first. Its key opens BUTTONS and nothing else."""
     if status:
-        return expression(host, status=status)
+        return expression(host, status=in_language(host, status))
     host.CARD_TOKEN = host.CARD_TOKEN or os.urandom(16).hex()
     doubt = host.use("fy_doubt")
     plain = bool(doubt and doubt.could_help(host))
@@ -185,7 +206,7 @@ def allowed(call, token, running=False):
     ours = (
         isinstance(key, str) and bool(token) and hmac.compare_digest(key.encode(), token.encode())
     )
-    known = method in {*BUTTONS, *ABOUT_STEAM} and (running or method not in WHILE_RUNNING)
+    known = method in {*BUTTONS, *ABOUT_STEAM, *AWAY} and (running or method not in WHILE_RUNNING)
     return method if ours and known else None
 
 
@@ -212,10 +233,21 @@ async def ask_framey(host, method):
     return await part.act(host, method) if part else {"said": ""}
 
 
+async def put_away(host, method):
+    doubt = None if host.CARD else host.use("fy_doubt")  # Damage stays on the other page's card.
+    try:
+        if doubt:
+            await doubt.put_away(host, method == "card_done")
+    except Exception as e:
+        host.log("repair card:", str(e) or type(e).__name__)
+
+
 async def answer(host, call):
     """A button was pressed while Framey runs. Other work is waited for, not reported as busy."""
     shown = host.CARD or host.DOUBT  # The key ends with its card.
     method = allowed(call, host.CARD_TOKEN, running=True) if shown else None
+    if method in AWAY:
+        return await put_away(host, method)
     if not method or "repairing" in host.NOTED:
         return
     host.NOTED.add("repairing")
@@ -256,7 +288,7 @@ async def serve(host, names):
             reply = await act(host, method)
             if reply.get("restart"):
                 return True
-            await steam.send("Runtime.evaluate", expression=expression(host, status=outcome(reply)))
+            await steam.send("Runtime.evaluate", expression=draw(host, outcome(reply)))
     finally:
         if listening:
             listening.cancel()

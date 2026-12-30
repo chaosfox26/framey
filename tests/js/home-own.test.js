@@ -218,6 +218,33 @@ test("ready asks about the settings, and moves it by a real press", async t => {
 	assert.deepEqual(asked(env, "own_ready"), [{ id: "my-lamp", keep: false }]);
 });
 
+const PAGE = "https://github.com/chaosfox26/framey/blob/main/docs/get-listed.md";
+for (const [opened, words, in_steam] of [
+	[true, /The page that shows how is open in Steam/, true],
+	[true, /asked the headset's browser/],
+	[false, /could not ask the headset's browser/],
+])
+	test("the way into the Store is one press from It's ready, " + (in_steam ? "in Steam" : opened ? "in the browser" : "also without a browser"), async t => {
+		const env = await mine(t, { own_guide: { address: PAGE, opened, in_steam } });
+		await env.press("It's ready");
+		await env.press(/^Get it into the Store/);
+		assert.deepEqual(asked(env, "own_guide"), [], "a script opens no browser");
+		await byHand(env, /^Get it into the Store/);
+		assert.equal(asked(env, "own_guide").length, 1);
+		assert.match(env.said(), words);
+		assert.ok(env.said().includes(PAGE));
+		await env.press("Back");
+		assert.match(env.said(), /Well done!/);
+	});
+
+test("the way into the Store stays on Make your own, after the plugin has moved to the others", async t => {
+	const env = await begin(t, { own_guide: { address: PAGE, opened: true } });
+	await byHand(env, /^Get it into the Store/);
+	assert.ok(env.said().includes(PAGE));
+	await env.press("Back");
+	assert.match(env.said(), /Make your own/);
+});
+
 test("removing asks first and says that it is for good", async t => {
 	const env = await mine(t, { own_remove: { ok: true } });
 	await env.press("Change it");

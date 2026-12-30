@@ -20,6 +20,7 @@ STORE = ROOT / "store"
 HOME = pathlib.Path.home()
 CONF = HOME / ".config/framey/settings.json"
 CDP = ("127.0.0.1", 8080)
+SYSTEM = None  # Where SteamOS is. Only the real start says so: a Framey in a test must not switch anything.
 ENTRIES, ENTRY_MAX, TOTAL_MAX, DEPTH = 2000, 5_000_000, 20_000_000, 8
 ARCHIVE_MAX = 20_000_000  # The same as in fy_pkg: what the Store installs, an update must accept.
 
@@ -53,33 +54,46 @@ FIRST = ".aside-first"  # The released Framey App deletes .bak and .new at any t
 MANIFEST = (
     "framey.py", "inject.js", "bar.js", "icon.svg",
     "core-files.txt", "fy_core_layout.py", "fy_names.py", "fy_startup.py", "fy_give_back.py", "fy_setup.py", "fy_way_in.py", "fy_way_out.py", "fy_rescue.py", "fy-rescue.js", "fy_doubt.py", "fy_steam_error.py",
-    "fy_cdp.py", "fy_session.py", "fy_surface.py", "fy_frontend.py", "fy_access.py", "fy_calls.py",
+    "fy_cdp.py", "fy_session.py", "fy_surface.py", "fy_frontend.py", "fy_access.py", "fy_admin.py", "fy_admin_window.py", "fy_admin_line.py", "fy_admin_settings.py", "fy_calls.py",
     "fy_config.py", "fy_state.py", "fy_plugins.py", "fy_old_plugins.py", "fy_old_backends.py", "fy_old_worker.py", "fy_install.py", "fy_jobs.py", "fy_store.py", "fy_files.py",
-    "fy_backend_events.py", "fy_backend_farewell.py", "fy_backend_kin.py", "fy_backend_memory.py", "fy_backend_process.py", "fy_backend_record.py", "fy_backend_requests.py", "fy_backend_room.py",
+    "fy_backend_events.py", "fy_backend_farewell.py", "fy_backend_kin.py", "fy_backend_memory.py", "fy_backend_places.py", "fy_backend_process.py", "fy_backend_programs.py", "fy_backend_record.py", "fy_backend_requests.py", "fy_backend_room.py",
     "fy_backend_rules.py", "fy_backend_start.py",
     "fy_backends.py", "fy_supervisor.py", "fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_iso.py",
     "fy_net.py", "fy_home_net.py", "fy_home_search.py", "fy_devices.py", "fy_home_ask.py", "fy_home_fetch.py", "fy_fetch.py", "fy_github.py", "fy_pkg.py", "fy_updates.py", "fy_protected.py", "fy_maint.py", "fy_catalog.py",
     "fy_catalog_compat.py", "fy_catalog_feed.py", "fy_catalog_format.py", "fy_receipts.py", "fy_catalog_install.py", "fy_catalog_job.py", "fy_catalog_notes.py", "fy_file_install.py", "fy_link_file.py", "fy_update_news.py",
     "fy_from_first.py", "first/framey.py.txt", "first/inject.js.txt", "first/bar.js.txt", "first/icon.svg.txt",
     "fy_unfinished_install.py", "fy_app_lock.py", "fy_old_service.py", "fy_first_minute.py", "fy_update_words.py", "fy_update_base.py", "fy_update_check.py",
-    "fy_update_record.py", "fy_update_apply.py", "fy_update_keep.py", "fy_update_batch.py",
-    "fy_update_auto.py", "fy_update_companion.py", "fy_try_build.py", "fy_inside.py",
+    "fy_update_record.py", "fy_update_apply.py", "fy_update_keep.py", "fy_update_batch.py", "fy_update_sources.py",
+    "fy_update_auto.py", "fy_update_companion.py", "fy_try_build.py", "fy_inside.py", "fy_react_tools.py",
     "fy_media.py", "fy_image.py", "fy_pictures.py", "fy_targets.py", "fy_browser.py", "fy_decky_manager.py", "fy_decky_package.py", "fy_decky_rules.py", "fy_decky_runtime.py", "fy_decky_update.py",
-    "fy_steam.py", "fy_steam_data.py", "fy_steam_transport.py", "fy_steam_page.py", "fy_steam_places.py", "fy_steam_messages.py",
+    "fy_rooms.py", "fy_steam.py", "fy_steam_data.py", "fy_steam_transport.py", "fy_steam_page.py", "fy_steam_places.py", "fy_links.py", "fy_steam_messages.py",
+    "fy_remote.py",
     "fy_panel.py", "fy_panel_trouble.py", "fy_overlay.py", "fy_overlay_helper.py", "fy_overlay_browser.py", "fy_platform.py",
     "fy_dev.py", "fy_redact.py", "fy_redact_words.py", "fy_diag.py", "fy_report.py",
     "fy-registry.js", "fy-old-plugins.js", "fy-shell.js", "fy-launcher.js",
     "fy-fit.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-home-settings.js",
-    "fy-api.js", "fy-steam-asks.js", "fy-ui.js", "fy-ui-base.js", "fy-ui-layer.js", "fy-ui-choose.js", "fy-ui-text.js", "fy-ui-show.js", "fy-ui-ask.js", "fy-ui-order.js", "fy-ui-color.js", "fy-ui-menu.js", "fy-ui-sections.js", "fy-pictures.js", "fy-pages.js", "fy-strings-en.js", "fy-optional.js", "fy-badge.js",
-    "fy-home.js", "fy-home-file.js", "fy-news.js", "fy-modules.js", "fy-catalog.js", "fy-settings.js", "fy-report.js", "fy-picker.js", "fy-dev.js",
+    "fy-api.js", "fy-steam-asks.js", "fy-ui.js", "fy-ui-base.js", "fy-ui-layer.js", "fy-ui-choose.js", "fy-ui-text.js", "fy-ui-show.js", "fy-ui-ask.js", "fy-ui-order.js", "fy-ui-color.js", "fy-ui-menu.js", "fy-ui-sections.js", "fy-pictures.js", "fy-pages.js", "fy-strings-en.js", "fy-words-home.js", "fy-optional.js", "fy-badge.js",
+    "fy-home.js", "fy-home-file.js", "fy-home-remote.js", "fy-home-rights.js", "fy-news.js", "fy-modules.js", "fy-catalog.js", "fy-settings.js", "fy-report.js", "fy-picker.js", "fy-dev.js",
     "fy-page-kit.js", "fy-window-kit.js", "fy-page-results.js", "fy-versions.js",
     "fy-upstream.js", "fy-plugin-actions.js", "fy-plugins-window.js",
     "fy-settings-updates.js", "fy-settings-decky.js", "fy-settings-panel.js",
-    "fy-settings-window.js", "fy-dev-window.js", "fy-try-build.js", "fy-inside.js",
+    "fy-settings-window.js", "fy-dev-window.js", "fy-try-build.js", "fy-inside.js", "fy-react-tools.js",
     "fy-store-data.js", "fy-store-job.js", "fy-store-view.js", "fy-store-panel.js", "fy-store-window.js", "fy-decky-store.js",
-    "fy_starters.py", "fy_guest.py", "fy_own.py", "fy_place.py", "fy_switches.py",
+    "inside_steam/__init__.py", "inside_steam/answers.py", "inside_steam/calls.py", "inside_steam/careful.js",
+    "inside_steam/change-part.js", "inside_steam/find-parts.js", "inside_steam/framey-room.js",
+    "inside_steam/framey_plugins.py", "inside_steam/health.py", "inside_steam/home.py",
+    "inside_steam/in_step.py", "inside_steam/layout-table.json", "inside_steam/layout.js",
+    "inside_steam/line.py", "inside_steam/mistakes.js", "inside_steam/on-top.js",
+    "inside_steam/page-changes.js", "inside_steam/page_code.py", "inside_steam/patch-list.js",
+    "inside_steam/quiet-parts.js", "inside_steam/ready.py", "inside_steam/room-api.js",
+    "inside_steam/room-guards.js", "inside_steam/room-host.js", "inside_steam/room.js",
+    "inside_steam/rooms.py", "inside_steam/shown.py", "inside_steam/steam-data.js",
+    "inside_steam/steam-tabs.js", "inside_steam/steam-windows.js", "inside_steam/whose.py",
+    "inside_steam/window-scripts.js", "inside_steam/window-styles.js", "inside_steam/window_scripts.py",
+    "inside_steam/words.py",
+    "fy_starters.py", "fy_guest.py", "fy_own.py", "fy_place.py", "fy_switches.py", "fy_reopen.py", "fy_language.py", "fy-language.js", "fy-said.js",
     "fy-home-devices.js", "fy-guest.js", "fy-home-own.js", "fy-home-dev.js",
-    "catalog/index.json",
+    "words/de.json", "catalog/index.json",
     "catalog/frame-notes.json",
     "starters/index.json",
     "starters/ask.js", "starters/battery.js", "starters/battery.py", "starters/button.js", "starters/check.js",
@@ -105,6 +119,7 @@ ok = callable(getattr(m, "main", None)) and isinstance(getattr(m, "VERSION", Non
 print("framey-smoke-ok" if ok and not bad else "")
 """
 LOCK = UPDATING = RESTART_AT = None
+STARTED = False
 LIVE = {}
 TASKS, BG, NOTED = set(), set(), set()
 WATCH, MODS = {}, {}
@@ -964,6 +979,7 @@ async def main():
 
 
 def main_entry():
+    host.SYSTEM = pathlib.Path("/")
     with contextlib.suppress(Exception):  # Missing or damaged: Framey starts all the same.
         use("fy_give_back").keep_small()
     loop = asyncio.new_event_loop()

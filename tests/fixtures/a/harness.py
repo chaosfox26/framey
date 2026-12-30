@@ -51,6 +51,9 @@ class FakeHost:
         self.purged = []
         self.ready_signals = 0
 
+    def use(self, name):
+        return None  # No other part of Framey is there.
+
     def log(self, *a):
         self.logged.append(" ".join(str(x) for x in a))
 

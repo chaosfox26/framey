@@ -34,6 +34,13 @@ class Host:
         return self.plugins.get(folder.name)
 
 
+def a_browser_is_there(test):
+    """Steam cannot be asked in these tests, so each link goes on to the headset's browser."""
+    there = mock.patch.object(browser.fy_platform, "has_browser", lambda: True)
+    there.start()
+    test.addCleanup(there.stop)
+
+
 class Process:
     def __init__(self, code=0):
         self.returncode = code
@@ -82,6 +89,7 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             browser.asyncio, "create_subprocess_exec", side_effect=launch
         )
         self.launch.start()
+        a_browser_is_there(self)
         self.clock = mock.patch.object(browser, "monotonic", side_effect=lambda: self.now)
         self.clock.start()
         self.addCleanup(self.launch.stop)
@@ -316,6 +324,9 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ShutdownTests(unittest.TestCase):
+    def setUp(self):
+        a_browser_is_there(self)
+
     def run_lifecycle(self, scenario):
         loop = asyncio.new_event_loop()
         try:

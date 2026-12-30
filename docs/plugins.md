@@ -14,6 +14,7 @@ Plugins are trusted code. Framey keeps one broken plugin from taking the window 
 plugins/<id>/
   plugin.json       about your plugin; must be a JSON object
   main.js           the page; without it the plugin has no page of its own
+  steam.js          optional: a part inside Steam, see Inside Steam
   backend.py        optional Python; its process starts on the first call if you write "api": 1
   locales/<lang>.json   optional words for api.i18n.load
 ```
@@ -42,11 +43,12 @@ Installs and updates also write `.source` (where it came from), `.version` (the 
 | `api` | **Write `"api": 1` in every new plugin.** It says that the plugin follows this guide; without it Framey may treat the plugin as [made for Framey 1.0](#plugins-made-for-framey-10). It is the API generation the plugin needs, an integer. This Framey provides 1. A higher value is reported as incompatible. |
 | `framey` | `{"min": "X.Y.Z", "max": "X.Y.Z"}`. Lowest and highest Framey version supported; `max` is inclusive. |
 | `platform` | List of `linux-aarch64` and/or `linux-x86_64`. Absent means any. |
-| `backend` | Backend limits, see [Worker limits](#worker-limits). |
+| `backend` | Backend limits, see [Worker limits](#worker-limits), and [Administrator rights](#administrator-rights). |
 | `timeout` | Top-level alias of `backend.timeout`. If both are set, `backend` wins. |
 | `data_version` | Integer from 0. Increase it when the stored data changes shape; the loader then runs `migrate` (see [Backend hooks](#backend-hooks)). |
 | `i18n` | `{"default": "en"}`: the language your own strings are in, used as fallback. |
 | `home` | Devices in the person's home network that your plugin wants to use, see [Devices at home](#devices-at-home). |
+| `steam` | `"steam.js"`: a file of yours that works inside Steam's own page, see [Inside Steam](#inside-steam). |
 | `companions` | Optional helper tools that can be downloaded from your repository, see [Companions](#companions). |
 | `privileged` | `{"installed": "<absolute path>", "helper": "<absolute path under /etc/>"}` for a protected component, see [Updates](#updates-and-versions). Ordinary plugins do not use it. |
 
@@ -296,7 +298,7 @@ if (lamp) await api.fetch("home://lamp/api/on", {method: "POST"});
 
 ### Links
 
-`api.openURL(url)` asks the headset to open an `https` link in its browser. It resolves to `{requested: true}`, which means the request was accepted, not that the page opened. It rejects with `code` set to `not_allowed`, `busy`, `rate_limited`, `timeout`, `browser_unavailable` or `bad_response`. A plugin may open 4 links in 10 seconds.
+`api.openURL(url)` opens an `https` link in Steam's own window. If Steam does not take it, it goes to a browser that the person has installed; SteamOS comes without one. It resolves to `{requested: true}`: Steam shows the page, or the browser was asked. `browser_unavailable` means that neither worked, so show the address in your page then. It rejects with `code` set to `not_allowed`, `busy`, `rate_limited`, `timeout`, `browser_unavailable` or `bad_response`. A plugin may open 4 links in 10 seconds.
 
 ### Places in Steam
 
@@ -489,6 +491,47 @@ Trusted input: `~/.config/framey/loader.json` may set `"trusted_input"` to `"off
 
 The targets `main` (Steam's main page) and `bar` (the bottom bar) are available to every plugin in the current code. Other target names come from the developer table `dev.targets` in `~/.config/framey/developer` and exist only in developer mode. Injected code has full access to Steam's page: install only plugins you trust.
 
+### Inside Steam
+
+> **Not switched on yet.** This version of Framey reads the field and never starts the file. What stands here was tried on a copy of Steam's pages, not in the headset, and may still change.
+
+A plugin can put something on the page of every game, and a tab into Steam's side menu. On the headset that menu is the small card that a button on Steam's bar opens. For this it has a file of its own, named in `plugin.json`: `"steam": "steam.js"`. [examples/inside-steam](../examples/inside-steam) is a whole plugin that does both.
+
+```js
+Framey.register({
+  start(steam, api) {
+    steam.game((box, game) => {
+      box.textContent = "You are looking at " + game.name;
+    });
+    steam.tab({
+      id: "main",
+      title: "My tab",
+      icon: "M",
+      draw(box) {
+        box.textContent = "Hello";
+      },
+    });
+  },
+  dispose() {
+    // optional: your own cleanup
+  },
+});
+```
+
+| Member | Use |
+|---|---|
+| `steam.game(draw)` | A place on the page of every game, below the button to play. `draw(box, {id, name})` fills it each time such a page opens. |
+| `steam.tab({id, title, icon?, draw})` | A tab in the side menu, after Steam's own. `draw(box)` fills it. `icon` is up to three characters, or a function that draws into a small box. The same `id` again replaces the tab. |
+| `api.id`, `api.call`, `api.events.on`, `api.fetch`, `api.openURL`, `api.steam.notify` | As in [the api object](#the-api-object). Everything else is only in `main.js`. |
+
+- **The person is asked first,** once, before the plugin is turned on. Until the yes nothing of it runs, `main.js` and `backend.py` neither. A new version goes on by itself, unless it asks for more of Steam than before.
+- `steam.game` and `steam.tab` give back a function that takes it away again. `draw` may give back a function too: it runs before Steam takes your box away.
+- `box` is an ordinary element. Use its own document for new elements, `box.ownerDocument.createElement(...)`, because a tab stands in another window than your file.
+- What you draw belongs to you, and goes with your plugin: when it is turned off, breaks, freezes Steam, or Framey ends. If `draw` fails, its box vanishes and Steam goes on. After three failures within five minutes Framey takes all your changes in Steam away until the plugin is turned on again.
+- If Framey cannot find the place, because Steam has changed, nothing is drawn, and the rest of your plugin works.
+- `main.js` and `steam.js` do not see each other. They meet in the backend: both can call it, and both hear its [events](#events), while they are open.
+- `steam.js` is one plain script of at most 256 KB. It has a window of its own, and stays while Framey's window is closed.
+
 ### Cleanup
 
 Framey removes what it can track; the rest is yours.
@@ -583,6 +626,22 @@ The worker runs at low priority, may open 1024 files (more with `resource.setrli
 
 When a call times out, the caller gets `backend call timed out after N s; module not responding`. The loader sends `cancel` and then a `ping` with 2 seconds to answer. If the worker answers, only that call is abandoned. If it does not, the worker is killed. Three crashes within 5 minutes mark the plugin **failed** until it is reloaded; restarts after crashes wait 1, 5 and then 30 seconds.
 
+### Administrator rights
+
+Almost no plugin needs them. One that does, for example to join a private network, names the right in `plugin.json`:
+
+```json
+"framey": {"min": "1.1"},
+"backend": {"administrator": "network"}
+```
+
+- **Rights.** `network` is the only one today: the backend may change the headset's network and open `/dev/net/tun` (`CAP_NET_ADMIN`). Any other name is refused.
+- **`framey.min` must be 1.1 or newer.** An older Framey would start the plugin without its right and say nothing.
+- **Only from Framey's Store,** and only when its entry names the same right. A zip, a link, a folder and GitHub updates are refused, because no other way is checked by the part that gives the right. So while you make the plugin, leave the line out: everything but the right itself can be tried that way.
+- **What the person sees:** one warning that says what the right allows, with **Install anyway** and **Cancel**. They can take the right back on the plugin's card at any time. Then the backend does not start, and calls fail with the reason.
+- **Where the backend runs:** in an account of its own, not in the person's. It cannot see their home folder. `fy.settings` and `fy.dirs` work as usual and have their own place; Framey brings settings and files along when a version gains or loses the right, up to 64 MB and 5000 files. Memory is limited to 100 MB for the backend with its programs.
+- **Your page** runs as before and gets no right.
+
 ### Sharing memory
 
 Framey and all backends together should stay under 120 MB, because the system slows down and then ends Framey as a whole when it uses too much. So the backends share what is free. Programs you start have no limit of their own. Framey, all backends and all programs together may use 150 MB; Linux moves what nobody used for longest to swap, so a large program is slow rather than stopped. If swap is full too, Linux ends a program first, then a backend, and Framey last. So keep programs few and small.
@@ -610,7 +669,7 @@ A companion is a helper program that the plugin needs, downloaded on request. De
 ## Installing
 
 - **Folder:** copy or link the folder into `plugins/`. It appears in **Plugins** as "Needs starting"; pick it and press **Start**.
-- **Zip:** an `https://` link to a `.zip` entered on the **Plugin tools** page, or a zip file installed with the Framey App. `plugin.json` must be at the top of the zip or inside one top folder. Limits: the zip at most 5 MB; 2000 files and folders; each file at most 5 MB; 20 MB unpacked in total; paths at most 8 components, with no absolute path, no `..` and no backslash. Files marked executable stay executable.
+- **Zip:** an `https://` link to a `.zip` entered on the **Plugin tools** page, or a zip file installed with the Framey App. `plugin.json` must be at the top of the zip or inside one top folder. Limits: the zip at most 20 MB, though the packing tool stops at 5 MB; 2000 files and folders; each file at most 5 MB; 20 MB unpacked in total; paths at most 8 components, with no absolute path, no `..` and no backslash. Files marked executable stay executable.
 - **URL:** the zip link must be `https://` and resolve to a public address; each redirect must also be `https://`. The download is abandoned after 45 seconds. The **Plugin tools** page asks for confirmation first, naming the host and saying the plugin runs with your permissions.
 - **Store folder:** a folder with a valid `plugin.json` in `store/<id>/` can be installed from the **Plugin tools** page. This is separate from the [Store](using.md#store).
 
@@ -621,8 +680,8 @@ An install is staged in `.stage-<id>` and swapped in; the previous copy is kept 
 Updates run only when the user taps. Checking never installs.
 
 - **Source.** The update source is the `.source` file or else `source` in `plugin.json`. Only GitHub is supported.
-- **Check.** *Check for updates* on the **Plugin tools** page asks GitHub for the head commit of the source branch and reports an update when it differs from the installed commit. A protected component is compared by its newest release tag instead. Automatic checks run only when the Settings preference `autocheck` is on (off by default). The Versions list shows releases.
-- **Channel.** Prereleases of plugins are offered only on the `prerelease` channel, which is set only in `~/.config/framey/loader.json` (`channel`); the Settings switch **Test versions** is about Framey itself and changes nothing for plugins. The prerelease channel also needs developer mode (`~/.config/framey/developer`); without it the stable channel is used. The stable channel ignores prereleases. This also checks the candidate package manifest version, so a prerelease cannot bypass the gate through a branch commit or stable-looking release tag. Repairing the same already installed prerelease identity is allowed.
+- **Check.** *Check for updates* on the **Plugin tools** page asks GitHub for the head commit of the source branch and reports an update when it differs from the installed commit. A protected component is compared by its newest release tag instead. Automatic checks run once a day while the Settings preference `autocheck` is on (on by default); they never install. The Versions list shows releases.
+- **Channel.** Prereleases of plugins are offered only on the `prerelease` channel. People choose it with **Plugin test versions** in **Settings > Updates**, on the second page; **Test versions** there is about Framey itself and changes nothing for plugins. `"channel": "prerelease"` in `~/.config/framey/loader.json` still works too, together with developer mode. The stable channel ignores prereleases. This also checks the candidate package manifest version, so a prerelease cannot bypass the gate through a branch commit or stable-looking release tag. Repairing the same already installed prerelease identity is allowed.
 - **Install.** The archive of the chosen release or commit is downloaded over `https`, checked like a zip, and then swapped in. GitHub publishes no checksum for these archives, so there is none to compare. After every successful update, repair or version install, the previous copy is kept as `.old-<id>` for **Restore previous version**, until **Keep this version** deletes it or a later update replaces it. A repair of the same version keeps the older kept copy. If the new version does not start, the previous copy is restored and the update reports why.
 - **Kept and replaced.** The plugin folder is replaced as a whole, so store data outside it. Settings, data, logs and the enabled state are not touched. The update keeps `.source` and writes `.version` and `.identity.json`.
 - **Downgrades** need a confirmation under **Versions**. **Update** never goes back: if your newest code has a lower version number than the installed one, or none Framey can read, it stops and changes nothing. A frozen plugin is not updated until it is unfrozen.
@@ -678,9 +737,9 @@ Framey is failure containment, not a security sandbox. Treat any installed plugi
 Developer mode is switched on in **Settings > Advanced > Developer mode**, or by the file `~/.config/framey/developer` (a JSON object, may be `{}`). A file that cannot be parsed, or is over 4 KB, still switches developer mode on, and its `targets` are then ignored. It adds the **Developer** page and enables:
 
 - **Hot reload** (per plugin, Developer page): reloads a plugin when its files change, watching with inotify where available and polling otherwise. Each switch turns itself off after an hour without changes; at most 8 plugins at a time. Files named `.stage-*`, `.old-*`, `.git`, `__pycache__`, `*.swp` and `*~` are ignored.
-- **Inside Steam** (Developer page): two switches. Both go off when Steam starts again, and Framey sends nothing of this to the page of anybody who did not turn one on.
-  - *Valve's own menus* shows the parts of Steam that only Valve's staff see. They are unfinished and can go wrong. Your account is not changed; only this page is told otherwise.
-  - *React in the console* adds `FrameyReact` to Steam's page, for the inspector that you open with **Steam debug addresses**. `FrameyReact.of($0)` lists the React parts around the element you chose, the nearest first, each with its `name`, `props`, `state` and `element`. A selector works too: `FrameyReact.of(".some-class")`. `FrameyReact.find("text")` lists the parts with those words in their name or in a text they were given. It lists at most 100. Nothing in Steam is changed, and Steam does not have to start again.
+- **Inside Steam** (Developer page): two switches that show how Steam's pages are built. Both go off when Framey or Steam starts again and when developer mode is turned off. Framey sends nothing of this to Steam for anybody who is not in developer mode.
+  - *Valve's own menus* shows the parts of Steam that only Valve's staff see. They are unfinished and can go wrong. Some of them show only when Steam's own developer mode is on too. Your account is not changed; only Steam and SteamVR on this headset are told otherwise. What you change inside these menus stays changed when the switch goes off.
+  - *React in the console* adds `FrameyReact` to Steam's main window, for the inspector that you open with **Steam debug addresses**. `FrameyReact.of($0)` lists the React parts around the element you chose, the nearest first, each with its `name`, `props`, `state` and `element`. A selector works too: `FrameyReact.of(".some-class")`. `FrameyReact.find("text")` lists the parts with those words in their name or in a text they were given, in all of Steam's windows. It lists at most 100. Nothing in Steam is changed, and Steam does not have to start again.
 - **Try a build** (Developer page): installs one change to Framey that is still being looked at, by the number or link of its pull request. Nobody has accepted such a build, and it runs as Framey itself, so go on only if you know and trust who made it. Framey shows the exact commit, checks the download like any update and keeps the version you had before you tried anything, also when you try a second build: **Settings > Updates > Versions and notes > Roll back**. If Framey does not open afterwards, press **Install / Update** in the Framey App on your computer. While you try a build, **Settings > Updates** says its number. **Check for updates** offers the finished version again. If that one has a lower number than the build, Framey asks first, and the daily check does not mention it.
 - **Debug targets** (Developer page): lists the pages of Steam's Chromium debugger on port 8080. The page reports whether the port listens beyond loopback.
 - **Diagnostics** (Developer page): a JSON snapshot with the loader version, worker states, per-plugin counters and recent loader log lines. Recognized private paths and sensitive values are hidden; review the excerpt before sharing it. Plugin code cannot call it directly.
@@ -735,6 +794,8 @@ def call(method, arg):
 Copy it to `~/framey/plugins/counter`, then open **Plugins > Counter** and press **Start**. The count is kept in `~/.config/framey/plugins/counter/settings.json`. For translations, pages, events and file pickers, read `examples/starter`.
 
 ## Check and pack a plugin
+
+To have your plugin in the Store, see [Get your plugin into the Store](get-listed.md). You need nothing from this section for that.
 
 `tools/framey_plugin.py` checks a plugin folder and builds a ZIP to share. Run it from a copy of this repository's branch `experimental`. It never runs your plugin and never goes online.
 

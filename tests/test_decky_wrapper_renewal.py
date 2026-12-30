@@ -29,7 +29,9 @@ OWN = ("backend.py", "decky-provenance.json", "main.js", "plugin.json")
 def package(name="Twin", flags=(), size=0):
     raw = io.BytesIO()
     with zipfile.ZipFile(raw, "w") as bundle:
-        bundle.writestr(zipfile.ZipInfo("t/plugin.json"), json.dumps({"name": name, "flags": list(flags)}))
+        bundle.writestr(
+            zipfile.ZipInfo("t/plugin.json"), json.dumps({"name": name, "flags": list(flags)})
+        )
         bundle.writestr(zipfile.ZipInfo("t/package.json"), '{"version": "1.0.0"}')
         bundle.writestr(zipfile.ZipInfo("t/dist/index.js"), "export default 1;")
         bundle.writestr(zipfile.ZipInfo("t/main.py"), "class Plugin:\n    pass\n")
@@ -54,6 +56,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
             PLUGINS=self.plugins,
             CONF=self.plugins.parent / "loader.json",
             log=lambda *words: self.lines.append(" ".join(map(str, words))),
+            use=lambda name: None,  # As Framey answers for a part that is missing or damaged.
         )
         self.generation = 5
         status = mock.patch.object(
@@ -154,6 +157,18 @@ class OnePlugin(Case):
             self.assertEqual(renewal.renew(self.path), "refused")
         self.assertEqual(snapshot(self.path), before)
 
+    def test_a_record_from_before_administrator_rights_is_renewed_and_gains_none(self):
+        record = self.path / "decky-provenance.json"
+        known = json.loads(record.read_text())
+        known.pop("administrator", None)
+        record.write_text(json.dumps(known))
+        before = snapshot(self.path)
+        allowed = {"allowed": True, "code": "administrator", "note": "", "right": "network"}
+        with mock.patch.object(renewal.decky_flags, "decide", return_value=allowed):
+            self.assertEqual(renewal.renew(self.path), "refused", "nobody said yes to that right")
+        self.assertEqual(snapshot(self.path), before)
+        self.assertEqual(renewal.renew(self.path), "renewed")
+
     def test_todays_note_about_the_plugin_is_taken_over(self):
         answer = {"allowed": True, "code": "reviewed", "note": "A new note"}
         with mock.patch.object(renewal.decky_flags, "decide", return_value=answer) as decide:
@@ -179,7 +194,9 @@ class OnePlugin(Case):
 
                 with mock.patch.object(renewal, "_put", put), self.assertRaises(OSError):
                     renewal.renew(self.path)
-                self.assertNotIn("plugin.json", written)  # So the next start sees that it is not done.
+                self.assertNotIn(
+                    "plugin.json", written
+                )  # So the next start sees that it is not done.
                 self.assertEqual(self.mark(self.path), EARLIER)
                 self.assertEqual(renewal.renew(self.path), "renewed")
                 contents = {name: data for name, (data, _) in snapshot(self.path).items()}
@@ -358,14 +375,26 @@ class ManyPlugins(Case):
         started = time.monotonic()
         with mock.patch.object(wrapper, "texts", side_effect=AssertionError("written again")):
             await runtime.startup(self.host)
-        self.assertLess(time.monotonic() - started, 0.2)  # 0.05 s is the goal; slow cores measure this.
+        self.assertLess(
+            time.monotonic() - started, 0.2
+        )  # 0.05 s is the goal; slow cores measure this.
         self.assertEqual(self.lines, [])
+
+    async def test_what_fails_beside_it_never_keeps_decky_from_starting(self):
+        async def broken(host, only=None):
+            raise RuntimeError("made up")
+
+        front = types.SimpleNamespace(DECKY="decky", ready=lambda: False, look_again=broken)
+        self.host.use = lambda name: front
+        with mock.patch.object(renewal, "renew_all", broken):
+            await runtime.startup(self.host)
+        self.assertEqual(sum("made up" in line for line in self.lines), 2, self.lines)
 
     async def test_a_host_without_plugins_starts(self):
         self.made_by(TODAY)
         shutil.rmtree(self.plugins)
         await runtime.startup(self.host)
-        await runtime.startup(types.SimpleNamespace(log=self.host.log, CONF=self.host.CONF))
+        await runtime.startup(types.SimpleNamespace(log=self.host.log, CONF=self.host.CONF, use=self.host.use))
 
 
 class WithFramey(unittest.IsolatedAsyncioTestCase):
@@ -390,6 +419,9 @@ class WithFramey(unittest.IsolatedAsyncioTestCase):
 
             def log(self, *words):
                 pass
+
+            def use(self, name):
+                return None
 
             def decky_runtime_start(self):
                 manifest = json.loads((path / "plugin.json").read_text())

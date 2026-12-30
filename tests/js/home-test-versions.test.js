@@ -13,7 +13,7 @@ const byHand = async (env, name, role) => {
 	env.real = false;
 };
 const page = async (t, on, answers) => {
-	const env = await open(t, { state_get: state(on), prefs_set: change => state(change.test_versions), ...answers });
+	const env = await open(t, { state_get: state(on), prefs_set: change => ({ ...state(on), prefs: { ...state(on).prefs, ...change } }), ...answers });
 	watchPresses(env);
 	await env.press("Settings");
 	await env.press(/^Updates/);
@@ -49,6 +49,18 @@ test("a press by a script changes nothing", async t => {
 	assert.deepEqual(saved(env), []);
 });
 
+test("test versions of plugins have a switch of their own", async t => {
+	const env = await page(t, false);
+	assert.equal(env.find("Plugin test versions", "switch").getAttribute("aria-checked"), "false");
+	await byHand(env, "Plugin test versions", "switch");
+	assert.deepEqual(saved(env), [{ test_plugins: true }]);
+	assert.equal(shown(env), "false", "Framey itself is another matter");
+	assert.match(env.said(), /Look for updates under Plugins/);
+	env.find("Plugin test versions", "switch").click();
+	await settle();
+	assert.equal(saved(env).length, 1, "a script changes nothing");
+});
+
 test("a choice that was not saved says so", async t => {
 	const env = await page(t, false, { prefs_set: { error: "This could not be saved." } });
 	await byHand(env, NAME, "switch");
@@ -62,6 +74,7 @@ test("checking from this page stays on it", async t => {
 	await env.press("Check for updates");
 	assert.equal(shown(env), "true");
 	assert.match(env.said(), /Framey v1\.2\.0-rc\.1 is ready/);
+	assert.doesNotMatch(env.said(), /The old one is kept/, "a line that would be cut off is said shorter");
 });
 
 test("a finished version that is older than this one is not offered as an update", async t => {
@@ -85,15 +98,12 @@ test("going back to an older Framey never calls itself an update", async t => {
 		loader_update: null,
 	});
 	await env.press("Check for updates");
-	const press = () => env.press(env.find("Use the older one") ? "Use the older one" : "Use older");
-	await press();
-	assert.match(env.said(), /Framey keeps one older version to go back to\. After this, that is the Framey you use now/);
-	await press();
+	await env.press(env.find("Use the older one") ? "Use the older one" : "Use older");
 	assert.match(env.said(), /Changing/);
 	assert.doesNotMatch(env.said(), /Updating/);
 	env.answer(env.sent("loader_update").at(-1), { ok: true });
 	await settle();
-	assert.match(env.said(), /The older version is in place\. Framey is restarting\./);
+	assert.match(env.said(), /Installed\. Framey opens again soon/);
 	assert.doesNotMatch(env.said(), /Updated/);
 });
 
@@ -109,10 +119,10 @@ test("the way to Test versions is still there after a long message", async t => 
 	assert.ok(env.find(NAME, "switch"));
 });
 
-test("a choice in loader.json is not called off", async t => {
+test("what a maker wrote in the file is not called off", async t => {
 	const prefs = { channel: "prerelease", dev: { enabled: true } };
 	const env = await page(t, false, { state_get: { prefs } });
-	assert.match(env.said(), /Already on in loader\.json/);
+	assert.match(env.said(), /On already, set in a file of yours/);
 	assert.doesNotMatch(env.said(), /Finished versions only/);
 });
 

@@ -340,7 +340,7 @@ const selectedDeckyVersion = c => {
 };
 const startInspection = async c => {
 	await c.click("Details: Decky alpha utility");
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 };
 
 const run = async () => {

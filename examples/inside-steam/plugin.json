@@ -1,0 +1,15 @@
+{
+  "id": "inside-steam",
+  "name": "Inside Steam",
+  "version": "1.0.0",
+  "short": "Inside",
+  "api": 1,
+  "framey": {
+    "min": "1.0.2"
+  },
+  "platform": [
+    "linux-aarch64",
+    "linux-x86_64"
+  ],
+  "steam": "steam.js"
+}

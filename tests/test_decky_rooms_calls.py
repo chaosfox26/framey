@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import fy_access  # noqa: E402
-from decky_runtime.steam import calls  # noqa: E402
+from inside_steam import calls  # noqa: E402
 
 
 class Calls(unittest.IsolatedAsyncioTestCase):

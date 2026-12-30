@@ -2,6 +2,7 @@
 	const framey = __FY;
 	const privateApi = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!framey || !privateApi || framey.pickerReady) return;
+	const T = privateApi.word;
 	const recordFailure = code => {
 		try {
 			if (typeof privateApi.diagnostic === "function") privateApi.diagnostic(code);
@@ -109,7 +110,7 @@
 				(typeof o.list === "function"
 					? (r, p) => o.list(asked(r, p))
 					: (r, p) => api._rpc("files_list", { ...asked(r, p), pid: api.id }));
-			const name = String(o.title || "").slice(0, 80) || (folder ? "Choose a folder" : "Choose a file");
+			const name = String(o.title || "").slice(0, 80) || (folder ? T("pk.choose_a_folder") : T("pk.choose_a_file"));
 			let root = "",
 				path = "",
 				parent = null,
@@ -156,7 +157,7 @@
 			errorActions.style.display = "none";
 			const rootRow = ui.group();
 			rootRow.dataset.pickerRoots = "true";
-			const lst = ui.list({ empty: "Nothing here", onselect: n => open(n) });
+			const lst = ui.list({ empty: T("pk.nothing_here"), onselect: n => open(n) });
 			lst.style.overflow = "hidden";
 			lst.style.minHeight = "0";
 			lst.style.flex = "1";
@@ -164,7 +165,7 @@
 			detail.dataset.pickerDetails = "true";
 			detail.style.display = "none";
 			const up = ui.button({
-				label: "Up",
+				label: T("pk.up"),
 				disabled: true,
 				onclick: () => {
 					if (mode !== "entries") {
@@ -175,7 +176,7 @@
 				},
 			});
 			const ok = ui.button({
-				label: "Select",
+				label: T("pk.select"),
 				primary: true,
 				disabled: true,
 				onclick: () => {
@@ -193,7 +194,7 @@
 						finish({ root, path: join(path, chosen), name: chosen });
 				},
 			});
-			const no = ui.button({ label: "Cancel", onclick: () => finish(null) });
+			const no = ui.button({ label: T("c.cancel"), onclick: () => finish(null) });
 			const pageSize = () =>
 				Math.max(
 					1,
@@ -202,10 +203,10 @@
 			const pageLabel = box("font-size:16px;color:#ff70d8;text-align:center;flex:1");
 			pageLabel.dataset.pickerQuiet = "page";
 			crumb.dataset.pickerQuiet = "path";
-			const previous = ui.button({ label: "Previous", onclick: () => turn(-1) });
-			const next = ui.button({ label: "Next", onclick: () => turn(1) });
+			const previous = ui.button({ label: T("pk.previous"), onclick: () => turn(-1) });
+			const next = ui.button({ label: T("pk.next"), onclick: () => turn(1) });
 			const pager = ui.group(previous, pageLabel, next);
-			pager.setAttribute("aria-label", "Folder entries pages");
+			pager.setAttribute("aria-label", T("pk.folder_entries_pages"));
 			const textParts = text => {
 				const parts = [];
 				let part = "",
@@ -245,10 +246,14 @@
 				lst.style.display = isDetail ? "none" : "flex";
 				detail.style.display = isDetail ? "" : "none";
 				rootRow.style.display = mode === "entries" ? "flex" : "none";
-				up.textContent = mode === "entries" ? "Up" : "Back";
+				up.textContent = mode === "entries" ? T("pk.up") : T("c.back");
 				up.disabled = mode === "entries" && parent === null;
 				ok.textContent =
-					mode === "name" ? (entries.get(detailEntry)?.type === "dir" ? "Open folder" : "Choose file") : "Select";
+					mode === "name"
+						? entries.get(detailEntry)?.type === "dir"
+							? T("pk.open_folder")
+							: T("pk.choose_file")
+						: T("pk.select");
 				ok.disabled = !ready || loading || (mode !== "name" && !folder && chosen === null);
 				if (isDetail) detail.textContent = textParts(detailText)[pageIndex];
 				else if (mode === "roots") {
@@ -262,7 +267,7 @@
 					);
 				previous.disabled = pageIndex === 0;
 				next.disabled = pageIndex === count - 1;
-				pageLabel.textContent = pageIndex + 1 + " of " + count;
+				pageLabel.textContent = T("h.page_of", { page: pageIndex + 1, total: count });
 			};
 			const showDetails = (text, entry) => {
 				mode = entry == null ? "details" : "name";
@@ -279,7 +284,10 @@
 				focusSafely(() => ui.focus(mode === "entries" || mode === "roots" ? lst : pager));
 			};
 			const body = ui.group(
-				box("font-size:20px;font-weight:700", name.length <= 35 ? name : folder ? "Choose a folder" : "Choose a file"),
+				box(
+					"font-size:20px;font-weight:700",
+					name.length <= 35 ? name : folder ? T("pk.choose_a_folder") : T("pk.choose_a_file"),
+				),
 				crumb,
 				status,
 				err,
@@ -369,8 +377,8 @@
 				status.textContent = "";
 				ok.disabled = true;
 				up.disabled = parent === null;
-				const errorText = String(message || "Could not read this folder.").slice(0, 300);
-				err.textContent = errorText.length > 80 ? "Could not read this folder." : errorText;
+				const errorText = String(message || T("pk.could_not_read_this_folder")).slice(0, 300);
+				err.textContent = errorText.length > 80 ? T("pk.could_not_read_this_folder") : errorText;
 				if (errorText.length > 80) {
 					mode = "error";
 					detailText = errorText;
@@ -380,7 +388,7 @@
 				err.style.display = "";
 				errorActions.replaceChildren(
 					ui.button({
-						label: "Retry",
+						label: T("c.retry"),
 						onclick: () => {
 							if (last) load(last.root, last.path);
 						},
@@ -391,7 +399,7 @@
 				settle();
 			};
 			const none = () => {
-				err.textContent = "No folders are available to this plugin. Add one in loader.json (file_roots).";
+				err.textContent = T("pk.no_folders_are_available_to_this_plugin");
 				err.style.display = "";
 				lst.setItems([]);
 				rootRow.replaceChildren();
@@ -409,8 +417,8 @@
 				mode = "entries";
 				detail.style.display = "none";
 				lst.style.display = "flex";
-				up.textContent = "Up";
-				ok.textContent = "Select";
+				up.textContent = T("pk.up");
+				ok.textContent = T("pk.select");
 				last = { root: r, path: p };
 				loading = true;
 				ready = false;
@@ -419,7 +427,7 @@
 				up.disabled = true;
 				view.setAttribute("aria-busy", "true");
 				lst.setAttribute("aria-busy", "true");
-				status.textContent = "Loading folders…";
+				status.textContent = T("pk.loading_folders");
 				err.textContent = "";
 				err.style.display = "none";
 				errorActions.replaceChildren();
@@ -444,8 +452,11 @@
 							if (startPath && r != null && p === startPath && known.length) {
 								startPath = "";
 								recordFailure("picker.request_failed");
-								const reason = good && typeof res.error === "string" ? " " + res.error.slice(0, 80) : "";
-								return load(r, "", "The saved folder could not be opened." + reason);
+								const why = good && typeof res.error === "string" && res.error.slice(0, 80);
+								const said = why
+									? T("pk.the_saved_folder_could_not_be_opened_why", { why })
+									: T("pk.the_saved_folder_could_not_be_opened");
+								return load(r, "", said);
 							}
 							return failure(good && res.error);
 						}
@@ -459,7 +470,7 @@
 						err.textContent = notice;
 						err.style.display = notice ? "" : "none";
 						root = String(res.root || r || "");
-						if (!root) return failure("That location is not available.");
+						if (!root) return failure(T("pk.that_location_is_not_available"));
 						path = String(res.path == null ? p || "" : res.path);
 						parent = typeof res.parent === "string" ? res.parent : null;
 						chosen = null;
@@ -470,7 +481,7 @@
 						pageRows = rows.map(x => ({
 							id: x.name,
 							label: x.name,
-							sub: x.type === "dir" ? "Folder" : "",
+							sub: x.type === "dir" ? T("pk.folder") : "",
 							disabled: !(x.type === "dir" || (x.type === "file" && !folder)),
 						}));
 						paintRows();
@@ -479,7 +490,7 @@
 								...(known.length > 2 || known.some(x => x.label.length > 20)
 									? [
 											ui.button({
-												label: "Locations",
+												label: T("pk.locations"),
 												onclick: () => {
 													mode = "roots";
 													pageIndex = 0;
@@ -500,12 +511,14 @@
 						}
 						up.disabled = parent === null;
 						ok.disabled = !folder;
-						const locationText =
-							[(api.own && known.find(x => x.id === root)?.label) || root]
-								.concat(path.split("/").filter(Boolean))
-								.join(" / ") + (res.truncated ? "  (list shortened)" : "");
+						const place = [(api.own && known.find(x => x.id === root)?.label) || root]
+							.concat(path.split("/").filter(Boolean))
+							.join(" / ");
+						const locationText = res.truncated ? T("pk.location_shortened", { place }) : place;
 						if (locationText.length > 35)
-							crumb.replaceChildren(ui.button({ label: "Location details", onclick: () => showDetails(locationText) }));
+							crumb.replaceChildren(
+								ui.button({ label: T("pk.location_details"), onclick: () => showDetails(locationText) }),
+							);
 						else crumb.textContent = locationText;
 						if (folder) focusSafely(() => ok.focus());
 						focusSafely(() => ui.focus(lst));

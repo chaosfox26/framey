@@ -1,0 +1,33 @@
+name: List my plugin
+description: Ask for your plugin to be in Framey's Store.
+title: "List my plugin: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for making something for the Steam Frame! Three questions, and we do the rest. It can take a few weeks until you hear from us.
+        [What happens then](https://github.com/chaosfox26/framey/blob/main/docs/get-listed.md)
+  - type: input
+    id: link
+    attributes:
+      label: Where is it?
+      description: The link to your plugin on GitHub. If it is in a folder of a larger project, the link to that folder.
+      placeholder: https://github.com/you/my-lamp
+    validations:
+      required: true
+  - type: input
+    id: about
+    attributes:
+      label: What does it do?
+      description: One or two sentences, for somebody who has never seen it. They go on its card in the Store.
+      placeholder: Turns the room lamp on and off without leaving your game.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try in your headset, and what does not work yet?
+      description: Short is fine. If something is unfinished, just say so.
+      placeholder: On and off work. After sleep, the first press does nothing.
+    validations:
+      required: true

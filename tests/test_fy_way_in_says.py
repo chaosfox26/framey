@@ -30,6 +30,9 @@ class WayInSaysTests(unittest.IsolatedAsyncioTestCase):
             def ui_sender(self):
                 return None
 
+            def spoken(self, words):
+                return words
+
             def log(self, *words):
                 pass
 

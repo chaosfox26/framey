@@ -28,6 +28,12 @@ class _NativeBinary(TypedDict):
     format: Literal["ELF", "PE", "Mach-O"]
     architecture: Literal["aarch64", "x86_64", "x86", "arm", "unknown"]
 
+class _Programs(TypedDict):
+    why: str
+    needs: List[Dict[str, Any]]
+    left: List[str]
+    words: List[str]
+
 class _ArchiveAssessment(TypedDict):
     state: Literal["port_required"]
     status: Literal["incompatible"]
@@ -40,6 +46,7 @@ class _ArchiveAssessment(TypedDict):
     native_binaries_truncated: bool
     own_scripts: int
     steam_door: bool
+    programs: _Programs
     target_platform: str
     runtime_verified: Literal[False]
     basis: Literal["static_package_inspection"]

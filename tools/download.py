@@ -13,7 +13,8 @@ import tempfile
 import zipfile
 
 REFUSED_ABOVE = 500  # by versions that people already have
-WANTED_AT_MOST = 400  # so that there is room to spare
+# Room to spare below that. It was 400 until plugins inside Steam and administrator rights came in, with 413 names in all.
+WANTED_AT_MOST = 450
 
 
 def zip_of(root, name="framey-" + "0" * 40, kind="zip"):

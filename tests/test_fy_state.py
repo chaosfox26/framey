@@ -38,11 +38,73 @@ class TmpCase(unittest.TestCase):
         return [p.name for p in self.path.parent.iterdir() if p.name != self.path.name]
 
 
+LOOK = {"autocheck": True, "notify_loader": True, "notify_plugins": True}
+
+
+class DailyLook(TmpCase):
+    """The daily look for updates is on from the start. Whoever has chosen keeps the choice.
+
+    1.0.0 and 1.0.1 kept no such setting, and later test versions wrote down "off" for everybody. A choice is a "yes" to
+    any part of it, a look in the past, or an answer to the question that Framey used to ask ("asked"). From then on
+    "asked" says that it is settled. What is damaged is no "yes".
+    """
+
+    def looks(self):
+        s = fs.load(self.path)
+        return [s["prefs"][k] for k in LOOK]
+
+    def test_it_is_on_for_whoever_never_chose(self):
+        never = (
+            {},
+            {"disabled": ["lamp"]},  # Framey 1.0.0 and 1.0.1 kept no more than this.
+            {**fs.defaults(), "disabled": ["lamp"]},  # A test version from before wrote down every "off".
+        )
+        self.assertEqual(self.looks(), [True] * 3)
+        for kept in never:
+            with self.subTest(kept=list(kept)):
+                self.write_raw(json.dumps(kept).encode())
+                self.assertEqual(self.looks(), [True] * 3)
+                self.assertFalse(fs.load(self.path)["repaired"])
+
+    def test_an_answer_from_before_is_kept(self):
+        answered = (
+            ({"updates": {"asked": True}}, [False, False, False]),
+            ({"prefs": {"autocheck": True}}, [True, False, False]),
+            ({"prefs": {"autocheck": False, "notify_plugins": True}}, [False, False, True]),
+            ({"prefs": {"autocheck": False}, "updates": {"last": 1_800_000_000}}, [False, False, False]),
+            ({"prefs": {"autocheck": False}, "updates": {"last": 0, "fails": 2}}, [False, False, False]),
+        )
+        for kept, want in answered:
+            with self.subTest(kept=kept):
+                self.write_raw(json.dumps(kept).encode())
+                self.assertEqual(self.looks(), want)
+
+    def test_turned_off_it_stays_off(self):
+        for before in (None, {"disabled": []}, {"prefs": {"autocheck": True}}):
+            with self.subTest(before=before):
+                self.path.unlink(missing_ok=True)
+                if before is not None:
+                    self.write_raw(json.dumps(before).encode())
+                s = fs.load(self.path)
+                s["prefs"].update(dict.fromkeys(LOOK, False))
+                fs.save(self.path, s)
+                self.assertEqual(self.looks(), [False] * 3)
+
+    def test_a_choice_that_cannot_be_read_is_not_a_yes(self):
+        for data in (b"not json", b'{"prefs": 7}', b'{"prefs": {"autocheck": "no"}}', b'{"updates": []}'):
+            with self.subTest(data=data):
+                self.write_raw(data)
+                self.assertEqual(self.looks(), [False] * 3)
+
+
 class LoadValidation(TmpCase):
     def test_missing_file_gives_defaults_not_repaired(self):
         s = fs.load(self.path)
         self.assertFalse(s["repaired"])
-        self.assertEqual({k: v for k, v in s.items() if k != "repaired"}, fs.defaults())
+        d = fs.defaults()
+        d["prefs"].update(LOOK)
+        d["updates"]["asked"] = True
+        self.assertEqual({k: v for k, v in s.items() if k != "repaired"}, d)
 
     def test_defaults_shape(self):
         d = fs.defaults()

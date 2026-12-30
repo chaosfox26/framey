@@ -838,7 +838,9 @@
 				);
 			} else
 				showStatus(
-					"Browser launch requested. Sign in if needed, review the draft on GitHub, and submit it yourself. Framey has not created an issue.",
+					opened.in_steam === true
+						? "The draft is open in Steam. Sign in to GitHub if needed, review it, and submit it yourself. Framey has not created an issue."
+						: "Browser launch requested. Sign in if needed, review the draft on GitHub, and submit it yourself. Framey has not created an issue.",
 					false,
 				);
 			view.busy = false;

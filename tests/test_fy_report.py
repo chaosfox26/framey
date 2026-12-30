@@ -199,14 +199,9 @@ class PrivacyTests(unittest.TestCase):
 
 class OpenTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        report._opening = None
         report._launching = False
 
     async def asyncTearDown(self):
-        if report._opening is not None and not report._opening.done():
-            report._opening.cancel()
-            await asyncio.gather(report._opening, return_exceptions=True)
-        report._opening = None
         report._launching = False
 
     async def test_only_explicit_open_requests_browser_and_never_claims_issue_created(self):
@@ -246,13 +241,6 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(missing["code"], "repository_missing")
         self.assertNotIn("requested", failed)
         self.assertNotIn("requested", missing)
-
-    async def test_pending_opener_is_not_retried(self):
-        report._opening = asyncio.create_task(asyncio.sleep(60))
-        with mock.patch.object(report.asyncio, "create_subprocess_exec", mock.AsyncMock()) as spawn:
-            result = await report.report_open(host(), {"title": "Example", "body": "Steps"})
-        self.assertEqual(result["code"], "opening")
-        spawn.assert_not_awaited()
 
     async def test_concurrent_open_calls_admit_one_browser_launch(self):
         entered, release = asyncio.Event(), asyncio.Event()

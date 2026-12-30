@@ -142,8 +142,8 @@
 	const back = e => {
 		const ui = e.api.ui;
 		return ui && ui.button
-			? ui.button({ label: "Back", onclick: () => leave(e) })
-			: framey.button("Back", BACK, () => leave(e));
+			? ui.button({ label: privateApi.say("Back"), onclick: () => leave(e) })
+			: framey.button(privateApi.say("Back"), BACK, () => leave(e));
 	};
 	const open = e => {
 		if (pages.get(e.key) !== e) return false;
@@ -199,7 +199,7 @@
 			diagnose("page.render_failed");
 			if (e.mode === "full") leave(e);
 			else {
-				box.textContent = "Module error: " + String((error && error.message) || error);
+				box.textContent = privateApi.say("Module error: " + String((error && error.message) || error));
 				finish(e);
 			}
 			isolateCallback(() => framey.fail(e.plugin, error));

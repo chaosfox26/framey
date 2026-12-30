@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from decky_runtime import catalog as decky
 from decky_runtime import package as decky_package
+from decky_runtime.compat import decky_flags
 import fy_pkg
 
 
@@ -122,9 +123,18 @@ class DeckyArchivePaths(unittest.TestCase):
         extra = struct.pack("<IIHH", 0, 0, 0, 0) + b"../../outside"
         entry.extra = struct.pack("<HH", 0x000D, len(extra)) + extra
         data = zipped(package("example/") + [(entry, b"ordinary file bytes")])
+        read = Path.open
+
+        def only_our_list(path, *how):
+            """Framey reads its own list of known packages. That is the one file that may be opened, and only read."""
+            if (path, how) != (decky_flags.LIST, ("rb",)):
+                raise AssertionError("inspection opened " + str(path))
+            return read(path, *how)
+
         with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(Path, "open", only_our_list))
             for owner, name in (
-                (Path, "mkdir"), (Path, "open"), (Path, "write_bytes"), (Path, "write_text"),
+                (Path, "mkdir"), (Path, "write_bytes"), (Path, "write_text"),
                 (os, "symlink"), (os, "link"), (zipfile.ZipFile, "extract"), (zipfile.ZipFile, "extractall"),
                 (subprocess, "Popen"), (subprocess, "run"),
             ):

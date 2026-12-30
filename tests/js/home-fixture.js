@@ -5,12 +5,15 @@ const { byPerson, makeDom } = require("./harness");
 
 const PAGES = [
 	"fy-strings-en.js",
+	"fy-words-home.js",
 	"fy-pictures.js",
 	"fy-fit.js",
 	"fy-home-kit.js",
 	"fy-home-plugins.js",
 	"fy-home-store.js",
 	"fy-home-file.js",
+	"fy-home-remote.js",
+	"fy-home-rights.js",
 	"fy-news.js",
 	"fy-home-settings.js",
 	"fy-home-devices.js",
@@ -39,6 +42,17 @@ const open = async (t, answers = {}, { without = [], more = [], memory, session,
 		loadFiles: ["fy-api.js"],
 		before(window) {
 			if (person) watchPresses((hand = { window }));
+			/* Nothing is drawn here, so nothing could be cut off. This stands in for it: so many letters fit. */
+			const room = { "fyh-said": 45, "fyh-why": 240, "fyh-text": 50 };
+			Object.defineProperty(window.Element.prototype, "scrollHeight", {
+				get() {
+					const kind = Object.keys(room).find(name => this.classList.contains(name));
+					/* Between a button and the pages of a list there is less, but the shorter update buttons leave a message its room. */
+					const button = kind === "fyh-said" && this.parentElement?.matches(":has(.fyh-pages)") && this.parentElement.querySelector(".fyh-act");
+					const less = button && !["Check again", "Use older", "Update"].includes(button.textContent);
+					return kind && this.textContent.length > (less ? 28 : room[kind]) ? 99 : 0;
+				},
+			});
 			window.FY_RUNTIME = {
 				version: "1.1.0",
 				panel_navigation: "launcher",
@@ -64,6 +78,7 @@ const open = async (t, answers = {}, { without = [], more = [], memory, session,
 		status: { settings_state: "ok" },
 		decky_runtime_status: { enabled: false },
 		loader: { kept: false },
+		remote_state: { state: "on", news: "", can: true },
 		catalog_list: { rows: [], origin: "network" },
 		...answers,
 	};
@@ -115,7 +130,6 @@ const installRain = async (t, answer, more = {}) => {
 	const env = await open(t, { catalog_list: { rows: [RAIN], origin: "network" }, catalog_install: answer, ...more });
 	await env.press("Store");
 	await env.press(/^Rain Window/);
-	await env.press("Install");
 	await env.press("Install");
 	return env;
 };

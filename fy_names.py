@@ -7,7 +7,8 @@ LENT = {
         "fy_cdp": "WS tabs cdp_owner_ok close_writer overlay_key MAX_MSG",
         "fy_frontend": (
             "PANEL_JS js trusted_input ICON_DEFAULT Main prelude panel_js wanted_parts absent_parts parse_check leave_out replay plugin_args "
-            "load_plugin page_reload pages_reload page_state main_code bar_code plugins_start FAMILIES send_family"
+            "load_plugin page_reload pages_reload page_state main_code bar_code plugins_start FAMILIES send_family send_part "
+            "spoken spoken_all bar_words"
         ),
         "fy_access": (
             "SCOPED NOAUTH decky_managed waits runtime_allows may_load enabled backend_admitted "
@@ -20,7 +21,7 @@ LENT = {
             "capture_panel_state launcher_width start_surface_watches "
             "switch_panel_surface panel_session_lost ui_panel_visibility "
             "panel_route_allowed ui_panel_route panel refresh sync_watches events_ready tell_page "
-            "flush event_context emit_all notify_page progress badge_n push_badge"
+            "flush event_context emit_all notify_page say_note note_read progress badge_n push_badge"
         ),
         "fy_session": (
             "REPLY BIND RUN DISPOSE WIPE WIPE_BAR WIPES cleanup_request session _surface_session retire_surface watch"
@@ -89,6 +90,8 @@ REQUIRED = {
         "tell",
     ),
     "fy_app_lock": ("held",),
+    "fy_inside": ("end",),
+    "fy_react_tools": ("READY", "turn_on", "turn_off", "is_on", "unsaid"),
     "fy_old_service": ("more_memory", "released", "at_once"),
     "fy_first_minute": ("went_back", "ended", "remove_went_back"),
     "fy_from_first": ("whole", "lay_beside", "VERSION"),
@@ -105,10 +108,15 @@ REQUIRED = {
         "on_icon",
     ),
     "fy_catalog": ("METHODS",),
-    "fy_report": ("METHODS",),
+    "fy_language": ("script", "said", "METHODS"),
+    "fy_report": ("METHODS", "browse"),
     "fy_browser": ("METHODS", "shutdown"),
+    "fy_rooms": ("waits", "question", "forget_yes", "leave", "follow", "hearing", "shutdown"),
     "fy_steam": ("METHODS", "invalidate", "invalidate_targets", "shutdown"),
     "fy_steam_places": ("METHODS",),
+    "fy_links": ("in_steam",),
+    "fy_remote": ("METHODS",),
+    "fy_admin_window": ("METHODS", "waiting", "wait_for_app", "go_on"),
     "fy_steam_messages": ("METHODS", "hostcall", "asked"),
     "fy_decky_runtime": ("METHODS", "allowed", "status", "shutdown"),
     "fy_panel": ("METHODS", "get"),
@@ -141,8 +149,16 @@ REQUIRED = {
     "fy_maint": ("background", "check_all"),
     "fy_targets": ("target_add", "target_remove", "get"),
     "fy_dev": ("get", "shutdown"),
-    "fy_doubt": ("could_help", "pressed", "about_steam"),
-    "fy_steam_error": ("look", "loaded_again", "card", "act", "say_removed"),
+    "fy_doubt": ("could_help", "pressed", "about_steam", "put_away"),
+    "fy_steam_error": (
+        "look",
+        "loaded_again",
+        "card",
+        "act",
+        "put_away",
+        "asked_for",
+        "say_removed",
+    ),
     "fy_home_net": ("Home", "Unknown", "NoWay", "of_a_home"),
     "fy_home_search": ("search",),
     "fy_devices": ("of", "Refused", "place_ok"),
@@ -153,5 +169,6 @@ REQUIRED = {
     "fy_place": ("of_page", "of_program"),
     "fy_starters": ("cards", "write"),
     "fy_switches": ("METHODS", "switch"),
+    "fy_reopen": ("wish", "before_restart", "again"),
     "fy_rescue": ("run", "run_until", "draw", "answer", "partly", "readable"),
 }

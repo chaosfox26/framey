@@ -159,7 +159,7 @@ class Asked(unittest.IsolatedAsyncioTestCase):
                 return "decky_compat" in meta
 
             def use(host, name):
-                return fy_decky_runtime
+                return fy_decky_runtime if name == "fy_decky_runtime" else None
 
         self.host = Host()
 

@@ -14,6 +14,7 @@ try:
     import fy_backend_memory
 except ModuleNotFoundError as missing:
     raise unittest.SkipTest("Decky support is not in this copy: %s" % missing)
+import fy_backend_places
 import fy_supervisor
 from supervisor_fixture import end_after
 
@@ -116,7 +117,7 @@ class BackendMemory(limits.ImportedCase):
         self.install("idle")
         await self.call("idle", "ping")
         self.install("big", source="LOADED = bytearray(50 << 20)\n" + limits.SOURCE)
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.5):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.5):
             with self.assertRaisesRegex(fy_supervisor.BackendError, "busy: Example"):
                 await self.call("big", "ping")
         self.assertEqual(self.worker("download")[0], "ready")

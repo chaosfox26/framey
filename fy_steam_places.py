@@ -24,22 +24,28 @@ OPEN = """(async () => {
     if (games && typeof games.@APP_LOOKUP@ === 'function' && !games.@APP_LOOKUP@(asked.appId))
       return {ok: false, code: 'not_in_library'};
   }
-  const where = () => {
+  const look = () => {
     try {
       const all = window.@WINDOWS_ROOT@.@WINDOWS@;
       const pages = (all.@VR_WINDOW@ || all.@FLAT_WINDOW@).@WINDOW_PAGES@;
-      const path = pages.location.pathname;
-      return typeof path === 'string' ? path : null;
+      const {pathname, key} = pages.location;
+      return typeof pathname === 'string' ? {path: pathname, key, web: pages.location.@PAGE_ADDRESS@} : null;
     } catch {
       return null;
     }
   };
-  const before = where(), expected = new RegExp(asked.path), end = Date.now() + asked.wait;
+  const before = look(), expected = new RegExp(asked.path), end = Date.now() + asked.wait;
+  /* All web pages are in one place, so there it must be another visit than before, or the very page that was asked for. */
+  const there = now => {
+    const moved = !before || now.path !== before.path;
+    if (!asked.web) return moved || expected.test(now.path);
+    return expected.test(now.path) && (moved || now.key !== before.key || now.web !== before.web || now.web === asked.web);
+  };
   await addresses.@RUN_ADDRESS@(asked.address);
   for (;;) {
-    const now = where();
+    const now = look();
     if (now === null) return {ok: true, opened: null};
-    if (now !== before || expected.test(now)) return {ok: true, opened: true};
+    if (there(now)) return {ok: true, opened: true};
     if (Date.now() >= end) return {ok: true, opened: false};
     await new Promise(resolve => setTimeout(resolve, 100));
   }

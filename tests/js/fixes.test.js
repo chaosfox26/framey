@@ -555,11 +555,11 @@ t("the settings page shows channel, safe mode and developer mode as read-only te
   e.tab("Settings").click();
   await settle();
   e.control("Updates").click();
-  assert.ok(pagedText(e.panel()).includes("~/.config/framey/loader.json"));
+  assert.ok(pagedText(e.panel()).includes("Settings > Updates"));
   e.control("Back").click();
   e.control("Preferences").click();
-  assert.ok(pagedText(e.panel()).includes("~/.config/framey/safe"));
-  assert.ok(pagedText(e.panel()).includes("~/.config/framey/developer"));
+  assert.ok(pagedText(e.panel()).includes("Safe mode is off. Switch it in Settings"));
+  assert.ok(pagedText(e.panel()).includes("Developer mode is off. Switch it in Settings"));
   assert.strictEqual(e.sent("prefs_set").length, 0);
 });
 

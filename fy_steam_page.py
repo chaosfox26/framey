@@ -1,4 +1,4 @@
-"""Asks Steam's shared page for one thing on behalf of a plugin.
+"""Asks one of Steam's pages, usually the shared one, for one thing.
 
 Front door: `ask` runs one fixed script once and closes the link; `Allowance` keeps count of
 how often plugins ask. Nothing stays open and nothing runs between two requests.
@@ -63,11 +63,13 @@ def script(source, config):
     return names.replace("CONFIG", json.dumps(config, ensure_ascii=True, allow_nan=False), 1)
 
 
-async def ask(host, source, config):
-    """The script's answer, always a dict with `ok`. Raises Refused when Steam cannot be asked."""
+async def ask(host, source, config, find=fy_platform.shared_page):
+    """The script's answer, always a dict with `ok`. Raises Refused when Steam cannot be asked.
+
+    `find` picks the page from Steam's list."""
     try:
         async with asyncio.timeout(DEADLINE):
-            answer = await _evaluate(host, script(source, config))
+            answer = await _evaluate(host, script(source, config), find)
     except TimeoutError:
         raise Refused("timeout", "Steam did not answer in time") from None
     except Exception:
@@ -77,10 +79,10 @@ async def ask(host, source, config):
     return answer
 
 
-async def _evaluate(host, expression):
+async def _evaluate(host, expression, find):
     if host.cdp_owner_ok() is not True:
         return None
-    page = fy_platform.shared_page(await host.tabs())
+    page = find(await host.tabs())
     if page is None or not PAGE_ID.match(page["id"]):
         return None
     link = await host.WS.open(

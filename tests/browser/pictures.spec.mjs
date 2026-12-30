@@ -2,6 +2,7 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import deckyFrontend from "../js/decky-frontend.cjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const read = file => readFileSync(resolve(root, file), "utf8");
@@ -138,8 +139,7 @@ const open = async (page, { decky = false, refused = "" } = {}) => {
 	);
 	/* The Decky Store comes with the optional support package. */
 	const store = `const FRAMEY_DECKY_HELD = {};
-${read("decky_runtime/frontend/known.js")}
-${read("decky_runtime/frontend/store.js")}
+${deckyFrontend.SOURCE}
 __FY._k(__fyt).optionalRuntime = { store: context => Promise.resolve(createFrameyDeckyStore({
 	...context, generation: 1, current: () => true, alive: context.alive, importEnabled: false })) };`;
 	/* fy-optional.js would fetch the real package. */
@@ -224,11 +224,24 @@ test("the Store page and one plugin", async ({ page }) => {
 	const errors = await open(page);
 	await page.evaluate(() => window.Framey.open("#home"));
 	await page.getByRole("button", { name: "Store", exact: true }).click();
-	await expect(page.locator(".fyh .fyi img")).toHaveCount(2);
+	/* Three plugins stand on the first page, above the row to Decky's list (design/easy-decky.md). */
+	await expect(page.locator(".fyh .fyi img")).toHaveCount(1);
 	await quiet(page);
 	await save(page, "3-store");
 	await whole(page);
-	expect(await page.evaluate(() => window.asked.filter(x => x.id).map(x => x.id))).toEqual(["rain", "lamp", "words"]);
+	expect(await page.evaluate(() => window.asked.filter(x => x.id).map(x => x.id))).toEqual(["rain", "lamp"]);
+	await page.getByRole("button", { name: "Next page" }).click();
+	await expect(page.locator(".fyh .fyi img")).toHaveCount(2);
+	await quiet(page);
+	await save(page, "3-store-next");
+	await whole(page);
+	expect(await page.evaluate(() => window.asked.filter(x => x.id).map(x => x.id))).toEqual([
+		"rain",
+		"lamp",
+		"words",
+		"fish",
+	]);
+	await page.getByRole("button", { name: "Previous page" }).click();
 	await page.getByRole("button", { name: /^Orbit/ }).click();
 	await expect(page.locator(".fyh-maker")).toHaveText("By " + LONG);
 	await save(page, "4-store-plugin");

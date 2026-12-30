@@ -83,7 +83,7 @@
 		if (!(said.noes.get(title) >= NOES) || !refused.has(t.id)) return;
 		if (!page.alone && core.guestShown !== t.id && core.singleWindow() && core.shell.hasHome()) t.framey.open("#home");
 		else away(t.id, page);
-		t.framey.toast(t.from + " kept asking after you said no, so its page was closed.", 8000);
+		t.framey.toast(core.say(t.from + " kept asking after you said no, so its page was closed."), 8000);
 		t.wrong("the person has said no to this twice. Ask again after their next press.");
 	};
 	/* That page, and what was pressed on it: the control with the focus. For what a plugin opens by itself. */
@@ -153,8 +153,8 @@
 	const pager = (t, at, count, go) => {
 		const e = t.node("fy-ly-pages");
 		if (count < 2) return e;
-		const before = icon(t, "back", "Previous page", () => go(at - 1)),
-			after = icon(t, "next", "Next page", () => go(at + 1));
+		const before = icon(t, "back", core.say("Previous page"), () => go(at - 1)),
+			after = icon(t, "next", core.say("Next page"), () => go(at + 1));
 		before.disabled = at === 0;
 		after.disabled = at === count - 1;
 		e.append(before, t.node("", at + 1 + " of " + count), after);
@@ -205,8 +205,8 @@
 			const shown = layer.isConnected && (page || from.isConnected) && (alone || core.shell.isOpen());
 			if (!shown) close();
 		});
-		const back = icon(t, "back", "Back", leave),
-			out = icon(t, "close", "Close", () => {
+		const back = icon(t, "back", core.say("Back"), leave),
+			out = icon(t, "close", core.say("Close"), () => {
 				close();
 				away(t.id, on);
 			});
@@ -290,7 +290,7 @@
 			document.addEventListener("click", beside, true);
 		else {
 			/* It covers the name of the page and the X of the window, so it has both itself. */
-			if (page && t.from) name.prepend(t.node("fy-ly-by", "From your plugin: " + t.from));
+			if (page && t.from) name.prepend(t.node("fy-ly-by", core.say("From your plugin: " + t.from)));
 			if (root !== document.body) top.append(out);
 		}
 		return { title, body, foot, back, close, leave, paged, small: "fySmall" in layer.dataset };
@@ -320,7 +320,7 @@
 		mark();
 		const arrow = t.icon("next");
 		const say = (text, ...before) => {
-			title = t.txt(o.label) || "Choose";
+			title = t.txt(o.label) || core.say("Choose");
 			name.textContent = title;
 			both.replaceChildren(...(o.label ? [name] : []), words);
 			button.replaceChildren(both, arrow);

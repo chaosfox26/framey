@@ -116,9 +116,11 @@ Four habits save the most trouble:
 - Check every argument in Python, even ones your own page sends.
 - Create timers and listeners through `api` (`api.timeout`, `api.on`). Framey then clears them for you.
 
-When you want more, [Starter](../examples/starter) adds events, notifications, translations, extra pages and the file picker, and [Home Lamp](../examples/home-lamp) uses a device in the person's home network. The [reference](plugins.md) explains every call.
+When you want more, [Starter](../examples/starter) adds events, notifications, translations, extra pages and the file picker, and [Home Lamp](../examples/home-lamp) uses a device in the person's home network. [Inside Steam](../examples/inside-steam) shows a part inside Steam's own pages, which this version of Framey does not start yet. The [reference](plugins.md) explains every call.
 
 ## Share it
+
+**So that other people find it,** [get it into the Store](get-listed.md): put it on GitHub and send us the link. To share it by yourself, make a ZIP:
 
 ```sh
 python3 tools/framey_plugin.py pack lamp --output lamp-1.0.0.zip

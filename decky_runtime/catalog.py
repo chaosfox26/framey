@@ -13,6 +13,7 @@ from pathlib import Path
 import fy_net
 import fy_pkg
 import fy_store
+from fy_catalog_install import agree, moved_along, with_rights
 from fy_catalog import (
     ACCESS_RETRY_MAX,
     CACHE_MAX,
@@ -34,8 +35,8 @@ from fy_catalog import (
     work_folder,
 )
 
-from . import package, scripts
-from .compat import steam_door
+from . import headers, package, programs, scripts
+from .compat import decky_flags, steam_door
 from .feed import (
     CDN,
     FEED_MAX,
@@ -82,6 +83,12 @@ __all__ = (
 )
 
 
+PROGRAMS_FIRST = (
+    "Nothing was changed yet. This plugin also needs programs from elsewhere. Press Install again to "
+    "see which, before anything is fetched."
+)
+
+
 def _identity(source, value):
     return hashlib.sha256(encode_json({"source": source, "value": value}).encode()).hexdigest()
 
@@ -99,50 +106,18 @@ def _confirmed(arg):
     )
 
 
-def _native_header(data):
-    if data.startswith(b"\x7fELF"):
-        if len(data) < 20 or data[4] not in (1, 2) or data[5] not in (1, 2) or data[6] != 1:
-            return "ELF", "unknown"
-        order = "little" if data[5] == 1 else "big"
-        size, position = (64, 52) if data[4] == 2 else (52, 40)
-        if (
-            len(data) < size
-            or int.from_bytes(data[20:24], order) != 1
-            or int.from_bytes(data[position : position + 2], order) != size
-            or int.from_bytes(data[16:18], order) not in (1, 2, 3, 4)
-        ):
-            return "ELF", "unknown"
-        machine = int.from_bytes(data[18:20], order)
-        if machine in (183, 62) and data[4] != 2 or machine in (3, 40) and data[4] != 1:
-            return "ELF", "unknown"
-        return "ELF", {183: "aarch64", 62: "x86_64", 3: "x86", 40: "arm"}.get(machine, "unknown")
-    if data.startswith(b"MZ"):
-        return "PE", "unknown"
-    if data[:4] in (
-        b"\xcf\xfa\xed\xfe",
-        b"\xce\xfa\xed\xfe",
-        b"\xfe\xed\xfa\xcf",
-        b"\xfe\xed\xfa\xce",
-        b"\xca\xfe\xba\xbe",
-        b"\xbe\xba\xfe\xca",
-    ):
-        if data[:4] in (b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
-            return "Mach-O", "unknown"
-        size = 32 if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf") else 28
-        if len(data) < size:
-            return "Mach-O", "unknown"
-        order = "little" if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe") else "big"
-        cpu = int.from_bytes(data[4:8], order) if len(data) >= 8 else 0
-        if bool(cpu & 0x1000000) != (size == 32):
-            return "Mach-O", "unknown"
-        return "Mach-O", {0x100000C: "aarch64", 0x1000007: "x86_64"}.get(cpu, "unknown")
-    return None
-
-
 def _is_sample(archive, info):
     if info.file_size > SAMPLE_MAX:
         return False
     return hashlib.sha256(archive.read(info)).hexdigest() in SAMPLES
+
+
+def _fingerprint(archive, info, file):
+    digest = hashlib.sha256()
+    with archive.open(info) as source:
+        for piece in package.pieces(source, file):
+            digest.update(piece)
+    return digest.hexdigest()
 
 
 def _metadata(archive, info, limit):
@@ -219,10 +194,11 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
     if not isinstance(expected_hash, str) or not HEX.fullmatch(expected_hash):
         raise CatalogError("bad_hash", "Choose a version with a valid catalog checksum")
     with package.opened(data) as file:
-        return _inspect(file, package.verify(file, expected_hash), platform)
+        size = package.verify(file, expected_hash)
+        return _inspect(file, size, platform, decky_flags.rights().get(expected_hash, ""))
 
 
-def _inspect(file, size, platform):
+def _inspect(file, size, platform, right=""):
     try:
         with zipfile.ZipFile(file) as archive:
             files = package_entries(archive)
@@ -242,7 +218,7 @@ def _inspect(file, size, platform):
             ):
                 raise CatalogError("bad_package", "The plugin declares invalid execution flags")
             flags = [display_text(x, 80) for x in flags]
-            binaries, assumptions, architectures, binary_count = [], [], set(), 0
+            binaries, assumptions, architectures, natives = [], [], set(), {}
             own_scripts, door = 0, False
             text_candidates = {"main.py", "dist/index.js"}
             for name, info in files.items():
@@ -252,9 +228,9 @@ def _inspect(file, size, platform):
                     with archive.open(info) as stream:
                         door = steam_door.opens(stream)
                 own_scripts += scripts.counts(name, info, header)
-                native = _native_header(header)
+                native = headers.made_for(header)
                 if native and not _is_sample(archive, info):
-                    binary_count += 1
+                    natives[name] = native
                     architectures.add(native[1])
                     if len(binaries) < 64:
                         label = "".join(c if c.isprintable() else "?" for c in name)
@@ -272,6 +248,14 @@ def _inspect(file, size, platform):
                     ):
                         if marker in prefix and marker not in assumptions:
                             assumptions.append(marker)
+            binary_count = len(natives)
+            brings = programs.look(
+                natives,
+                about,
+                {name: info.file_size for name, info in files.items()},
+                lambda name: _fingerprint(archive, files[name], file),
+                right,
+            )
             dependencies = about.get("dependencies", {})
             if not isinstance(dependencies, dict) or len(dependencies) > 128:
                 raise CatalogError(
@@ -319,10 +303,7 @@ def _inspect(file, size, platform):
                 reasons.append(
                     "Refers to Steam Deck hardware or paths; those assumptions need checking for Steam Frame."
                 )
-            if about.get("remote_binary"):
-                reasons.append(
-                    "Downloads additional programs; their ARM64 support has not been checked."
-                )
+            reasons += [brings["why"] + "."] if brings["why"] else brings["words"]
             return {
                 "state": "port_required",
                 "status": "incompatible",
@@ -331,6 +312,7 @@ def _inspect(file, size, platform):
                 "architecture_status": architecture_status,
                 "root_required": "root" in flags,
                 "own_scripts": own_scripts,
+                "programs": brings,
                 "unpacked_bytes": sum(info.file_size for info in files.values()),
                 "steam_door": door,
                 "native_binaries": binaries,
@@ -485,12 +467,18 @@ class DeckyCatalog(CatalogFeed):
         receipt = {} if linked else from_receipt(dest, record["id"])
         managed = bool(receipt) and same_plugin(receipt, source, record["name"])
         version = receipt.get("version") if managed else ""
+        maker = str(receipt.get("author") or "") if managed else ""
+        admin = with_rights(self.host) if managed else None
         return {
+            # A version that needs no more than this is not asked about again.
+            "installed_right": admin.has(self.host, record["id"]) if admin else "",
             "installed": linked or (dest / "plugin.json").is_file(),
             "linked": linked,
             "catalog_managed": managed,
             "installed_version": version if isinstance(version, str) else "",
             "update_available": managed and _newer(record["versions"], receipt),
+            # Only when it is another one now. An older Framey wrote none down.
+            "maker_before": maker if maker != record["author"] else "",
         }
 
     def _row(self, record, source, details=False):
@@ -784,9 +772,33 @@ class CatalogService(DeckyCatalog):
         self._check()
         return value
 
+    async def _programs(self, file, digest, arg, job, folder):
+        """Bring the programs that the package lacks: {path: file} and their fingerprints, mostly none."""
+        try:
+            seen = await finish(asyncio.to_thread(inspect_archive, file, digest))
+        except CatalogError:
+            return {}, []  # The import itself reads the package again, and says what is wrong.
+        needs, shown = seen["programs"]["needs"], arg.get("programs")
+        # The yes names each program that the person was shown. It counts for no other one.
+        if any(need["sha256"] not in (shown if type(shown) is list else ()) for need in needs):
+            error = CatalogError("programs_first", PROGRAMS_FIRST)
+            error.more = {"programs": seen["programs"]}
+            raise error
+        room = package.Budget()
+        room.add(seen["unpacked_bytes"])
+        brought = await job.wait(
+            asyncio.wait_for(
+                programs.fetch(self._archive, needs, folder, room, job.measure), DOWNLOAD_TIMEOUT
+            )
+        )
+        return brought, [need["sha256"] for need in needs]
+
     async def _import(self, source, record, chosen, arg, job, folder):
         from .install import install_import
         from .update import install_update
+
+        right = decky_flags.rights().get(chosen["hash"], "")
+        await job.wait(agree(self.host, right, arg))
 
         with naming_full_storage():
             file = await job.wait(
@@ -794,10 +806,12 @@ class CatalogService(DeckyCatalog):
                     self._download_version(source, chosen, folder, job.measure), DOWNLOAD_TIMEOUT
                 )
             )
+            brought, agreed = await self._programs(file, chosen["hash"], arg, job, folder)
         receipt = {
             "v": 1,
             "id": record["id"],
             "name": record["name"],
+            "author": record["author"],
             "format": "decky",
             "source": source,
             "artifact": chosen["artifact"],
@@ -808,10 +822,17 @@ class CatalogService(DeckyCatalog):
             "profile": 1,
             "experimental": True,
             "runtime_verified": False,
+            # The yes to these programs counts for the next version as well, as long as it needs no other one.
+            **({"programs": agreed} if agreed else {}),
+            # So does the yes to this one right.
+            **({"administrator": right} if right else {}),
         }
         put = install_update if arg.get("update") is True else install_import
-        async with job.changing():
-            return await finish(put(self.host, file, receipt, self._check, job))
+        if right:
+            admin = with_rights(self.host)
+            await job.wait(admin.fetch(self.host, record["id"], chosen["hash"], job.measure))
+        async with job.changing(), moved_along(self.host, record["id"], right):
+            return await finish(put(self.host, file, receipt, self._check, job, brought))
 
     async def import_decky(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
@@ -819,10 +840,13 @@ class CatalogService(DeckyCatalog):
             raise CatalogError("bad_source", "Choose an official Decky catalog")
         if not _confirmed(arg):
             raise CatalogError(
-                "confirmation_required", "Review the selected version before importing"
+                "confirmation_required", "Look at the chosen version before installing it"
             )
         if type(arg.get("profile")) is not int or arg["profile"] != 1:
-            raise CatalogError("unsupported_profile", "Choose the supported experimental profile")
+            raise CatalogError(
+                "unsupported_profile",
+                "This page and Framey do not fit together. Close Framey and open it again",
+            )
         if not isinstance(arg.get("id"), str) or not ID.fullmatch(arg["id"]):
             raise CatalogError("bad_arg", "Choose a Decky catalog plugin")
         # The importer inspects packages with inspect_archive above, so it loads after this module.
@@ -844,7 +868,7 @@ class CatalogService(DeckyCatalog):
                 return await self._import(source, record, chosen, arg, job, folder)
         except asyncio.TimeoutError:
             raise CatalogError(
-                "timeout", "The package download took too long; nothing was imported"
+                "timeout", "The package download took too long; nothing was installed"
             )
         except (OSError, fy_net.NetError) as error:
             if isinstance(error, fy_net.NetError) and error.code == "too_large":
@@ -852,5 +876,5 @@ class CatalogService(DeckyCatalog):
                     "too_large", "The package is over 100 MB, which is the most that Framey takes"
                 )
             raise CatalogError(
-                "import_failed", "The package could not be imported; existing files were kept"
+                "import_failed", "The package could not be installed; existing files were kept"
             )

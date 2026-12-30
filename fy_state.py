@@ -190,12 +190,14 @@ DEV = {
     "hot_until": (_number, 0),
     "targets": (_targets, {}),
 }
+DAILY = ("autocheck", "notify_loader", "notify_plugins")
 PREFS = {
     "autocheck": (_flag, False),
     "notify_loader": (_flag, False),
     "notify_plugins": (_flag, False),
     "channel": (_choice("stable", "prerelease"), "stable"),
     "test_versions": (_flag, False),
+    "test_plugins": (_flag, False),
     "lang": (_lang, ""),
     "safe": (_flag, False),
     "workers_max": (_workers, 3),
@@ -239,6 +241,7 @@ PREF_F = {
         "notify_plugins",
         "channel",
         "test_versions",
+        "test_plugins",
         "lang",
         "safe",
         "workers_max",
@@ -258,6 +261,16 @@ def validate(raw):
     s, bad = _apply(TOP, raw)
     s.update({k: v for k, v in raw.items() if k not in OWN})
     return s, bad
+
+
+def _look_daily(raw, s):
+    if s["updates"]["asked"]:
+        return
+    prefs, unclear = s["prefs"], _apply({k: TOP[k] for k in ("prefs", "updates")}, raw)[1]
+    looked = s["updates"]["last"] or s["updates"]["fails"]
+    if not (unclear or looked or any(prefs[k] for k in DAILY)):
+        prefs.update(dict.fromkeys(DAILY, True))
+    s["updates"]["asked"] = True
 
 
 _UNREADABLE = {}
@@ -282,6 +295,7 @@ def load(path):
     except FileNotFoundError:
         _UNREADABLE.pop(key, None)
         s = defaults()
+        _look_daily({}, s)
         s["repaired"] = False
         return s
     except OSError:
@@ -298,6 +312,8 @@ def load(path):
         keep_bad(path, data)
         _UNREADABLE[key] = "corrupt"
     s, bad = validate(raw)
+    if isinstance(raw, dict):
+        _look_daily(raw, s)
     s["repaired"] = bad
     return s
 

@@ -63,7 +63,7 @@
 				here = [];
 			list.setAttribute("role", "tablist");
 			list.setAttribute("aria-orientation", "vertical");
-			list.setAttribute("aria-label", t.txt(o.label) || "Sections");
+			list.setAttribute("aria-label", t.txt(o.label) || core.say("Sections"));
 			const buttons = items.map(item => {
 				const button = t.ui.button({ label: item.label, disabled: item.disabled, onclick: () => choose(item) });
 				button.replaceChildren(t.node("", item.label));

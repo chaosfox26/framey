@@ -1,13 +1,31 @@
-/* What one plugin has for changing Steam's pages, under the names it knows from Decky. Gone with its room.
- * -> { router, parts }, for decky-host.js */
-const createFrameyRoomPages = function ({ patches, pages, styles, allowed, id, noted, whenClosing }) {
+/* What one plugin has for changing Steam's pages and its side menu, under the names it knows from Decky. Gone with its room.
+ * draw(part, box): draws a part of the plugin in an element of Steam's page, and gives back what takes it down.
+ * -> { router, parts, tabs, seen, windows }, for decky-host.js. `seen` tells a tab whether it is the open one */
+const createFrameyRoomPages = function ({
+	patches,
+	pages,
+	tabs,
+	onTop,
+	windowStyles,
+	name,
+	styles,
+	allowed,
+	id,
+	noted,
+	whenClosing,
+	draw,
+}) {
+	/* The headset's window of Steam, in the numbers that Decky has for Steam's windows. A plugin may name another. */
+	const HERE = 4;
 	const mine = patches.of(id);
 	let redraw = () => {},
 		gone = false; // Its goodbye comes after this, and must not change anything anew.
 	const may = () => !gone && allowed();
 	whenClosing("undo", () => {
 		gone = true;
-		redraw = pages.off(id);
+		const ends = [pages.off(id), tabs.off(id), onTop.off(id)];
+		redraw = () => ends.forEach(end => end());
+		windowStyles.off(id);
 	});
 	whenClosing("redraw", () => redraw());
 
@@ -31,15 +49,50 @@ const createFrameyRoomPages = function ({ patches, pages, styles, allowed, id, n
 				},
 			},
 		);
+	/* Steam's own ids are numbers, and the plugins choose numbers too. Each plugin has its own. */
+	const tabsHook = {
+		add(tab) {
+			if (!may()) return missing("tabsHook.add");
+			if (!tab || !["number", "string"].includes(typeof tab.id)) throw new TypeError("A tab needs an id");
+			tabs.add(id, tab, name);
+		},
+		removeById: which => tabs.remove(id, which),
+		addPatch(which, fn) {
+			if (may()) tabs.change(id, which, fn);
+			else missing("tabsHook.addPatch");
+			return fn;
+		},
+		removePatch: (which, fn) => tabs.unchange(id, which, fn),
+	};
+	/* A call that answers later, so its reason goes to whoever waits for it: see decky-host.js. */
+	const inWindows =
+		(name, change) =>
+		(...what) => {
+			if (may()) return change(id, ...what);
+			missing(name);
+			throw new Error("This plugin may not change Steam's pages now");
+		};
 	return Object.freeze({
+		tabs: tabsHook,
+		seen: tabs.Seen,
+		windows: {
+			injectCssIntoTab: inWindows("injectCssIntoTab", windowStyles.add),
+			removeCssFromTab: inWindows("removeCssFromTab", windowStyles.remove),
+		},
 		router: {
 			addPatch(path, fn) {
 				if (!may() || !pages.add(id, path, fn)) missing("routerHook.addPatch " + path);
 				return fn;
 			},
 			removePatch: (path, fn) => pages.remove(id, path, fn),
-			addGlobalComponent: () => missing("routerHook.addGlobalComponent"),
-			removeGlobalComponent() {},
+			addGlobalComponent(name, part, where = HERE) {
+				if (where !== HERE) missing("routerHook.addGlobalComponent for a desktop");
+				else if (may()) onTop.put(id, name, box => draw(part, box));
+				else missing("routerHook.addGlobalComponent");
+			},
+			removeGlobalComponent(name, where = HERE) {
+				if (where === HERE) onTop.take(id, name);
+			},
 		},
 		parts: {
 			afterPatch: whenAllowed("DFL.afterPatch", mine.after),
@@ -52,7 +105,6 @@ const createFrameyRoomPages = function ({ patches, pages, styles, allowed, id, n
 			findInTree: (tree, test, how) => frameyFindParts.inTree(tree, test, how),
 			findInReactTree: (tree, test) => frameyFindParts.inDrawing(tree, test),
 			appDetailsClasses: named("appDetailsClasses", styles),
-			appDetailsHeaderClasses: named("appDetailsHeaderClasses", {}),
 		},
 	});
 };

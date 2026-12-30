@@ -49,6 +49,8 @@ Nothing on the headset needs repairing by hand, and Framey still opens inside St
 | `Steam's debug switch` | Framey cannot reach Steam at all, so it cannot open. An empty file that switches this on, `.cef-enable-remote-debugging`, is gone from Steam's folder. Ask whoever maintains Framey before adding it |
 | `SteamVR's library`, `SteamVR's window interface` | Framey opens inside Steam instead of in its own window |
 | `Link opener` | Web links in Framey do not open |
+| `Remote access` | **Settings > Advanced > Remote access** says "Not known". Remote access itself is not touched |
+| `Turning remote access on` | Framey cannot turn it on, and that page says how to do it in Steam |
 
 `avatar`, the picture in Steam's bottom bar, is used in several places in Steam. The tool notices when all of them change, not when only the bar does. Step 2 covers that.
 
@@ -125,6 +127,7 @@ Status, 28 December 2026: the names were checked against SteamOS 0.5.12 and Stea
 | Steam's own addresses | `open/library`, `open/library/details/`, `open/downloads`, `open/settings` and `store/`, all in `PLACES` | The same |
 | `window.SteamUIStore.WindowStore` | `VRGamepadUIMainWindowInstance` or `GamepadUIMainWindowInstance`, and in it `m_history` | Seeing whether the place opened. Without it Framey says it does not know |
 | `window.NotificationStore` | `ProcessNotification`, with Steam's numbers for a general message (`MESSAGE_KIND` 31 and `MESSAGE_TYPE` 10). `tools/check_steam.py` finds the names, not the numbers | Messages from plugins while Framey is closed |
+| `window.settingsStore` | `settings`, and in it `bIsValveEmail`. Only in the shared page | The switch for makers that shows Valve's own menus (`fy_inside.py`) |
 | App records | `appid` and four `*_compat_category` numbers | Plugin app reads |
 | Steam's error box | The class `ErrorBoundary`, and in the box one link that is drawn with `cursor: pointer` ("Refresh" or "(x) Dismiss") | The card that names a plugin when Steam shows an error (`fy_steam_error.py`) |
 
@@ -139,6 +142,9 @@ Status, 28 December 2026: the names were checked against SteamOS 0.5.12 and Stea
 | Link opener | `/usr/bin/xdg-open` | Links from plugins and reports |
 | User service | `framey.service`, restarted with `systemctl --user` | Starting and updating |
 | Key checker | `/usr/bin/ssh-keygen` | Checking signed updates |
+| Remote access (SSH) | `sshd.service`; systemd's links in `/etc/systemd/system/multi-user.target.wants` and `/run/systemd/units`; `systemctl is-active` when the two disagree | Settings > Advanced > Remote access |
+| Turning it on | `/usr/bin/steamos-polkit-helpers/steamos-enable-sshd`, which needs no password | The same |
+| Steam's Developer Mode | `/etc/steamos-devkit-enabled` is there while it is on | Whether the message about remote access names Steam |
 | Private folder | `XDG_RUNTIME_DIR` | Plugin backends |
 | Process details | `/proc/net/tcp`, `/proc/self/status` | Port owner check, memory readings |
 

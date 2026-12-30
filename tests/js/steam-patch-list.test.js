@@ -4,18 +4,18 @@ const test = require("node:test"),
 	assert = require("node:assert/strict"),
 	fs = require("node:fs"),
 	path = require("node:path");
-const folder = path.resolve(__dirname, "../../decky_runtime/steam");
+const folder = path.resolve(__dirname, "../../inside_steam");
 const load = new Function(
-	["find-parts", "careful", "patch-list", "page-changes"].map(name => fs.readFileSync(path.join(folder, name + ".js"), "utf8")).join("\n") +
-		"\nreturn { frameyFindParts, createFrameyPatchList, createFrameyPageChanges };",
+	["find-parts", "mistakes", "careful", "patch-list", "change-part", "page-changes"].map(name => fs.readFileSync(path.join(folder, name + ".js"), "utf8")).join("\n") +
+		"\nreturn { frameyFindParts, createFrameyMistakes, createFrameyPatchList, createFrameyPageChanges };",
 );
-const { frameyFindParts, createFrameyPatchList, createFrameyPageChanges } = load();
+const { frameyFindParts, createFrameyMistakes, createFrameyPatchList, createFrameyPageChanges } = load();
 
 function made() {
 	const failures = [];
 	/* No screen here: the parts of a page are tested in a real browser, in tests/test_decky_rooms_pages.py. */
-	const React = { Component: class {}, createElement: (type, props) => ({ type, props }) };
-	return { failures, list: createFrameyPatchList({ React, failed: (id, error) => failures.push(id + ": " + error.message) }) };
+	const React = { Component: class {}, createElement: (type, props) => ({ type, props }), createContext: () => ({}) };
+	return { failures, list: createFrameyPatchList({ React, mistakes: createFrameyMistakes({ React }), failed: (id, error) => failures.push(id + ": " + error.message) }) };
 }
 const steam = () => ({ name: "Steam", say(word) { return [this.name, word]; } });
 
@@ -167,14 +167,14 @@ test("searching ends, also in a circle, and finds from the outside inwards", () 
 
 test("Steam's list of pages has its own entry again when it is looked for anew, and at the end", async () => {
 	const PAGE = "/library/app/:appid", el = (type, props) => ({ $$typeof: 1, type, props, key: null });
-	const React = { Component: class {}, isValidElement: x => x?.$$typeof === 1, createElement: el,
+	const React = { Component: class {}, isValidElement: x => x?.$$typeof === 1, createElement: el, createContext: () => ({}),
 		cloneElement: (it, props) => ({ ...it, props: { ...it.props, ...props } }) };
 	const own = el("Route", { path: PAGE, children: el("Game", { renderFunc: () => "Steam's page" }) }), list = [el("Route", { path: "/home" }), own];
 	let turned = null, later = null, asked = 0;
 	const window = { setTimeout: fn => ((later = fn), 1), clearTimeout() {} };
 	const layout = { whenLoaded: async () => ({ answer: "found", value: list }), makerOf: () => ({ type: () => null }),
 		onTurn: fn => ((turned = fn), () => (turned = null)), isAt: () => true, forget() {} };
-	const patches = createFrameyPatchList({ React, failed() {} });
+	const patches = createFrameyPatchList({ React, mistakes: createFrameyMistakes({ React }), failed() {} });
 	const pages = createFrameyPageChanges({ window, React, layout, patches, failed() {}, noted() {} });
 	const rest = () => new Promise(end => setTimeout(end));
 	pages.add("a", PAGE, props => props);
@@ -204,14 +204,14 @@ test("Steam's list of pages has its own entry again when it is looked for anew, 
 /* Steam's lists of pages, with plugin "a" on. `draw` hands a list to Steam's part that draws one of its entries. */
 async function listed() {
 	const PAGE = "/library/app/:appid", el = (type, props) => ({ $$typeof: 1, type, props, key: null }), own = () => "Steam's page";
-	const React = { Component: class {}, isValidElement: x => x?.$$typeof === 1, createElement: el,
+	const React = { Component: class {}, isValidElement: x => x?.$$typeof === 1, createElement: el, createContext: () => ({}),
 		cloneElement: (it, props) => ({ ...it, props: { ...it.props, ...props } }) };
 	const fresh = () => [el("Route", { path: "/home" }), el("Route", { path: PAGE, children: el("Game", { renderFunc: own }) })];
 	let now = fresh();
 	const part = { type: () => el("Switch", { children: now }) };
 	const layout = { whenLoaded: async () => ({ answer: "found", value: now }), makerOf: () => part, onTurn: () => () => {}, isAt: () => true, forget() {} };
 	const pages = createFrameyPageChanges({ window: { setTimeout: () => 1, clearTimeout() {} }, React, layout,
-		patches: createFrameyPatchList({ React, failed() {} }), failed() {}, noted() {} });
+		patches: createFrameyPatchList({ React, mistakes: createFrameyMistakes({ React }), failed() {} }), failed() {}, noted() {} });
 	pages.add("a", PAGE, props => props);
 	await new Promise(end => setTimeout(end));
 	return { pages, fresh, steams: list => list[1].props.children.props.renderFunc === own, draw: list => ((now = list), part.type({}), list) };

@@ -134,7 +134,7 @@
 				...ev.map(x => ln("- " + clip(x, 300), "#fff")),
 				row(
 					k.btn(T("mt.refresh"), () => refresh(m), { primary: true }),
-					k.btn(T("c.back"), () => page.home()),
+					k.btn("c.back", () => page.home()),
 				),
 				row(
 					k.reportButton(
@@ -152,7 +152,7 @@
 			k.hold(true);
 			k.show(
 				tx(TITLE, T("mt.title", { name: m.name })),
-				row(k.btn(T("c.back"), () => page.home())),
+				row(k.btn("c.back", () => page.home())),
 				col(GREY, T("c.checking")),
 			);
 			return call("maint_refresh", { id: m.id })

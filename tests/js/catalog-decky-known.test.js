@@ -69,10 +69,10 @@ t("a plugin Framey is not ready for says what is missing, in full in its details
 	assert.match(row, /Not yet/);
 	assert.match(text, /Not ready for Framey yet/);
 	assert.match(text, /Changes Steam's own pages/);
-	await c.click("Read details");
+	await c.click("All details");
 	while (!c.has("Read: Compatibility")) await c.click("Next page");
 	await c.click("Read: Compatibility");
-	for (const why of [/package check/, /May use controls Framey does not have/, /about your games/, /Steam's own pages/])
+	for (const why of [/May use controls Framey does not have/, /about your games/, /Steam's own pages/])
 		assert.match(c.text(), why);
 });
 
@@ -87,7 +87,7 @@ t("the 21 that opened in the trial of 28 December say just that, and never that 
 		assert.ok(text.includes(each.own[0]), each.name + " says what was missing");
 		assert.match(text, /Nobody has tried it in the headset yet/, each.name);
 		assert.ok(!/Judged by reading|Works on\b|Should work/.test(text), each.name);
-		assert.ok(c.has("Review experimental import"), each.name);
+		assert.ok(c.has("Install"), each.name);
 		assert.equal(c.filled(), 0, each.name + ": it is there, but not pushed");
 	}
 });
@@ -105,7 +105,7 @@ t("a different package of the same plugin is not judged", async () => {
 });
 
 /* Framey's package check lets in these packages and no others: tried with all 121 on 28 December 2026
- * (tools/decky_run in the notes), the last two on 29 December. CSS Loader and Web Browser wait for a question (steam_door.py). */
+ * (tools/decky_run in the notes), six of them on 29 December. CSS Loader and Web Browser wait for a question (steam_door.py). */
 const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner, Junk-Store, HLTB for Deck,
 	IsThereAnyDeal for Deck, PlayCount, Volume Mixer, Discord Status, Volume Boost, MangoPeel, Reshadeck,
 	Picture in Picture, MusicControl, Brightness Bar, RadiYo!, BT Wake Control, KDE Connect, Notebook, AutoSuspend,
@@ -115,16 +115,16 @@ const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner
 	Mixer, Audio Output Switcher, Deckamine, WiFi Locker, TunnelDeck, Network Sentinel, Audio Loader, Battery Tracker,
 	MuteOnSleep, EmuDecky, Bluetooth, Steamback, SteamGridDB, Free Loader, Launch Options, Decky Ludusavi, DeckSP,
 	Virtual Surround Sound, Game Sync, PlayTime, CheatDeck, Deck Settings, TabMaster, Shotty, AlarMe,
-	Quick Launch, Better Keyboard`.split(/,\s+/);
+	Quick Launch, Better Keyboard, MoonDeck, Activity, Decky Cloud Save, Game Theme Music`.split(/,\s+/);
 
-t("Import is left out for exactly the plugins that the importer does not let in", () => {
+t("Install is left out for exactly the plugins that the importer does not let in", () => {
 	const left = held => {
 		const expected = new Function("FRAMEY_DECKY_HELD", source + "\nreturn frameyDeckyExpected;")(held);
 		return table.filter(({ hash, name }) => expected(hash, name).refused).map(each => each.name);
 	};
 	const all = table.map(each => each.name);
 	assert.deepEqual(left(HELD).sort(), all.filter(name => !LET_IN.includes(name)).sort());
-	assert.equal(left(HELD).length, 50);
+	assert.equal(left(HELD).length, 46);
 	assert.deepEqual(left(undefined), left(HELD), "also when the importer's list is missing");
 });
 
@@ -138,15 +138,15 @@ for (const name of ["MuraDeck", "Quick User Switcher", "AutoFlatpaks"])
 			assert.match(text, /Not offered yet/);
 			assert.match(text, what);
 			assert.ok(!/Won't work|administrator rights|cannot import such|tested/.test(text), text);
-			assert.ok(!c.has("Review experimental import"));
+			assert.ok(!c.has("Install"));
 			assert.equal(c.filled(), 0);
 			/* What the check of the package finds must not bring the button back. */
-			await c.click("Inspect compatibility");
-			assert.ok(!c.has("Review experimental import"));
+			await c.look();
+			assert.ok(!c.has("Install"));
 			assert.match(c.text(), what);
 		}
 		const alone = await show(known, {}, {}, MISSING);
-		assert.ok(!alone.c.has("Review experimental import"), "without the importer's list");
+		assert.ok(!alone.c.has("Install"), "without the importer's list");
 		assert.match(alone.text, /package check still refuses it|Needs administrator rights/);
 	});
 
@@ -159,14 +159,14 @@ t("without a usable list of what is held back, a package nobody has read is not 
 			assert.match(row, /Not yet/, which);
 			assert.match(text, /list of plugins it holds back is missing/, which);
 			assert.ok(!/Judged by reading|cannot import such/.test(text), which);
-			assert.ok(!c.has("Review experimental import"), which);
-			await c.click("Inspect compatibility");
-			assert.ok(!c.has("Review experimental import"), which);
+			assert.ok(!c.has("Install"), which);
+			await c.look();
+			assert.ok(!c.has("Install"), which);
 		}
 	const read = await show(named("Volume Mixer"), {}, {}, null);
-	assert.ok(read.c.has("Review experimental import"), "a package somebody has read needs no list");
+	assert.ok(read.c.has("Install"), "a package somebody has read needs no list");
 	const nobody = await show({ hash: "123456789abc", name: "Example" }, {}, {}, {});
-	assert.ok(nobody.c.has("Review experimental import"), "an empty list holds nobody back");
+	assert.ok(nobody.c.has("Install"), "an empty list holds nobody back");
 });
 
 t("controls that Framey may have learned since are not called missing", async () => {
@@ -180,7 +180,7 @@ t("controls that Framey may have learned since are not called missing", async ()
 	assert.match(text, /Waits for Steam's own performance settings, which Framey cannot give it yet/);
 });
 
-t("three that can be imported but cannot do their job yet say so and why, before Import is pressed", async () => {
+t("three that can be installed but cannot do their job yet say so and why, before Install is pressed", async () => {
 	for (const [name, why] of [
 		["Audio Loader", /sounds inside Steam's own pages, which Framey cannot do yet/],
 		["Battery Tracker", /Steam Deck's battery file, which this headset does not have/],
@@ -191,20 +191,18 @@ t("three that can be imported but cannot do their job yet say so and why, before
 		assert.match(row, name === "Audio Loader" ? /Not yet/ : /Opened once/, name);
 		assert.match(text, name === "Audio Loader" ? /Not ready for Framey yet/ : /Opened in our test room/, name);
 		assert.match(text, why, name);
-		assert.ok(c.has("Review experimental import"), name);
+		assert.ok(c.has("Install"), name);
 		assert.equal(c.filled(), 0, name);
-		await c.click("Review experimental import");
-		assert.match(c.text(), name === "Audio Loader" ? /probably not work yet/ : /Nobody has tried it in the headset yet/, name);
-		assert.match(c.text(), why, name);
+		assert.equal(c.sent("catalog_import").length, 0, name);
 	}
 });
 
 /* The service's words for every package that asks for administrator rights. */
 const HELPER =
 	"Requests administrator access through Decky; it needs a Steam Frame helper before it can be used here.";
-/* Every page of "Read details", then back on the plugin's page. */
+/* Every page of "All details", then back on the plugin's page. */
 const everything = async c => {
-	await c.click("Read details");
+	await c.click("All details");
 	let all = c.text();
 	const rows = () => [...c.box.querySelectorAll("[aria-label^='Read: ']")].map(row => row.getAttribute("aria-label"));
 	const more = () => {
@@ -229,15 +227,13 @@ const REVIEWED = JSON.parse(fs.readFileSync(reviewedFile, "utf8")).packages;
 const NOTES = Object.fromEntries(Object.entries(REVIEWED).map(([hash, { note }]) => [hash, note]));
 
 /* Read by somebody who has not decided yet, and again by whoever has the plugin. fy-home-plugins.js: home.test.js. */
-t("every note of Framey's own list is read whole before the import: on the plugin's page, under it, and in the question", async () => {
+t("every note of Framey's own list is read whole before the install: on the plugin's page and in its details", async () => {
 	assert.ok(Object.keys(REVIEWED).length >= 2);
 	for (const [hash, { name, note }] of Object.entries(REVIEWED)) {
 		const { c, text } = await show({ name, hash }, { tags: ["root"] });
 		assert.ok(text.includes(note), name + ": its page");
 		const lines = [...c.box.querySelectorAll(".fys-line")].map(line => line.textContent);
 		assert.ok(lines[0].includes(note), name + ": the line that always stays");
-		await c.click("Review experimental import");
-		assert.ok(c.text().includes(note), name + ": the question");
 		assert.ok((await everything(await show({ name, hash }).then(each => each.c))).includes(note), name + ": its details");
 	}
 });
@@ -247,6 +243,11 @@ t("whoever has the plugin reads the note on its page in the Store too, and anoth
 	const here = { installed: true, catalog_managed: true, installed_version: "1" };
 	assert.ok((await show({ name, hash }, here)).text.includes(note));
 	assert.ok(!(await show({ name, hash: "f" + hash.slice(1) }, here)).text.includes(note));
+	/* An update is one press, so a long sentence about the version may not take the place of the warning. */
+	const older = { ...here, installed_version: "1.0.0-beta.12", update_available: true };
+	const { text } = await show({ name, hash }, older);
+	assert.match(text, /1\.0\.0-beta\.12 is on this headset\. The store no longer has it\./);
+	assert.ok(text.includes(note));
 });
 
 t("the packages this page calls fine without administrator rights are those of Framey's own list", () => {
@@ -276,17 +277,15 @@ t("a package that Framey's own list lets in is offered although the store's tag 
 		assert.match(text, /Asks for administrator rights\. Framey runs it without them/, name);
 		assert.ok(!/Nothing missing was found|tested/i.test(text), name);
 		assert.equal(c.filled(), 1, name);
-		await c.click("Inspect compatibility");
+		await c.look();
 		assert.match(c.text(), /Should work/, name);
 		const all = await everything(c);
 		assert.ok(!/needs a Steam Frame helper|required by package metadata/.test(all), name);
 		assert.match(all, /A made-up second finding/, "what else the check found stays");
-		await c.click("Review experimental import");
-		assert.match(c.text(), /Asks for administrator rights\. Framey runs it without them/, name);
 	}
 	const other = { name: "Example", hash: "123456789abc" };
 	const { c } = await show(other, {}, checked(other, { root_required: true, flags: ["root"], reasons: [HELPER] }));
-	await c.click("Inspect compatibility");
+	await c.look();
 	assert.match(await everything(c), /needs a Steam Frame helper/, "true for every other package");
 });
 
@@ -294,33 +293,33 @@ t("a plugin that needs a program the headset lacks is not said to contain one fo
 	const { c, text } = await show(named("KDE Connect"));
 	assert.match(text, /Needs a program this headset does not have/);
 	assert.ok(!/PC chips/.test(text));
-	assert.ok(c.has("Review experimental import"));
+	assert.ok(c.has("Install"));
 	assert.equal(c.filled(), 0);
 	const other = await show(named("PowerTools"));
 	assert.match(other.text, /Made for AMD processors/);
-	assert.ok(!other.c.has("Review experimental import"));
+	assert.ok(!other.c.has("Install"));
 });
 
 t("an import that would certainly be refused is not offered, and the card says why", async () => {
-	for (const name of ["Game Theme Music", "Decky Cloud Save", "Wine Cellar"]) {
+	for (const name of ["Decky Localsend", "MicroSDeck", "Wine Cellar"]) {
 		const { c, text } = await show(named(name));
-		assert.ok(!c.has("Review experimental import"), name);
+		assert.ok(!c.has("Install"), name);
 		assert.match(text, /package check still refuses it|administrator rights|made for PC chips/, name);
-		assert.ok(c.has("Inspect compatibility"), "the check may stay");
+		assert.ok((await c.offers("See what it needs")), "the check may stay");
 		assert.equal(c.filled(), 0);
 	}
 	const rights = await show({ ...named("Volume Mixer"), hash: "123456789abc" }, { tags: ["root"] });
-	assert.ok(!rights.c.has("Review experimental import"));
+	assert.ok(!rights.c.has("Install"));
 	assert.match(rights.text, /administrator rights/);
 });
 
 t("a saved list promises no import for a plugin that would be refused anyway", async () => {
 	const saved = known => show(known, {}, {}, HELD, { origin: "cache", stale: true });
 	const held = await saved(named("MuraDeck"));
-	assert.ok(!/Refresh it before importing/.test(held.text), "refreshing brings no Import button");
+	assert.ok(!/Refresh it before installing/.test(held.text), "refreshing brings no Install button");
 	assert.match(held.text, /changes the picture of the whole screen/);
 	const other = await saved(named("Audio Loader"));
-	assert.match(other.text, /Refresh it before importing/);
+	assert.match(other.text, /Refresh it before installing/);
 });
 
 /* What the check of a package answers. */
@@ -350,22 +349,22 @@ const HARMLESS = ["debug", "_debug", "_root", "global-dfl"];
 t("a package whose helper changes Steam's pages by itself is not offered, whatever its name", async () => {
 	const known = { name: "Example", hash: "123456789abc" };
 	const { c } = await show(known, {}, checked(known, { steam_door: true }));
-	await c.click("Inspect compatibility");
-	assert.ok(!c.has("Review experimental import"));
+	await c.look();
+	assert.ok(!c.has("Install"));
 	assert.match(c.text(), /Its helper seems to change Steam's pages, and Framey cannot ask you about that yet/);
 	const listed = await show(named("CSS Loader"));
-	assert.ok(!listed.c.has("Review experimental import"));
+	assert.ok(!listed.c.has("Install"));
 	assert.match(listed.text, /Framey cannot ask you about that yet/);
 });
 
 t("a flag that asks for nothing is no refusal, any other one is", async () => {
 	const known = { name: "Example", hash: "123456789abc" };
 	const fine = await show(known, {}, checked(known, { flags: HARMLESS }));
-	await fine.c.click("Inspect compatibility");
-	assert.ok(fine.c.has("Review experimental import"));
+	await fine.c.look();
+	assert.ok(fine.c.has("Install"));
 	const other = await show(known, {}, checked(known, { flags: ["debug", "example_flag"] }));
-	await other.c.click("Inspect compatibility");
-	assert.ok(!other.c.has("Review experimental import"));
+	await other.c.look();
+	assert.ok(!other.c.has("Install"));
 	assert.match(other.c.text(), /package check still refuses it/);
 });
 
@@ -379,14 +378,14 @@ t("this page and the importer know the same harmless flags", () => {
 	assert.deepEqual([...listed.matchAll(/"([^"]+)"/g)].map(found => found[1]).sort(), [...HARMLESS].sort());
 });
 
-/* The page shown before an import: the owner's helper asked for this when unmarked scripts were allowed to run. */
-t("before an import the page says that the plugin runs scripts of its own", async () => {
+/* The owner's helper asked for this when unmarked scripts were allowed to run. The card says the larger thing. */
+t("before an install the details say that the plugin runs scripts of its own", async () => {
 	const known = { name: "Example", hash: "123456789abc" };
 	const page = async scripts => {
 		const { c } = await show(known, {}, checked(known, scripts === undefined ? {} : { own_scripts: scripts }));
-		await c.click("Inspect compatibility");
-		await c.click("Review experimental import");
-		return c.text();
+		await c.look();
+		assert.match(c.text(), /It can do anything you can do on this headset\./);
+		return everything(c);
 	};
 	assert.match(await page(2), /It can run 2 scripts of its own, never as administrator\./);
 	assert.match(await page(1), /It can run 1 script of its own, never as administrator\./);
@@ -396,8 +395,7 @@ t("before an import the page says that the plugin runs scripts of its own", asyn
 	assert.match(await page(undefined), unsure);
 	assert.match(await page("2 <b>"), unsure);
 	const { c } = await show(known);
-	await c.click("Review experimental import");
-	assert.match(c.text(), unsure);
+	assert.match(await everything(c), unsure);
 });
 
 t("a compatibility check says how large a big package is before it downloads it, and can be stopped", async () => {
@@ -423,7 +421,7 @@ t("a compatibility check says how large a big package is before it downloads it,
 			},
 		},
 	);
-	await c.click("Inspect compatibility");
+	await c.look();
 	assert.ok(c.text().includes(says));
 	assert.ok(!/Inspection failed|did not finish/.test(c.text()), "a question is no failure");
 	assert.ok(!c.has("Stop the check"), "nothing is running");
@@ -442,7 +440,7 @@ t("a compatibility check says how large a big package is before it downloads it,
 	assert.ok(!c.text().includes(says));
 });
 
-t("before an import the page says how large it is and where it is kept", async () => {
+t("before a version is put in again the page says how large it is and where it is kept", async () => {
 	const known = { name: "Example", hash: "123456789abc" };
 	const page = async download => {
 		const asked = [];
@@ -457,6 +455,9 @@ t("before an import the page says how large it is and where it is kept", async (
 						read_only: true,
 						hash,
 						versions: [{ name: "1", identity: "version-one", hash }],
+						installed: true,
+						catalog_managed: true,
+						installed_version: "1",
 					}),
 					origin: "downloaded",
 				};
@@ -465,9 +466,10 @@ t("before an import the page says how large it is and where it is kept", async (
 			},
 		});
 		assert.deepEqual(asked, [undefined], "opening the details measures nothing");
-		await c.click("Review experimental import");
+		await c.click("All details");
+		await c.click("Install again");
 		assert.deepEqual(asked, [undefined, "version-one"]);
-		assert.ok(c.has("Import experimental profile"), "the question is still there");
+		assert.ok(c.has("Install again"), "the question is still there");
 		return c.text();
 	};
 	const kept = / · 9\.0 GB free · Decky/;
@@ -487,30 +489,27 @@ t("once a version has been checked, the check decides and not the store's tag, o
 	const known = { name: "Example", hash: "123456789abc" };
 	const { c, row } = await show(known, { tags: ["root"] }, checked(known, {}));
 	assert.match(row, /Not yet/);
-	assert.ok(!c.has("Review experimental import"));
-	await c.click("Inspect compatibility");
-	assert.ok(c.has("Review experimental import"));
+	assert.ok(!c.has("Install"));
+	await c.look();
+	assert.ok(c.has("Install"));
 	assert.ok(!/administrator rights/.test(c.text()));
 	await c.click("Back");
 	assert.ok(!/Not yet/.test(c.find("Details: Example").textContent));
 	const real = await show(known, {}, checked(known, { root_required: true, flags: ["root"] }));
-	await real.c.click("Inspect compatibility");
+	await real.c.look();
 	assert.match(real.c.text(), /administrator rights/);
 	await real.c.click("Back");
 	assert.match(real.c.find("Details: Example").textContent, /Not yet/);
 });
 
-t("a plugin that will probably not work can be imported, but not as the main button", async () => {
+t("a plugin that will probably not work can be installed, but not as the main button", async () => {
 	const { c } = await show(named("ProtonDB Badges"));
-	assert.ok(c.has("Review experimental import"));
+	assert.ok(c.has("Install"));
 	assert.equal(c.filled(), 0);
-	await c.click("Review experimental import");
-	assert.match(c.text(), /probably not work yet/);
-	assert.equal(c.sent("catalog_import").length, 0);
+	await c.click("Install");
+	assert.equal(c.sent("catalog_import").length, 1);
 	const good = await show(named("Volume Mixer"));
 	assert.equal(good.c.filled(), 1);
-	await good.c.click("Review experimental import");
-	assert.match(good.c.text(), /should work, but nobody has run it/);
 });
 
 run(tests);

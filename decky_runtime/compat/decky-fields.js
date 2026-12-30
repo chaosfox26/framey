@@ -149,7 +149,10 @@ const createFrameyDeckyFields = function ({ React: R, missing, shown }) {
 		ModalPosition,
 		ControlsList,
 		/* Whether the person can see the plugin's page now. */
-		useQuickAccessVisible: () => R.useSyncExternalStore(shown.listen, shown.now),
+		useQuickAccessVisible() {
+			const page = R.useSyncExternalStore(shown.listen, shown.now);
+			return (shown.seen && R.useContext(shown.seen)) ?? page; // In a tab of Steam's side menu: is it the open one?
+		},
 	};
 };
 if (typeof module === "object" && module && module.exports) module.exports = { createFrameyDeckyFields };

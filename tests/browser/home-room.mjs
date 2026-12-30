@@ -1,15 +1,21 @@
 /* The real Framey window, talking to the real service in a throwaway home. For the tests of its first screens. */
 import { expect } from "@playwright/test";
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const root = resolve(import.meta.dirname, "../..");
 const loader = readFileSync(resolve(root, "fy_frontend.py"), "utf8");
 const files = [...loader.match(/\nPANEL_JS = \(([^)]*)\)/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
-const source =
-	"(function(__fyt){" + files.map(f => readFileSync(resolve(root, f), "utf8")).join("\n") + "\n})('test-token')";
+const read = file => readFileSync(resolve(root, file), "utf8");
+/* The words of another language come right after the English ones and fy-said.js, as in fy_frontend.py. */
+const source = words => {
+	const chosen = words && "\n" + read("fy-said.js") + "\n" + words;
+	const parts = files.map(f => read(f) + (f === "fy-strings-en.js" ? chosen : ""));
+	return "(function(__fyt){" + parts.join("\n") + "\n})('test-token')";
+};
 const family = JSON.parse(loader.match(/\nFAMILY = (".*")\n/)[1]);
 const icon = "data:image/svg+xml," + encodeURIComponent(readFileSync(resolve(root, "icon.svg"), "utf8"));
 
@@ -64,16 +70,19 @@ const RELOAD = [
 	"file_install",
 	"dev_mode",
 	"own_ready",
+	"language_set",
 ];
 export const build = async page => {
 	const pages = { clock: "Night Clock", notes: "Battery Notes" };
 	const on = (await backend.call("list")).filter(x => x.enabled && pages[x.id]).map(x => [x.id, pages[x.id]]);
-	await page.evaluate(() => {
+	const { lang, script } = await backend.call("fixture_words");
+	await page.evaluate(chosen => {
+		window.FY_RUNTIME.lang = chosen;
 		if (window.Framey) window.Framey._k("test-token").dispose();
 		document.querySelectorAll("[data-fy]").forEach(e => e.remove());
 		delete window.Framey;
-	});
-	await page.addScriptTag({ content: source });
+	}, lang);
+	await page.addScriptTag({ content: source(script) });
 	await page.evaluate(plugins => {
 		const core = window.Framey._k("test-token");
 		window.loadPage = (id, name) =>
@@ -123,8 +132,10 @@ export const open = async page => {
 			const { source } = await backend.call("fixture_guest");
 			await page.evaluate(loadGuest, [reply, source]).catch(() => {});
 		}
-		if (method === "asset" && /^\w+$/.test(arg.name)) {
-			const text = readFileSync(resolve(root, `fy-ui-${arg.name}.js`), "utf8");
+		const control = method === "asset" && /^\w+$/.test(arg.name) && `fy-ui-${arg.name}.js`,
+			wanted = control || (method === "language_list" && arg.page && "fy-language.js");
+		if (wanted) {
+			const text = readFileSync(resolve(root, wanted), "utf8");
 			await page
 				.evaluate(
 					loadFamily,
@@ -201,8 +212,8 @@ export const fits = async page => {
 };
 export const press = async (page, name, role = "button") => {
 	const target = page.getByRole(role, { name, exact: typeof name === "string" });
-	/* A red button takes no press by pointer in its first half second. */
-	if (await target.evaluate(e => e.classList.contains("fyh-stop"))) await page.waitForTimeout(600);
+	/* A red button, and one that installs at once, take no press by pointer in their first half second. */
+	if (await target.evaluate(e => e.matches(".fyh-stop,.fyh-slow"))) await page.waitForTimeout(600);
 	await target.click();
 	/* Some presses make the service load the whole window again, so wait until the pressed control has finished. */
 	await expect(page.locator(".fyh [data-busy]")).toHaveCount(0);
@@ -212,6 +223,27 @@ export const press = async (page, name, role = "button") => {
 };
 export const shot = (page, name, part = page.locator(".fy-panel")) =>
 	process.env.FRAMEY_SHOTS ? part.screenshot({ path: resolve(process.env.FRAMEY_SHOTS, name + ".png") }) : null;
+/* The made-up language, in which every text of the list is longer and stands in brackets. */
+export const madeUp = () => {
+	const folder = mkdtempSync(join(tmpdir(), "fy-words-")),
+		file = join(folder, "en-XA.json"),
+		tool = resolve(import.meta.dirname, "../../tools/words.py");
+	try {
+		execFileSync(process.env.FRAMEY_PYTHON || "python3", ["-B", tool, "pretend", file]);
+		return JSON.parse(readFileSync(file, "utf8"));
+	} finally {
+		rmSync(folder, { recursive: true });
+	}
+};
+/* The next window speaks it. */
+export const speakMadeUp = async page => {
+	await backend.call("fixture_language", ["en-XA", JSON.stringify(madeUp())]);
+	await page.evaluate(() => window.Framey._k("test-token").call("language_set", { code: "en-XA" }));
+	await rebuilt;
+	await page.evaluate(() => window.Framey.open("#home"));
+	/* Until the list is there, its answer could still draw over what a test shows. */
+	await expect(page.locator(".fyh-row").first()).toBeVisible();
+};
 /* For test.afterEach: ends the service, and no page may have failed. */
 export const close = async () => {
 	if (backend) await backend.stop();

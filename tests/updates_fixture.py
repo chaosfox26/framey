@@ -296,6 +296,13 @@ class FakeHost:
     async def notify_page(self, plugin, name, payload):
         self.notices.append((plugin, name, payload))
 
+    reads = True  # Somebody sits before the window and reads each note at once.
+
+    async def say_note(self, note, notice, read):
+        await self.notify_page("_core", "notice", notice)
+        if self.reads:
+            read()
+
     async def progress(self, job, ev):
         self.events.append(ev)
 

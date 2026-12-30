@@ -18,7 +18,12 @@
 
 # Decky support is a package of its own: tools/pack_decky_runtime.py builds it from this
 # folder, and Framey gets it from a release. An installed Framey never reads this folder.
-/decky_runtime export-ignore
+# Its programs and lists are left in for the part for administrator rights, which runs Decky's
+# helpers with its own copy: see files() in modules/administrator/place.py.
+/decky_runtime/**/*.js export-ignore
+/decky_runtime/frontend export-ignore
+/decky_runtime/steam export-ignore
+/decky_runtime/runtime-version.json export-ignore
 
 # Of the tools, only the ones for plugin makers are included.
 /tools/* export-ignore

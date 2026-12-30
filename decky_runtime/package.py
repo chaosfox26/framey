@@ -236,7 +236,7 @@ def place(source, target):
         except OSError:  # Another disk, or one without such links.
             shutil.copy2(one, other)
 
-    shutil.copytree(source, target, dirs_exist_ok=True, copy_function=put)
+    shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True, copy_function=put)
 
 
 def file_in(folder):

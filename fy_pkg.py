@@ -24,6 +24,11 @@ def _loads(data):
 
 API_GENERATION = 1
 ARCHIVE_MAX = 20_000_000
+RIGHTS = ("network",)
+RIGHTS_SINCE = "1.1"
+RIGHTS_BY_STORE = (
+    "It needs administrator rights, and Framey gives those only through its Store. Get it there."
+)
 ENTRIES = 2000
 ENTRY_MAX = 5_000_000
 TOTAL_MAX = 20_000_000
@@ -114,6 +119,15 @@ def _clean(s, n):
 
 def _platform_id(value):
     return PLATFORM_ALIASES.get(value, value) if isinstance(value, str) else value
+
+
+def right(meta):
+    meta = meta if isinstance(meta, dict) else {}
+    for place in ("decky_compat", "backend"):
+        found = meta.get(place)
+        if isinstance(found, dict) and found.get("administrator"):
+            return found["administrator"] if isinstance(found["administrator"], str) else "unknown"
+    return ""
 
 
 def _constraints(m):
@@ -337,6 +351,15 @@ def _normalize(m):
         "memory_mb": memory,
         "startup_timeout": num(b, "startup_timeout", "backend.startup_timeout", 1, 60, 10, False),
     }
+    if b.get("administrator") is not None:
+        if b["administrator"] not in RIGHTS:
+            errs.append("backend.administrator must be one of: " + ", ".join(RIGHTS))
+        elif c["min"] is None or c["min"] < parse_version(RIGHTS_SINCE):
+            errs.append(
+                "backend.administrator needs framey.min %s or newer: an older Framey gives no right"
+                % RIGHTS_SINCE
+            )
+        v["backend"]["administrator"] = b["administrator"]
     v["timeout"] = timeout
     dv = 0 if m.get("data_version") is None else m["data_version"]
     if _int(dv, 0, 1_000_000):

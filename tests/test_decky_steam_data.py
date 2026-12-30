@@ -9,9 +9,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import steam_standin as standin  # noqa: E402
-from decky_runtime.steam import home, page_code  # noqa: E402
+from inside_steam import home  # noqa: E402
 
-STEAM = ROOT / "decky_runtime/steam"
+STEAM = ROOT / "inside_steam"
 
 # Made-up, but with the forms that Steam's own have: classes with methods, a list that tells its listeners, a list of
 # its own kind of array, and calls that hand back something to end them with.
@@ -77,7 +77,7 @@ class Data(unittest.TestCase):
             "(async () => { await window.__frameyRooms?.close(); steam.said = []; steam.heard.length = 0; })()"
         )
         self.steam.ask(DATA)
-        said = self.steam.ask(page_code.install("one"))
+        said = self.steam.ask(standin.with_decky("one"))
         self.assertEqual(said["answer"], "found")
 
     def run_plugin(self, body, name="reader", bye=""):
@@ -377,6 +377,18 @@ class Data(unittest.TestCase):
             ),
             ["its own", "undefined"],
         )
+
+
+    def test_whether_the_headset_goes_to_sleep_can_be_read_but_not_held_up(self):
+        self.js(
+            "window.SuspendResumeStore = { suspending: false, GetSuspendResumeState() { return 3; }, BlockSuspendAction() { steam.did.push('block'); } }"
+        )
+        self.assertEqual(
+            self.run_plugin("return [SuspendResumeStore.suspending, SuspendResumeStore.GetSuspendResumeState()]"),
+            [False, 3],
+        )
+        self.run_plugin("try { SuspendResumeStore.BlockSuspendAction(); } catch {} return 1")
+        self.assertEqual(self.js("return steam.did.includes('block')"), False)
 
 
 class Names(unittest.TestCase):

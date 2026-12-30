@@ -152,6 +152,14 @@ class CallTests(unittest.IsolatedAsyncioTestCase):
                 offers = self.fy.upd() if module == "fy_updates" else self.fy.use(module)
                 self.assertEqual(listed, set(offers.METHODS))
 
+    async def test_without_what_reads_packages_the_list_of_plugins_is_still_there(self):
+        """fy_pkg says which plugin needs administrator rights. When that file is broken, Framey must still list them."""
+        self.loader.plugin("lamp")
+        whole = [row["id"] for row in await self.fy.core("list", None)]
+        self.assertEqual(whole, ["lamp"])
+        with mock.patch.dict(self.fy.MODS, {"fy_pkg": None, "fy_admin": None}):
+            self.assertEqual([row["id"] for row in await self.fy.core("list", None)], whole)
+
     async def test_the_list_says_which_plugins_have_a_page(self):
         self.loader.plugin("window")
         (self.loader.plugin("quiet") / "main.js").unlink()

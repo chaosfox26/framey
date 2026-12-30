@@ -1,13 +1,17 @@
 /* The Plugins page: the list, and everything that can be done to one plugin.
-   Front door: open(page, message), find(id, message, tone), added(id), arrived(id, message) and leftBehind(left). */
+   Front door: open(page, message), find(id, message, tone), menu(id), added(id), arrived(id, message) and leftBehind(left). */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { BESIDE, PER_PAGE, UNCHANGED, add, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
-	const LEFT = " is gone, but something was left behind",
-		READY = "Ready to use",
-		KEPT = " some of its settings could not be deleted";
+	const { PER_PAGE, UNCHANGED, add, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
+	const T = core.word;
+	/* These two are carried by key and only become a word on the screen: the plugin's page asks which of them it was. */
+	const STARTED = "hp.started",
+		RESTARTED = "hp.restarted";
+	/* The service says this at the beginning of why a helper waits, as decky_runtime/early.py writes it. */
+	const WAITS = "Its helper waits for room";
+	const spoken = message => (message === STARTED || message === RESTARTED ? T(message) : message);
 	const settingsStayed = reply => Array.isArray(reply.purge_failed) && reply.purge_failed.length > 0;
 	core.homePages = core.homePages || {};
 	core.homePages.plugins = ui => {
@@ -23,6 +27,7 @@
 			hold,
 			iconButton,
 			loading,
+			makeRoom,
 			pager,
 			problem,
 			reader,
@@ -42,6 +47,7 @@
 			wait,
 			working,
 		} = ui;
+		const rights = core.homeRights && core.homeRights(ui);
 		const pageOf = id => framey.plugins.find(p => p.id === id && !p.dead);
 		/* On, with nothing wrong. */
 		const well = x =>
@@ -57,7 +63,6 @@
 			well(x) && x.has_page !== false && x.page !== "loaded" && x.page !== "coming" && !pageOf(x.id);
 		/* The service answers before the page has run. Until then the page that is here is the old one, or none. */
 		const isStarting = x => well(x) && x.page === "coming";
-		const STARTED = "Started";
 		/* A page has run or failed, or has come later than its script. The screen on show is drawn again if it says
 		   anything else now. News that comes while the list is being fetched may be missing in that list. */
 		let onShow = null;
@@ -106,7 +111,7 @@
 				news = latest;
 				release();
 				if (!Array.isArray(found)) {
-					unavailable("plugins", found.error ? failure(found) : "The plugin list did not load.");
+					unavailable("plugins", found.error ? failure(found) : T("hp.the_plugin_list_did_not_load"));
 					return false;
 				}
 				const order = Array.isArray(state.order) ? state.order : [];
@@ -115,6 +120,7 @@
 					state,
 					settings: status.settings_state,
 					setup: list(status.setup).filter(one => text(obj(one).text)),
+					waits: obj(status.administrator_waits),
 					plugins: list(found)
 						.filter(x => typeof x.id === "string")
 						.map(x => ({ ...x, paused: state.safe === true }))
@@ -126,13 +132,22 @@
 			});
 		};
 		const openPlugins = (page = 0, message, tone) =>
-			refresh(loading("plugins"), message, tone).then(ready => ready && plugins(page, message, tone));
-		const due = () => data.plugins.filter(x => isReady(x) && !obj(data.state.frozen)[x.id]);
+			refresh(loading("plugins"), message, tone).then(ready => {
+				if (!ready) return;
+				const late = obj(news.batch);
+				if (!list(late.results).length) return plugins(page, message, tone);
+				heard(late.id);
+				const { rest, done } = outcome(late.results);
+				return rest.length ? notUpdated(rest, done) : plugins(page, message || done, tone);
+			});
+		/* One that is off is left out, as the service leaves it out. */
+		const due = () => data.plugins.filter(x => isReady(x) && x.enabled && !obj(data.state.frozen)[x.id]);
 		/* A plugin is only said to be turned on or off once the list says the same. */
 		const stuck = (id, on) => (data.plugins.some(x => x.id === id && x.enabled !== on) ? UNCHANGED : "");
 		const hidden = id => Array.isArray(data.state.hidden) && data.state.hidden.includes(id);
 		const unfinished = id =>
-			data.plugins.some(x => x.id === id && x.pending) ? "The update is still waiting. Try again." : "";
+			data.plugins.some(x => x.id === id && x.pending) ? T("hp.the_update_is_still_waiting") : "";
+		const helperWaits = x => text(x.late, 160).startsWith(WAITS);
 		const describe = x => {
 			const sure = fit(x, true);
 			const item = {
@@ -143,15 +158,18 @@
 				version: x.version,
 				off: !x.enabled,
 			};
-			if (!x.enabled) return { ...item, sub: x.question ? "Off until you answer" : "Off" };
-			if (x.pending) return { ...item, sub: "Update needs finishing", tone: "ask" };
-			if (x.fail) return { ...item, sub: "Stopped working", tone: "bad" };
+			if (!x.enabled) return { ...item, sub: x.question ? T("hp.off_until_you_answer") : T("hp.off") };
+			if (x.pending) return { ...item, sub: T("hp.update_needs_finishing"), tone: "ask" };
+			if (x.fail) return { ...item, sub: T("hp.stopped_working"), tone: "bad" };
 			if (sure.status === "bad")
 				return { ...item, sub: x.decky_runtime_available === false ? sure.lines.at(-1)[1] : sure.label, tone: "bad" };
-			if (isStarting(x)) return { ...item, sub: "Starting…" };
-			if (x.waiting) return { ...item, sub: "Needs starting", tone: "ask" };
-			if (isReady(x)) return { ...item, sub: "Update ready" };
-			return { ...item, sub: x.version ? "Version " + text(x.version, 40) : "On" };
+			if (isStarting(x)) return { ...item, sub: T("hp.starting") };
+			if (obj(x.scripts).state === "asked") return { ...item, sub: T("hp.has_a_question_for_you"), tone: "ask" };
+			if (x.waiting) return { ...item, sub: T("hp.needs_starting"), tone: "ask" };
+			if (isReady(x)) return { ...item, sub: T("hp.update_ready") };
+			if (helperWaits(x)) return { ...item, helper: "waits", sub: T("hp.its_helper_waits_for_room") };
+			if (x.background) return { ...item, helper: "runs", sub: T("hp.keeps_running_in_the_background") };
+			return { ...item, sub: x.version ? T("hp.version", { v: text(x.version, 40) }) : T("hp.on") };
 		};
 		/* Turns a plugin on or off. Framey may have a question first, and until the answer is yes nothing of it runs. */
 		const power = (x, index, on, back, done, failed, yes) => {
@@ -165,32 +183,51 @@
 						? question(reply.ask, index, back, () => power(x, index, on, back, done, failed, reply.ask.answer))
 						: done(),
 				failed,
-				name + (on ? " was not turned on" : " was not turned off"),
-				reply => reply.ask && [name + " is still off", "Framey has a question about it first."],
+				T(on ? "hp.was_not_turned_on" : "hp.was_not_turned_off", { name }),
+				reply => reply.ask && [T("hp.is_still_off", { name }), T("hp.framey_has_a_question_about_it_first")],
 			);
 		};
+		const spokenLines = lines => list(lines).map(([mark, words]) => [mark, core.say(words)]);
 		/* "Not now" comes first, under the button that led here, so a double press cannot say yes. */
-		const question = (ask, index, back, yes) => {
-			const bare = card({ status: "soft", label: "If something goes wrong", lines: ask.out });
+		const question = (ask, index, back, yes, { title = T("hp.turn_on"), no = back } = {}) => {
+			const bare = card({ status: "soft", label: T("hp.if_something_goes_wrong"), lines: spokenLines(ask.out) });
 			bare.classList.add("fyh-bare");
 			return show(
 				[
-					top(back, "Turn on"),
+					top(back, title),
 					about(
 						{ name: text(ask.title, 80) },
 						index,
-						text(ask.trust),
+						core.say(text(ask.trust)),
 						"soft",
-						node("fyh-text", text(ask.may)),
-						node("fyh-text fyh-soft", text(ask.more)),
+						node("fyh-text", core.say(text(ask.may))),
+						node("fyh-text fyh-soft", core.say(text(ask.more))),
 						bare,
 					),
-					foot(act(text(ask.no), back), act(text(ask.yes), yes, "fyh-go fyh-slow fyh-hand")),
+					foot(act(core.say(text(ask.no)), no), act(core.say(text(ask.yes)), yes, "fyh-go fyh-slow fyh-hand")),
 				],
 				back,
 			);
 		};
+		/* Whether it may run its own code in Steam's windows: a question of its own, and one press takes the yes back. */
+		const ownCode = (x, index, answer) => {
+			const back = () => find(x.id),
+				name = text(x.name, 80) || x.id;
+			return wait(
+				call("decky_scripts", { id: x.id, answer }),
+				reply =>
+					reply.ask
+						? question(obj(reply.ask), index, back, () => ownCode(x, index, reply.ask.answer), {
+								title: T("hp.steams_windows"),
+								no: () => ownCode(x, index, false),
+							})
+						: find(x.id, answer === false ? T("hp.it_may_not_do_that") : T("hp.allowed_and_started_anew"), "soft"),
+				failedOn(name, error => find(x.id, error, "bad"), back, x),
+				T("hp.the_answer_was_not_kept", { name }),
+			);
+		};
 		const plugins = (page = 0, message, tone) => {
+			message = spoken(message);
 			const all = data.plugins,
 				count = Math.max(1, Math.ceil(all.length / PER_PAGE));
 			page = Math.max(0, Math.min(page, count - 1));
@@ -201,15 +238,11 @@
 					ready => ready && (wrong() ? plugins(page, wrong(), "bad") : plugins(page, value, kind)),
 				);
 			const waiting = due();
-			const others = waiting.filter(x => !fromStore(x));
-			let main = waiting.length
-				? act(
-						"Update " + (others.length || waiting.length),
-						() => (others.length ? updateAll(others) : inStore(waiting[0])),
-						"fyh-go",
-					)
-				: act("Check for updates", () => {
-						note.textContent = "Checking…";
+			/* A yes for Steam can stay with the new version of a Decky plugin, so only a person starts that. */
+			const mostOften = waiting.length
+				? act(T("hp.update_number", { n: waiting.length }), () => updateAll(waiting), handed(waiting))
+				: act(T("hp.check_for_updates"), () => {
+						note.textContent = T("hp.checking");
 						wait(
 							call("check"),
 							reply => {
@@ -218,53 +251,61 @@
 									n = due().length;
 								plugins(
 									page,
-									failed ? failed + " could not be checked" : n ? "" : "All up to date",
+									failed ? T("hp.could_not_be_checked", { count: failed }) : n ? "" : T("hp.all_up_to_date"),
 									failed ? "bad" : "soft",
 								);
 							},
-							failedOn("Plugins", error => plugins(page, error, "bad"), again),
-							"Your plugins were not checked",
+							failedOn(T("h.plugins"), error => plugins(page, error, "bad"), again),
+							T("hp.your_plugins_were_not_checked"),
 						);
 					});
-			/* A longer message needs the button's room. The button is back on the next screen. */
-			if (text(message).length > (count > 1 ? 20 : BESIDE) && !waiting.length) main = null;
+			let main = mostOften;
 			if (data.settings === "corrupt") {
 				if (!message) tone = "bad";
-				message = message || "Framey's settings file is damaged";
+				message = message || T("hp.frameys_settings_file_is_damaged");
 				const repair = () =>
 					wait(
 						call("settings_repair"),
-						() => again("Fixed"),
-						error => problem("Settings file", error, () => again(), repair, null, "settings_repair_failed"),
-						"The settings file was not repaired",
+						() => again(T("hp.fixed")),
+						error => problem(T("hp.settings_file"), error, () => again(), repair, null, "settings_repair_failed"),
+						T("hp.the_settings_file_was_not_repaired"),
 					);
-				main = act("Fix it", repair, "fyh-go");
+				main = act(T("hp.fix_it"), repair, "fyh-go");
 			} else if (data.state.safe === true && !message) {
-				message = "No plugin runs now";
+				message = T("hp.no_plugin_runs_now");
 				tone = "ask";
 				const startAll = () => {
-					note.textContent = "Framey is starting again…";
+					note.textContent = T("hp.framey_is_starting_again");
 					wait(
 						call("start_plain", false),
-						reply => reply.restart || again("Plugins are on"),
-						error => problem("Plugins", error, () => again(), startAll),
-						"The plugins were not started",
+						reply => reply.restart || again(T("hp.plugins_are_on")),
+						error => problem(T("h.plugins"), error, () => again(), startAll),
+						T("hp.the_plugins_were_not_started"),
 					);
 				};
-				main = act("Start plugins", startAll, "fyh-go fyh-hand");
+				main = act(T("hp.start_plugins"), startAll, "fyh-go fyh-hand");
 			}
 			const lost = data.setup.some(one => one.key === "folder");
 			if (data.setup.length && !message && data.state.safe !== true) {
 				const inside = data.setup.some(one => one.key === "inside");
 				message = lost
-					? "Framey cannot use your plugins folder"
+					? T("hp.framey_cannot_use_your_plugins_folder")
 					: inside
-						? "Your plugins need another place"
-						: "A setting in loader.json is wrong";
+						? T("hp.your_plugins_need_another_place")
+						: T("press.setup_wrong");
 				tone = "ask";
-				const all = data.setup.map(one => text(one.text, 600)).join("\n\n");
-				main = act("What is wrong", () => reader("Unusual settings", all, () => openPlugins(page)));
+				const all = data.setup.map(one => core.say(text(one.text, 600))).join("\n\n");
+				main = act(T("hp.what_is_wrong"), () => reader(T("hp.unusual_settings"), all, () => openPlugins(page)));
 			}
+			const waits =
+				!message &&
+				rights &&
+				rights.waiting(
+					data.waits,
+					() => openPlugins(page),
+					word => openPlugins(page, word),
+				);
+			if (waits) [message, tone, main] = [waits.word, "ask", waits.button];
 			const note = said(message || " ", tone);
 			const at = show([
 				tabsBar("plugins"),
@@ -288,23 +329,22 @@
 											place,
 											on,
 											() => again(),
-											() => again(on ? "Turned on" : "Turned off", "soft", () => stuck(x.id, on)),
-											failedOn("Plugins", error => again(error, "bad"), again),
+											() => again(on ? T("hp.turned_on") : T("hp.turned_off"), "soft", () => stuck(x.id, on)),
+											failedOn(T("h.plugins"), error => again(error, "bad"), again),
 										),
 									),
 								);
 							}),
 						)
-					: node(
-							"fyh-none",
-							lost ? "Your plugins come back with their folder." : "No plugins yet. Find some in the Store.",
-						),
+					: node("fyh-none", lost ? T("hp.your_plugins_come_back_with_their_folder") : T("hp.no_plugins_yet")),
 				foot(
-					all.length || data.setup.length ? main : act("Open Store", () => tab("store"), "fyh-go"),
+					all.length || data.setup.length || waits ? main : act(T("hp.open_store"), () => tab("store"), "fyh-go"),
 					note,
 					pager(page, count, to => plugins(to), !!message),
 				),
 			]);
+			/* A longer message gets the button's room. The button is back on the next screen. */
+			if (message && !waiting.length && main === mostOften) makeRoom(note, main);
 			return shows(at, all, () => plugins(page, message, tone));
 		};
 		/* The Store shows what is new in it, and its own button updates it. */
@@ -314,58 +354,111 @@
 					? core.openInDeckyStore(x.id, deckyList(x))
 					: framey.open("#decky-store")
 				: ui.pages.store.open(0, "", false, x.id);
+		const handed = targets => "fyh-go" + (targets.some(deckyList) ? " fyh-hand" : "");
+		/* A window that was closed before the end did not hear how it ended. The service keeps that for the next one. */
+		const heard = id => id && call("update_news", { heard: id });
+		const outcome = found => {
+			const results = list(found),
+				rest = results
+					.filter(x => x.state !== "ok" && x.state !== "current")
+					.map(x => ({
+						...data.plugins.find(one => one.id === x.id),
+						id: x.id,
+						name: text(x.name, 80) || x.id,
+						ask: x.state === "ask",
+						why: plain(text(x.error || x.reason, 600)) || T("hp.update_failed"),
+					})),
+				count = results.filter(x => x.state === "ok").length;
+			results.forEach(x => rest.some(one => one.id === x.id) || delete checked[x.id]);
+			return { rest, done: count ? T("decks.updated", { count }) : rest.length ? "" : T("hp.all_up_to_date") };
+		};
+		/* All of them with one press, wherever they came from. The service does one after the other and tells which. */
 		const updateAll = targets => {
-			const { at } = working(
-				"Plugins",
-				{ name: "Updating plugins", icon: "down" },
-				0,
-				targets.length + " to update",
-				() => openPlugins(),
+			const back = () => openPlugins(),
+				again = () => updateAll(targets),
+				item = { name: T("hp.updating_plugins"), icon: "down" },
+				{ at, progress } = working(T("h.plugins"), item, 0, T("hp.to_update", { count: targets.length }), back);
+			if (core.listen)
+				ui.onLeave(
+					core.listen("batch", raw => {
+						const { name, at: place, of } = obj(raw);
+						if (alive(at) && place >= 1 && of >= place)
+							progress(
+								T("decks.updating", { name: text(name, 80), at: place, of }),
+								(place - 1) / of,
+								T("h.you_can_close_framey"),
+							);
+					}),
+				);
+			return call("batch_apply", { ids: targets.map(x => x.id), keep: true }).then(reply => {
+				if (reply.error || !Array.isArray(reply.results)) {
+					const wrong = failure(reply);
+					return alive(at)
+						? problem(T("h.plugins"), wrong, back, again, null, "plugin_update_failed")
+						: tell(T("decks.none_updated"), wrong);
+				}
+				heard(reply.batch);
+				const { rest, done } = outcome(reply.results);
+				const reasons = rest.map(x => T("hp.update_failed_for", { name: x.name, why: x.why })).join("\n");
+				if (!alive(at)) return tell(done || T("decks.none_updated"), reasons);
+				if (!rest.length) return openPlugins(0, done);
+				if (rest.length === 1 && !done && !rest[0].ask)
+					return problem(T("h.plugins"), reasons, back, again, rest[0], "plugin_update_failed");
+				return notUpdated(rest, done);
+			});
+		};
+		/* Each one that stayed as it was, with its reason. A press shows all of the reason, or the page that asks. */
+		const notUpdated = (rest, done, page = 0) => {
+			const back = () => openPlugins(),
+				here = () => notUpdated(rest, done, page),
+				failed = rest.filter(x => !x.ask);
+			show(
+				[
+					top(back, T("decks.left_as_is", { count: rest.length })),
+					rows(
+						...rest.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE).map((x, i) =>
+							row(
+								{
+									id: x.id,
+									name: x.name,
+									version: x.version,
+									picture: x.icon,
+									sub: x.why,
+									tone: x.ask ? "ask" : "bad",
+									tag: x.ask && T("decks.ask_first"),
+									tagTone: "ask",
+								},
+								page * PER_PAGE + i,
+								() =>
+									x.ask
+										? inStore(x)
+										: problem(
+												T("h.plugins"),
+												T("hp.update_failed_for", { name: x.name, why: x.why }),
+												here,
+												null,
+												x,
+												"plugin_update_failed",
+											),
+							),
+						),
+					),
+					foot(
+						failed.length
+							? act(T("h.try_again"), () => updateAll(failed), handed(failed))
+							: act(T("hp.done"), back, "fyh-go"),
+						said(done || " "),
+						pager(page, Math.ceil(rest.length / PER_PAGE), to => notUpdated(rest, done, to), !!done),
+					),
+				],
+				back,
 			);
-			return call("batch_plan", {})
-				.then(plan => {
-					if (plan.error) return plan;
-					const wanted = targets.map(x => x.id);
-					const ids = list(plan.items)
-						.filter(x => x.eligible === true && wanted.includes(x.id))
-						.map(x => x.id);
-					if (!ids.length)
-						return { error: text(obj(list(plan.items)[0]).reason) || "Nothing can be updated right now." };
-					return call("batch_apply", { ids });
-				})
-				.then(reply => {
-					list(reply.results).forEach(x => {
-						if (x.state === "ok" || x.state === "current") delete checked[x.id];
-					});
-					if (!alive(at)) return reply.error && tell("Your plugins were not updated", failure(reply));
-					const failed = list(reply.results).filter(x => x.state !== "ok" && x.state !== "current");
-					const back = () => openPlugins();
-					if (reply.error || !Array.isArray(reply.results))
-						return problem("Plugins", text(String(reply.error || "")) || "Framey did not answer.", back, () =>
-							updateAll(targets),
-						);
-					if (failed.length)
-						return problem(
-							"Plugins",
-							failed
-								.map(x => (text(x.name) || x.id) + ": " + (text(x.error || x.reason, 600) || "update failed"))
-								.join("\n"),
-							back,
-							() => updateAll(targets),
-							null,
-							"plugin_update_failed",
-						);
-					return openPlugins(
-						0,
-						reply.results.length === 1 ? "1 plugin updated" : reply.results.length + " plugins updated",
-					);
-				});
 		};
 		/* For a plugin that asks for devices at home: which it may use, and taking them back. */
 		const devicesOf = (x, back) =>
 			ui.pages.devices &&
 			Object.keys(obj(x.home)).length > 0 &&
-			act("Devices at home", () => ui.pages.devices.manage(x, back));
+			act(T("hp.devices_at_home"), () => ui.pages.devices.manage(x, back));
 		const manage = (x, index, message, tone) => {
 			remember({ tab: "plugins", plugin: x.id });
 			const item = describe(x),
@@ -376,36 +469,40 @@
 			const go = (method, arg, done, missed) => wait(call(method, arg), () => again(done), failed, missed);
 			const turn = (on, kind, label) =>
 				act(
-					label || (on ? "Turn on" : "Turn off"),
+					label || (on ? T("hp.turn_on") : T("hp.turn_off")),
 					() =>
 						power(
 							x,
 							index,
 							on,
 							() => again(),
-							() => find(x.id, on ? "Turned on" : "Turned off", "soft", undefined, () => stuck(x.id, on)),
+							() => find(x.id, on ? T("hp.turned_on") : T("hp.turned_off"), "soft", undefined, () => stuck(x.id, on)),
 							failed,
 						),
 					kind,
 				);
-			const start = () => wait(call("reload_one", x.id), () => again(STARTED), failed, item.name + " did not start");
-			const drop = () => act("Remove", () => remove(x, index, () => manage(x, index))),
+			const start = () => wait(call("reload_one", x.id), () => again(STARTED), failed, T("hp.did_not_start", item));
+			const drop = () => act(T("hp.remove"), () => remove(x, index, () => manage(x, index))),
 				unfit = obj(x.compat).state === "incompatible",
 				fine = x.enabled && !x.pending && !x.fail && !unfit && !x.paused,
 				starting = isStarting(x),
 				quiet = fine && !starting && !x.waiting && !pageOf(x.id),
 				/* What was asked for is only said to be done once its page has come. */
-				ran = message === STARTED || message === "Restarted",
+				ran = message === STARTED || message === RESTARTED,
 				told = !ran
 					? message
 					: x.fail
-						? "It stopped right away."
+						? T("hp.it_stopped_right_away")
 						: quiet && message === STARTED
-							? STARTED + ". It has no page to open."
-							: message,
+							? T("hp.started_without_a_page")
+							: spoken(message),
 				word = starting && tone !== "bad" ? "" : told,
 				/* What Framey's own list says about a Decky plugin whose code was read. It is why somebody comes here first. */
 				noted = text(obj(x.decky_compat).note, 300),
+				/* Why its helper did not start by itself. */
+				late = fine && !starting && !word && text(x.late, 160).slice(item.helper === "waits" ? WAITS.length + 2 : 0),
+				/* A note and more below it leave no room for the list of checks, and nothing in it is bad. */
+				full = noted && (late || x.background) && sure.status === "good",
 				/* It stays hidden over a reinstall. Without a word, the install looks as if it had failed. */
 				concealed =
 					fine &&
@@ -413,76 +510,136 @@
 					x.decky_runtime_available !== false &&
 					x.has_page !== false &&
 					!(x.page === "loaded" && !pageOf(x.id));
+			/* A yes can be taken back whatever else is so. The question is only for a plugin that runs. */
+			const scripts = obj(x.scripts),
+				allowed = scripts.state === "yes",
+				asksNow = scripts.state && (allowed || (fine && !starting)),
+				code =
+					asksNow &&
+					(label =>
+						allowed
+							? act(T(label), () => ownCode(x, index, false))
+							: act(T("hp.see_the_question"), () => ownCode(x, index)));
 			let main, second;
 			/* "retry" does the step that waits. "finish" would only throw the older copy away. */
 			if (x.pending)
 				main = act(
-					"Finish update",
+					T("hp.finish_update"),
 					() =>
 						wait(
 							call("retry", x.id),
-							() => find(x.id, "Update finished", "soft", undefined, () => unfinished(x.id)),
+							() => find(x.id, T("hp.update_finished"), "soft", undefined, () => unfinished(x.id)),
 							failed,
-							item.name + " was not updated",
+							T("hp.was_not_updated", item),
 						),
 					"fyh-go",
 				);
 			else if (x.decky_runtime_available === false)
-				main = act("Decky settings", () => tab("settings", "decky"), "fyh-go");
+				main = act(T("hp.decky_settings"), () => tab("settings", "decky"), "fyh-go");
 			else if (unfit && sure.wantsNewer) {
-				main = act("Update Framey", () => tab("settings", "check"), "fyh-go");
-				second = x.enabled && turn(false);
+				main = act(T("hp.update_framey"), () => tab("settings", "check"), "fyh-go");
+				second = code ? code("hp.take_it_back") : x.enabled && turn(false); // Three do not fit; the list has a switch.
 			} else if (unfit) {
 				main = x.enabled ? turn(false, "fyh-go") : drop();
 				second = x.enabled && drop();
-			} else if (!x.enabled) main = turn(true, "fyh-go", x.question && "See the question");
-			else if (x.paused) main = act("Safe mode settings", () => framey.open("#settings:preferences"), "fyh-go");
+			} else if (!x.enabled) main = turn(true, "fyh-go", x.question && T("hp.see_the_question"));
+			else if (x.paused) main = act(T("hp.safe_mode_settings"), () => framey.open("#settings:preferences"), "fyh-go");
 			else if (x.fail)
-				main = act("Try again", () => go("reload_one", x.id, "Restarted", item.name + " did not restart"), "fyh-go");
+				main = act(T("h.try_again"), () => go("reload_one", x.id, RESTARTED, T("hp.did_not_restart", item)), "fyh-go");
 			else if (starting) main = turn(false);
-			else if (x.waiting) main = act("Start", start, "fyh-go");
-			else if (pageOf(x.id)) main = act("Open", () => framey.open(x.id), "fyh-go");
+			else if (x.waiting) main = act(T("hp.start"), start, "fyh-go");
+			else if (pageOf(x.id)) main = act(T("hp.open"), () => framey.open(x.id), "fyh-go");
 			else main = turn(false);
+			const needs =
+				x.enabled && !x.pending && !unfit && rights
+					? rights.card(
+							x,
+							() => manage(x, index),
+							again,
+							() => inStore(x),
+							isReady(x),
+						)
+					: {};
+			main = needs.main || main;
+			second = second || needs.second;
 			if (concealed)
-				second = act("Show it", () =>
-					go("mod_hide", { id: x.id, hidden: false }, "It is no longer hidden", item.name + " is still hidden"),
+				second = act(T("hp.show_it"), () =>
+					go("mod_hide", { id: x.id, hidden: false }, T("hp.it_is_no_longer_hidden"), T("hp.is_still_hidden", item)),
 				);
+			/* The card has room for one of the two, so with both a page of their own holds them. For a hidden plugin too. */
+			const both = () =>
+				show(
+					[
+						top(() => manage(x, index), item.name),
+						add(
+							node("fyh-about"),
+							needs.second && node("fyh-text fyh-whole", needs.says),
+							code && node("fyh-text fyh-whole", core.say(text(scripts.text, 200))),
+						),
+						foot(needs.second, code && code("rights.take_back_code")),
+					],
+					() => manage(x, index),
+				);
+			if (code && !second) second = code("hp.take_it_back");
+			else if (code && second === needs.second) second = act(T("rights.may"), both);
 			const at = show(
 				[
 					top(
 						back,
-						"Plugins",
-						iconButton("more", "More for " + item.name, () => options(x, index), ""),
+						T("h.plugins"),
+						iconButton("more", T("hp.more_for", item), () => options(x, index), ""),
 					),
 					about(
 						item,
 						index,
-						x.enabled && !x.fail && sure.status === "bad" ? x.version && "Version " + text(x.version, 40) : item.sub,
+						x.enabled && !x.fail && sure.status === "bad"
+							? x.version && T("hp.version", { v: text(x.version, 40) })
+							: item.sub,
 						x.enabled && !x.fail && sure.status === "bad" ? "soft" : item.tone,
 						word && node("fyh-text fyh-" + (tone || "soft"), word),
 						/* A plugin that stopped has said so above. The rest is only worth reading if it holds a reason. */
-						(!x.fail || unfit) && !starting && card(sure),
+						(!x.fail || unfit) && !starting && card(full ? { ...sure, lines: [] } : sure),
 						obj(x.compat).badge === "name" && !word && node("fyh-text", text(x.compat.msg, 200)),
 						noted && node("fyh-text fyh-why fyh-ask", noted),
 						quiet &&
+							!x.background && // It says so below, or why it does not.
+							!x.late &&
 							!word &&
 							!noted &&
 							node(
 								"fyh-text",
 								x.has_backend === false
-									? "This plugin has no page and runs nothing by itself. Another plugin can use it."
-									: "This plugin works in the background.",
+									? T("hp.this_plugin_has_no_page_and_runs_nothing_by_itself")
+									: T("hp.this_plugin_works_in_the_background"),
 							),
-						x.waiting && !word && !noted && node("fyh-text", "Press Start to load it."),
-						x.left && !word && node("fyh-text fyh-soft", text(x.left, 120)),
-						concealed && node("fyh-text", "It is hidden from the launcher, as you chose."),
-						x.question && !message && node("fyh-text fyh-why", text(x.question, 300)),
-						x.fail && node("fyh-text fyh-soft", "Try again, or send a report."),
+						fine &&
+							!starting &&
+							x.background &&
+							node(
+								"fyh-text fyh-soft",
+								[
+									x.version && T("hp.version", { v: text(x.version, 40) }) + ".",
+									!item.helper && T("hp.it_keeps_running_in_the_background"),
+									T("hp.turn_it_off_to_end_all_of_it"),
+								]
+									.filter(Boolean)
+									.join(" "),
+							),
+						needs.words && !word && node("fyh-text fyh-why fyh-ask", needs.words),
+						late && node("fyh-text fyh-soft", late),
+						asksNow && !word && node("fyh-text", core.say(text(scripts.text, 200))),
+						x.waiting && !word && !noted && node("fyh-text", T("hp.press_start_to_load_it")),
+						x.left && !word && node("fyh-text fyh-soft", core.say(text(x.left, 120))),
+						concealed && node("fyh-text", T("hp.it_is_hidden_from_the_launcher_as_you_chose")),
+						x.question && !message && node("fyh-text fyh-why", core.say(text(x.question, 300))),
+						x.fail && node("fyh-text fyh-soft", T("hp.try_again_or_send_a_report")),
 					),
 					foot(
 						main,
 						second || devicesOf(x, () => manage(x, index)),
-						x.fail && act("Report", () => reportProblem(text(x.fail.msg, 600), "plugin_failed", x)),
+						unfit && x.enabled && !sure.wantsNewer && code && code("hp.take_it_back"),
+						x.fail && act(T("h.report"), () => reportProblem(text(x.fail.msg, 600), "plugin_failed", x)),
+						concealed && (needs.second || code) && act(T("rights.may"), both),
 					),
 				],
 				back,
@@ -496,24 +653,31 @@
 				const index = data.plugins.findIndex(x => x.id === id);
 				if (index < 0 || !hidden(id)) return plugins(0, message);
 				/* The name is above it, and a long one would take the room. A window that comes next says the same. */
-				carry(READY, "", checked);
-				manage(data.plugins[index], index, READY);
+				carry(T("hp.ready_to_use"), "", checked);
+				manage(data.plugins[index], index, T("hp.ready_to_use"));
 			});
 		/* Fetch the plugin again so a screen never shows what was true before an action. */
-		const find = (id, message, tone, gone = message || "That plugin is no longer installed", wrong = () => "") =>
+		const find = (id, message, tone, gone = message || T("hp.that_plugin_is_no_longer_installed"), wrong = () => "") =>
 			refresh(hold(), message, tone).then(ready => {
 				if (!ready) return;
 				const index = data.plugins.findIndex(x => x.id === id);
 				if (index < 0) return plugins(0, gone, tone);
 				manage(data.plugins[index], index, wrong() || message, wrong() ? "bad" : tone);
 			});
+		/* From the dots on a plugin's own page: its list at once. */
+		const menu = id =>
+			refresh(hold()).then(ready => {
+				if (!ready) return;
+				const index = data.plugins.findIndex(x => x.id === id);
+				if (index < 0) return plugins(0, T("hp.that_plugin_is_no_longer_installed"));
+				remember({ tab: "plugins", plugin: id });
+				options(data.plugins[index], index);
+			});
 		/* Where an install leads. It may still be running, or have failed, so only a plugin in the list is called ready. */
 		const added = id =>
 			refresh(hold()).then(there => {
 				if (!there) return;
-				const x = data.plugins.find(one => one.id === id),
-					go = () => find(id, READY, "soft");
-				if (x) return core.homeNews ? core.homeNews(ui, text(x.name, 80) || id, go) : go();
+				if (data.plugins.some(one => one.id === id)) return find(id, T("hp.ready_to_use"), "soft");
 				plugins();
 				if (ui.pages.store) ui.pages.store.resume(id, ui.now());
 			});
@@ -537,18 +701,18 @@
 						options(x, index);
 					},
 					failed,
-					"Messages of " + name + " were not changed",
+					T("hp.messages_not_changed", { name }),
 				);
 			const update = () => {
 				if (fromStore(x) && ui.pages.store) return inStore(x);
-				const { at } = working("Plugins", { name }, index, "Updating", back);
+				const { at } = working(T("h.plugins"), { name }, index, T("hp.updating"), back);
 				return call("update", x.id).then(reply => {
 					if (!reply.error) delete checked[x.id];
-					if (!alive(at)) return reply.error && tell(name + " was not updated", failure(reply));
-					if (reply.code === "removed") return openPlugins(0, name + " was removed, so it was not updated");
+					if (!alive(at)) return reply.error && tell(T("hp.was_not_updated", { name }), failure(reply));
+					if (reply.code === "removed") return openPlugins(0, T("hp.removed_so_not_updated", { name }));
 					if (reply.error)
 						return problem(name, text(String(reply.error), 600), back, update, x, "plugin_update_failed");
-					find(x.id, reply.current ? "Already up to date" : "Updated");
+					find(x.id, reply.current ? T("hp.already_up_to_date") : T("hp.updated"));
 				});
 			};
 			show(
@@ -557,53 +721,59 @@
 					rows(
 						row(
 							{
-								name: "Update",
-								sub: ready ? "A new version is ready" : "Get the newest version",
+								name: T("hp.update"),
+								sub: ready ? T("hp.a_new_version_is_ready") : T("hp.get_the_newest_version"),
 								icon: "down",
 								plain: !ready,
 							},
 							0,
 							update,
 						),
-						row({ name: "Restart", sub: "If it is acting up", icon: "update", plain: true }, 1, () =>
-							wait(call("reload_one", x.id), () => find(x.id, "Restarted"), failed, name + " did not restart"),
+						row({ name: T("hp.restart"), sub: T("hp.if_it_is_acting_up"), icon: "update", plain: true }, 1, () =>
+							wait(call("reload_one", x.id), () => find(x.id, RESTARTED), failed, T("hp.did_not_restart", { name })),
 						),
 						x.held
-							? row({ name: "Go back a version", sub: "Undo the last update", icon: "undo", plain: true }, 2, () =>
-									confirm(
-										x,
-										index,
-										"Go back a version?",
-										"This puts back the version you had before the last update.",
-										"Go back",
-										() =>
-											wait(
-												call("rollback", x.id),
-												() => find(x.id, "The older version is back"),
-												failed,
-												name + " did not go back a version",
-											),
-									),
+							? row(
+									{ name: T("hp.go_back_a_version"), sub: T("hp.undo_the_last_update"), icon: "undo", plain: true },
+									2,
+									() =>
+										confirm(
+											x,
+											index,
+											T("hp.go_back_a_version_question"),
+											T("hp.this_puts_back_the_version_you_had_before_the_last"),
+											T("hp.go_back"),
+											() =>
+												wait(
+													call("rollback", x.id),
+													() => find(x.id, T("hp.the_older_version_is_back")),
+													failed,
+													T("hp.did_not_go_back", { name }),
+												),
+										),
 								)
-							: row({ name: "More tools", sub: "Versions, order and repair", icon: "sliders", plain: true }, 2, () =>
-									framey.open("#modules"),
+							: row(
+									{ name: T("hp.more_tools"), sub: T("hp.versions_order_and_repair"), icon: "sliders", plain: true },
+									2,
+									() => framey.open("#modules"),
 								),
-						row({ name: "Remove", sub: "Take it off Framey", icon: "bin", plain: true, tone: "" }, 3, () =>
+						row({ name: T("hp.remove"), sub: T("hp.take_it_off_framey"), icon: "bin", plain: true, tone: "" }, 3, () =>
 							remove(x, index),
 						),
 						(x.messages || quiet) &&
 							row(
 								{
-									name: "Messages in Steam",
-									sub: quiet ? "Off for this plugin" : "Shown while Framey is closed",
+									name: T("hp.messages_in_steam"),
+									sub: quiet ? T("hp.off_for_this_plugin") : T("hp.shown_while_framey_is_closed"),
 									plain: true,
 								},
 								4,
 								hush,
-								toggle(name + ", messages in Steam", !quiet, hush),
+								toggle(T("hp.messages_in_steam_of", { name }), !quiet, hush),
 							),
 					),
-					devicesOf(x) && foot(devicesOf(x, () => options(x, index))),
+					/* Also empty: it keeps the line at the bottom in its place. A fifth row needs that room itself. */
+					(devicesOf(x) || !(x.messages || quiet)) && foot(devicesOf(x, () => options(x, index))),
 				],
 				back,
 			);
@@ -614,7 +784,7 @@
 				[
 					top(back, text(x.name, 80) || x.id),
 					about({ name: text(x.name, 80) || x.id }, index, question, "soft", node("fyh-text", detail)),
-					foot(act("Cancel", back), act(label, run, "fyh-stop")),
+					foot(act(T("c.cancel"), back), act(label, run, "fyh-stop")),
 				],
 				back,
 			);
@@ -633,11 +803,15 @@
 			remember({ tab: "plugins" });
 			show(
 				[
-					top(done, "Remove"),
-					add(node("fyh-about"), node("fyh-long", name + LEFT + "."), node("fyh-text fyh-why", plain(warning))),
+					top(done, T("hp.remove")),
+					add(
+						node("fyh-about"),
+						node("fyh-long", T("hp.left_behind_sentence", { name })),
+						node("fyh-text fyh-why", plain(warning)),
+					),
 					foot(
-						act("Done", done, "fyh-go"),
-						act("Report", () => reportProblem(warning, "plugin_remove_failed", left)),
+						act(T("hp.done"), done, "fyh-go"),
+						act(T("h.report"), () => reportProblem(warning, "plugin_remove_failed", left)),
 					),
 				],
 				done,
@@ -650,20 +824,20 @@
 				node("fyh-row"),
 				add(
 					node("fyh-words"),
-					node("fyh-name", "Delete its settings too"),
-					node("fyh-sub", purge ? "They cannot be brought back" : "Kept, in case you add it again"),
+					node("fyh-name", T("hp.delete_its_settings_too")),
+					node("fyh-sub", purge ? T("hp.they_cannot_be_brought_back") : T("hp.kept_in_case_you_add_it_again")),
 				),
-				toggle("Delete its settings too", purge, on => remove(x, index, back, on)),
+				toggle(T("hp.delete_its_settings_too"), purge, on => remove(x, index, back, on)),
 			);
 			wipe.style.marginTop = "14px";
 			show(
 				[
-					top(back, "Remove"),
-					about({ name }, index, "Remove this plugin?", "soft", wipe),
+					top(back, T("hp.remove")),
+					about({ name }, index, T("hp.remove_this_plugin"), "soft", wipe),
 					foot(
-						act("Keep it", back),
+						act(T("hp.keep_it"), back),
 						act(
-							"Remove",
+							T("hp.remove"),
 							() =>
 								wait(
 									call("uninstall", { id: x.id, purge }),
@@ -671,15 +845,22 @@
 										text(reply.warning)
 											? leftBehind({ name, version: x.version, warning: reply.warning })
 											: settingsStayed(reply)
-												? openPlugins(0, "Removed, but" + KEPT, "bad")
-												: openPlugins(0, name + " was removed"),
+												? openPlugins(0, T("hp.removed_but_settings_stayed"), "bad")
+												: openPlugins(0, T("hp.was_removed", { name })),
 									error =>
-										problem("Remove", error, back, () => remove(x, index, back, purge), x, "plugin_remove_failed"),
-									name + " was not removed",
+										problem(
+											T("hp.remove"),
+											error,
+											back,
+											() => remove(x, index, back, purge),
+											x,
+											"plugin_remove_failed",
+										),
+									T("hp.was_not_removed", { name }),
 									reply =>
 										text(reply.warning)
-											? [name + LEFT, text(reply.warning, 600)]
-											: settingsStayed(reply) && [name + " is gone, but" + KEPT],
+											? [T("hp.left_behind", { name }), text(reply.warning, 600)]
+											: settingsStayed(reply) && [T("hp.settings_left_behind", { name })],
 								),
 							"fyh-stop",
 						),
@@ -689,6 +870,6 @@
 			);
 		};
 
-		return { open: openPlugins, find, added, arrived, leftBehind };
+		return { open: openPlugins, find, menu, added, arrived, leftBehind };
 	};
 })();

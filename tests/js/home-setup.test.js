@@ -15,7 +15,7 @@ test("a usual setup says nothing", async t => {
 });
 test("a wrong setting is named, with the whole text one press away", async t => {
 	const env = await open(t, { status: status([LEVEL]) });
-	assert.match(env.said(), /A setting in loader\.json is wrong/);
+	assert.match(env.said(), /A setting of yours is wrong/);
 	await env.press("What is wrong");
 	assert.match(env.said(), /must be debug, info, warning or error/);
 	await env.press("Back");

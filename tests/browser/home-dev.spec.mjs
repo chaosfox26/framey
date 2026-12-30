@@ -323,6 +323,11 @@ test("from the first screen to one's own running plugin, and on to the others", 
 	await press(page, "It's ready");
 	await whole(page);
 	await shot(page, "own-ready");
+	await press(page, /^Get it into the Store/);
+	await expect(page.locator(".fyh-path")).toContainText("docs/get-listed.md");
+	await whole(page);
+	await shot(page, "own-store");
+	await press(page, "Back");
 	await press(page, "Move it");
 	expect((await backend.call("list")).some(x => x.id === "my-slider")).toBe(true);
 	await expect(page.locator(".fyh")).toContainText("Night Clock");
@@ -383,6 +388,10 @@ test("every page of cards fits, and no line is cut off", async ({ page }) => {
 		if (!(await next.isVisible())) break;
 		await press(page, "Next page");
 	}
+	/* The way into the Store stands last, after the cards. */
+	await expect(page.getByRole("button", { name: /^Get it into the Store/ })).toBeVisible();
+	const look = page.getByRole("button", { name: /^Change Steam's look/ });
+	while (!(await look.count())) await press(page, "Previous page");
 	await press(page, /^Change Steam's look/);
 	await expect(live(page)).toContainText("only to read");
 	await expect(page.getByRole("button", { name: "Try it" })).toHaveCount(0);

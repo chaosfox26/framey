@@ -199,6 +199,8 @@ def _blocked(host, pid, meta):
     now = host.manifest(live) if os.path.lexists(live) else None
     if "privileged" in meta or "privileged" in (now or {}) or pid == "fan":
         return "protected", PROTECTED
+    if fy_pkg.right(meta) or fy_pkg.right(now):
+        return "administrator", fy_pkg.RIGHTS_BY_STORE
     if live.is_symlink():
         return "linked", LINKED
     if host.own_work(live):

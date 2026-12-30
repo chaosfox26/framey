@@ -8,7 +8,7 @@ const { ROOT, makeDom, readLoaderConstants } = require("./harness");
 const optionalStore = require("./optional-store-fixture.cjs");
 
 const SHARED = ["fy-store-data.js", "fy-store-job.js", "fy-store-view.js", "fy-store-panel.js", "fy-store-window.js", "fy-catalog.js"];
-const DECKY = "decky_runtime/frontend/store.js";
+const { FILES, SOURCE } = require("./decky-frontend.cjs");
 const read = file => fs.readFileSync(path.join(ROOT, file), "utf8");
 const lines = source =>
 	source
@@ -27,17 +27,18 @@ const copied = (one, other) => {
 
 test("the check itself notices a copied piece of code", () => {
 	const piece = read("fy-store-data.js").split("\n").slice(60, 90).join("\n");
-	assert.ok(copied(read("fy-store-data.js"), read(DECKY) + "\n" + piece).length > 0);
+	assert.ok(copied(read("fy-store-data.js"), SOURCE + "\n" + piece).length > 0);
 });
 
 test("the Decky Store has no copy of the shared Store", () => {
-	for (const file of SHARED) assert.deepEqual(copied(read(file), read(DECKY)), [], file + " is repeated in " + DECKY);
-	assert.match(read(DECKY), /context\.storeView\.open\(/);
+	for (const file of SHARED)
+		for (const own of FILES) assert.deepEqual(copied(read(file), read(own)), [], file + " is repeated in " + own);
+	assert.match(SOURCE, /context\.storeView\.open\(/);
 	assert.match(read("fy-decky-store.js"), /storeView: privateApi\.storeView/);
 });
 
 test("each Store file has one job and stays small", () => {
-	for (const file of [...SHARED, "fy-decky-store.js", DECKY])
+	for (const file of [...SHARED, "fy-decky-store.js", ...FILES])
 		assert.ok(read(file).split("\n").length <= 1000, file + " is over 1000 lines");
 	for (const word of ["document.", "createElement", "kit"])
 		assert.ok(!read("fy-store-data.js").includes(word), "store data must not draw: " + word);
@@ -53,7 +54,7 @@ test("the panel loads the shared Store before the pages that use it", () => {
 });
 
 test("a Decky runtime made for another Framey says so instead of breaking", () => {
-	const factory = new Function(read(DECKY) + "\nreturn createFrameyDeckyStore;")();
+	const factory = new Function("const FRAMEY_DECKY_HELD = {};\n" + SOURCE + "\nreturn createFrameyDeckyStore;")();
 	const context = { kit: {}, alive: () => true, generation: 1 };
 	assert.throws(() => factory(context), /Update Framey/);
 	assert.throws(() => factory({ ...context, storeView: { version: 2 } }), /Update Framey/);

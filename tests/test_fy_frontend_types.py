@@ -131,7 +131,7 @@ class FrontendTypesTests(unittest.TestCase):
             self.assertEqual(set(source), interface_members(self.source, "FrameyDeckyCatalogSource"))
             self.assertIn(source["id"], ("decky_stable", "decky_testing"))
             self.assertEqual(source["format"], "decky")
-        catalog_ui = (ROOT / "decky_runtime" / "frontend" / "store.js").read_text()
+        catalog_ui = (ROOT / "decky_runtime" / "frontend" / "expect.js").read_text()
         for status in ("compatible", "incompatible", "unverified"):
             self.assertIn(f'"{status}"', catalog_ui)
         self.assertIn('"Not checked"', catalog_ui)

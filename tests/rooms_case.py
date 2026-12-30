@@ -12,7 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import steam_standin as standin  # noqa: E402
-from decky_runtime.steam import health, rooms  # noqa: E402
+from decky_runtime.steam import decky_plugins  # noqa: E402
+from inside_steam import framey_plugins, health, rooms  # noqa: E402
 
 QUICK = health.Times(
     ask=0.6,
@@ -101,6 +102,7 @@ class RoomsCase(unittest.IsolatedAsyncioTestCase):
                 },
             ),
             self.file,
+            kinds={"decky": decky_plugins, "framey": framey_plugins}.get,
             ready=True,
             times=times,
             page=lambda all: next(
@@ -112,12 +114,14 @@ class RoomsCase(unittest.IsolatedAsyncioTestCase):
 
     def plugin(self, pid, code, **more):
         async def opening():
+            if more.get("kind") == "framey":
+                return {"code": code}
             return {"url": self.steam.serve(pid + ".js", code)}
 
         return rooms.Plugin(pid, pid.title(), ("Your games",), False, opening, **more)
 
-    async def on(self, pid, code, by=None):
-        by, plugin = by or self.rooms, self.plugin(pid, code)
+    async def on(self, pid, code, by=None, **more):
+        by, plugin = by or self.rooms, self.plugin(pid, code, **more)
         by.agree(plugin)
         return await by.turn_on(plugin)
 

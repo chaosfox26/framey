@@ -40,7 +40,7 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 			longest = number ? 40 : Math.min(LONGEST, Math.max(1, Math.floor(max)));
 			field.maxLength = longest;
 			field.placeholder = t.txt(o.placeholder);
-			field.setAttribute("aria-label", t.txt(o.label) || field.placeholder || "Text");
+			field.setAttribute("aria-label", t.txt(o.label) || field.placeholder || core.say("Text"));
 			name.textContent = t.txt(o.label);
 			if (!o.label) name.remove();
 			else if (!name.parentNode) e.prepend(name);
@@ -54,14 +54,15 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 			if (!number) return { value: words };
 			if (!words.trim()) return { value: null };
 			const value = Number(words.trim().replace(",", "."));
-			if (!Number.isFinite(value)) return { wrong: "Type a number." };
+			if (!Number.isFinite(value)) return { wrong: core.say("Type a number.") };
 			if (value >= min && value <= max) return { value };
 			const from = Number.isFinite(min),
 				to = Number.isFinite(max);
 			return {
-				wrong:
+				wrong: core.say(
 					"Type a number " +
-					(from && to ? `from ${min} to ${max}.` : from ? `of ${min} or more.` : `of ${max} or less.`),
+						(from && to ? `from ${min} to ${max}.` : from ? `of ${min} or more.` : `of ${max} or less.`),
+				),
 			};
 		};
 		const say = (words, bad) => {
@@ -75,7 +76,7 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 				return typeof words === "string" ? t.txt(words) : "";
 			} catch (error) {
 				t.failed(error);
-				return "This could not be checked.";
+				return core.say("This could not be checked.");
 			}
 		};
 		/* told: what the plugin knows is finished. typed: the person has typed since. inside: the plugin is hearing of it. */
@@ -102,7 +103,7 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 			if (ended || !t.active(e)) return;
 			typed = true;
 			const now = read();
-			say(!number && field.value.length >= longest ? `No more than ${longest} letters fit.` : "");
+			say(!number && field.value.length >= longest ? core.say(`No more than ${longest} letters fit.`) : "");
 			if (now.wrong) return;
 			o.value = now.value;
 			inside = true;

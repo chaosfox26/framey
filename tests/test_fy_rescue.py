@@ -195,6 +195,60 @@ class PanelScriptTests(unittest.IsolatedAsyncioTestCase):
         page.bind(id=1, gen="rescue", plugin="_core", method="loader_update", t=key)
         self.assertTrue(await H.settle(lambda: "not found on GitHub" in self.cards(page)[-1]))
 
+    def options(self, script):
+        return json.loads(script[script.rindex("})({") + 3 : -1])
+
+    async def test_the_card_speaks_the_chosen_language_and_english_when_that_part_is_broken(self):
+        fy, card = self.loader.fy, self.loader.fy.use("fy_rescue")
+        words = json.loads((self.loader.root / "words/de.json").read_text())["said"]
+        texts = card.SAYS.findall(card.source(fy.host))
+        self.assertGreater(len(texts), 20)
+        self.assertEqual([t for t in texts if t not in words], [])
+        lost = card.problem(["fy_made_up", "fy_other"])
+        steam = {"title": "Steam ran into an error", "name": "Later", "done": "", "over": False}
+        english = self.options(card.show(fy.host, lost, "key", steam=steam))
+        self.assertNotIn("words", english)
+        self.assertEqual((english["problem"], english["steam"]), (lost, steam))
+        await self.loader.core("prefs_set", {"lang": "de"})
+        german = self.options(card.show(fy.host, lost, "key", steam=steam))
+        self.assertIn("beschädigt ist: fy_made_up, fy_other.", german["problem"])
+        self.assertEqual(german["words"]["Repair Framey"], "Framey reparieren")
+        self.assertEqual(german["steam"], {**steam, "title": "Steam hat einen Fehler"})
+        self.assertNotEqual(german["mark"], english["mark"], "another language is drawn anew")
+        self.assertEqual(self.options(card.draw(fy.host, "Nothing was changed.")), {"status": "Nichts wurde geändert."})
+        for broken in (OSError("made-up"), AttributeError("spoken_all")):
+            with mock.patch.object(fy, "spoken_all", side_effect=broken):
+                still = self.options(card.show(fy.host, lost, "key", steam=steam))
+                self.assertEqual(still, english)
+
+    async def test_each_reason_on_the_card_has_german_words(self):
+        fy, error = self.loader.fy, self.loader.fy.use("fy_steam_error")
+        session, startup = fy.use("fy_session"), fy.use("fy_startup")
+        await self.loader.core("prefs_set", {"lang": "de"})
+        for text in (
+            fy.use("fy_rescue").partly(["fy_store"]),
+            session.NO_BAR,
+            session.LEFT_OUT % "fy-news.js, fy-home.js",
+            "Its window could not load: fy-home.js is missing or damaged. SyntaxError: x.",
+            startup.words(["fy-news.js"]),
+            "Framey could not repair itself when it started: OSError: x.",
+            "Framey could not start completely: OSError: x.",
+            fy.use("fy_doubt").TEXT,
+            error.ONLY % "Night Clock",
+            error.CHANGED % "Night Clock",
+            error.SEVERAL % "Night Clock, Lamp and 2 more",
+            error.STILL,
+            error.NO_ANSWER,
+            "Night Clock is removed, and Steam's error is gone.",
+            "Night Clock is off, but Steam's error is still there.",
+            "Night Clock is off. Press Refresh in Steam to see whether that helped.",
+        ):
+            with self.subTest(text):
+                said = fy.spoken(text)
+                self.assertNotRegex(said, r"\b(is|not|the|and|its|Steam to)\b")
+                for name in ("Night Clock", "fy-news.js", "fy-home.js"):
+                    self.assertEqual(name in said, name in text)
+
     async def test_the_cards_key_ends_when_the_card_goes(self):
         page = await self.attach(RefusingPage())
         self.assertTrue(await H.settle(lambda: self.cards(page)))

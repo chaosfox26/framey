@@ -191,7 +191,11 @@ class TwoOlderCopiesTests(Case):
                 with mock.patch.object(self.fy, "notify_page", page), mock.patch.object(self.fy, "attached", lambda _: True):
                     for shown in (False, True, True):
                         asyncio.run(self.shown(shown))
-                self.assertEqual([t[:2] for t in told], [("_core", "notice")])
+                    self.assertEqual([t[:2] for t in told], [("_core", "notice")] * 2, "until it is read")
+                    self.assertEqual(told[0][2]["duration"], 0, "too long for four seconds")
+                    asyncio.run(self.fy.note_read(told[0][2]["note"]))
+                    asyncio.run(self.shown(True))
+                self.assertEqual(len(told), 2)
                 self.assertIn("Nothing was deleted", told[0][2]["body"])
 
     async def shown(self, on):
@@ -377,7 +381,7 @@ class BothSidesHoldPluginsTests(Case):
                 self.assertEqual(self.tree(self.kept), kept)
 
     async def told_after_a_restart(self):
-        """What the window says when it is opened three times, and the first message does not arrive."""
+        """What the window says when it is opened three times, the first message does not arrive, and the second is read."""
         self.fy.MODS.pop("fy_unfinished_install", None)
         sys.modules.pop("fy_unfinished_install", None)
         self.fy.recover()
@@ -386,6 +390,8 @@ class BothSidesHoldPluginsTests(Case):
             for _ in range(3):
                 with contextlib.suppress(OSError):
                     await self.fy.use("fy_unfinished_install").tell(self.fy.host)
+                    if notice.await_args:
+                        await self.fy.note_read(notice.await_args.args[2]["note"])
         return [call.args[2]["body"] for call in notice.await_args_list[1:]]
 
     async def test_plugins_only_the_backup_has_come_home_first(self):

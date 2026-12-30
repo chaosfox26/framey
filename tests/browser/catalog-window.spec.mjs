@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import deckyFrontend from "../js/decky-frontend.cjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const files = [
@@ -38,8 +39,7 @@ const script =
  const core = __FY._k(__fyt);
  const FRAMEY_DECKY_HELD = { "made-up plugin": "It changes the picture of the whole screen, to correct a fault of one Steam Deck screen. Nobody has tried that on this headset" };
  const FRAMEY_DECKY_NOTES = ${JSON.stringify(Object.fromEntries(Object.entries(NOTED).map(([hash, { note }]) => [hash, note])))};
-${readFileSync(resolve(root, "decky_runtime/frontend/known.js"), "utf8")}
-${readFileSync(resolve(root, "decky_runtime/frontend/store.js"), "utf8")}
+${deckyFrontend.SOURCE}
 
  if(window.fixtureDecky) core.optionalRuntime = { store(context) { return Promise.resolve(createFrameyDeckyStore({...context,generation:1,current:()=>true,alive:context.alive,importEnabled:!!window.fixtureImport})); } };
 
@@ -73,6 +73,11 @@ const BUTTONS = INSIDE + ' :is([role="button"],[role="switch"])';
 const PLAIN = `${BUTTONS}{border-radius:14px!important;border:2px solid transparent!important;background:#1d1d2b!important;font-size:16px!important;outline:0!important}
 ${BUTTONS}:is(:hover,:focus-visible){border-color:#9b6fe0!important}
 ${INSIDE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min-width:0;background:#1d1d2b;color:#fff;border:2px solid #33334a;border-radius:12px}`;
+/* Install takes no pointer in its first half second, so that a double press on the list installs nothing. */
+const pressInstall = async (page, name = "Install") => {
+	await page.waitForTimeout(600);
+	await page.locator("#catalog-fixture").getByLabel(name, { exact: true }).click();
+};
 const open = async (page, dimensions, decky, extra, sources) => {
 	const errors = [];
 	page.on("pageerror", error => errors.push(error.message));
@@ -159,6 +164,8 @@ const open = async (page, dimensions, decky, extra, sources) => {
 	await page.addScriptTag({ content: script });
 	return errors;
 };
+const shot = (page, name) =>
+	process.env.FRAMEY_SHOTS && page.screenshot({ path: resolve(process.env.FRAMEY_SHOTS, name + ".png") });
 /* Nothing scrolls, nothing sticks out, every control is easy to hit and one button at most is filled. */
 const fitsIn = async page => {
 	expect(
@@ -238,7 +245,7 @@ for (const dimensions of [
 			await button("Details: Catalog module").click();
 			await expect(box).toContainText("Nobody has recorded a test in VR");
 			await fits();
-			await button("Read details").click();
+			await button("All details").click();
 			await fits();
 			await find("Read: Description");
 			const reader = box.locator("[data-catalog-reader]");
@@ -341,10 +348,12 @@ for (const decky of [false, true]) {
 		await box.locator("[data-catalog-result]").first().click();
 		await fitsIn(page);
 		await expect(box).toContainText(decky ? "Not ready for Framey yet" : "Should work on this headset");
-		await box.getByLabel(/^(Install Catalog|Review experimental)/).click();
-		await fitsIn(page);
-		await box.getByLabel(/^(Install|Import experimental profile)$/).click();
-		await expect(box).toContainText(/Installing…|Importing…/);
+		if (!decky) {
+			await box.getByLabel(/^Install Catalog/).click();
+			await fitsIn(page);
+		}
+		await pressInstall(page);
+		await expect(box).toContainText("Installing…");
 		await fitsIn(page);
 		const tell = extra =>
 			page.evaluate(extra => {
@@ -382,7 +391,7 @@ for (const decky of [false, true]) {
 
 /* What the page says before anything is pressed, at the smallest size and with the longest words. */
 const LONG = "Catalog module with quite a long name, as some of them really have one";
-/* All that a yes can allow, as decky_runtime/steam/words.py says it. */
+/* All that a yes can allow, as inside_steam/words.py says it. */
 const LIST =
 	"It may still change Steam's pages, and use your games, account, headset, settings, files and other parts of Steam.";
 const MORE = " If Framey finds that it wants more, it waits for your yes.";
@@ -444,7 +453,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		{ name: LONG, installed: true, catalog_managed: true, installed_version: "1.0.0-beta.12", update_available: true },
 		null,
 		"is on this headset",
-		"and you can go back to it.",
+		"is on this headset",
 	],
 	[
 		"stays allowed much after an update",
@@ -459,7 +468,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		},
 		null,
 		"is on this headset",
-		LIST,
+		"is on this headset",
 	],
 	[
 		"stays allowed the usual and has a short name",
@@ -473,7 +482,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		},
 		null,
 		"is on this headset",
-		USUAL[0],
+		"is on this headset",
 	],
 	[
 		"is here in its newest version",
@@ -482,7 +491,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		null,
 		"It is on this headset",
 	],
-	["is a Decky plugin nobody has checked", true, { name: LONG }, null, "Not checked on Frame", "Decky Store"],
+	["is a Decky plugin nobody has checked", true, { name: LONG }, null, "Not checked on Frame", "Decky plugin"],
 	[
 		"comes from a custom catalog",
 		false,
@@ -503,7 +512,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		if (!(await box.locator(".fys-wrap").count()))
 			await expect(box.locator(".fys-text"), "the description goes only when the card needs its room").toBeVisible();
 		if (question) {
-			await box.getByLabel(/^(Install Catalog|Review (experimental|update))/).click();
+			if (!decky) await box.getByLabel(/^Install Catalog/).click();
 			await expect(box).toContainText("Catalog module");
 			await expect(box).toContainText(question);
 			await fitsIn(page);
@@ -514,8 +523,11 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 						.filter(node => node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)
 						.map(node => node.textContent),
 				);
-			expect(cut, "nothing in the question is cut off").toEqual([]);
-			await box.getByLabel(/^(Install|Import experimental profile|Update to this version)$/).click();
+			expect(cut, "nothing is cut off before the press").toEqual([]);
+			/* One press installs (design/easy-decky.md, section 2), so the card itself says what that means. */
+			if (decky && !extra.installed)
+				await expect(box.getByText("It can do anything you can do on this headset.")).toBeVisible();
+			await pressInstall(page, extra?.installed ? "Update" : "Install");
 			await box.getByLabel("Back", { exact: true }).click();
 			await page.evaluate(() =>
 				window.fixtureAnswer({
@@ -540,6 +552,47 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 		expect(errors).toEqual([]);
 	});
 
+for (const [width, height] of [
+	[488, 493],
+	[536, 496],
+])
+	for (const [name, still] of [
+		["much", STILL],
+		["the usual", [USUAL[0] + MORE, USUAL[0], STILL[2]]],
+	])
+		test(`an older version is asked about first, with ${name} that stays allowed, at ${width} × ${height}`, async ({
+			page,
+		}) => {
+			const errors = await open(page, { width, height }, true, {
+				name: LONG,
+				versions: ["2", "1"].map(n => ({ name: n, identity: "version-" + n, hash: n.repeat(64) })),
+				installed: true,
+				catalog_managed: true,
+				installed_version: "2",
+				still_allowed: still,
+			});
+			const box = page.locator("#catalog-fixture"),
+				press = name => box.getByLabel(name, { exact: true }).click();
+			await box.locator("[data-catalog-result]").first().click();
+			await press("All details");
+			await fitsIn(page);
+			await press("Version");
+			await press("1");
+			await press("All details");
+			await press("Change version");
+			await expect(box).toContainText("Change to this older version?");
+			await expect(box).toContainText("and you can go back to it.");
+			await expect(box).toContainText("It may still change Steam's pages");
+			await fitsIn(page);
+			const cut = await box
+				.locator(".fys-about>*")
+				.evaluateAll(all =>
+					all.filter(node => node.scrollHeight > node.clientHeight + 1).map(node => node.textContent),
+				);
+			expect(cut, "nothing in the question is cut off").toEqual([]);
+			expect(errors).toEqual([]);
+		});
+
 /* A message and a card with long words, at both small sizes: who tried the plugin is still read to its end. */
 for (const [width, height] of [
 	[488, 493],
@@ -554,7 +607,7 @@ for (const [width, height] of [
 			});
 			const box = page.locator("#catalog-fixture");
 			await box.locator("[data-catalog-result]").first().click();
-			await expect(box.locator(".fys-about [role=status]")).toContainText("Refresh it before importing");
+			await expect(box.locator(".fys-about [role=status]")).toContainText("Refresh it before installing");
 			await expect(box.locator(".fys-line").last()).toContainText("Nobody has run it here");
 			await fitsIn(page);
 			expect(errors).toEqual([]);
@@ -568,9 +621,8 @@ test("three lines of message above a long reason still leave who tried it readab
 	});
 	const box = page.locator("#catalog-fixture");
 	await box.locator("[data-catalog-result]").first().click();
-	await box.getByLabel("Review experimental import").click();
-	await box.getByLabel("Import experimental profile").click();
-	await expect(box).toContainText("Importing…");
+	await pressInstall(page);
+	await expect(box).toContainText("Installing…");
 	await page.evaluate(() =>
 		window.fixtureAnswer({ error: "Example: opening https://example.com/plugins/example-one.zip did not work." }),
 	);
@@ -580,6 +632,98 @@ test("three lines of message above a long reason still leave who tried it readab
 	await expect(box.locator(".fys-line").last()).toContainText("Nobody has run it here");
 	await fitsIn(page);
 });
+
+/* What a person reads before Framey fetches programs, in the words of decky_runtime/programs.py: for Decky Cloud Save
+   and Game Theme Music, and the most that one package may name. Each program, where it comes from and its size have to
+   be read whole in the question; the longer words give way when there is no room, and stay under "All details". */
+const PROGRAMS = Object.values(JSON.parse(readFileSync(resolve(root, "decky_runtime/programs.json"), "utf8")).programs);
+const MAY =
+	"It can read and change your files, as you can. It never gets administrator rights, and it goes when you remove the plugin.";
+const hashOf = name =>
+	readFileSync(resolve(root, "decky_runtime/frontend/known.js"), "utf8").match(
+		new RegExp("^([0-9a-f]{12}) \\S+ " + name + "(?: \\||$)", "m"),
+	)[1];
+const need = ({ name, does, url, bytes }, replaces) => {
+	const host = new URL(url).hostname,
+		size = "(" + (bytes ? Math.round(bytes / 1e6) + " MB" : "size not known, up to 100 MB") + ")";
+	return {
+		short: `${name} from ${host} ${bytes ? size : "(up to 100 MB)"}`,
+		words: [
+			`Brings a program: ${name}.`,
+			does,
+			replaces
+				? `The plugin comes with the PC version, so Framey fetches the one for this headset from its maker, ${host}, ${size}, and checks it.`
+				: `Framey fetches it from ${host} ${size} and checks it.`,
+			MAY,
+		]
+			.filter(Boolean)
+			.join(" "),
+		needs: { name, host, bytes, sha256: "c".repeat(64) },
+	};
+};
+/* The longest that programs.py lets through: 136 letters in all. */
+const MOST = [1, 2, 3].map(n => need({ name: `t${n}`, url: `https://h${n}.example.co/tool` }));
+const ONE_LONG = need({
+	name: "a-program-with-a-long-name-".padEnd(40, "x"),
+	url: `https://${"host-".padEnd(41, "y")}.example.com/tool`,
+});
+const THREE_USUAL = ["ffmpeg", "yt-dlp", "deno"].map(name =>
+	need({ name, url: "https://github.com/tool", bytes: 30e6 }),
+);
+for (const [width, height] of [
+	[536, 414],
+	[488, 493],
+	[536, 496],
+])
+	for (const [name, all] of [
+		["Decky Cloud Save", [need(PROGRAMS[0], true)]],
+		["Game Theme Music", [need(PROGRAMS[1])]],
+		["Three programs", MOST],
+		["One long program", [ONE_LONG]],
+		["Usual programs", THREE_USUAL],
+	])
+		test(`${name}: what is fetched is read whole before the yes at ${width} × ${height}`, async ({ page }) => {
+			const real = name === "Decky Cloud Save" || name === "Game Theme Music",
+				hash = hashOf(real ? name : "TunnelDeck").padEnd(64, "0");
+			const errors = await open(page, { width, height }, true, {
+				name: real ? name : LONG,
+				versions: [{ name: "1", identity: "version-one", hash }],
+			});
+			const box = page.locator("#catalog-fixture"),
+				picture = kind => shot(page, `programs-${kind}-${name.split(" ")[0]}-${width}-${height}`);
+			const cut = () =>
+				box
+					.locator(".fys-about>*")
+					.evaluateAll(parts =>
+						parts
+							.filter(part => part.scrollHeight > part.clientHeight + 1 || part.scrollWidth > part.clientWidth + 1)
+							.map(part => part.textContent),
+					);
+			await box.locator("[data-catalog-result]").first().click();
+			await pressInstall(page);
+			await page.evaluate(reply => window.fixtureAnswer(reply), {
+				error:
+					"Nothing was changed yet. This plugin also needs programs from elsewhere. Press Install again to see which, before anything is fetched.",
+				code: "programs_first",
+				programs: { why: "", left: [], needs: all.map(each => each.needs), words: all.map(each => each.words) },
+			});
+			await expect(box).toContainText("Install this plugin?");
+			await box.getByLabel("Cancel", { exact: true }).click();
+			await expect(box).toContainText("Press Install again to see which, before anything is fetched.");
+			await picture("told");
+			expect(await cut()).toEqual([]);
+			await fitsIn(page);
+			await pressInstall(page);
+			await expect(box).toContainText("Install this plugin?");
+			await picture("question");
+			const said = await box.locator(".fys-about").textContent();
+			for (const each of all)
+				expect(said.includes(each.short) || said.includes(each.words), each.short + " in: " + said).toBe(true);
+			expect(said).toContain("This plugin can do anything you can do on this headset.");
+			expect(await cut(), "nothing in the question is cut off").toEqual([]);
+			await fitsIn(page);
+			expect(errors).toEqual([]);
+		});
 
 test("only one thing has the ring: what is pointed at, or what the keys last reached", async ({ page }) => {
 	await open(page, { width: 536, height: 496 }, false);
@@ -627,7 +771,10 @@ test("a running check says how far it is, is found again, can be stopped, and al
 			extra,
 		);
 	await box.locator("[data-catalog-result]").first().click();
-	await box.getByLabel("Inspect compatibility", { exact: true }).click();
+	/* The check is the first row under "All details" (design/easy-decky.md, section 2). */
+	await box.getByLabel("All details", { exact: true }).click();
+	await fitsIn(page);
+	await box.getByLabel("See what it needs", { exact: true }).click();
 	await expect(stop).toBeVisible();
 	await expect(box).toContainText("Checking the package…");
 	await fitsIn(page);

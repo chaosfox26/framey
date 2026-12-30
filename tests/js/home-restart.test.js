@@ -33,6 +33,8 @@ const toCard = async env => {
 	env.window.__S.K.homePlugin = "lamp";
 	env.window.Framey.open("#home");
 	await settle();
+	/* The dots lead to its list, and Back from there to its card. */
+	if (env.find(/^Restart/)) await env.press("Back");
 	if (!env.find("More for " + LAMP)) await env.press(new RegExp("^" + LAMP));
 };
 const restart = async env => {

@@ -17,7 +17,7 @@ import fy_access  # noqa: E402
 import rooms_case  # noqa: E402
 import steam_standin as standin  # noqa: E402
 from decky_runtime import code, importer, runtime  # noqa: E402
-from decky_runtime.steam import rooms  # noqa: E402
+from inside_steam import rooms  # noqa: E402
 
 API = "window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(2, %s)"
 # As Decky's own template builds one today, and as it did before.
@@ -233,6 +233,18 @@ class Plugins(rooms_case.RoomsCase):
         await self.rooms.show("clock", "")
         await self.panel("clock")
         self.assertEqual(await self.ask("steam.ran"), 1, "shown twice, run once")
+
+    async def test_a_listener_goes_with_what_its_adding_gave_back(self):
+        head = (
+            "const f = n => said.push(n), given = addEventListener('x', f); said.push(given === f);"
+            "removeEventListener('x', given); addEventListener('y', f);"
+        )
+        self.put("ears", "Ears", {"dist/index.js": modern("Ears", "{}", head)})
+        self.assertEqual(await self.on("ears"), {"on": True})
+        self.rooms.tell("ears", "x", [1])
+        self.rooms.tell("ears", "y", [2])
+        await self.reads("2", "String(steam.said)")
+        self.assertEqual(await self.ask("steam.said"), [True, 2])
 
     async def test_an_older_plugin_works_the_same(self):
         self.put(

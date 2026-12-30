@@ -120,6 +120,8 @@ class Manager:
             installed=self.present(),
             enabled=self.enabled,
             requested_enabled=self.persisted_enabled,
+            # On, but not loaded, because no Decky plugin needs it. Turning it on again wakes it.
+            resting=self.persisted_enabled and not self.enabled and self.phase == "disabled",
             version=self.data["installed"]["version"] if self.data["installed"] else None,
             previous_version=self.data["previous"]["version"] if self.data["previous"] else None,
             generation=self.data["generation"],

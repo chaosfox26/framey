@@ -15,6 +15,7 @@ import harness
 import fy_backend_process
 import fy_backend_rules
 import fy_backend_start
+import fy_backend_places
 import fy_supervisor
 from fy_supervisor import Supervisor
 
@@ -56,7 +57,7 @@ class SupCase(unittest.IsolatedAsyncioTestCase):
             (fy_backend_process, "TERM_WAIT", 1.0),
             (fy_backend_process, "KILL_WAIT", 1.0),
             (fy_supervisor, "UNLOAD_WAIT", 1.5),
-            (fy_supervisor, "SLOT_WAIT", 0.6),
+            (fy_backend_places, "SLOT_WAIT", 0.6),
             (fy_backend_start, "HOOK_GRACE", 0.3),
         ):
             patcher = mock.patch.object(owner, name, value)

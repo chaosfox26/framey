@@ -14,6 +14,7 @@
     "*.js",
     "compat/*.js",
     "decky_runtime/**/*.js",
+    "inside_steam/*.js",
     "examples/*/*.js",
     "types/*.d.ts"
   ],

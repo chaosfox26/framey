@@ -3,6 +3,8 @@
 import asyncio
 from functools import partial
 
+import fy_pkg
+
 # What a plugin's own process loads of Framey. It would start without the last two, but a plugin that
 # uses them would then fail and be blamed for that.
 PROGRAM = ("fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_store.py")
@@ -110,6 +112,13 @@ def backend_runtime(host, pid):
 def backend_before(host, pid):
     """The words that go before the command that starts a plugin's program: () for nearly all."""
     meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
+    if fy_pkg.right(meta):
+        admin = host.use("fy_admin")
+        if not admin:  # Never started without its rights instead: it would run as another plugin than was said.
+            raise OSError(
+                "a part of Framey is missing. Open the Framey App and press Install / Update"
+            )
+        return admin.before_start(host, pid)
     if not meta or not host.decky_managed(meta):
         return ()
     try:
@@ -188,6 +197,8 @@ async def decky_runtime_start(host):
         except Exception as e:
             host.log("decky plugin", pid, "failed:", e)
             host.mark(pid, "load", e)
+    if rooms := host.use("fy_rooms"):
+        await rooms.follow(host, only=rooms.DECKY)
     await service.follow(host)
 
 
@@ -220,9 +231,9 @@ async def drop(host, only, done=()):
 
 
 async def reload(host, only=None, reason="reload"):
-    decky = host.use("fy_decky_runtime")
-    if decky:
-        await decky.leave(host, only)
+    rooms = host.use("fy_rooms")
+    if rooms:
+        await rooms.leave(host, only)
     if reason in ("disable", "uninstall") and only:
         host.drop_tok(only)
         return await begin_again(host, only, reason)
@@ -236,10 +247,13 @@ async def reload(host, only=None, reason="reload"):
 
 async def begin_again(host, only, reason):
     """The part of a reload after the old callers were refused: ends the programs and loads them anew."""
-    decky = host.use("fy_decky_runtime")
-    if decky:
+    rooms, decky = host.use("fy_rooms"), host.use("fy_decky_runtime")
+    if rooms:
         # Its files may be new, and then nobody has said yes to them.
-        await decky.look_again(host, only)
+        try:
+            await rooms.look_again(host, only)
+        except Exception as problem:  # Then whatever is new waits.
+            host.log("plugins could not be looked at:", type(problem).__name__)
     ids = [k for k in host.supervisor.status() if only in (None, k)] if host.supervisor else []
 
     def clean(pid):
@@ -273,5 +287,7 @@ async def begin_again(host, only, reason):
         await asyncio.gather(*(host.supervisor.renew(k, reason, partial(again, k)) for k in slow))
     await drop(host, only, ids)
     load_backends(host, only)
+    if rooms:
+        await rooms.follow(host, only)
     if decky:
         await decky.follow(host, only)

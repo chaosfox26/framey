@@ -97,7 +97,7 @@ t("a plugin's permissions, tags, build and folder can be read before installing"
 	const c = boot(false, { catalog_details: () => ({ entry: full, origin: "downloaded" }) });
 	await c.open();
 	await c.click("Details: Module first");
-	await c.click("Read details");
+	await c.click("All details");
 	const rows = await menuRows(c);
 	for (const name of ["Tags", "Permissions", "Source"]) assert.ok(rows.includes("Read: " + name), "missing " + name);
 	while (!c.has("Read: Source")) await c.click("Previous page");
@@ -125,7 +125,7 @@ t("the Store opens straight on one plugin, and Back goes home", async () => {
 	await c.open();
 	assert.ok(c.has("Install Module first"));
 	assert.equal(c.last("catalog_details").source, "stable");
-	await c.click("Read details");
+	await c.click("All details");
 	await c.click("Back");
 	await c.click("Back");
 	assert.deepEqual(opened, ["#discover", "#home"]);

@@ -376,6 +376,73 @@ class ButtonTests(Case):
         await self.look()
         self.assertEqual(self.card(), {"close": 1})
 
+    async def in_both(self):
+        """Framey's own window is open too, and has the card as well."""
+        self.own = await self.attach("panel", ParsingPage(FIRST))
+        await self.healthy("panel")
+
+    async def test_one_done_ends_the_good_news_in_every_window(self):
+        for page in ("main", "own"):
+            with self.subTest(page):
+                self.main.box, self.part.state(self.fy).case = False, None
+                await self.loader.core("enable", "clock")
+                await self.in_both()
+                await self.error("clock")
+                await self.pressed("suspect_off")
+                self.assertTrue(self.card(self.own)["steam"]["over"])
+                self.press(getattr(self, page), "card_done", self.card()["token"])
+                for each in (self.main, self.own):
+                    self.assertTrue(await H.settle(lambda each=each: self.card(each) == {"close": 1}))
+                await self.fy.show_card(None)  # Framey's window loads again.
+                self.assertEqual(self.card(self.own), {"close": 1})
+                await self.look(3)
+                self.assertFalse(self.shows())
+
+    async def test_done_for_good_news_does_not_answer_a_new_error(self):
+        await self.error("clock")
+        self.press(self.main, "card_done", self.card()["token"])
+        await asyncio.sleep(0.05)
+        self.assertTrue(self.shows())
+
+    async def test_later_is_for_every_window_and_for_ten_minutes(self):
+        await self.in_both()
+        await self.error("clock")
+        key = self.card()["token"]
+        self.press(self.main, "card_later", "no key")
+        await asyncio.sleep(0.05)
+        self.assertTrue(self.shows())
+        self.press(self.main, "card_later", key)
+        self.assertTrue(await H.settle(lambda: self.card(self.own) == {"close": 1}))
+        await self.fy.show_card(None)
+        self.assertEqual(self.card(self.own), {"close": 1}, "nor when it loads again")
+        self.main.box = False
+        await self.look()
+        self.main.box = True
+        await self.look(2)
+        self.assertFalse(self.shows(), "the same error, gone and back within the ten minutes")
+        self.clock += self.part.QUIET + 1
+        await self.look()
+        self.assertTrue(self.shows(), "it is still there")
+        self.assertTrue("steam" in self.card(self.own))
+
+    async def test_later_does_not_hide_another_error(self):
+        await self.error("clock")
+        self.press(self.main, "card_later", self.card()["token"])
+        self.assertTrue(await H.settle(lambda: not self.shows()))
+        self.main.box = False
+        await self.look()
+        await self.error("clock", "lamp")
+        self.assertTrue(self.shows())
+
+    async def test_five_presses_bring_it_back_after_later(self):
+        self.fy.launcher = mock.AsyncMock()
+        await self.error("clock")
+        self.press(self.main, "card_later", self.card()["token"])
+        self.assertTrue(await H.settle(lambda: not self.shows()))
+        for _ in range(5):
+            await self.loader.core("toggle", {"anchor_x": 0.5})
+        self.assertTrue(await H.settle(self.shows))
+
     async def test_it_says_when_turning_off_did_not_help(self):
         self.main.heals = False
         await self.error("clock")
@@ -480,8 +547,8 @@ class RemovedTests(Case):
             await self.pressed("suspect_remove")
             self.main.box = False
 
-    async def opens(self):
-        """Framey's window opens. What it was told since then."""
+    async def opens(self, reads=True):
+        """Framey's window opens. What it was told since then. `reads`: and the person dismisses that."""
         page = getattr(self, "own", None)
         if not page:
             page = self.own = await self.attach("panel", ParsingPage(FIRST))
@@ -489,8 +556,23 @@ class RemovedTests(Case):
         before = len(page.events())
         await self.fy.panel(True)
         await asyncio.sleep(0.1)
+        said = [e[2] for e in page.events()[before:] if e[1] == "notice"]
+        for note in [it["note"] for it in said if reads]:
+            page.bind(id=0, gen="g", plugin="_core", method="note_read", arg=note, t=self.fy.CORE_TOK)
+        await asyncio.sleep(0.05)
         await self.fy.panel(False)
-        return [e[2] for e in page.events()[before:] if e[1] == "notice"]
+        return said
+
+    async def test_it_is_said_again_until_somebody_has_read_it(self):
+        """The window that was told may load again before anybody sees it, as it does after the strip of tiles."""
+        await self.removes("clock")
+        for _ in range(3):
+            self.assertEqual(len(await self.opens(reads=False)), 1)
+        self.assertTrue((self.fy.CONF.parent / self.part.FILE).exists())
+        self.fy.STEAM_ERROR = None  # Also over a restart.
+        self.assertEqual(len(await self.opens()), 1)
+        self.assertEqual(await self.opens(), [])
+        self.assertFalse((self.fy.CONF.parent / self.part.FILE).exists())
 
     async def test_the_window_says_once_what_was_removed(self):
         await self.removes("clock")
@@ -501,18 +583,12 @@ class RemovedTests(Case):
         self.assertEqual(await self.opens(), [])
         self.assertFalse((self.fy.CONF.parent / self.part.FILE).exists())
 
-    async def test_two_openings_at_once_say_it_once(self):
-        await self.opens()
-        self.part.keep(self.fy, [{"id": "gone", "name": "Lamp", "back": "Made up."}])
-        told = []
-
-        async def notify_page(*said):
-            told.append(said)
-            await asyncio.sleep(0.01)  # As long as the window takes to answer.
-
-        with mock.patch.object(self.fy, "notify_page", notify_page):
-            await asyncio.gather(*(self.part.say_removed(self.fy) for _ in range(2)))
-        self.assertEqual(len(told), 1)
+    async def test_each_is_read_by_itself(self):
+        those = [{"id": pid, "name": pid.title(), "back": "Made up."} for pid in ("one", "two")]
+        self.part.keep(self.fy, those)
+        first, _ = await self.opens(reads=False)
+        await self.fy.note_read(first["note"])
+        self.assertEqual([it["title"] for it in await self.opens()], ["Two was removed"])
 
     async def test_also_after_framey_has_started_again(self):
         await self.removes("clock")

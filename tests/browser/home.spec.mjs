@@ -25,6 +25,8 @@ test("plugins can be opened, turned off, repaired and removed", async ({ page })
 	await expect(page.getByText("The clock's own page")).toBeVisible();
 	await shot(page, "plugin-page");
 	await page.getByRole("button", { name: "More for Night Clock" }).click();
+	await expect(page.getByRole("button", { name: /^Remove/ })).toBeVisible();
+	await press(page, "Back");
 	await expect(page.getByText("Running on this headset")).toBeVisible();
 	await fits(page);
 	await shot(page, "manage");
@@ -269,6 +271,12 @@ const findStarter = async page => {
 	await press(page, /^Starter/);
 };
 
+/* Here the install goes on until the test ends it, so this does not wait for its answer as press does. */
+const startInstall = async page => {
+	await page.waitForTimeout(600);
+	await page.getByRole("button", { name: "Install", exact: true }).click();
+};
+
 test("the Store says what fits this headset", async ({ page }) => {
 	await open(page);
 	await press(page, "Store");
@@ -302,13 +310,13 @@ test("the Store says what fits this headset", async ({ page }) => {
 	}
 });
 
-test("the Store installs a plugin after one question", async ({ page }) => {
+test("the Store installs a plugin with one press, below what that press means", async ({ page }) => {
 	await open(page);
 	await press(page, "Store");
 	await findStarter(page);
-	await press(page, "Install");
-	await expect(page.getByText("Plugins can do anything you can do on this headset.")).toBeVisible();
-	await shot(page, "review");
+	await expect(page.getByText("It can do anything you can do on this headset.")).toBeVisible();
+	await fits(page);
+	await shot(page, "store-install");
 	await press(page, "Install");
 	await expect(page.getByText("Starter is ready")).toBeVisible();
 	expect((await backend.call("list")).some(x => x.id === "starter")).toBe(true);
@@ -316,11 +324,9 @@ test("the Store installs a plugin after one question", async ({ page }) => {
 
 test("a hidden plugin that is installed again says so, and one press shows it", async ({ page }) => {
 	await open(page);
-	await backend.call("update_ask", { answered: true });
 	const install = async said => {
 		await press(page, "Store");
 		await findStarter(page);
-		await press(page, "Install");
 		await press(page, "Install");
 		await expect(page.getByText(said)).toBeVisible();
 	};
@@ -361,8 +367,7 @@ test("an install says how far it is, and offers Cancel only while that can work"
 	instead.catalog_cancel = async () => ({ ok: true, job: 1 });
 	const start = async () => {
 		await findStarter(page);
-		await press(page, "Install");
-		await page.getByRole("button", { name: "Install", exact: true }).click();
+		await startInstall(page);
 		await expect(page.getByText("Downloading, 40%")).toBeVisible();
 		await fits(page);
 	};
@@ -417,8 +422,7 @@ test("with the keys alone: Cancel keeps the focus, Escape goes back, and a failu
 	instead.catalog_job = async () => ({ job: job() });
 	await press(page, "Store");
 	await findStarter(page);
-	await press(page, "Install");
-	await page.getByRole("button", { name: "Install", exact: true }).click();
+	await startInstall(page);
 	const cancel = page.getByRole("button", { name: "Cancel" });
 	await cancel.focus();
 	await progress({ measured: { done: 700000, total: 1000000 } });
@@ -457,25 +461,29 @@ test("a check without a network says all of it", async ({ page }) => {
 	instead.loader_check = async () => ({ loader: { state: "error", msg: "network error: made-up" } });
 	await press(page, "Settings");
 	await press(page, "Check for updates");
-	await whole(page, "Framey could not reach the internet. Check your connection.");
+	/* It fits beside the button, which now says "Check again", so it needs no screen of its own. */
+	const said = page.locator(".fyh-said");
+	await expect(said).toHaveText("Framey could not reach the internet. Check your connection.");
+	expect(await said.evaluate(e => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
+	expect(await said.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+	await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+	await fits(page);
 	await shot(page, "check-no-network");
 });
 
-test("the question before an update that replaces the older Framey fits, also with a long version name", async ({
-	page,
-}) => {
+test("the button that updates Framey and its words fit, also with a long version name", async ({ page }) => {
 	await open(page);
 	const candidate = { tag: "v10.12.3-experimental.14", commit: "abc" };
 	instead.loader = async () => ({ commit: "1234567", kept: true });
 	instead.loader_check = async () => ({ loader: { state: "update", latest: candidate.tag.slice(1), candidate } });
 	await press(page, "Settings");
 	await press(page, "Check for updates");
-	await press(page, "Update Framey");
-	await expect(page.locator(".fyh-long")).toContainText(
-		"10.12.3-experimental.14 cannot be installed, nothing changes.",
-	);
+	await expect(page.getByText(/Framey 10\.12\.3-experimental\.14 is ready/)).toBeVisible();
 	await fits(page);
-	await shot(page, "update-question");
+	await shot(page, "update-long-name");
+	await press(page, /^Updates/);
+	await expect(page.getByText(/Framey 10\.12\.3-experimental\.14 is ready/)).toBeVisible();
+	await fits(page);
 });
 
 /* Two presses on one spot, as a shaky hand makes them. */
@@ -517,7 +525,6 @@ for (const [name, method] of [
 			} else {
 				await page.getByRole("button", { name: /^Night Clock/ }).click();
 				await page.getByRole("button", { name: "More for Night Clock" }).click();
-				await press(page, "More for Night Clock");
 			}
 			await twice(page, name, part);
 		}
@@ -542,16 +549,20 @@ test("news that takes many words can be read to its end", async ({ page }) => {
 	await press(page, "Store");
 	await findStarter(page);
 	await press(page, "Install");
-	await press(page, "Install");
 	await whole(page, reason);
 	await shot(page, "install-failed-long");
+	await expect(page.getByRole("button", { name: "Read all" })).toHaveCount(0); // It is all there already.
+	const longer = "A fault that takes more words than one screen holds. ".repeat(11).slice(0, 600 - end.length) + end;
+	instead.catalog_install = async () => ({ error: longer, code: "restore_failed" });
+	await press(page, "Back");
+	await press(page, "Install");
 	await press(page, "Read all");
+	await press(page, "Next page");
 	await expect(page.locator(".fyh")).toContainText("were not put back.");
 	const gone = "This plugin was removed while its update was on the way, so the update was not installed.";
 	instead.catalog_install = async () => ({ error: gone, code: "removed" });
 	await press(page, "Back");
 	await press(page, "Back");
-	await press(page, "Install");
 	await press(page, "Install");
 	await whole(page, gone);
 	await expect(page.getByRole("button", { name: "Install", exact: true })).toBeVisible();
@@ -577,8 +588,6 @@ test("news that takes many words can be read to its end", async ({ page }) => {
 	await press(page, "Plugins");
 	await page.getByRole("button", { name: /^Night Clock/ }).click();
 	await page.getByRole("button", { name: "More for Night Clock" }).click();
-	await expect(page.getByText("Running on this headset")).toBeVisible();
-	await press(page, "More for Night Clock");
 	await press(page, /^Remove/);
 	await press(page, "Remove");
 	await whole(page, left + "the disk is full");
@@ -632,6 +641,10 @@ test("without a connection the line under the list is whole on every page, and t
 				await press(page, "Refresh");
 				await expect(page.getByText(line)).toBeVisible();
 				await shot(page, "offline-page-2" + (hold ? "-old" : ""));
+				/* Decky's list has the last row of the first page (design/easy-decky.md): one more page in the middle. */
+				await press(page, "Next page");
+				await expect(page.getByText("Saved list")).toBeVisible();
+				await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
 				await press(page, "Next page");
 				await expect(page.getByRole("button", { name: "Next page" })).toHaveCount(0);
 				await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
@@ -692,9 +705,11 @@ test("settings save, explain failures and reach every older page and back", asyn
 	await press(page, "Settings");
 	await shot(page, "settings");
 	await press(page, /^Updates/);
-	await press(page, "Check every day", "switch");
+	const asks = page.getByText("Asks GitHub. No data about you");
+	await expect(asks).toBeVisible();
+	expect(await asks.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
 	await press(page, "Framey updates", "switch");
-	expect((await backend.call("state_get")).prefs.notify_loader).toBe(true);
+	expect((await backend.call("state_get")).prefs.notify_loader).toBe(false);
 	await press(page, "Check for updates");
 	await expect(page.getByText(/Could not check/)).toBeVisible();
 	await fits(page);

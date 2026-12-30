@@ -20,12 +20,14 @@
 		"A catalog is a list of plugins that anyone can make. Framey does not check what is on it. A plugin can do anything you can do on this headset, so only use the address of someone you trust.";
 	const RISK =
 		"This plugin can do anything you can do on this headset. Install it only if you trust where it comes from.";
+	/* The same where there is little room. */
+	const RISK_BRIEF = "This plugin can do anything you can do on this headset. Install it only if you trust it.";
 	const copy = (label, values, tone = "soft", extra = {}) =>
 		[]
 			.concat(values || [])
 			.filter(Boolean)
 			.map(value => Object.assign({ label, tone }, extra, typeof value === "string" ? { copy: value } : value));
-	const when = seconds => new Date(seconds * 1000).toLocaleString();
+	const when = seconds => new Date(seconds * 1000).toLocaleString(core.dates && core.dates());
 	/* What was recorded on a real headset. The service says so only for exactly this build, and only that counts. */
 	const tested = item => {
 		const known = object(item.frame_tests),
@@ -360,7 +362,7 @@
 		};
 		const confirmPieces = () => [
 			...plan.pieces,
-			...copy("Permissions warning", RISK, "text"),
+			...copy("Permissions warning", plan.risk || RISK, "text"),
 			{ label: plan.confirmLabel, button: plan.confirm, run: confirm(plan), primary: true, hand: plan.hand },
 			{ label: plan.cancelLabel, button: "Cancel", run: details },
 		];
@@ -515,6 +517,9 @@
 			cancelPiece,
 			job: core.storeJob,
 			RISK,
+			RISK_BRIEF,
+			/* The question shows plan.fetches by itself. Decky support is updated separately and asks for this mark. */
+			namesFetches: true,
 		}),
 	});
 })();

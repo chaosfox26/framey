@@ -6,6 +6,7 @@ import json
 import pathlib
 import re
 import sys
+import time
 import unittest
 import zipfile
 
@@ -553,6 +554,8 @@ class AutoCheckTests(Base):
         notices = [e for e in page.events() if e[1] == "notice"]
         self.assertEqual(len(notices), 1)
         self.assertIn("open:modules", json.dumps(notices[0]))
+        await fy.note_read(notices[0][2]["note"])
+        s = fy.settings()
         self.assertEqual(bar.exprs()[-1], "window.FYBar&&FYBar.badge(1)")
         self.assertEqual((loader.dir / "main.js").read_text(), "OLD")
         fy.mono = lambda: 0
@@ -567,14 +570,22 @@ class AutoCheckTests(Base):
         loader.net.json("chaosfox26/framey/releases/latest", release("v1.0.2"))
         loader.net.commit("chaosfox26", "framey", "v1.0.2", (loader.root / ".version").read_text())
         loader.net.commit("o", "a", "HEAD", OLD)
+        self.assertTrue(fy.pref("autocheck"), "on from the start")
         await fy.panel(True)
         await asyncio.sleep(0.2)
-        self.assertEqual(loader.net.calls, [])
-        self.assertIsNone(fy.updates)
+        self.assertEqual(loader.net.calls, [], "the very first look is left to the clock")
+        await loader.core("prefs_set", {"autocheck": False})
+        await fy.panel(True)
+        await asyncio.sleep(0.2)
+        self.assertEqual(loader.net.calls, [], "turned off, nobody looks")
         await loader.core("prefs_set", {"autocheck": True})
         fy.updates.disarm()
+        two_days_ago = int(time.time()) - 2 * 86400
+        settings = fy.settings()
+        settings["updates"]["last"] = two_days_ago
+        fy.save(settings)
         await fy.panel(True)
-        self.assertTrue(await H.settle(lambda: fy.settings()["updates"]["last"] > 0))
+        self.assertTrue(await H.settle(lambda: fy.settings()["updates"]["last"] > two_days_ago))
         calls = len(loader.net.calls)
         await fy.panel(True)
         await asyncio.sleep(0.3)

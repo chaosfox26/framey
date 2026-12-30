@@ -97,6 +97,20 @@ test("the window runs the plugin itself only when it has no room", async t => {
 	const outside = await mount(() => ({ room: false }));
 	assert.equal(loads, 1);
 	assert.equal(outside.spot(), null);
+	/* It was on its way, and then it had no room after all. */
+	const says = [{ room: true, why: "It is starting." }, { room: false }, { room: false }];
+	const late = await mount(() => says.shift());
+	assert.deepEqual([loads, late.container.textContent], [0, "It is starting."]);
+	await late.ears.event[1]();
+	await new Promise(setImmediate);
+	assert.deepEqual([loads, late.spot(), late.ears.event], [1, null, null]);
+	const closed = [{ room: true, why: "" }, { room: false }];
+	const gone = await mount(() => closed.shift());
+	const hears = gone.ears.event[1];
+	gone.handle.dispose();
+	await hears();
+	await new Promise(setImmediate);
+	assert.equal(loads, 0, "its page has closed meanwhile");
 	const older = await mount(() => assert.fail("not asked"), { rooms: undefined, request: async () => ({}) });
 	assert.equal(loads, 1);
 	assert.equal(older.spot(), null);

@@ -213,7 +213,8 @@
 			if (typeof name !== "string" || !NAME.test(name)) return;
 			const info = { name, dropped: dropped | 0, open: framey.panelOpen, tab: privateApi.tab() };
 			if (plugin === "_core") {
-				if (name === "notice") invokeSafely("api.notification_failed", () => framey.notify(payload));
+				const say = payload?.note && privateApi.keepNote ? privateApi.keepNote : framey.notify;
+				if (name === "notice") invokeSafely("api.notification_failed", () => say(payload));
 				core.emit(name, payload, info);
 				return;
 			}
@@ -287,16 +288,28 @@
 				if (langs.size >= 16) return 0;
 				langs.set(l, new Map());
 			}
-			const d = langs.get(l);
+			const d = langs.get(l),
+				most = plugin === "core" ? 6000 : 2000;
 			let n = 0;
 			for (const k of Object.keys(dict)) {
-				if (typeof dict[k] !== "string" || k.length > 128 || (d.size >= 2000 && !d.has(k))) continue;
+				if (typeof dict[k] !== "string" || k.length > 128 || (d.size >= most && !d.has(k))) continue;
 				d.set(k, dict[k].slice(0, 1024));
 				n++;
 			}
 			return n;
 		};
 		privateApi.str = (lang, dict) => addStr("core", lang, dict);
+		/* A word of Framey's own, also for files that are brought in later and get no public Framey. If the list itself did
+		   not load, "h.try_again" still reads "Try again", and what belongs in its gaps follows. */
+		privateApi.word = (key, vars) => {
+			const said = I18N.t("core", key, vars);
+			if (said !== key) return said;
+			const plain = key.slice(key.indexOf(".") + 1).replace(/_/g, " ");
+			const gaps = Object.values(vars || {}).join(", ");
+			return plain.charAt(0).toUpperCase() + plain.slice(1) + (gaps && ": " + gaps);
+		};
+		privateApi.listIn = lang => (strings.get("core") || new Map()).get(norm(lang)) || new Map();
+		privateApi.wordsIn = lang => [...privateApi.listIn(lang).keys()];
 		const chain = plugin => {
 			const l = norm(I18N.lang());
 			const p = framey.plugins.find(x => x.id === plugin);
@@ -383,7 +396,7 @@
 				else i++;
 			}
 		};
-		const close = (r, reason, silent) => {
+		const close = (r, reason, silent, byHand) => {
 			const i = ns.vis.indexOf(r);
 			const j = ns.q.indexOf(r);
 			if (i < 0 && j < 0) return;
@@ -397,10 +410,12 @@
 				ns.host = null;
 			}
 			if (!silent && r.onclose) {
-				invokeSafely("api.notification_failed", () => r.onclose(reason));
+				invokeSafely("api.notification_failed", () =>
+					r.p === null ? r.onclose(reason, byHand === true) : r.onclose(reason),
+				);
 			}
 		};
-		const pick = (r, a) => {
+		const pick = (r, a, byHand) => {
 			/* Framey's own message is about a new Framey, so it leads to the button that updates it. */
 			const place = { "open:settings": { tab: "settings", section: "check" }, "open:modules": { tab: "plugins" } }[
 				a.id
@@ -411,7 +426,7 @@
 			if (r.onaction) {
 				invokeSafely("api.notification_failed", () => r.onaction(a.id));
 			}
-			close(r, "action");
+			close(r, "action", false, byHand);
 		};
 		const draw = r => {
 			const b = mk(
@@ -425,7 +440,7 @@
 					mk(
 						"div",
 						"font-size:16px;line-height:20px;color:#a9a9bd;overflow-wrap:anywhere",
-						"From your plugin: " + r.from,
+						privateApi.say("From your plugin: " + r.from),
 					),
 				);
 			const h = mk("div", "display:flex;gap:10px;align-items:center;font-weight:700;font-size:22px");
@@ -440,11 +455,11 @@
 			r.acts.forEach(a =>
 				row.append(
 					btn(a.label, ev => {
-						if (__trusted(ev)) pick(r, a);
+						if (__trusted(ev)) pick(r, a, __trusted(ev, true));
 					}),
 				),
 			);
-			row.append(btn(I18N.t("core", "notify.dismiss"), () => close(r, "dismiss")));
+			row.append(btn(I18N.t("core", "notify.dismiss"), ev => close(r, "dismiss", false, __trusted(ev, true))));
 			b.append(row);
 			return b;
 		};
@@ -456,11 +471,12 @@
 		};
 		const notify = (p, pid, o, from) => {
 			o = o && typeof o === "object" ? o : {};
-			const title = cut(o.title, 80);
-			const body = cut(o.body, 400);
+			const say = words => (pid === "_core" ? privateApi.say(words) : words);
+			const title = cut(say(o.title), 80);
+			const body = cut(say(o.body), 400);
 			if (!title && !body) return { id: 0, dismiss: noop };
 			const acts = (Array.isArray(o.actions) ? o.actions.slice(0, 16) : [])
-				.map(a => (a && typeof a === "object" ? { id: cut(a.id, 40), label: cut(a.label, 40) } : null))
+				.map(a => (a && typeof a === "object" ? { id: cut(a.id, 40), label: cut(say(a.label), 40) } : null))
 				.filter(a => a && a.id && a.label)
 				.slice(0, 3);
 			const d = Number(o.duration);

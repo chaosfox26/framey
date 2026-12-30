@@ -1,6 +1,7 @@
 """Coming from 1.0.1, a new Framey that never lasts a minute puts 1.0.1 back. Nobody else goes back by itself."""
 
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -145,6 +146,19 @@ class WentBackTests(MinuteCase):
                 fault.assert_awaited_once_with("first")
                 self.assertFalse(self.page.exists())
         self.assertTrue(await self.crash(), "and the next start tries again")
+
+    async def test_the_page_speaks_the_chosen_language_and_is_there_when_that_part_is_broken(self):
+        for german in ({self.part.WORDS[0]: "Größer", self.part.NAME: "Zurück"}, None):
+            answer = {"return_value": german} if german else {"side_effect": RuntimeError("made up")}
+            with self.subTest(german), mock.patch.object(self.fy, "spoken_all", **answer):
+                self.part.leave_page(self.fy.host)
+            about = json.loads((self.page / "plugin.json").read_text())
+            self.assertEqual(about["name"], "Zurück" if german else "Framey went back")
+            script = (self.page / "main.js").read_text()
+            self.assertIn(json.dumps("Größer" if german else self.part.WORDS[0]), script)
+            self.assertIn(self.part.WORDS[1], script, "what nobody translated is English")
+            await self.start()
+            self.assertFalse(self.page.exists(), "and it goes with the next new Framey")
 
     async def test_the_next_new_framey_removes_the_page_but_nothing_of_a_person(self):
         for words in (self.part.WORDS, ("What another version said.",)):

@@ -15,8 +15,10 @@ from unittest import mock
 
 import test_decky_before_the_yes as before
 import test_decky_question as asking
+import fy_rooms  # noqa: E402
 from decky_runtime import install, renewal, runtime, update, wrapper
-from decky_runtime.steam import answers, home, shown
+from decky_runtime.steam import decky_plugins
+from inside_steam import answers, home
 from fy_catalog import CatalogError
 
 SAME = asking.GAMES + "; other()"
@@ -167,8 +169,8 @@ class AnUpdateIsNoWayAroundTheQuestion(Case):
         self.assertIn(home.OTHER, self.answers().read_text())
         real = update.prepare
 
-        async def linked(folder, data, receipt):
-            package = await real(folder, data, receipt)
+        async def linked(host, folder, *rest):
+            package = await real(host, folder, *rest)
             (package / "vendor/decky/dist/part.js").symlink_to("/nowhere")
             return package
 
@@ -281,7 +283,7 @@ class TodaysFilesAroundAnOlderPlugin(Case):
         (self.fy.PLUGINS / "later").mkdir()
 
         async def ends():
-            runtime._ROOMS.pop(self.fy.host, None)
+            fy_rooms._ROOMS.pop(self.fy.host, None)
             with mock.patch.object(renewal, "renew", renew), contextlib.suppress(Ended):
                 await runtime._renew(self.fy.host)
 
@@ -289,8 +291,8 @@ class TodaysFilesAroundAnOlderPlugin(Case):
         self.assertEqual(seen, [True])
 
     def kept_for_todays_files(self):
-        code = shown.read(self.folder).mark
-        kept = answers.Answers(runtime.rooms(self.fy.host).answers.path)  # As it lies on the disk
+        code = decky_plugins.read(self.folder).mark
+        kept = answers.Answers(fy_rooms.rooms(self.fy.host).answers.path)  # As it lies on the disk
         return not kept.waits("clock", code)
 
 
@@ -313,7 +315,7 @@ class WhenItIsAsked(Case):
     async def test_an_answer_that_cannot_be_kept_changes_nothing(self):
         await self.begin()
         self.fy.host.log = lambda *words: None
-        kept = runtime.rooms(self.fy.host).answers
+        kept = fy_rooms.rooms(self.fy.host).answers
         with (
             mock.patch.object(kept, "_save", lambda: False),
             mock.patch.object(update, "_end", wraps=update._end) as ended,

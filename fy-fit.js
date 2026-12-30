@@ -6,19 +6,28 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || core.fit) return;
 	const obj = value => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
-	const SHORT = { bad: "Won't work", likely: "Should work", ask: "Not checked", good: "Running" };
+	const T = core.word;
+	const SHORT = { bad: "f.will_not_work", likely: "f.should_work", ask: "f.not_checked", good: "f.running" };
+	const LABEL = { good: "f.running_here", likely: "f.should_work_here", ask: "f.not_checked_here" };
+	/* The service's own words, in English whatever Framey speaks, and what a newcomer reads instead. */
 	const PLAIN = [
-		[/not found on GitHub|GitHub could not find/, "Could not check. No release was found."],
-		[/signed privileged setup/, "The Framey app for your computer adds this one."],
-		[/protected update action/, "The Framey app for your computer updates this one."],
-		[/^network error/, "Framey could not reach the internet. Check your connection."],
-		[/^timed out/, "The answer took too long. Try again."],
+		[/not found on GitHub|GitHub could not find/, "f.no_release_found"],
+		[/signed privileged setup/, "f.the_app_adds_it"],
+		[/protected update action/, "f.the_app_updates_it"],
+		[/^network error/, "f.no_internet"],
+		[/^timed out/, "f.took_too_long"],
 	];
+	/* Dates in the chosen language. In English they stay as this headset writes them. */
+	core.dates = () => (framey.i18n.lang() === "en" ? undefined : framey.i18n.lang());
 	core.plain = words => {
+		const said = core.say(words);
+		if (said !== words) return said;
 		const known = PLAIN.find(([pattern]) => pattern.test(words));
 		return known
-			? known[1]
-			: words.replace(/\[Errno 28\] No space left on device/, "the disk is full").replace(/\[Errno \d+\] /g, "");
+			? T(known[1])
+			: words
+					.replace(/\[Errno 28\] No space left on device/, () => T("f.the_disk_is_full"))
+					.replace(/\[Errno \d+\] /g, "");
 	};
 	core.fit = (item, installed) => {
 		const compat = obj(item.compat),
@@ -29,31 +38,27 @@
 			needsNew = said("needs Framey ") || said("needs API generation "),
 			needsOld = said("supports Framey up to ");
 		const platforms = Array.isArray(item.platform) ? item.platform.length : item.platform;
-		if (compat.badge === "name") lines.push(["bad", "Has the same name as a part of Framey"]);
-		else if (chip) lines.push(["bad", "Made for a different kind of device"]);
-		else if (compat.state === "ok" && platforms) lines.push(["good", "Made for this headset's chip"]);
-		else lines.push(["ask", "Doesn't say if it fits this headset"]);
+		if (compat.badge === "name") lines.push(["bad", T("f.same_name_as_framey")]);
+		else if (chip) lines.push(["bad", T("f.for_another_device")]);
+		else if (compat.state === "ok" && platforms) lines.push(["good", T("f.for_this_chip")]);
+		else lines.push(["ask", T("f.device_not_said")]);
 		const version = (/Framey (?:up to )?([\w.+-]+)/.exec(needsNew || needsOld || "") || [])[1];
-		if (needsNew)
-			lines.push([
-				"bad",
-				version ? "Made for Framey " + version + " or newer" : "Uses parts this Framey does not have",
-			]);
-		else if (needsOld) lines.push(["bad", "Made for Framey " + version + " or older"]);
+		if (needsNew) lines.push(["bad", version ? T("f.or_newer", { v: version }) : T("f.missing_parts")]);
+		else if (needsOld) lines.push(["bad", T("f.or_older", { v: version })]);
 		else if (compat.state === "ok" && (item.api || Object.keys(obj(item.framey)).length))
-			lines.push(["good", "Works with your version of Framey"]);
-		else lines.push(["ask", "Doesn't say which Framey it needs"]);
+			lines.push(["good", T("f.works_with_yours")]);
+		else lines.push(["ask", T("f.version_not_said")]);
 		if (compat.state === "incompatible" && !lines.some(x => x[0] === "bad"))
-			lines[0] = ["bad", "Its compatibility details are broken"];
+			lines[0] = ["bad", T("f.details_are_broken")];
 		const blocked = installed && item.decky_runtime_available === false;
-		if (blocked) lines.push(["bad", "Needs Decky plugins turned on"]);
-		else if (installed && item.fail) lines.push(["ask", "It stopped, so nobody knows yet"]);
-		else if (installed && item.paused) lines.push(["ask", "Paused while safe mode is on"]);
-		else if (installed && item.waiting) lines.push(["ask", "Not started yet"]);
+		if (blocked) lines.push(["bad", T("f.needs_decky")]);
+		else if (installed && item.fail) lines.push(["ask", T("f.it_stopped")]);
+		else if (installed && item.paused) lines.push(["ask", T("f.paused")]);
+		else if (installed && item.waiting) lines.push(["ask", T("f.not_started")]);
 		else if (installed && item.enabled && lines.some(x => x[0] === "bad"))
-			lines.push(["ask", "Turned on, but it may not do anything"]);
-		else if (installed && item.enabled) lines.push(["good", "No problems reported"]);
-		else lines.push(["ask", "Nobody has recorded a test in VR"]);
+			lines.push(["ask", T("f.on_but_may_do_nothing")]);
+		else if (installed && item.enabled) lines.push(["good", T("f.no_problems")]);
+		else lines.push(["ask", T("f.no_test_in_vr")]);
 		const status = lines.some(x => x[0] === "bad")
 			? "bad"
 			: lines[2][0] === "good"
@@ -62,19 +67,20 @@
 					? "likely"
 					: "ask";
 		/* When only Framey's version is in the way, that is what to say. The headset is fine. */
-		const framey = chip ? "" : needsNew ? "Needs a newer Framey" : needsOld ? "Made for an older Framey" : "";
-		const label = {
-			bad:
-				framey ||
-				(compat.badge === "name"
-					? "Cannot run"
-					: compat.state === "incompatible"
-						? "Won't work on this headset"
-						: "Not working right now"),
-			good: "Running on this headset",
-			likely: "Should work on this headset",
-			ask: "Not checked on Frame",
-		}[status];
-		return { status, label, short: framey || SHORT[status], lines, wantsNewer: !chip && !!needsNew };
+		const tooOld = chip ? "" : needsNew ? "f.needs_a_newer_framey" : needsOld ? "f.made_for_an_older_framey" : "";
+		const whyNot =
+			tooOld ||
+			(compat.badge === "name"
+				? "f.cannot_run"
+				: compat.state === "incompatible"
+					? "f.will_not_work_here"
+					: "f.not_working_now");
+		return {
+			status,
+			label: T(status === "bad" ? whyNot : LABEL[status]),
+			short: T(tooOld || SHORT[status]),
+			lines,
+			wantsNewer: !chip && !!needsNew,
+		};
 	};
 })();

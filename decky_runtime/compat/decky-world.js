@@ -10,6 +10,7 @@ const createFrameyDeckyWorld = function ({
 	fetchNoCors,
 }) {
 	function instrument(realm) {
+		"use strict"; // So that "this" is empty, and not the window of this code, when a plugin names no window.
 		const timeoutIntervalTimers = new Map();
 		for (const [start, stop, repeat] of [
 			["setTimeout", "clearTimeout", false],
@@ -69,11 +70,13 @@ const createFrameyDeckyWorld = function ({
 			if (index !== -1) entries.splice(index, 1);
 			if (!entries.length) registrations.delete(owner);
 		};
+		/* A plugin that writes addEventListener(...) without "window." means its own window. The browser knows that by
+		 * itself. Here it has to be said, or it would be the window that Framey's code runs in: Steam's. */
 		target.addEventListener = function (name, listener, init) {
-			add.call(this, name, listener, init);
+			const owner = this ?? realm;
+			add.call(owner, name, listener, init);
 			if (!listener) return;
-			const owner = this,
-				event = String(name),
+			const event = String(name),
 				useCapture = capture(init);
 			let entries = registrations.get(owner);
 			if (!entries) registrations.set(owner, (entries = []));
@@ -88,13 +91,14 @@ const createFrameyDeckyWorld = function ({
 			resources.add(entry.cleanup);
 		};
 		target.removeEventListener = function (name, listener, init) {
-			remove.call(this, name, listener, init);
+			const owner = this ?? realm;
+			remove.call(owner, name, listener, init);
 			const event = String(name),
 				useCapture = capture(init);
 			const entry = registrations
-				.get(this)
+				.get(owner)
 				?.find(entry => entry.event === event && entry.listener === listener && entry.capture === useCapture);
-			if (entry) release(this, entry);
+			if (entry) release(owner, entry);
 		};
 		const createURL = realm.URL.createObjectURL.bind(realm.URL),
 			revokeURL = realm.URL.revokeObjectURL.bind(realm.URL);

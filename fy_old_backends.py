@@ -257,6 +257,12 @@ class Old:
             del self._keepers[pid]
             self._count()
 
+    def coming(self):
+        """Is one of them still on its way, or waiting for room?"""
+        return any(
+            self.sup._ws[pid].state != "ready" for pid in self._keepers if pid in self.sup._ws
+        )
+
     async def _keep(self, w):
         tries = 0
         while self.sup._ws.get(w.pid) is w and not self.sup._closed:

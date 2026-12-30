@@ -13,6 +13,10 @@
 	style.textContent =
 		".fy-bb>.fy-bdg{position:absolute;right:8px;top:8px;width:10px;height:10px;border-radius:50%;background:#ffb347;box-shadow:0 0 0 2px rgba(8,8,16,.92);pointer-events:none}";
 	document.head.append(style);
+	const updates = () => {
+		const words = count === 1 ? "Framey, 1 update" : "Framey, {n} updates";
+		return ((window.FY_SAID || {})[words] || words).replace("{n}", String(count));
+	};
 	const renderBadge = () => {
 		if (disposed) return;
 		const button = bar.button;
@@ -27,10 +31,7 @@
 			dot = badge;
 		}
 		if (count <= 0 && !words && dot) dot.remove();
-		button.setAttribute(
-			"aria-label",
-			words ? "Framey. " + words : count > 0 ? "Framey, " + count + (count === 1 ? " update" : " updates") : "Framey",
-		);
+		button.setAttribute("aria-label", words ? "Framey. " + words : count > 0 ? updates() : "Framey");
 	};
 	const originalSet = bar.set;
 	bar.set = on => {

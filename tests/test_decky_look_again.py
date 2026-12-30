@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decky_runtime.compat import decky_flags
-from decky_runtime.steam import ready
+from inside_steam import ready
 
 NAME = "Quick Launch"
 

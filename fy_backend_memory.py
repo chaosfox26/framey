@@ -4,7 +4,8 @@ Linux ends the whole service, Framey included, when it passes its limit. So ever
 a share, and all shares together with Framey stay under SERVICE_MB. A backend that wants more
 than its share fails by itself. Nothing here runs unless a backend starts, stops or runs out.
 
-Front door: MemoryShares, with fits, rests_first, share, look, lend, ran_out, call_ran_out and forget. Its workers have a
+Front door: MemoryShares, with fits, rests_first, share, look, lend, ran_out, call_ran_out, fetched,
+gives and forget. Its workers have a
 `pid` (the plugin), an `os_pid` (None until it runs) and `lim["memory_mb"]`, the most it may grow
 by. For rests_first also `meta["name"]`, `used` (higher means used later) and, when the worker
 reports it, `jobs`: how many jobs the plugin runs by itself. `cut_short` is explained there.
@@ -15,8 +16,12 @@ is shared once for the service but shows it for each process, so for them only t
 
 Programs that plugins start have no limit of their own, as in 1.0. While there is swap for one, the plugins keep
 their shares beside it: Linux moves what nobody has used for longest to swap. Without swap it counts as in use.
+
+Programs that Framey fetched itself (`lim["programs_count"]`) always count in full, with what of them lies in swap:
+Framey answers for these. `fetched` says when one has to end, and fy_backend_programs ends it.
 """
 
+import collections
 import os
 import re
 import time
@@ -44,6 +49,11 @@ START_MB = 18  # What a backend uses before its plugin does anything, until we h
 WORK_FIRST = 30  # Seconds a plugin may work after a start before it can be rested for another.
 OWN_THREADS = 2  # What Framey's part of every backend runs: the plugin's loop and a reader.
 GROWTH_MB = 6  # The least room to work in. A backend that needs more is given it, see ran_out.
+# A program that a plugin runs: `mb` in memory, `swap` MB in swap, the plugin's worker, and which process it is.
+Program = collections.namedtuple("Program", "mb swap owner number began name")
+# What programs that count in full take (`mb`), and the largest. `over`: MB missing for the least room of every plugin
+# below ALMOST_MB. `held`: MB that Linux counts for the whole service now.
+Fetched = collections.namedtuple("Fetched", "mb largest over held")
 RAN_OUT = re.compile(r"\bMemoryError\b|can't start new thread|Cannot allocate memory")
 
 
@@ -83,6 +93,7 @@ class MemoryShares:
         self.apart = 0
         # The most MB that programs of one plugin count with, and whose they are.
         self.counted = 0, None
+        self.whole = 0  # MB of the programs that count in full.
         # MB used by neither Framey, its plugins nor their programs, such as files kept in memory.
         self.files = 0
         self.full = None  # Why nothing would fit even if every other plugin rested.
@@ -180,7 +191,8 @@ class MemoryShares:
         workers.sort(key=lambda w: (extra >= 0 or not self._is_loading(w), w.lim["memory_mb"]))
         for number, w in zip(range(len(workers), 0, -1), workers):
             need = self._need(w)
-            least = 0 if self._is_loading(w) else 1 - need
+            # Beside a program that counts in full each keeps its least room: when that is too much, the program ends.
+            least = 0 if self._is_loading(w) or self.whole else 1 - need
             more = max(least, min(extra / number, w.lim["memory_mb"] - need))
             extra -= more
             self.alone[w.pid] = min(w.lim["memory_mb"], everything - used[w.pid])
@@ -498,19 +510,51 @@ class MemoryShares:
         if stat is None:
             return FRAMEY_MB
         own = (self._held(w, "RssAnon") or 0 for w in workers if w.os_pid is not None)
-        theirs = {}
-        for mb, w in self._programs(workers):
-            theirs[w.pid] = theirs.get(w.pid, (0,))[0] + mb, w
-        held = sum(mb for mb, _ in theirs.values())
+        theirs, held, whole, swapped = {}, 0, 0, 0
+        for one in self._programs(workers):
+            mb = one.mb
+            if self._counts(one.owner):
+                mb += one.swap
+                whole, swapped = whole + mb, swapped + one.swap
+            else:
+                held += mb
+            theirs[one.owner.pid] = theirs.get(one.owner.pid, (0,))[0] + mb, one.owner
         self.apart = min(held, max(0, self._spare_swap())) if held else 0
-        most, whose = max(theirs.values(), key=lambda one: one[0], default=(0, None))
-        self.counted = min(most, held - self.apart), whose
-        outside = stat["anon"] + stat["shmem"] - sum(own) - self.apart
-        self.files = outside - (held - self.apart) - FRAMEY_MB
+        most, whose = self._largest(one for one in theirs.values() if not self._counts(one[1]))
+        full = self._largest(one for one in theirs.values() if self._counts(one[1]))
+        self.counted = self._largest([(min(most, held - self.apart), whose), full])
+        self.whole = whole
+        outside = stat["anon"] + stat["shmem"] + swapped - sum(own) - self.apart
+        self.files = outside - (held - self.apart) - whole - FRAMEY_MB
         return max(FRAMEY_MB, outside)
 
+    def _counts(self, w):
+        return w.lim.get("programs_count", False)
+
+    def _largest(self, found):
+        return max(found, key=lambda one: one[0], default=(0, None))
+
+    def gives(self, w):
+        """MB that are free once this backend rests."""
+        return (self._used([w]) or {w.pid: 0})[w.pid] + self._claim(w)
+
+    def fetched(self, workers):
+        """A Fetched, or None while no program runs that counts in full. `over` is 0 while use cannot be read."""
+        if not any(map(self._counts, workers)):
+            return None
+        programs = [one for one in self._programs(workers) if self._counts(one.owner)]
+        if not programs:
+            return None
+        self.full = None
+        largest = max(programs, key=lambda one: one.mb + one.swap)
+        outside, used = self._framey(workers), self._used(workers)
+        if used is None:
+            return Fetched(self.whole, largest, 0, 0)
+        everything = outside + sum(used.values()) + sum(map(self._claim, workers))
+        return Fetched(self.whole, largest, everything - ALMOST_MB, self._total() or 0)
+
     def _programs(self, workers):
-        """[(MB, worker)] for each program that these started. Only the service's own processes: its numbers have no others."""
+        """A Program for each that these started. Only the service's own processes: its numbers have no others."""
         try:
             with open(self._group() + "/cgroup.procs") as f:
                 kin = {
@@ -522,15 +566,12 @@ class MemoryShares:
         backends = {w.os_pid: w for w in workers if w.os_pid is not None}
         found = []
         for number, w in fy_backend_kin.descended(backends, kin).items():
-            held = self._own_part(number)
-            # Still the same program.
-            if held and fy_backend_kin.of(number, self.proc).began == kin[number].began:
-                found.append((held, w))
+            parts, one = self._parts(number), kin[number]
+            # Still the same program. Pss: what Linux counts for it alone, with its part of what it shares.
+            if parts and fy_backend_kin.of(number, self.proc).began == one.began:
+                mb, swap = parts.get("Pss_Anon", 0), parts.get("SwapPss", 0)
+                found.append(Program(mb, swap, w, number, one.began, one.name))
         return found
-
-    def _own_part(self, number):
-        """MB that Linux counts for this process alone, with its part of what it shares, or None."""
-        return self._parts(number).get("Pss_Anon")
 
     def _parts(self, number):
         """MB of this process by Linux's own names, or nothing."""

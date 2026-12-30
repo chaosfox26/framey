@@ -377,7 +377,9 @@ test("what a plugin may use is found under More, and taken back there", async t 
 		home_list: { devices: [{ key: "lamp", name: LAMP.name, address: LAMP.address, label: "your lamp" }] },
 	});
 	await more(env);
-	assert.ok(env.find("Devices at home"), "also on the plugin's first screen");
+	assert.ok(env.find("Devices at home"), "in the list behind the dots");
+	await env.press("Back");
+	assert.ok(env.find("Devices at home"), "also on the plugin's card");
 	await env.press(/^More for/);
 	await env.press("Devices at home");
 	assert.match(env.said(), /Living room lamp/);
@@ -405,7 +407,7 @@ test("a plugin that names no device has no such line", async t => {
 	const env = await begin(t, { list: [plugin("switch", "Lamp Switch")] });
 	await more(env);
 	assert.equal(env.find("Devices at home"), undefined);
-	await env.press(/^More for/);
+	await env.press("Back");
 	assert.equal(env.find("Devices at home"), undefined);
 });
 

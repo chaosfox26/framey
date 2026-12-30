@@ -10,7 +10,7 @@ t("shows installed identity from the runtime and the loader, and 'Not checked ye
   assert.ok(c.text().includes("Version 1.1.0. Build 1234567"));
   assert.ok(c.text().includes("Not checked yet"));
   c.go("Preferences");
-  assert.ok(c.text().includes("Language: English. No other languages are available yet."));
+  assert.ok(c.text().includes("Choose the language in Settings, with the globe."));
 });
 
 t("check shows the candidate identity next to the installed one: tag, commit7, date, prerelease flag", async () => {
@@ -47,7 +47,7 @@ t("check: current, error and an older offer are all readable", async () => {
 t("channel is read-only text that says where to choose it; this window never writes it", async () => {
   const c = boot();
   await c.open();
-  assert.ok(c.text().includes("Update channel: stable. Choose it for Framey in Settings > Updates > Test versions."));
+  assert.ok(c.text().includes("Update channel: stable. Choose it in Settings > Updates, on the second page."));
   assert.ok(!c.has("Stable") && !c.has("Early test version"));
   const p = boot({ state_get: stateOf({ channel: "prerelease" }) });
   await p.open();
@@ -256,9 +256,9 @@ t("safe mode and developer mode are read-only text that name their files; Develo
   c.go("Preferences");
   assert.ok(c.text().includes("not protection"));
   assert.ok(c.text().includes("Safe mode is off."));
-  assert.ok(c.text().includes("~/.config/framey/safe"));
+  assert.ok(c.text().includes("Advanced, Start without plugins"));
   assert.ok(c.text().includes("Developer mode is off."));
-  assert.ok(c.text().includes("~/.config/framey/developer"));
+  assert.ok(c.text().includes("Advanced, Developer mode"));
   assert.ok(!c.has("Safe mode") && !c.has("Developer mode"));
   assert.ok(!c.has("Developer tools"));
   const d = boot({ state_get: stateOf({ dev: { enabled: true }, safe: true }) });
@@ -313,7 +313,7 @@ for (const kept of [false, true])
     assert.equal(c.has("Keep this version"), kept);
     await c.click("Use Framey 1.0.1");
     assert.ok(c.text().includes("Go back to Framey 1.0.1?"));
-    assert.ok(c.text().includes("choose Stock there first"));
+    assert.ok(c.text().includes("choose Stock in Fan Control first"));
     assert.equal(c.sent("loader_roll").length, 0);
     assert.ok(!c.has("Use Framey 1.0.1"), "a second press on the same words would skip the question");
     await c.click("Go back");

@@ -26,7 +26,8 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STEAM_PORT = 8080
 SYSTEM_PROGRAMS = frozenset(
-    ("sudo", "su", "pkexec", "systemctl", "loginctl", "systemd-run", "busctl", "steam", "steamos-update")
+    "sudo su pkexec systemctl loginctl systemd-run busctl steam steamos-update "
+    "steamos-enable-sshd steamos-devkit-mode".split()
 )
 LOOKUPS = ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo")
 WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND

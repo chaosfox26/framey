@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { ROOT } = require("./harness");
+const { SOURCE } = require("./decky-frontend.cjs");
 const status = Object.freeze({
 	installed: true,
 	enabled: true,
@@ -21,10 +22,7 @@ function install(env, options = {}) {
 	if (!options.styles) env.document.querySelectorAll("style").forEach(sheet => sheet.remove());
 	/* The bundle always brings the importer's list of plugins it holds back; here nobody is on it unless a test says so. */
 	if (!("FRAMEY_DECKY_HELD" in w)) w.FRAMEY_DECKY_HELD = {};
-	const source = ["known.js", "store.js"]
-		.map(name => fs.readFileSync(path.join(ROOT, "decky_runtime/frontend", name), "utf8"))
-		.join("\n");
-	const factory = w.Function(source + "\nreturn createFrameyDeckyStore;")();
+	const factory = w.Function(SOURCE + "\nreturn createFrameyDeckyStore;")();
 	K.optionalRuntime = {
 		invalidate() {},
 		store(context) {

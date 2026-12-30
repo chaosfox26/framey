@@ -72,7 +72,9 @@ test("native Store never resolves the optional Store provider or runtime status"
 	c.env.window.close();
 });
 test("disabled Decky Store explains the setting without catalog calls or provider execution", async () => {
-	const c = boot();
+	/* Turned off by the person. A headset that never had Decky support gets it by itself: see easy-decky.test.js. */
+	const off = { installed: true, enabled: false, requested_enabled: false, resting: false, phase: "disabled", error: null };
+	const c = boot({ decky_runtime_status: off });
 	let providers = 0;
 	c.K.optionalRuntime = {
 		store() {
@@ -88,7 +90,11 @@ test("disabled Decky Store explains the setting without catalog calls or provide
 		c.calls.some(r => r.method === "catalog_list" || r.method === "catalog_sources"),
 		false,
 	);
-	assert.match(c.box.textContent, /Decky support is off/);
+	assert.equal(
+		c.calls.some(r => r.method === "decky_runtime_enable"),
+		false,
+	);
+	assert.match(c.box.textContent, /Decky plugins are turned off/);
 	const settings = [...c.box.querySelectorAll('[role="button"]')].find(
 		n => n.getAttribute("aria-label") === "Decky settings",
 	);
@@ -161,7 +167,7 @@ test("an enabled runtime provider failure is unavailable rather than falsely swi
 	await settle();
 	assert.match(c.box.textContent, /Decky Store is unavailable/);
 	assert.match(c.box.textContent, /Runtime source could not be verified/);
-	assert.equal(c.box.textContent.includes("Decky support is off"), false);
+	assert.equal(c.box.textContent.includes("Decky plugins are turned off"), false);
 	c.env.window.close();
 });
 test("the open Decky Store starts again when its runtime is replaced, and says so when it is gone", async () => {
@@ -207,8 +213,13 @@ test("the open Decky Store starts again when its runtime is replaced, and says s
 	assert.match(c.box.textContent, /Decky list 2/, "a dead list must not stay on screen");
 	c.replies.decky_runtime_status = { ...enabled, installed: false, enabled: false, requested_enabled: false };
 	await retire();
-	assert.match(c.box.textContent, /Decky support is off/);
+	assert.match(c.box.textContent, /Decky plugins are turned off/);
 	assert.equal(opened.length, 2);
+	assert.equal(
+		c.calls.some(r => r.method === "decky_runtime_enable"),
+		false,
+		"what was just removed is not fetched again by itself",
+	);
 	c.env.window.Framey.pages.decky_store.leave();
 	c.replies.decky_runtime_status = enabled;
 	await retire();

@@ -59,7 +59,13 @@ SOURCES = {
 VERSION = re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\Z")
 TITLE = re.compile(r"Framey: [^\n]{1,100} problem")
 LEFT_OUT = re.compile(r"\[[a-z ]+ (?:removed|left out)\]")
-_opening = None
+NOT_OPENED = {
+    "opening": "A browser request is still pending. Use the existing draft or copy this report.",
+    "no_browser": "This page could not be opened on the headset. Copy the report and open Framey's issue page yourself.",
+    "browser_unavailable": "The browser could not be opened. Copy the report and open Framey's issue page yourself.",
+}
+PATIENCE = 3  # Seconds. A program that has not ended by then has opened the page, or will.
+_running = set()  # Those programs: some end only with the browser. They hold up nobody.
 _launching = False
 
 
@@ -214,50 +220,65 @@ def link_opener(host):
         return "/usr/bin/xdg-open"  # Reports matter most when a part of Framey is missing.
 
 
+async def in_steam(host, url):
+    try:
+        return await host.use("fy_links").in_steam(host, url)
+    except Exception:
+        return False
+
+
+def browser_there(host):
+    try:
+        return host.use("fy_platform").has_browser()
+    except Exception:
+        return True  # Nobody knows, so it is tried.
+
+
+async def browse(host, url):
+    """Open url on the headset. "steam" or "browser" says where, else it is the code of what went wrong."""
+    global _launching
+    if _launching:
+        return "opening"
+    _launching = True
+    try:
+        if await in_steam(host, url):
+            return "steam"
+        if not browser_there(host):
+            return "no_browser"
+        process = await asyncio.create_subprocess_exec(
+            link_opener(host),
+            url,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        ends = asyncio.create_task(process.wait())
+        _running.add(ends)
+        ends.add_done_callback(_running.discard)
+        done, _ = await asyncio.wait((ends,), timeout=PATIENCE)
+        return "browser_unavailable" if done and ends.result() != 0 else "browser"
+    except Exception:
+        return "browser_unavailable"
+    finally:
+        _launching = False
+
+
 async def report_open(host, arg=None):
-    global _opening, _launching
     result = await report_link(host, arg)
     if not result.get("url"):
         return dict(
             result,
             error=result.get("warning") or result.get("error") or "Copy the report to share later.",
         )
-    if _launching or _opening is not None and not _opening.done():
-        return dict(
-            result,
-            error="A browser request is still pending. Use the existing draft or copy this report.",
-            code="opening",
-        )
-    _launching = True
-    try:
-        process = await asyncio.create_subprocess_exec(
-            link_opener(host),
-            result["url"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        _opening = asyncio.create_task(process.wait())
-        done, _ = await asyncio.wait((_opening,), timeout=3)
-        if done and _opening.result() != 0:
-            return dict(
-                result,
-                error="The browser could not be opened. Copy the report and open Framey's issue page yourself.",
-                code="browser_unavailable",
-            )
-        return dict(
-            result,
-            requested=True,
-            notice="Browser request sent. Framey cannot confirm the page opened. Review and submit on GitHub; Framey has not created an issue.",
-        )
-    except Exception:
-        return dict(
-            result,
-            error="The browser could not be opened. Copy the report and open Framey's issue page yourself.",
-            code="browser_unavailable",
-        )
-    finally:
-        _launching = False
+    code = await browse(host, result["url"])
+    if code in NOT_OPENED:
+        return dict(result, error=NOT_OPENED[code], code=code)
+    return dict(
+        result,
+        requested=True,
+        in_steam=code == "steam",
+        notice="Browser request sent. Framey cannot confirm the page opened. Review and submit on GitHub; Framey has not created an issue.",
+    )
 
 
 METHODS = {"report_draft": report_draft, "report_link": report_link, "report_open": report_open}

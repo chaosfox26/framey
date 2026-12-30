@@ -92,13 +92,13 @@
 				tx(TITLE, T("m.res_title")),
 				col(v.good ? GOOD : WARN, k.rows && v.fullText ? v.fullText : v.text, 21, true),
 				k.rows && v.savedSummary && col(GREY, "Saved summary. Details from an earlier session may be shortened.", 17),
-				row(k.btn(T("c.back"), done)),
+				row(k.btn("c.back", done)),
 				!v.good && k.reportButton(reportContext(null, v.text, "management_batch_failed")),
 				...(k.rows && v.fullRows ? v.fullRows : v.rows).map(x =>
 					col(x[0] === "ok" ? GOOD : x[0] === "failed" ? BAD : GREY, x[1], 18),
 				),
 			);
-		const back = k.btn(T("c.back"), done);
+		const back = k.btn("c.back", done);
 		put(
 			out,
 			col(v.good ? GOOD : WARN, v.text, 21, true),

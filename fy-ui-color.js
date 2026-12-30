@@ -44,10 +44,10 @@
 		...shade("", 58),
 		...shade("light ", 78),
 		...shade("dark ", 34),
-		{ id: "#ffffff", label: "White" },
-		{ id: "#b8b8c4", label: "Light grey" },
-		{ id: "#6a6a7a", label: "Grey" },
-		{ id: "#000000", label: "Black" },
+		{ id: "#ffffff", label: core.say("White") },
+		{ id: "#b8b8c4", label: core.say("Light grey") },
+		{ id: "#6a6a7a", label: core.say("Grey") },
+		{ id: "#000000", label: core.say("Black") },
 	];
 
 	const color = (e, o, t) => {
@@ -72,8 +72,8 @@
 		};
 		/* The small window has room for one word beside the arrows. The whole name is still read out. */
 		const foot = (screen, label, short, onclick, primary) => {
-			const button = t.ui.button({ label, onclick, primary });
-			if (screen.small) button.textContent = short;
+			const button = t.ui.button({ label: core.say(label), onclick, primary });
+			if (screen.small) button.textContent = core.say(short);
 			button.classList.add("fy-co-f");
 			return button;
 		};
@@ -87,7 +87,7 @@
 				["Brightness", 100],
 			].map(([label, max], i) =>
 				t.ui.slider({
-					label,
+					label: core.say(label),
 					max,
 					value: parts[i],
 					oninput: value => {
@@ -140,7 +140,7 @@
 		const show = () => {
 			const named = items.find(x => x.id === o.value);
 			if (o.value) opener.say(named ? named.label : o.value, swatch(o.value));
-			else opener.say(items.length ? "Choose" : "Nothing to choose");
+			else opener.say(core.say(items.length ? "Choose" : "Nothing to choose"));
 			opener.button.disabled = !!o.disabled || !items.length;
 		};
 		show();

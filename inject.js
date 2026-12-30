@@ -174,6 +174,8 @@ const __FY = (() => {
 			"fetch",
 			"catalog_install",
 			"catalog_import",
+			"admin_give",
+			"admin_take_back",
 			"decky_runtime_enable",
 			"decky_runtime_remove",
 		]);
@@ -192,6 +194,9 @@ const __FY = (() => {
 		"own_make",
 		"own_ready",
 		"own_remove",
+		"language_set",
+		/* This one also waits for SteamOS's own program: WAIT in fy_remote.py. */
+		"remote_on",
 	]);
 	const limit = (plugin, method, to) =>
 		plugin !== "_core" ? (to || 50000) + 10000 : LONG.has(method) ? 600000 : READ.has(method) ? 55000 : 15000;
@@ -357,6 +362,7 @@ const __FY = (() => {
 		layers: "m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4",
 		sliders: "M5 4v16M12 4v16M19 4v16M2 8h6m1 8h6m1-8h6",
 		memory: "M7 7h10v10H7zM9 2v5m6-5v5M9 17v5m6-5v5M2 9h5m-5 6h5m10-6h5m-5 6h5",
+		globe: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM4 12h16M12 4c-5 5-5 11 0 16 5-5 5-11 0-16",
 		clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 8v4l3 2",
 		fan: "M11 10C6 5 9 1 13 3C17 4 16 8 14 10M14 11C20 9 23 14 19 17C16 20 13 17 12.500 14M10 13C8 19 2 19 2 14C2 10 6 9 10 11",
 		store: "M5 8h14l1 13H4L5 8Zm3 0V6a4 4 0 0 1 8 0v2",
@@ -459,13 +465,15 @@ const __FY = (() => {
 			scheduleTimeout(() => t.remove(), Math.min(ms || 2500, 60000));
 		},
 		fail(id, e) {
-			FY.toast("Module " + id + " failed: " + (e && e.message), 4000);
+			FY.toast(K.say("Module " + id + " failed: " + (e && e.message)), 4000);
 		},
 	};
 	FY.el = el;
 	FY.button = (text, css, fn) =>
 		tile("justify-content:center;font-weight:700;" + css, text, ev => __trusted(ev) && fn(ev), "button");
 	const K = {
+		/* The same words in the chosen language, once fy-said.js is there. Whoever shows Framey's own words asks here. */
+		say: words => words,
 		call: (method, arg) => send("_core", method, arg, TOK, "_core"),
 		post: (method, arg) => post(method, arg, TOK, "_core"),
 		pending: () => Object.keys(calls).length,

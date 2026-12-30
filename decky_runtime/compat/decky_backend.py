@@ -238,6 +238,7 @@ class DeckyBackend:
         emit=None,
         patch_registry=None,
         flag_rules=None,
+        program_started=None,
     ):
         # Constructors never import or execute the package.
         self.root = Path(root).resolve()
@@ -249,6 +250,7 @@ class DeckyBackend:
         self._ended = set()  # The hooks that this stop has begun.
         self.logger = logger
         self.emit = emit
+        self._program_started = program_started
         # Framey binds the fixed owned modules before any vendor import context.
         self._patch_registry = (
             _standalone("decky_patches") if patch_registry is None else patch_registry
@@ -268,8 +270,19 @@ class DeckyBackend:
         self._saved_path = None
         self._saved_env = None
         self._saved_bytecode = None
+        self._saved_output = None
+        self._saved_starts = None
         self._state = "new"
         self._api_version = 0
+
+    def _record(self):
+        """What the import wrote down about this plugin, beside Framey's wrapper; {} without it."""
+        try:
+            # The package lies in vendor/decky.
+            record = json.loads((self.root.parents[1] / "decky-provenance.json").read_bytes())
+        except (IndexError, OSError, ValueError):
+            return {}
+        return record if isinstance(record, dict) else {}
 
     def _fingerprint(self):
         """The package this plugin came from, as the import wrote it down, else "".
@@ -277,12 +290,27 @@ class DeckyBackend:
         The files are not read again here: that one changed byte makes another package is
         checked at the import only. No right to run a file is given out on this answer.
         """
+        return self._record().get("sha256", "")
+
+    def _prepare_programs(self, logger):
+        """What programs.json asks for the programs that Framey fetched for this plugin."""
+        programs, quiet = self._record().get("programs", []), True
         try:
-            # The package lies in vendor/decky, and the record beside Framey's wrapper.
-            record = json.loads((self.root.parents[1] / "decky-provenance.json").read_bytes())
-            return record["sha256"]
-        except (IndexError, KeyError, OSError, TypeError, ValueError):
-            return ""
+            if programs:
+                self._saved_starts = _standalone("program_ends").watch(
+                    self.root, programs, logger, self._program_started
+                )
+            for program in programs:
+                os.environ.update(program.get("env", {}))
+            quiet = any(program.get("quiet") for program in programs)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            logger.error("What Framey wrote down about this plugin's programs is damaged")
+        if quiet:
+            # What it prints would land in the plugin's log, and that can be a login.
+            sys.stdout.flush()
+            self._saved_output = os.dup(1)
+            with open(os.devnull, "wb") as nowhere:
+                os.dup2(nowhere.fileno(), 1)
 
     def _metadata(self):
         if not self.root.is_dir():
@@ -440,6 +468,7 @@ class DeckyBackend:
             setattr(module, name, value)
             os.environ[name] = value
         module.logger = self.logger or logging.getLogger("framey.decky." + metadata["name"])
+        self._prepare_programs(module.logger)
         module.emit = self._emit
         module.migrate_settings = self._migrate
         module.migrate_runtime = self._migrate
@@ -467,6 +496,13 @@ class DeckyBackend:
         if _LentParts in sys.meta_path:
             sys.meta_path.remove(_LentParts)
         sys.dont_write_bytecode = self._saved_bytecode
+        if self._saved_output is not None:
+            os.dup2(self._saved_output, 1)
+            os.close(self._saved_output)
+            self._saved_output = None
+        if self._saved_starts is not None:
+            self._saved_starts()
+            self._saved_starts = None
         os.environ.clear()
         os.environ.update(self._saved_env)
         self._saved_path = None

@@ -18,8 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from supervisor_fixture import LINUX, SupCase
 
 import fy_backend_memory
+import fy_backend_room
 import fy_old_backends
 import fy_proto
+import fy_backend_places
+import fy_supervisor
 from fy_backend_rules import BackendError
 
 REPO = Path(__file__).resolve().parents[1]
@@ -243,15 +246,59 @@ class OldBackendTests(OldCase):
 
     async def test_six_run_together_as_children_of_framey_beside_a_new_plugin(self):
         names = ["old%d" % n for n in range(6)]
+        self.assertIs(self.sup.old.coming(), False)
         for name in names:
             self.old(name, ECHO)
+        self.assertIs(self.sup.old.coming(), True)
         await self.ready(*names)
+        self.assertIs(self.sup.old.coming(), False)
         who = [await self.sup.call(name, "who", None) for name in names]
         self.assertEqual(len({number for number, _ in who}), 6)
         self.assertEqual({parent for _, parent in who}, {os.getpid()})
         self.reg("modern", "ok")
         self.assertIsNotNone(await self.sup.call("modern", "echo", 1))
         self.assertTrue(all(self.state(name) == "ready" for name in names))
+
+    async def test_a_decky_helper_that_was_started_early_makes_room_for_it(self):
+        """Also while that runs a program of its own. Once somebody has used it, that is theirs, as with any plugin."""
+        self.declared_sizes_only()
+        room = unittest.mock.patch.object(fy_backend_room, "MEMORY_SUM", 70)
+        room.start()
+        self.addCleanup(room.stop)
+
+        async def programs(workers):
+            return {pid: (1, "made-up", 0) for pid in workers.values() if pid == "early"}
+
+        with (
+            unittest.mock.patch.object(self.sup.processes, "programs", programs),
+            unittest.mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.3),
+        ):
+            for used in (False, True):
+                with self.subTest(used=used):
+                    self.reg("early", "ok", memory_mb=64)
+                    self.assertIs(await self.sup.early("early"), True)
+                    if used:
+                        await self.sup.call("early", "echo", 1)
+                    self.old("meter", ECHO)
+                    await self.until(lambda: self.state("meter") == "ready" or "meter" in self.host.FAILS, 30)
+                    self.assertEqual((self.state("early"), self.state("meter")), ("ready", "stopped") if used else ("stopped", "ready"))
+                    for pid in ("meter", "early"):
+                        self.sup.forget(pid)
+                    await self.until(lambda: not self.sup._running(), 30)
+
+    async def test_and_at_once_by_real_memory_too_before_one_that_a_person_uses(self):
+        self.reg("early", "ok")
+        self.reg("used", "ok")
+        await self.sup.call("used", "echo", 1)
+        self.assertIs(await self.sup.early("early"), True)
+        self.worker("early").told = 1  # a job of its own, which else makes it the last to rest
+        shares, fits = self.sup.memory.shares, self.sup.memory.shares.fits
+        shares.fits = lambda others, new: not any(w.pid == "early" for w in others) and fits(others, new)
+        began = time.monotonic()
+        self.old("meter", ECHO)
+        await self.ready("meter")
+        self.assertLess(time.monotonic() - began, 15)
+        self.assertEqual((self.state("early"), self.state("used")), ("stopped", "ready"))
 
     async def test_one_that_hangs_or_ends_leaves_the_others_alone_and_comes_back(self):
         self.old("a", ECHO)

@@ -38,6 +38,8 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
             in_steam=lambda host: [],
             status=lambda host: {"enabled": True},
             invalidate=lambda host, pid=None: None,
+            goes_on=lambda host, pid: False,
+            why_late=lambda host, pid: "",
         )
         self.kept = self.loader.home / ".local/state/framey/.decky-icons"
         self.decky("lamp")

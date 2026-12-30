@@ -67,6 +67,7 @@ def status(host):
             installed=False,
             enabled=False,
             requested_enabled=False,
+            resting=False,
             version=None,
             previous_version=None,
             generation=0,
@@ -143,14 +144,15 @@ async def settled(operation):
 
 
 async def _disable_settled(host, *, remove):
-    state, inside = _get(host), in_steam(host)
+    state, rooms = _get(host), host.use("fy_rooms")
+    inside = rooms.only_there(host) if rooms else []
     # Fence before the first await. Only what runs inside Steam goes before that: it may still save something, and after
     # the fence its helper answers nobody.
     preparation = None if inside else state.begin_disable(remove=remove)
 
     async def work():
         if inside:
-            await leave(host)
+            await rooms.leave(host, only=rooms.DECKY)
         return await state.disable(remove=remove, preparation=preparation)
 
     return await settled(work())
@@ -204,44 +206,16 @@ def handle_of(host):
     return state.handle if state else None
 
 
-def waits(host, meta):
-    """Is this Decky plugin still waiting for the person's yes? Then nothing of it may be loaded. Only the Decky part
-    knows. One that fails to answer counts as yes, and one from before the question never made anybody wait."""
+def why_late(host, pid):
+    """In words, if this plugin's helper has to wait for its first use. Else an empty text."""
     handle = handle_of(host)
-    ask = getattr(handle.entry, "waits", None) if handle else None
+    ask = (
+        getattr(handle.entry, "why_late", None) if handle else None
+    )  # An older Decky part has none.
     try:
-        return bool(ask and ask(host, meta["id"]))
-    except Exception:
-        return True
-
-
-def may_have_left(host, pid):
-    """For a plugin that is off: what clears Steam of the changes it may have left there, in words, or ""."""
-    handle = handle_of(host)
-    try:
-        return handle.entry.may_have_left(host, pid) if handle else ""
+        return ask(host, pid) if ask else ""
     except Exception:
         return ""
-
-
-def forget_yes(host, pid):
-    """Something else comes in this plugin's place, or it is removed. Raises OSError when an old yes would stay. While
-    Decky support is off nobody can be told; then the yes still counts for no other code."""
-    handle = handle_of(host)
-    tell = getattr(handle.entry, "forget_yes", None) if handle else None
-    if tell:
-        tell(host, pid)
-
-
-async def look_again(host, pid=None):
-    """Before Decky plugins are loaded: which of them must wait for an answer? If this fails, whatever is new waits."""
-    handle = handle_of(host)
-    look = getattr(handle.entry, "look_again", None) if handle else None
-    if look:
-        try:
-            await look(host, pid)
-        except Exception as problem:
-            host.log("decky plugins could not be looked at:", type(problem).__name__)
 
 
 async def _asked(host, name, *what, other=None):
@@ -251,60 +225,39 @@ async def _asked(host, name, *what, other=None):
     return await ask(host, *what) if ask else other
 
 
-async def leave(host, pid=None):
-    """Before the helper of this plugin, or of all, ends: what runs inside Steam goes first, and may still save."""
-    try:
-        await _asked(host, "leave", pid)
-    except Exception as problem:
-        host.log("Decky plugins inside Steam did not leave:", type(problem).__name__)
-
-
 async def follow(host, pid=None):
-    """After this plugin, or all, were loaded anew or taken away."""
+    """After this plugin, or all, were loaded anew or taken away: helpers with work of their own may start."""
     try:
         await _asked(host, "follow", pid)
     except Exception as problem:
-        host.log("Decky plugins inside Steam did not start:", type(problem).__name__)
-
-
-def in_steam(host):
-    """The plugins that run inside Steam, or will as soon as their rooms are open."""
-    ask = getattr(getattr(handle_of(host), "entry", None), "in_steam", None)
-    return ask(host) if ask else []
-
-
-def hearing(host):
-    """Those of in_steam() that can be told something now."""
-    return handle_of(host).entry.hearing(host)
-
-
-def tell(host, pid, name, payload):
-    """An event of a helper, for a plugin that runs inside Steam."""
-    handle_of(host).entry.tell(host, pid, name, payload)
+        host.log("Decky helpers did not start:", type(problem).__name__)
 
 
 async def _room(host, arg=None):
     """From the page of a plugin that may run inside Steam. The gate has put the plugin's own id in."""
-    arg = arg if isinstance(arg, dict) else {}
-    return await _asked(host, "panel", arg.get("pid"), arg.get("place"), other={"room": False})
+    arg, rooms = arg if isinstance(arg, dict) else {}, host.use("fy_rooms")
+    if not rooms:
+        return {"room": False}
+    return await rooms.panel(host, arg.get("pid"), arg.get("place"))
 
 
-def why_waiting(host, meta):
-    """Why a plugin that waits is off, in words for the list of plugins."""
-    try:
-        return handle_of(host).entry.why_waiting(host, meta["id"])
-    except Exception:
-        return "Framey has a question about it first."
-
-
-async def question(host, meta, answer=None):
-    """What a person must be asked before this Decky plugin is turned on, or None. `answer` is their yes."""
-    handle = handle_of(host)
-    ask = getattr(handle.entry, "question", None) if handle else None
-    if ask is None:
-        return None
-    pid = meta["id"]
-    return await ask(host, pid, meta["name"], host.plugin_dir(pid), answer)
+async def _scripts(host, arg=None):
+    """From Framey's own window only: the question about that, or the person's answer to it. After a yes the plugin starts
+    anew, because many ask only once, at their start."""
+    pid, answer = (
+        (arg.get(it) for it in ("id", "answer")) if isinstance(arg, dict) else (None, None)
+    )
+    meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
+    if not meta or not host.decky_managed(meta):
+        return {"error": "unknown plugin"}
+    rooms = host.use("fy_rooms")
+    if not rooms:
+        return {"error": "The part for plugins inside Steam is missing"}
+    said = await rooms.scripts_answer(host, pid, meta["name"], answer)
+    if said.pop("again", False):
+        await host.reload(pid)
+        await host.page_reload(pid)
+    return said
 
 
 def invalidate(host, pid=None):
@@ -319,10 +272,19 @@ def invalidate(host, pid=None):
             state.enabled, state.phase, state.error = False, "error", state.detail(error)
 
 
+def _plugins_wait(host, state):
+    """Were plugins kept when the person removed Decky support, that would start as soon as it is back?"""
+    if state["installed"] or state["requested_enabled"] or state["error"]:
+        return False
+    off = host.settings()["disabled"]
+    return any(host.decky_managed(meta) and meta["id"] not in off for meta in host.manifests())
+
+
 async def _status(host, arg=None):
     try:
         rules.only_fields({} if arg is None else arg, "")
-        return status(host)
+        state = status(host)
+        return dict(state, plugins_wait=_plugins_wait(host, state))
     except rules.RuntimeError as error:
         return dict(error=error.message, code="bad_request")
 
@@ -422,4 +384,5 @@ METHODS = dict(
     decky_code_touch=_touch,
     decky_code_revoke=_revoke,
     decky_room=_room,
+    decky_scripts=_scripts,
 )

@@ -7,6 +7,7 @@
 	if (!core || !core.homeKit || !core.guest) return;
 	const { PER_PAGE, add, call, failure, list, node, obj, text } = core.homeKit;
 	const { guest } = core;
+	const T = core.word;
 	const CODE_LINES = 18;
 	const style = document.createElement("style");
 	style.dataset.fy = "core";
@@ -55,12 +56,12 @@
 			if (inside) return null;
 			const words = add(
 				node("", ""),
-				"Add-on dev? ",
-				Object.assign(document.createElement("b"), { textContent: "Check here" }),
+				T("hd.addon_dev") + " ",
+				Object.assign(document.createElement("b"), { textContent: T("hd.check_here") }),
 			);
 			return add(
 				node("fyh-line-dev"),
-				button("", "Add-on dev? Check here", () => open(), icon("code"), words, icon("next")),
+				button("", T("hd.addon_dev_check_here"), () => open(), icon("code"), words, icon("next")),
 			);
 		};
 		const own = core.homeOwn && core.homeOwn(ui, { show, back: () => open(), live: message => liveBox(message) });
@@ -72,8 +73,8 @@
 				cards = list(reply.cards);
 				if (!cards.length && !mine.length)
 					return ui.problem(
-						"Make your own",
-						reply.error ? failure(reply) : "The examples did not load.",
+						T("hd.make_your_own"),
+						reply.error ? failure(reply) : T("hd.the_examples_did_not_load"),
 						() => tab("plugins"),
 						() => open(),
 					);
@@ -89,18 +90,14 @@
 			remember({ tab: "dev" });
 			const back = () => tab("plugins");
 			const items = [
-				...mine.map(x => [{ name: x.name, sub: "Yours, in the test room", icon: "wrench" }, () => own.page(x)]),
+				...mine.map(x => [{ name: x.name, sub: T("hd.yours_in_the_test_room"), icon: "wrench" }, () => own.page(x)]),
 				...cards.map(x => [{ name: text(x.title), sub: text(x.says), icon: text(x.icon) }, () => one(x)]),
+				...(own ? [[own.STORE, () => own.guide(() => all(mine, page))]] : []),
 			];
 			show(
 				[
-					top(back, "Make your own"),
-					node(
-						"fyh-hi",
-						mine.length
-							? "Welcome back! Go on with yours, or try something new."
-							: "Welcome! Pick anything and try it. Looking around breaks nothing.",
-					),
+					top(back, T("hd.make_your_own")),
+					node("fyh-hi", mine.length ? T("hd.welcome_back") : T("hd.welcome")),
 					rows(
 						...items.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE).map(([item, enter], i) => row(item, i, enter)),
 					),
@@ -116,11 +113,9 @@
 			const back = () => open({}, Math.floor(cards.indexOf(card) / PER_PAGE));
 			const running = !wrong && guest.is(card.id);
 			const says = node("fyh-hi", text(card.says));
-			const live = liveBox(
-				running ? "" : wrong || text(card.not_run) || "Press Try it. Framey forgets it all when you leave.",
-			);
+			const live = liveBox(running ? "" : wrong || text(card.not_run) || T("hd.press_try_it"));
 			const tryIt = act(
-				wrong ? "Try again" : "Try it",
+				wrong ? T("h.try_again") : T("hd.try_it"),
 				() => {
 					const at = ui.hold();
 					guest.start(card.id, "try_start", card.id).then(reply => {
@@ -130,12 +125,12 @@
 				},
 				"fyh-go",
 			);
-			const code = act("Show the code", () => source(card, 0));
-			const make = own && act("Make a plugin", () => own.make(card, () => one(card)), "fyh-go");
+			const code = act(T("hd.show_the_code"), () => source(card, 0));
+			const make = own && act(T("hd.make_a_plugin"), () => own.make(card, () => one(card)), "fyh-go");
 			show([top(back, text(card.title)), says, live, foot(running ? make : !card.not_run && tryIt, code)], back);
 			if (!running) return;
 			guest.draw(live, {
-				failed: what => one(card, "It stopped: " + what.error),
+				failed: what => one(card, T("hd.it_stopped_why", { why: what.error })),
 				noticed: what => Object.assign(says, { textContent: what.error, className: "fyh-hi fyh-bad" }),
 				again: () => one(card),
 			});

@@ -9,6 +9,7 @@ from unittest import mock
 
 from supervisor_fixture import SupCase
 import fy_backend_room
+import fy_backend_places
 import fy_supervisor
 from fy_supervisor import BackendError
 
@@ -192,7 +193,7 @@ class SharedMemoryTests(SupCase):
         self.plugin("a")
         self.plugin("b")
         took, clock = [], asyncio.get_running_loop().time
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 5):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 5):
             for pid in "ababab":
                 began = clock()
                 self.assertEqual(await self.sup.call(pid, "x", None), "x")
@@ -230,7 +231,7 @@ class SharedMemoryTests(SupCase):
 
     async def test_waiting_for_room_holds_nobody_else_up(self):
         asked = await self.crowded()
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 20):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 20):
             calls = [asyncio.ensure_future(self.sup.call(pid, "x", None)) for pid in "cd"]
             await self.until(lambda: len(asked) >= 2)
             began = asyncio.get_running_loop().time()
@@ -245,7 +246,7 @@ class SharedMemoryTests(SupCase):
 
     async def test_the_check_after_turning_a_plugin_on_never_waits_for_room(self):
         asked = await self.crowded()  # framey.py makes this call while it holds its main lock
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 20):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 20):
             began = asyncio.get_running_loop().time()
             with self.assertRaises(BackendError):
                 await self.sup.call("c", "__ping__", None)

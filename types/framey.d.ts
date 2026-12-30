@@ -133,6 +133,23 @@ interface FrameyDeckyCatalogSource {
   format: "decky";
 }
 
+/** One program that Framey would fetch from its maker. */
+interface FrameyDeckyProgramNeed {
+  path: string;
+  name: string;
+  host: string;
+  sha256: string;
+  /** How much is downloaded, or null when nobody says it. */
+  bytes: number | null;
+}
+
+interface FrameyDeckyPrograms {
+  why: string;
+  needs: FrameyDeckyProgramNeed[];
+  left: string[];
+  words: string[];
+}
+
 interface FrameyDeckyArchiveAssessment {
   state: "port_required";
   status: "incompatible";
@@ -147,6 +164,8 @@ interface FrameyDeckyArchiveAssessment {
   own_scripts: number;
   /** Whether its helper changes Steam's own pages by itself. Such a package is not imported. */
   steam_door: boolean;
+  /** Its programs: why the package is refused, what Framey would fetch, what stays off, and the words about it. */
+  programs: FrameyDeckyPrograms;
   target_platform: string;
   runtime_verified: false;
   basis: "static_package_inspection";
@@ -695,6 +714,38 @@ interface FrameyPlugin {
   dispose?(): void;
 }
 
+/** Taken back when it is called. */
+type FrameyTakeBack = () => void;
+/** May give back a function that runs before Steam takes the box away. */
+type FrameyDrawn = void | (() => void) | PromiseLike<void>;
+
+/** What a plugin can put into Steam's own pages, from the file that "steam" names in plugin.json. */
+interface FrameyInsideSteam {
+  game(draw: (box: HTMLElement, game: { id: number; name: string }) => FrameyDrawn): FrameyTakeBack;
+  tab(tab: {
+    id: string;
+    title: string;
+    /** Up to three characters, or a function that draws into a small box. */
+    icon?: string | ((box: HTMLElement) => FrameyDrawn);
+    draw(box: HTMLElement): FrameyDrawn;
+  }): FrameyTakeBack;
+}
+
+/** The part of the api that is there in Steam's page too. */
+interface FrameyInsideSteamApi {
+  readonly id: string;
+  call<T = unknown>(method: string, arg?: unknown): Promise<FrameyResult<T>>;
+  fetch: FrameyApi["fetch"];
+  openURL: FrameyApi["openURL"];
+  readonly events: { on<T = unknown>(name: string, fn: (payload: T) => void): FrameyUnsubscribe };
+  readonly steam: Pick<FrameySteam, "notify">;
+}
+
+interface FrameyInsideSteamPlugin {
+  start(steam: FrameyInsideSteam, api: FrameyInsideSteamApi): void | PromiseLike<void>;
+  dispose?(): void | PromiseLike<void>;
+}
+
 interface FrameyRegisteredPlugin extends FrameyPlugin {
   readonly id: string;
   readonly name: string;
@@ -735,6 +786,8 @@ interface FrameyDiag {
 interface FrameyBinding {
   readonly _meta: Readonly<Record<string, unknown>>;
   register(plugin: FrameyPlugin): FrameyApi;
+  /** In the file that "steam" names in plugin.json. */
+  register(plugin: FrameyInsideSteamPlugin): void;
   call<T = unknown>(
     _plugin: string,
     method: string,

@@ -4,13 +4,19 @@ Each case is one that got past the first version: Framey killed during an instal
 repaired settings file, a switch turned on while Decky support is off. Made-up plugins, the real service."""
 
 import asyncio
+import contextlib
 import json
+import sys
+import types
 import unittest
 from unittest import mock
 
 import test_decky_question as asking
-from decky_runtime import install, runtime
-from decky_runtime.steam import home, words
+import fy_rooms  # noqa: E402
+import inside_steam
+from decky_runtime import install, runtime, steam
+from fy_receipts import CatalogError
+from inside_steam import home, words
 
 BACKEND = "import pathlib\npathlib.Path(__file__).with_name('RAN').write_text('x')\n\nasync def startup(ctx):\n    pass\n"
 HARMLESS = "run()"
@@ -47,7 +53,7 @@ class Waiting(asking.Service):
 
     async def next_start(self):
         """What a new Framey does with what lies on disk."""
-        runtime._ROOMS.pop(self.fy.host, None)
+        fy_rooms._ROOMS.pop(self.fy.host, None)
         await runtime.startup(self.fy.host)
         await self.fy.host.use("fy_backends").decky_runtime_start(self.fy.host)
 
@@ -79,7 +85,7 @@ class BeforeTheYes(Waiting):
         folder = self.decky()
         await self.yes()
         await runtime.before_install(self.fy.host, "clock", folder)
-        runtime._ROOMS.pop(self.fy.host, None)
+        fy_rooms._ROOMS.pop(self.fy.host, None)
         self.assertFalse(self.loads())
 
     async def test_changed_code_waits_again_and_says_that_it_asks_for_more(self):
@@ -116,6 +122,42 @@ class BeforeTheYes(Waiting):
                 await runtime.before_install(self.fy.host, "clock", folder)
         self.assertFalse(self.loads())
 
+    @contextlib.contextmanager
+    def damaged(self, lost, how):
+        """As in a Framey that starts with this file of inside_steam/ missing or emptied."""
+        with (
+            mock.patch.dict(sys.modules),
+            mock.patch.dict(vars(inside_steam)),
+            mock.patch.dict(vars(steam)),
+            mock.patch.dict(fy_rooms._ROOMS, clear=True),
+        ):
+            for name in [*sys.modules]:
+                if name.startswith(("inside_steam.", "decky_runtime.steam.")) and name != "inside_steam.ready":
+                    package, _, part = name.rpartition(".")
+                    del sys.modules[name]
+                    vars(sys.modules[package]).pop(part, None)
+            name = "inside_steam." + lost
+            sys.modules[name] = types.ModuleType(name) if how == "emptied" else None
+            yield
+
+    async def test_a_damaged_part_says_what_to_do_and_turns_nothing_on(self):
+        self.decky()
+        folder = self.decky(pid="sun")
+        for lost in ("home", "answers", "shown"):
+            for how in ("missing", "emptied"):
+                with self.subTest(lost + " " + how), self.damaged(lost, how):
+                    said = await self.fy.core("enable", "clock")
+                    self.assertEqual(said, {"error": fy_rooms.DAMAGED})
+                    self.assertIn("Repair", fy_rooms.DAMAGED)
+                    self.assertFalse(self.loads())
+                    for update in (False, True):
+                        with self.assertRaises(CatalogError) as caught:
+                            await runtime.before_install(self.fy.host, "sun", folder, update)
+                        self.assertEqual(caught.exception.message, fy_rooms.DAMAGED)
+                    self.assertFalse(self.loads("sun"))
+                    self.assertIsNone(runtime.still_allowed(self.fy.host, "clock"))
+        self.assertIn("ask", await self.fy.core("enable", "clock"), "whole again")
+
     async def test_repaired_settings_do_not_turn_it_on(self):
         self.decky()
         self.assertIn("ask", await self.fy.core("enable", "clock"))
@@ -127,12 +169,12 @@ class BeforeTheYes(Waiting):
         self.decky()
         for damage in ("{", "[]", '{"plugins": {"clock": 1}}', None):
             with self.subTest(damage):
-                runtime._ROOMS.pop(self.fy.host, None)
+                fy_rooms._ROOMS.pop(self.fy.host, None)
                 if not self.loads():
                     await self.yes()
                 self.assertTrue(self.loads())
                 self.answers().unlink() if damage is None else self.answers().write_text(damage)
-                runtime._ROOMS.pop(self.fy.host, None)
+                fy_rooms._ROOMS.pop(self.fy.host, None)
                 self.assertFalse(self.loads())
 
     async def test_turned_on_while_decky_support_is_off(self):
@@ -177,12 +219,12 @@ class BeforeTheYes(Waiting):
     async def test_a_decky_part_that_cannot_tell_counts_as_not_yet_asked(self):
         self.decky()
         await self.yes()
-        with mock.patch.object(runtime, "waits", side_effect=RuntimeError("made up")):
+        with mock.patch.object(fy_rooms, "_mark", side_effect=RuntimeError("made up")):
             self.assertFalse(self.loads())
 
     async def test_framey_s_own_plugins_never_wait(self):
         self.loader.plugin("sun")
-        with mock.patch.object(runtime, "waits", side_effect=AssertionError):
+        with mock.patch.object(fy_rooms, "waits", side_effect=AssertionError):
             self.assertTrue(self.loads("sun"))
 
     async def test_today_nobody_waits_and_nothing_is_kept(self):

@@ -80,7 +80,9 @@
 		const show = () => {
 			const names = now.slice(0, NAMED).map(x => x.label),
 				more = now.length - names.length;
-			opener.say(now.length ? names.join(", ") + (more ? ` and ${more} more` : "") : "Nothing here");
+			opener.say(
+				now.length ? names.join(", ") + (more ? core.say(` and ${more} more`) : "") : core.say("Nothing here"),
+			);
 			opener.button.disabled = !!o.disabled || now.length < 2;
 		};
 		sort();

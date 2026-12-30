@@ -69,7 +69,7 @@
 		place(box);
 		const failed = error => {
 			if (!box.parentNode || !t.failed(error)) return;
-			box.replaceChildren(t.node("fy-no", "This part did not work."));
+			box.replaceChildren(t.node("fy-no", core.say("This part did not work.")));
 		};
 		try {
 			const drawn = item.render(box);
@@ -125,7 +125,7 @@
 			} catch (error) {
 				const use = shared.namedError(error, "FrameyUse"),
 					title = o.label ? ' "' + t.txt(o.label) + '"' : "",
-					said = t.node("fy-no", use ? name + title + ": " + error.message : "This control did not work.");
+					said = t.node("fy-no", use ? name + title + ": " + error.message : core.say("This control did not work."));
 				if (!use) core.diagnostic("ui.control_failed");
 				said.setAttribute("role", "note");
 				e.replaceChildren(said);

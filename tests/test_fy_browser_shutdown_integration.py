@@ -55,6 +55,8 @@ class BrowserShutdownIntegration(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(fy, "settings", return_value={"disabled": []}),
             mock.patch.dict(fy.MODS, {"fy_browser": fy_browser}, clear=True),
             mock.patch.object(fy_browser.asyncio, "create_subprocess_exec", launch),
+            mock.patch.object(fy_browser.fy_platform, "has_browser", lambda: True),
+            mock.patch.object(fy_browser.fy_links, "in_steam", mock.AsyncMock(return_value=False)),
         ):
             request = asyncio.create_task(
                 fy_browser.open_url(fy.host, {"pid": "owner", "url": "https://example.org/"})

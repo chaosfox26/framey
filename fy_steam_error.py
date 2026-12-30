@@ -4,12 +4,13 @@ It looks from outside, together with the question fy_session asks each page ever
 error box is there, never what it says. An error that was there before any plugin's code is Steam's own, and then
 nobody is named. While Steam is well, a look reads no file and asks nothing else.
 
-Front door: look and loaded_again for the page, card and act for the card, say_removed for Framey's window. Its words
-reach the card through fy_doubt.
+Front door: look and loaded_again for the page, card and act for the card, put_away and asked_for for its Done and Later,
+say_removed for Framey's window. Its words reach the card through fy_doubt.
 """
 
 import asyncio
 import dataclasses
+import functools
 import json
 import os
 
@@ -17,6 +18,7 @@ PAGES = ("main", "bar")
 LOOKS = 2  # So many in a row, five seconds apart. One may see an error that is already going away.
 STEAM_DRAWS = 1.5  # Seconds Steam gets to draw again after its Refresh was pressed.
 KEEP = 600  # Seconds that good news stays on the card, if nobody presses Done.
+QUIET = 600  # Seconds that Later lasts, in every window. An error that is still there then is shown again.
 TITLE = "Steam ran into an error"
 OVER = "Steam's error is gone"
 MAY = "A plugin may be the cause. "
@@ -77,7 +79,7 @@ class State:
     def __init__(self):
         self.pages, self.case, self.acting = {}, None, False
         self.asking = set()  # The connections with a question open. A new page is a new connection.
-        self.telling = False
+        self.later = ("", 0.0)  # The words that somebody said Later to, and until when.
         # What the card removed and nobody has been told of yet. None: not read.
         self.removed: list | None = None
 
@@ -178,6 +180,8 @@ async def judge(host, s, page, shown):
             "Steam shows an error in its", page, "page, with code there of", ", ".join(was.among)
         )
         await tell(host)
+    elif s.case and s.case.text == s.later[0] and not quiet(host):
+        await asked_for(host)
 
 
 def new_case(host, page, among):
@@ -203,13 +207,39 @@ async def tell(host):
     """Bring the card up to date. Only fy_doubt says what the card shows when nothing of Framey is damaged."""
     doubt, case = host.use("fy_doubt"), state(host).case
     if doubt:
-        await doubt.about_steam(host, case.text if case else None)
+        await doubt.about_steam(host, case.text if case and not quiet(host) else None)
+
+
+def quiet(host):
+    """Did somebody say Later to just these words, less than ten minutes ago?"""
+    s = state(host)
+    return bool(s.case) and s.case.text == s.later[0] and host.mono() < s.later[1]
+
+
+async def put_away(host, done):
+    """Done, which ends good news, or Later. Each counts only for the card that has that button."""
+    s = state(host)
+    if not s.case or done != (s.case.until is not None):
+        return
+    if done:
+        s.case = None
+    else:
+        s.later = (s.case.text, host.mono() + QUIET)
+    await tell(host)
+
+
+async def asked_for(host):
+    """Later is over: the ten minutes are, or somebody presses Framey's icon again and again."""
+    s = state(host)
+    if s.later[0]:
+        s.later = ("", 0.0)
+        await tell(host)
 
 
 def card(host):
     """What the card needs beyond its text, or None."""
     case = state(host).case
-    if not case:
+    if not case or quiet(host):
         return None
     over = case.until is not None
     return {"title": OVER if over else TITLE, "name": case.name, "done": case.done, "over": over}
@@ -303,19 +333,18 @@ def keep(host, those):
 
 
 async def say_removed(host):
-    """Framey's window is open: say there once what the card removed, and how to get it back. It never raises."""
-    s = state(host)
-    if s.telling:
-        return
-    s.telling = True
+    """Framey's window is open: say there what the card removed, and how to get it back, until somebody has read it. It
+    never raises."""
+
+    def forget(one):
+        keep(host, [x for x in removed(host) if x["id"] != one["id"]])
+
     try:
-        while removed(host) and getattr(host.ui_sender(), "core", None):
-            one = removed(host)[0]
-            if not os.path.lexists(host.plugin_dir(one["id"])):  # Otherwise somebody has it again.
-                notice = {"title": GONE % one["name"], "body": KEPT + one["back"], "duration": 0}
-                await host.notify_page("_core", "notice", notice)
-            keep(host, [x for x in removed(host) if x is not one])
+        for one in list(removed(host)):
+            if os.path.lexists(host.plugin_dir(one["id"])):  # Somebody has it again.
+                forget(one)
+                continue
+            notice = {"title": GONE % one["name"], "body": KEPT + one["back"], "duration": 0}
+            await host.say_note("removed-%s|" % one["id"], notice, functools.partial(forget, one))
     except Exception as e:  # The next opening says it.
         host.log("the window could not say what was removed:", str(e) or type(e).__name__)
-    finally:
-        s.telling = False

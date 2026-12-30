@@ -1,8 +1,9 @@
 /* The place in Framey's window for a plugin that runs inside Steam. Nothing of the plugin runs here: its room draws
  * the panel into this place, and Framey's service says why when there is nothing to draw.
  *
- * open() -> false: this plugin has no room, and may run here as usual. */
-const createFrameyDeckyPlace = function ({ api, request, cleanupRequest }, container) {
+ * open() -> false: this plugin has no room, and may run here as usual.
+ * noRoom() is called once when that is only decided later. */
+const createFrameyDeckyPlace = function ({ api, request, cleanupRequest }, container, noRoom = () => {}) {
 	const document = container.ownerDocument,
 		{ crypto } = document.defaultView,
 		place = document.createElement("div"),
@@ -31,6 +32,19 @@ const createFrameyDeckyPlace = function ({ api, request, cleanupRequest }, conta
 		if (!gone && mine === turn) words.textContent = said.why ?? "";
 		return room;
 	}
+	async function again() {
+		if ((await ask()) || gone) return;
+		dispose();
+		noRoom();
+	}
+	function dispose() {
+		if (gone) return;
+		gone = true;
+		for (const off of offs) off();
+		if (room) hide();
+		words.remove();
+		place.remove();
+	}
 	return Object.freeze({
 		async open() {
 			container.style.cssText += ";display:flex;flex-direction:column;min-height:0";
@@ -38,20 +52,13 @@ const createFrameyDeckyPlace = function ({ api, request, cleanupRequest }, conta
 			if (!(await ask())) return false;
 			if (gone) return true;
 			offs.push(
-				api.events.on("decky_room", ask), // The plugin has started, or has gone.
-				api.onVisible(on => (on ? ask() : hide())),
+				api.events.on("decky_room", again), // The plugin has started, or has gone.
+				api.onVisible(on => (on ? again() : hide())),
 			);
 			return true;
 		},
 		status: () => ({ panel: "in-steam", unsupported: [], errors: [] }),
-		dispose() {
-			if (gone) return;
-			gone = true;
-			for (const off of offs) off();
-			if (room) hide();
-			words.remove();
-			place.remove();
-		},
+		dispose,
 	});
 };
 if (typeof module === "object" && module && module.exports) module.exports = { createFrameyDeckyPlace };

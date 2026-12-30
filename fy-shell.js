@@ -146,7 +146,7 @@
 .fy-panel [role=button]:hover,.fy-panel [role=tab]:hover{filter:brightness(1.15)}
 .fy-panel [role=button]:active{transform:scale(.985)}
 .fy-panel [role=button]:hover,.fy-panel :focus-visible{outline:3px solid #9b6fe0;outline-offset:-3px}
-.fy-panel [aria-label="Page navigation"] [aria-disabled="true"]{opacity:.45;cursor:default}
+.fy-panel .fy-turn [aria-disabled="true"]{opacity:.45;cursor:default}
 .fy-panel ::selection{background:#41569c;color:#fff}
 .fy-panel{scrollbar-color:#33334a transparent;caret-color:#9b6fe0}
 .fy-panel [data-fy-route]{white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:flex-start}
@@ -159,7 +159,7 @@ ${ONE}>.fy-panel-header{height:72px;padding-left:14px;gap:0!important}
 ${ONE}>.fy-panel-header>.fy-hd{width:72px}
 ${ONE}>.fy-panel-header>.fy-back{margin:0 4px 0 -8px}
 ${ONE}>.fy-panel-header>.fy-title{font-size:24px!important;font-weight:600!important}
-${ONE}>.fy-panel-header>img,${ONE}>.fy-panel-header>.fy-back:not([data-fy-shown="true"]),${ONE}>[role="tablist"],${ONE}>[aria-label="Page navigation"]:not([data-fy-shown="true"]){display:none!important}
+${ONE}>.fy-panel-header>img,${ONE}>.fy-panel-header>.fy-back:not([data-fy-shown="true"]),${ONE}>[role="tablist"],${ONE}>.fy-turn:not([data-fy-shown="true"]){display:none!important}
 ${ONE}>[role="tabpanel"]{padding:4px 14px 8px!important}
 ${CORE} :is([role="button"],[role="switch"]){border-radius:14px!important;border:2px solid transparent!important;background:#1d1d2b!important;font-size:16px!important;outline:0!important}
 ${CORE} :is([role="button"],[role="switch"]):is(:hover,:focus-visible){border-color:#9b6fe0!important}
@@ -197,6 +197,19 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		else focusTab();
 	};
 	const back = headButton("Back", "back", goBack);
+	/* These are made before the chosen language is there, so they get their names when a page is shown. */
+	const nameButtons = () => {
+		for (const [button, name] of [
+			[back, "Back"],
+			[close, "Close"],
+			[previous, "Previous"],
+			[next, "Next"],
+		])
+			button.setAttribute("aria-label", core.say(name));
+		previous.textContent = core.say("Previous");
+		next.textContent = core.say("Next");
+		footer.setAttribute("aria-label", core.say("Page navigation"));
+	};
 	/* The window of its own shows Back only when it leads to Framey's first screen; the strip of tiles never shows it. */
 	const backShown = () => {
 		if (currentTab === "#launcher") return false;
@@ -224,6 +237,7 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 	more.style.display = "none";
 	header.append(title, more, close);
 	const footer = el("display:none;flex:none;align-items:center;gap:8px;order:3");
+	footer.className = "fy-turn"; /* Rules find it by this: its name is in the chosen language. */
 	footer.setAttribute("role", "navigation");
 	footer.setAttribute("aria-label", "Page navigation");
 	const pageCount = el(
@@ -263,7 +277,8 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		back.dataset.fyShown = String(leads);
 		if (leads) back.style.display = "flex";
 		more.style.display = leads && homePlugin() ? "flex" : "none";
-		more.setAttribute("aria-label", "More for " + title.textContent);
+		more.setAttribute("aria-label", core.say("More for " + title.textContent));
+		nameButtons();
 		footer.dataset.fyShown = String(currentTab === "#developer");
 	};
 	core.clearPageNavigation = () => {
@@ -289,8 +304,11 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		content.style.overflow = "hidden";
 		previous.setAttribute("aria-disabled", String(options.index === 0));
 		next.setAttribute("aria-disabled", String(options.index === options.count - 1));
-		pageCount.textContent = options.index + 1 + " of " + options.count;
-		pageCount.setAttribute("aria-label", (options.label ? String(options.label) + " " : "") + pageCount.textContent);
+		pageCount.textContent = core.say(options.index + 1 + " of " + options.count);
+		pageCount.setAttribute(
+			"aria-label",
+			(options.label ? core.say(String(options.label)) + " " : "") + pageCount.textContent,
+		);
 		routeHeader();
 		if (options.title) title.textContent = String(options.title);
 		if (typeof options.onBack === "function") back.style.display = "flex";
@@ -310,13 +328,13 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		render(box) {
 			const m = framey.pages && framey.pages[k];
 			if (m && typeof m.render === "function") return m.render(box);
-			const missing = el("font-size:22px;font-weight:700;line-height:1.25", name + " is not available.");
+			const missing = el("font-size:22px;font-weight:700;line-height:1.25", core.say(name + " is not available."));
 			const recover = k === "store" || k === "decky_store";
 			const description = el(
 				"font-size:18px;line-height:1.3;color:#c1c5d7",
-				"Your plugins are in Plugin tools. Reloading Framey may bring this page back.",
+				core.say("Your plugins are in Plugin tools. Reloading Framey may bring this page back."),
 			);
-			const button = framey.button("Open Plugin tools", "min-height:48px;padding:8px 14px", () =>
+			const button = framey.button(core.say("Open Plugin tools"), "min-height:48px;padding:8px 14px", () =>
 				framey.open("#modules"),
 			);
 			const screens = recover ? [missing, description, button] : [missing];
@@ -350,7 +368,10 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		},
 	};
 	const key = t => t.id || t.short;
-	const label = t => String(t.name || t.short || t.id || "").trim() || "?";
+	const label = t => {
+		const name = String(t.name || t.short || t.id || "").trim() || "?";
+		return ownerOf(t) ? name : core.say(name);
+	};
 	const section = id =>
 		id === "#browse" || id === "#discover" || id === "#decky-store"
 			? "#browse"
@@ -359,14 +380,14 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 				: "#plugins";
 	const routeButton = (t, text) => {
 		const button = framey.button(
-			text || label(t),
+			text ? core.say(text) : label(t),
 			"min-height:52px;padding:12px 14px;font-size:19px;line-height:1.35;background:#222234;justify-content:flex-start;text-align:left",
 			() => {
 				landingFocus[section(key(t))] = key(t);
 				show(t);
 			},
 		);
-		const textLabel = text || label(t);
+		const textLabel = button.textContent;
 		button.setAttribute("aria-label", textLabel);
 		button.title = textLabel;
 		button.dataset.fyRoute = key(t);
@@ -417,7 +438,10 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		const index = Math.max(0, Math.min(count - 1, landingIndex[route] || 0));
 		landingIndex[route] = index;
 		box.replaceChildren();
-		const heading = el("font-size:24px;font-weight:700;margin:4px 0 14px", route === "#plugins" ? "Plugins" : "Browse");
+		const heading = el(
+			"font-size:24px;font-weight:700;margin:4px 0 14px",
+			core.say(route === "#plugins" ? "Plugins" : "Browse"),
+		);
 		heading.className = "fy-page-heading";
 		box.append(heading);
 		const list = el("display:flex;flex-direction:column;gap:8px");
@@ -588,6 +612,7 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 			focusTab();
 		}
 	});
+	const unwell = new Set(); // plugins whose page did not load when it was last opened
 	const show = t => {
 		if (currentTab !== key(t)) closeReport();
 		const inside = content.contains(document.activeElement);
@@ -602,7 +627,7 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		panel.dataset.fyOwner = owner ? "plugin" : "core";
 		place();
 		core.clearPageNavigation();
-		content.setAttribute("aria-label", String(t.name || t.short || currentTab));
+		content.setAttribute("aria-label", label(t));
 		sessionValue("fyTab", currentTab);
 		content.replaceChildren();
 		paint();
@@ -619,15 +644,19 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 			place();
 			core.clearPageNavigation();
 			title.textContent = owner ? label(t) : "Framey";
-			const reload = framey.button("Reload", "min-height:64px;padding:0 24px;margin-top:20px", () =>
+			const reload = framey.button(core.say("Reload"), "min-height:64px;padding:0 24px;margin-top:20px", () =>
 				core.call(owner ? "reload_one" : "reload", owner || undefined).then(reply => {
-					if (reply && reply.error) framey.toast(reply.error, 4000);
+					if (reply && reply.error) framey.toast(core.say(reply.error), 4000);
 				}),
 			);
 			reload.style.display = "inline-flex";
-			body.replaceChildren(el("font-size:22px;line-height:1.35", "This page did not load."), reload);
-			if (owner) core.post("fail", { id: owner, what: "render", msg: "render failed" });
+			body.replaceChildren(el("font-size:22px;line-height:1.35", core.say("This page did not load.")), reload);
+			if (!owner) return;
+			unwell.add(owner);
+			core.post("fail", { id: owner, what: "render", msg: "render failed" });
 		};
+		/* It is tried anew, so the card need not say "Stopped working" any more. If it fails again, that is said again. */
+		if (unwell.delete(owner)) core.post("fail", { id: owner, what: "render", msg: "" });
 		try {
 			const result = as(owner, () => t.render(body, core.apiOf(t)));
 			if (result && typeof result.then === "function") PromiseConstructor.resolve(result).catch(failed);
@@ -639,9 +668,40 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		if (inside && !focusFirst()) focusTab();
 		told();
 	};
+	/* Notes that somebody has to read, by what they are about: "removed-clock|". The service says each of them again to
+	   every new window, until one answers note_read: after a person's own press, or when its time ran out before their eyes. */
+	const unread = new Map();
+	const inSight = () => isOpen() && currentTab !== "#launcher" && document.visibilityState === "visible";
+	const showNotes = () => {
+		if (core.ended() || !inSight()) return;
+		[...unread].forEach(([about, it]) => {
+			if (it.shown) return;
+			const onclose = (reason, byHand) => {
+				if (unread.get(about) !== it) return;
+				const late = reason === "timeout";
+				if (late && !inSight()) it.shown = null;
+				else if (late || byHand) {
+					unread.delete(about);
+					if (!unread.size) document.removeEventListener("visibilitychange", showNotes);
+					core.post("note_read", it.notice.note);
+				}
+			};
+			it.shown = framey.notify({ ...it.notice, onclose });
+		});
+	};
+	core.keepNote = notice => {
+		const about = notice.note.split("|")[0],
+			old = unread.get(about);
+		if (old && old.notice.note === notice.note) return;
+		unread.set(about, { notice, shown: null });
+		if (old && old.shown) old.shown.dismiss();
+		document.addEventListener("visibilitychange", showNotes); // Only while a note waits; twice is once.
+		showNotes();
+	};
 	/* What a person should hear as soon as a full page is on screen. */
 	const told = () => {
 		if (!isOpen() || currentTab === "#launcher") return;
+		showNotes();
 		nameLost();
 		if (core.homeKit) core.homeKit.tellLate();
 	};
@@ -664,14 +724,14 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		named = true;
 		const more = files.length > 4 ? " and " + (files.length - 3) + " more" : "";
 		const names = files.slice(0, more ? 3 : 4).join(", ");
-		framey.toast("Part of Framey did not load: " + names + more + ". Reload or update Framey.", 8000);
+		framey.toast(core.say("Part of Framey did not load: " + names + more + ". Reload or update Framey."), 8000);
 	};
 	const go = (on, id) => {
 		if (core.ended()) return;
 		if (on && !core.launcher && (id === "#launcher" || (!id && core.panelLayout() === "compact"))) {
 			/* Without the strip of tiles, go straight to the window. */
 			core.call("panel_launch", { route: framey.pages && framey.pages.home ? "#home" : "#settings" }).then(reply => {
-				if (reply && reply.error) framey.toast("Could not open Framey. Try again.", 4000);
+				if (reply && reply.error) framey.toast(core.say("Could not open Framey. Try again."), 4000);
 			});
 			return;
 		}
@@ -734,6 +794,7 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 	core.onEnd(() => {
 		closeReport();
 		watch(null);
+		document.removeEventListener("visibilitychange", showNotes);
 		all()
 			.filter(t => !t.plugin && !core.apiOf(t))
 			.forEach(t => {

@@ -148,7 +148,7 @@ class ReloadTests(unittest.IsolatedAsyncioTestCase):
         for pid in ("busy", "quick"):
             self.loader.plugin(pid, {"api": 1}, backend=QUICK)
         fy.load_backends()
-        with mock.patch.object(fy.supervisor, "_cap", lambda: 1):
+        with mock.patch.object(fy.supervisor.places, "most", lambda: 1):
             running = asyncio.ensure_future(fy.backend("busy", "short", 30))
             self.assertTrue(
                 await H.settle(lambda: fy.supervisor.status()["busy"]["state"] == "ready")

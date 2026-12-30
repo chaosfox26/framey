@@ -6,7 +6,7 @@ const FILES = ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-m
 const settle = async () => {
 	for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r));
 };
-const boot = (replies, files = FILES, without = []) => {
+const boot = (replies, files = FILES, without = [], runtime = {}) => {
 	const calls = [];
 	const env = makeDom({
 		before(w) {
@@ -18,6 +18,7 @@ const boot = (replies, files = FILES, without = []) => {
 				trusted_input: "off",
 				panel_navigation: "launcher",
 				panel_layout: "window",
+				...runtime,
 			};
 			w.fyCall = raw => {
 				const c = JSON.parse(raw);

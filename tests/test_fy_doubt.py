@@ -86,6 +86,16 @@ class ComesTests(DoubtCase):
         self.assertFalse(self.safe.exists(), "its key ends with it")
 
 
+    async def test_later_ends_the_offer_in_every_window(self):
+        await self.icon()
+        self.press(self.main, "card_later")
+        self.assertTrue(await H.settle(lambda: self.card() == {"close": 1}))
+        self.assertIsNone(self.fy.DOUBT)
+        self.skip += 2  # More than five presses in one second do not count.
+        await self.icon()
+        self.assertTrue(self.card().get("doubt"), "five more presses ask for it again")
+
+
 class StuckWindowTests(WayInCase):
     """The case the offer is for, with the real window controller: Framey's own page stops answering."""
 

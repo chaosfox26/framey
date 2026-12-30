@@ -19,7 +19,8 @@ from test_fy_decky_import_flow import ImportCase, decky, original_package
 from decky_runtime import runtime
 from decky_runtime.compat import decky_flags
 
-HELD = {"Quick User Switcher": "closes Steam", "MuraDeck": "whole screen", "AutoFlatpaks": "another look"}
+HELD = {"Quick User Switcher": "closes Steam", "MuraDeck": "whole screen", "AutoFlatpaks": "another look",
+        "DeckyParty File Manager": "whole home folder", "Decky LSFG-VK": "how games draw", "Decky-SpoofDPI": "no internet"}
 SIMILAR = ("Quick User Switcher Lite", "User Switcher", "Mura Deck", "MuraDeck 2", "Quick")
 
 

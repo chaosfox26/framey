@@ -54,6 +54,18 @@ def missing():
     return "" if browser() else "no Chromium for tests"
 
 
+def with_decky(service):
+    """The host of the rooms with the part for Decky plugins, as rooms.py brings both for the first of these."""
+    from decky_runtime.steam import decky_plugins
+    from inside_steam import page_code
+
+    return "(async () => { const said = await %s; %s?.learn(%s); return said; })()" % (
+        page_code.install(service),
+        "window.__frameyRooms",
+        decky_plugins.script(),
+    )
+
+
 def _wrapped(package, name):
     """One of React's files, in the small wrapper that Steam's packer also uses."""
     code = (JSDEPS / package / "cjs" / name).read_text(encoding="utf-8")
@@ -94,7 +106,7 @@ def pages(shape):
         .replace("{ REACT_CLIENT }", "{" + client + "}")
     )
     if shape == "no drawing part":
-        library = library.replace("export { clientPart as ct };", "")
+        library = library.replace("export { clientPart as ct, ", "export { ")
     twin = (
         "var twin=wrap((exports,module)=>{%s\n});" % _wrapped("react", "react.production.js")
         if shape == "two reacts"

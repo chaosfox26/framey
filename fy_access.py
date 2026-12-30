@@ -36,17 +36,19 @@ def decky_managed(meta):
 
 
 def waits(host, meta):
-    """Has nobody said yes to this Decky plugin yet, although it needs a yes?"""
-    service = host.use("fy_decky_runtime") if decky_managed(meta) else None
-    return bool(service and service.waits(host, meta))
+    """Has nobody said yes to this plugin yet, although it works inside Steam and so needs a yes?"""
+    if not (decky_managed(meta) or "steam" in meta):
+        return False
+    rooms = host.use("fy_rooms")
+    return bool(rooms and rooms.waits(host, meta))
 
 
 def runtime_allows(host, meta):
-    """May anything of this plugin run, as far as Decky support is concerned? Every path that loads one asks here."""
+    """May anything of this plugin run, as far as Decky support and the question about Steam are concerned? Every path that loads one asks here."""
     if meta.get("_framey_name_taken"):
         return False
     if not decky_managed(meta):
-        return True
+        return not waits(host, meta)
     service = host.use("fy_decky_runtime")
     return bool(service and service.allowed(host, meta) and not waits(host, meta))
 

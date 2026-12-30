@@ -125,7 +125,6 @@ test("a plugin that was removed meanwhile is calm news, and can be installed aga
 	assert.equal(env.box().querySelector(".fyh-bad"), null);
 	assert.equal(env.sent("catalog_install").length, 1, "it is never installed again by itself");
 	await env.press("Install");
-	await env.press("Install");
 	assert.equal(env.sent("catalog_install").length, 2);
 });
 
@@ -133,7 +132,6 @@ test("Install pressed while the first request still ends waits for it, then offe
 	const env = await installing(t, { catalog_install: null });
 	await env.press("Back");
 	await env.press(/^Rain Window/);
-	await env.press("Install");
 	await env.press("Install");
 	env.answer(env.sent("catalog_install")[1], { error: "Another plugin is being installed", code: "busy" });
 	await settle();

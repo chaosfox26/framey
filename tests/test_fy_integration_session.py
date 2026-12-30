@@ -273,8 +273,8 @@ class PagePushTests(Base):
 
 
 class HotPathTests(Base):
-    async def test_an_idle_loader_with_no_worker_adds_no_task_and_no_timer(self):
-        loader = await self.start(plugins=())
+    async def rest(self, loader):
+        """Opened and closed a few times, Framey is as still as before."""
         fy = loader.fy
         main, _ = await self.attach(loader, "main")
         bar, _ = await self.attach(loader, "bar")
@@ -295,15 +295,25 @@ class HotPathTests(Base):
         await asyncio.sleep(0.5)
         self.assertEqual(set(asyncio.all_tasks()), tasks)
         self.assertEqual(sorted(round(h.when(), 1) for h in loop._scheduled if not h.cancelled()), timers)
-        self.assertIsNone(fy.updates)
         self.assertIsNone(fy.supervisor and fy.supervisor.status() or None)
         self.assertEqual(fy.BG, set())
         self.assertEqual(fy.TASKS, set())
-        self.assertNotIn("fy_updates", fy.MODS)
+        self.assertEqual(loader.net.calls, [])
         self.assertNotIn("fy_dev", fy.MODS)
         self.assertNotIn("fy_diag", fy.MODS)
         self.assertNotIn("fy_targets", fy.MODS)
         self.assertNotIn("fy_media", fy.MODS)
+
+    async def test_an_idle_loader_with_no_worker_adds_no_task_and_no_timer(self):
+        loader = await self.start(plugins=())
+        self.assertTrue(loader.fy.pref("autocheck"), "the daily look for updates is on from the start")
+        await self.rest(loader)
+
+    async def test_without_the_daily_look_nothing_about_updates_is_loaded(self):
+        loader = await self.start(prefs={"autocheck": False}, plugins=())
+        await self.rest(loader)
+        self.assertIsNone(loader.fy.updates)
+        self.assertNotIn("fy_updates", loader.fy.MODS)
 
     async def test_an_idle_worker_costs_one_timer_and_nothing_else(self):
         loader = await self.start(manifest={"backend": {"idle": 30}})

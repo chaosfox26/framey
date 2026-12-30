@@ -14,6 +14,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import fy_backend_memory
+import fy_backend_places
 import fy_supervisor
 import test_decky_backend_limits as limits
 
@@ -138,7 +139,7 @@ class Resting(limits.ImportedCase):
                     await asyncio.sleep(0.05)
                 self.assertEqual(len(self.helpers(started)), 1, f"awake, turn {turn}")
                 with (
-                    mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.2),
+                    mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.2),
                     self.assertRaisesRegex(fy_supervisor.BackendError, "runs a program of its own"),
                 ):
                     await self.call("other", "ping")
@@ -180,7 +181,7 @@ class Resting(limits.ImportedCase):
     async def test_files_in_memory_refuse_a_start_without_marking_the_plugin_failed(self):
         self.install("one", source=QUIET)
         with (
-            mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.2),
+            mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.2),
             mock.patch.object(fy_backend_memory.MemoryShares, "_framey", return_value=110),
             self.assertRaisesRegex(fy_supervisor.BackendError, "files in /tmp, use 110 of 120 MB"),
         ):
@@ -202,7 +203,7 @@ class Resting(limits.ImportedCase):
 
     async def test_a_fourth_plugin_starts_by_itself_after_the_wait(self):
         names = ("one", "two", "three", "four")
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.3):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.3):
             for pid in names:
                 await self.open(pid)
         self.assertEqual(self.worker("four")[0], "ready")
@@ -218,7 +219,7 @@ class Resting(limits.ImportedCase):
         self,
     ):
         go, done = self.root / "go", self.root / "done"
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.3):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.3):
             self.install("timer", source="LOADED = bytearray(28 << 20)\n" + TIMER)
             await self.call("timer", "start_timer", str(go), str(done))
             process = self.worker("timer")[1]
@@ -231,7 +232,7 @@ class Resting(limits.ImportedCase):
 
     async def test_two_large_plugins_do_not_keep_pushing_each_other_out(self):
         large = "LOADED = bytearray(28 << 20)\n" + QUIET
-        with mock.patch.object(fy_supervisor, "SLOT_WAIT", 0.3):
+        with mock.patch.object(fy_backend_places, "SLOT_WAIT", 0.3):
             await self.open("first", large)
             await self.open("second", large)  # After the wait, which cuts the first one short.
             self.assertEqual(self.worker("first")[0], "stopped")

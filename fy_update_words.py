@@ -19,10 +19,13 @@ LINKED = "This plugin is a link to a folder of your own, so Framey does not chan
 CHECKOUT = "This plugin's folder is a git checkout, so Framey never replaces it and nothing was changed. Update it with git, or move the folder away and install the plugin again."
 LINKED_CHECKOUT = "This plugin is a link to a git checkout of yours, so Framey never replaces it and nothing was changed. Update it with git. For the released version, remove the plugin here first (your folder stays), then install it again."
 BAD_LINK = "This plugin is a link Framey cannot use. It must point to a folder inside your home folder, and not inside Framey's own folder."
-NEEDS_CHANNEL = "This is a prerelease, an early version for testing. Framey installs those only in developer mode with the prerelease channel on."
+NEEDS_CHANNEL = (
+    "This is a test version. To install it, turn on Plugin test versions in Settings > Updates."
+)
 TEST_VERSION = (
     "This is a test version of Framey. To install it, turn on Test versions in Settings > Updates."
 )
+RIGHT_UNKNOWN = "A part of Framey is damaged, so it cannot tell whether this plugin needs administrator rights. Update or repair Framey first."
 FROZEN = "This plugin is frozen. Unfreeze it first."
 UNKNOWN_PLUGIN = "That plugin is not installed."
 BAD_TAG = "Framey cannot read that version name. Choose a version from the list."

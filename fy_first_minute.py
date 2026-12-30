@@ -34,24 +34,32 @@ def sealed(about, script):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def page_files():
-    """A plugin as the guide of Framey 1.0 describes it, since that is who shows it."""
-    about = {"id": PAGE, "name": "Framey went back", "version": "1.0.0", "short": "Read me"}
+NAME, SHORT = "Framey went back", "Read me"
+
+
+def page_files(known=None):
+    """A plugin as the guide of Framey 1.0 describes it, since that is who shows it. known: {text: chosen language}."""
+    name, short, *words = ((known or {}).get(text, text) for text in (NAME, SHORT, *WORDS))
+    about = {"id": PAGE, "name": name, "version": "1.0.0", "short": short}
     script = """Framey.register({
   render(box) {
     for (const words of %s) box.append(Framey.el("margin:0 0 16px;font-size:20px;line-height:1.5", words));
   },
 });
 """
-    script %= json.dumps(WORDS, indent=2)
+    script %= json.dumps(words, indent=2)
     about[SEAL] = sealed(about, script)
     return {"plugin.json": json.dumps(about, indent=2) + "\n", "main.js": script}
 
 
 def leave_page(host):
     folder = host.PLUGINS / PAGE
+    try:
+        known = host.spoken_all([NAME, SHORT, *WORDS])
+    except Exception:  # This Framey did not run for a minute, so any part of it may be broken.
+        known = {}
     folder.mkdir(exist_ok=True)
-    for name, text in page_files().items():
+    for name, text in page_files(known).items():
         (folder / name).write_text(text)
 
 

@@ -45,6 +45,15 @@ def at_work(workers):
     )
 
 
+def watching(supervisor):
+    """What looks at programs that Framey fetched, or None: plugins work without it."""
+    try:
+        return importlib.import_module("fy_backend_programs").Watch(supervisor)
+    except Exception as e:
+        supervisor.host.log("fy_backend_programs unavailable: %r" % e)
+        return None
+
+
 class Room:
     """Workers have a `pid`, `os_pid`, `meta`, `state` and `lim`, as the supervisor keeps them."""
 
@@ -73,11 +82,25 @@ class Room:
         )
         return BackendError("memory", words), True
 
-    def victim(self, idle, waited=False):
-        """(which of these idle backends to stop to make room, None), or (None, why nobody or None).
+    def holders(self, running, w, crowded):
+        """The names of those in whose place `w` would have to start, or None when it fits. `crowded`: the number of
+        plugins is in the way. Those made for 1.0 do not count for that, only for memory."""
+        refusal = self.refusal(running, w)
+        if refusal or crowded:
+            return [title(x) for x in running if x is not w and (refusal or not x.lim.get("old"))]
+        return None
 
-        fy_backend_memory owns the rule. `waited`: a start has waited for room and still needs it.
+    def victim(self, quiet, waited=False):
+        """(which of these to stop to make room, None), or (None, why nobody or None).
+
+        Never one with a program that runs: that may be putting a person's files back. But one that Framey started early
+        and nobody has asked for anything goes first and at once, whatever it runs.
+        For the others fy_backend_memory owns the rule. `waited`: a start has waited for room and still needs it.
         """
+        unasked = [x for x in quiet if x.unasked]
+        if unasked and not getattr(self.shares, "full", None):
+            return unasked[-1], None
+        idle = [x for x in quiet if x.program is None]
         if hasattr(self.shares, "rests_first"):
             found = self._ask("rests_first", idle, *([True] if waited else []))
             if found is not None:
@@ -92,6 +115,14 @@ class Room:
     def look(self, at, running):
         """Share again if one of these plugins made for 1.0 has grown."""
         self._ask("look", at, running)
+
+    def fetched(self, running):
+        """What programs that Framey fetched take, and which of them has to end: see fy_backend_memory."""
+        return self._ask("fetched", running)
+
+    def gives(self, w):
+        """MB that are free once this backend rests, 0 when unknown."""
+        return self._ask("gives", w) or 0
 
     def lend(self, running):
         """A call to a plugin made for 1.0 begins or has ended."""

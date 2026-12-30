@@ -20,7 +20,7 @@ import fy_backend_rules
 import fy_backend_start
 import fy_store
 
-PARTS = ("events", "kin", "process", "requests", "room", "rules", "start")
+PARTS = ("events", "kin", "places", "process", "requests", "room", "rules", "start")
 
 
 class BrokenPartTests(unittest.IsolatedAsyncioTestCase):

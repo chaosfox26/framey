@@ -18,6 +18,7 @@ from fy_update_base import (
     loads,
     parse_version,
     read_text,
+    right_reason,
     safe,
     write_records,
 )
@@ -89,7 +90,7 @@ class Installer:
         self.ctx.require_unfrozen(m)
         if not SHA.fullmatch(tag) and want is None:
             raise UpdateError("bad_tag", BAD_TAG)
-        if is_pre(tag) and self.ctx.channel() != "prerelease":
+        if is_pre(tag) and self.ctx.plugin_channel() != "prerelease":
             raise UpdateError("prerelease", NEEDS_CHANNEL)
         job = self.ctx.job(pid, STAGES)
         sha = await self.ctx.run(job, "check", self.releases.resolve, g, tag)
@@ -195,6 +196,9 @@ class Installer:
             )
         if is_protected(meta):
             raise UpdateError("protected", BECOMES_PROTECTED)
+        reason = right_reason(meta, self.host.manifest(self.host.plugin_dir(pid)))
+        if reason:
+            raise UpdateError("administrator", reason)
         bad = self.host.gate(meta)
         if bad:
             raise UpdateError("incompatible", bad)
@@ -243,7 +247,7 @@ class Installer:
         if (
             new
             and new.prerelease
-            and self.ctx.channel() != "prerelease"
+            and self.ctx.plugin_channel() != "prerelease"
             and not (repairing and new == cur)
         ):
             raise UpdateError("prerelease", NEEDS_CHANNEL, "verify")

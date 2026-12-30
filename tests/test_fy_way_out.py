@@ -287,6 +287,16 @@ class LoopTests(Case):
         self.assertEqual(page.plugins(), 0)
         await self.turned_off()
 
+    async def test_it_is_calm_until_a_start_goes_badly_and_after_the_next_good_one(self):
+        part = self.fy.use("fy_way_out")
+        self.assertIs(part.calm(self.fy), False, "Steam's page is not there yet")
+        page = await self.start()
+        self.assertIs(part.calm(self.fy), True)
+        page = await self.crash(page)
+        self.assertIs(part.calm(self.fy), False)
+        await self.five_seconds(26)
+        self.assertIs(part.calm(self.fy), True)
+
     async def test_a_freeze_that_another_part_ended_counts_though_the_page_lives(self):
         await self.start()
         part = self.fy.use("fy_way_out")
@@ -635,9 +645,14 @@ class WordsTests(Case):
         await self.fy.panel(True)
         self.assertTrue(await H.settle(lambda: self.said(page), 2))
         await self.fy.panel(False)
+        self.assertFalse(self.fy.WAY_OUT.off.get("told"), "sent is not read")
+        await self.fy.panel(True)
+        self.assertTrue(await H.settle(lambda: len(self.said(page)) == 2, 2), "until it is read")
+        await self.fy.note_read(self.said(page)[0]["note"])
+        await self.fy.panel(False)
         await self.fy.panel(True)
         await asyncio.sleep(0.05)
-        self.assertEqual(len(self.said(page)), 1)
+        self.assertEqual(len(self.said(page)), 2)
         return self.said(page)[0]
 
     async def test_the_window_names_the_plugin_changed_last(self):

@@ -479,9 +479,9 @@ def refusal(host, pid, meta):
 
 def forget_yes(host, pid):
     """A yes was for the plugin that was there, not for its name."""
-    service = host.use("fy_decky_runtime")
-    if service:
-        service.forget_yes(host, pid)
+    rooms = host.use("fy_rooms")
+    if rooms:
+        rooms.forget_yes(host, pid)
 
 
 async def swap_in(host, pid, fill):
@@ -652,14 +652,16 @@ async def uninstall(host, arg):
                 spare(host, host.PLUGINS / (name + pid))
     except OSError as e:
         return {"error": str(e)}
-    decky = host.use("fy_decky_runtime")
-    if decky:
-        await decky.leave(host, pid)
+    rooms = host.use("fy_rooms")
+    if rooms:
+        await rooms.leave(host, pid)
     # Plugins from the time of 1.0 had no clean-up, whatever their functions are called.
     old = host.for_1_0(host.manifest(p))
     said, cleans_up = {}, not old and await asyncio.to_thread(_cleans_up, p)
     if host.supervisor:
         said = await host.supervisor.uninstall(pid, wipe, do_purge=False)
+    admin = host.use("fy_admin")
+    right = admin and admin.right(host.manifest(p))
     store = host.use("fy_store")
     if store:
         store.discard_held(host.PLUGINS, pid)
@@ -670,6 +672,15 @@ async def uninstall(host, arg):
     if untidied := _untidied(pid, said, cleans_up, why):
         warnings.append(untidied)
         host.log(untidied)
+    if right:
+        try:
+            await admin.removed(host, pid, wipe)
+        except Exception as e:
+            warnings.append(
+                "%s was removed, but its part with administrator rights could not be: %s"
+                % (pid, str(e).removesuffix(admin.NOTHING))
+            )
+            host.log(warnings[-1])
     pictures = host.use("fy_pictures")
     for step in ("answer", "data", "settings", "icon", "devices at home"):
         try:

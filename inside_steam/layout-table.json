@@ -1,0 +1,134 @@
+{
+	"about": "The signs of each part of Steam that rooms use. layout.js looks for them in Steam's page; tools/check_steam.py looks for the same names in Steam's installed files. kind: global = a name in the shared page; export = handed out by a file Steam starts with; routes = Steam's list of pages, whose addresses Steam puts together from pieces (in_files); piece = a part that React has drawn, known by what is in the elements it was given (props). when: start = once Steam has started; window = once its main window draws; page:PATTERN = once that page has been open. sounds: Steam's names for its sounds, in the order of their numbers from 0. styles: the lists of style names that Decky has ready, each with one name that only this list has. words: the words by which plugins look for a part, under what a person calls it; tools/check_steam.py leaves these out, because many are gone.",
+	"schema": 1,
+	"started": ["SteamClient", "SteamUIStore"],
+	"parts": {
+		"react": {
+			"what": "Steam's drawing library",
+			"kind": "export",
+			"has": { "createElement": "function", "useState": "function", "Component": "function", "isValidElement": "function" },
+			"test": "makes an element",
+			"when": "start"
+		},
+		"jsx": {
+			"what": "the short way to make elements",
+			"kind": "export",
+			"has": { "jsx": "function", "jsxs": "function", "Fragment": "symbol" },
+			"when": "start"
+		},
+		"page-part": {
+			"what": "the page part of the drawing library",
+			"kind": "export",
+			"has": { "createPortal": "function", "flushSync": "function" },
+			"when": "start"
+		},
+		"drawing": {
+			"what": "the drawing part of the drawing library",
+			"kind": "export",
+			"has": { "createRoot": "function" },
+			"text": { "createRoot": "onUncaughtError" },
+			"when": "start"
+		},
+		"client": { "what": "Steam's program", "kind": "global", "path": "SteamClient", "has": { "Apps": "object" }, "when": "start" },
+		"games": {
+			"what": "the list of games",
+			"kind": "global",
+			"path": "appStore",
+			"has": { "allApps": "object", "GetAppOverviewByAppID": "function" },
+			"when": "start"
+		},
+		"main-window": {
+			"what": "Steam's main window",
+			"kind": "global",
+			"path": "SteamUIStore.WindowStore",
+			"first_of": ["VRGamepadUIMainWindowInstance", "GamepadUIMainWindowInstance"],
+			"has": { "BrowserWindow": "object", "m_history": "object" },
+			"when": "window"
+		},
+		"sounds": {
+			"what": "what plays Steam's sounds",
+			"kind": "global",
+			"path": "SteamUIStore.GamepadUIAudio",
+			"has": { "PlayNavSound": "function", "AudioPlaybackManager": "object" },
+			"when": "start"
+		},
+		"sleep": {
+			"what": "what tells when the headset sleeps or wakes",
+			"kind": "global",
+			"path": "SteamClient.User",
+			"has": { "RegisterForPrepareForSystemSuspendProgress": "function", "RegisterForResumeSuspendedGamesProgress": "function" },
+			"when": "start"
+		},
+		"reaction": {
+			"what": "what tells when a value changes",
+			"kind": "export",
+			"takes": 3,
+			"code": ["fireImmediately", "requiresObservable"],
+			"when": "start"
+		},
+		"router": {
+			"what": "Steam's list of pages",
+			"kind": "routes",
+			"path": "/library/app/:appid",
+			"in_files": ["/library", ":appid"],
+			"when": "window"
+		},
+		"side-menu": {
+			"what": "the button on Steam's bar that opens the card with the quick access tabs",
+			"kind": "piece",
+			"props": { "popupContents": { "vr": true, "showHeaderAndFooter": false } },
+			"in_files": ["popupContents", "showHeaderAndFooter", "activeTab", "vrLocation", "vrPopupSize", "quick-access-menu", "allowInKioskMode"],
+			"when": "window"
+		}
+	},
+	"drawn": {
+		"game page": {
+			"what": "the box on a game's page that plugins put their parts into: one of its children has these properties, and in it a part with those",
+			"child": ["navRef", "childFocusDisabled"],
+			"inside": ["overview", "details"]
+		}
+	},
+	"features": {
+		"rooms": ["react", "jsx", "page-part", "drawing"],
+		"games": ["client", "games"],
+		"game pages": ["react", "main-window", "router"],
+		"side menu": ["react", "main-window", "side-menu"]
+	},
+	"sounds": [
+		"LaunchGame", "FriendMessage", "ChatMention", "ChatMessage", "ToastMessage", "ToastAchievement", "ToastMisc", "ToastMiscShort",
+		"FriendOnline", "FriendInGame", "VolSound", "ShowModal", "HideModal", "IntoGameDetail", "OutOfGameDetail", "PagedNavigation",
+		"ToggleOn", "ToggleOff", "SliderUp", "SliderDown", "ChangeTabs", "DefaultOk", "OpenSideMenu", "CloseSideMenu", "BasicNav",
+		"FailedNav", "Typing", "TimerExpired", "Screenshot"
+	],
+	"styles": {
+		"appDetailsHeaderClasses": "TopCapsule",
+		"gamepadTabbedPageClasses": "GamepadTabbedPage",
+		"gamepadContextMenuClasses": "BasicContextMenuModal"
+	},
+	"words": {
+		"the menu of a game": ["LibraryContextMenu", "AddToNewCollection"],
+		"a way to draw on top of games": ["AddMinimumCompositionStateRequest", "m_mapCompositionStateRequests"],
+		"Steam's sounds": ["GamepadUIAudio", "ToastMisc", "PlayNavSound"],
+		"a way to put the headset to sleep": ["InitiateSleep", "OnSuspendRequest"],
+		"news of when the headset sleeps or wakes": ["RegisterForNotifyResumeFromSuspend", "RegisterForNotifyRequestSuspend"],
+		"news of the page that Steam shows": ["m_history", ".params:"],
+		"news of changes in Steam's values": ["fireImmediately", "requiresObservable"],
+		"the pictures of buttons": ["HomeMenu"],
+		"Steam's performance settings": ["SetFPSLimit", "SetPerfOverlayLevel"],
+		"Steam's list of sound devices": ["getActiveDeviceId"],
+		"the pictures of games": ["GetSourcesForAsset", "Either rgSources or app must be specified"],
+		"Steam's achievements": ["m_setSectionsMemo", "m_mapMyAchievements", "RareAchievementIconGlow"],
+		"the settings of Steam's library": ["AppGridDisplaySettings", "GameAction_NewCollectionDialogTitle", "GetELibraryDisplaySizeForWidth"],
+		"Steam's way of moving with the controller": ["CFocusNavNode", "FindNextFocusableChildInDirection"],
+		"Steam's own requests to its servers": ["ReactQueryClient"],
+		"Steam's news and what friends do": ["GetUserNews", "GetActivity", "PostStatusToFriends"],
+		"the look of a game's page": ["TopCapsule", "AppDetailsOverviewPanel", "AppDetailSectionList", "PlayButtonContainer"],
+		"the look of Steam's tabs": ["GamepadTabbedPage", "TabCount", "TabTitle"],
+		"the look of Steam's menus": ["BasicContextMenuModal", "QuickAccessFooter"],
+		"the look of Steam's home page": ["CarouselGameLabelWrapper", "LibraryHomeWhatsNew", "EventPreviewOuterWrapper", "DateToolTip", "LunarNewYearOpenEnvelopeVideoDialog"],
+		"the look of Steam's library": ["LibraryItemBox", "AppPortraitBanner", "GamepadLibrary", "GreyBackground", "LongTitles"],
+		"the look of Steam's loading sign": ["SpinnerLoaderContainer"],
+		"the look of Steam's web browser": ["SearchAndTitleContainer", "MainBrowserContainer", "displayURLBar", "BIsElementValidForInput"],
+		"the look of what is pointed at": ["FocusRingRoot"]
+	}
+}

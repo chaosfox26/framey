@@ -5,8 +5,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { ROOT, makeDom } = require("./harness");
+/* React is a test tool that lies beside jsdom, the same version as Steam's. */
+const tools = name =>
+	require(process.env.FRAMEY_JSDOM ? require.resolve(name, { paths: [process.env.FRAMEY_JSDOM] }) : name);
 
-const SOURCE = fs.readFileSync(path.join(ROOT, "fy-inside.js"), "utf8").trim().replace(/;$/, "");
+const NAMES = { SETTINGS_STORE: "settingsStore", VALVE_FLAG: "bIsValveEmail" };
+const SOURCE = fs
+	.readFileSync(path.join(ROOT, "fy-inside.js"), "utf8")
+	.trim()
+	.replace(/;$/, "")
+	.replace(/@(\w+)@/g, (all, name) => NAMES[name] || all);
 /* Steam keeps the store like this: a getter on the class, and a new object when a setting changes. */
 const steam = (t, email = false) => {
 	const env = makeDom();
@@ -15,7 +23,11 @@ const steam = (t, email = false) => {
 	w.eval(
 		`window.settingsStore = new (class { m_Settings = { bIsValveEmail: ${email}, other: 7 }; get settings() { return this.m_Settings; } })()`,
 	);
-	env.ask = want => JSON.parse(w.eval(`JSON.stringify((${SOURCE})(${JSON.stringify(want)}))`));
+	env.ask = want => {
+		const { ok, ...rest } = JSON.parse(w.eval(`JSON.stringify((${SOURCE})(${JSON.stringify(want)}))`));
+		assert.equal(ok, true, "fy_steam_page.py takes only an answer with ok");
+		return rest;
+	};
 	return env;
 };
 const fiber = (window, name, props, up, element) => {
@@ -56,6 +68,38 @@ test("off gives back what Steam itself said", t => {
 	ask({ valve: false });
 	assert.equal(window.settingsStore.settings.bIsValveEmail, true);
 });
+test("the menus go away at once, also when Steam has replaced its settings meanwhile", t => {
+	const { window, ask } = steam(t);
+	const store = window.settingsStore;
+	ask({ valve: true });
+	/* Steam draws again when a setting changes, and only then. So the settings it has now must be seen to change. */
+	const heard = [];
+	const now = { bIsValveEmail: false };
+	store.m_Settings = new window.Proxy(now, {
+		set: (to, key, value) => {
+			if (to[key] !== value) heard.push(value);
+			to[key] = value;
+			return true;
+		},
+	});
+	ask({ valve: false });
+	assert.deepEqual(heard, [true, false]);
+	assert.equal(now.bIsValveEmail, false);
+});
+test("settings that do not name the choice for an ordinary account get it, and lose it again", t => {
+	const { window, ask } = steam(t);
+	const store = window.settingsStore;
+	store.m_Settings = { other: 7 };
+	assert.equal(ask({ valve: true }).valve, true);
+	assert.equal(store.settings.bIsValveEmail, true);
+	ask({ valve: false });
+	assert.deepEqual(Object.keys(store.m_Settings), ["other"]);
+});
+test("turning off what is not on says nothing, also where Steam has no such setting", t => {
+	const { window, ask } = steam(t);
+	delete window.settingsStore;
+	assert.deepEqual(ask({ valve: false, react: false }), { valve: false, react: false });
+});
 test("a Steam without this setting is left alone, and it is said", t => {
 	const { window, ask } = steam(t);
 	delete window.settingsStore;
@@ -82,7 +126,8 @@ test("FrameyReact names the parts around an element, nearest first", t => {
 	const tag = { type: "p", memoizedProps: { id: "clock" }, return: memo, stateNode: clock };
 	page.child = memo;
 	memo.child = tag;
-	root["__reactContainer$x1"] = { type: null, child: page, return: null };
+	page.return = { type: null, child: page, return: null };
+	root["__reactContainer$x1"] = page.return;
 	clock["__reactFiber$x1"] = tag;
 	assert.equal(ask({ react: true }).react, true);
 	const react = window.FrameyReact;
@@ -100,4 +145,32 @@ test("FrameyReact names the parts around an element, nearest first", t => {
 	assert.deepEqual([...react.of("#nothing")], []);
 	assert.equal(ask({ react: false }).react, false);
 	assert.equal(window.FrameyReact, undefined);
+});
+/* As in Steam: the shared page draws into a window that has no root of its own. */
+test("with real React: find reaches every part from a window that Steam only draws into", async t => {
+	const { window, ask } = steam(t);
+	const { document } = window;
+	Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
+	t.after(() => ["window", "document", "IS_REACT_ACT_ENVIRONMENT"].forEach(name => delete globalThis[name]));
+	const { act, createElement: h } = tools("react");
+	const { createPortal } = tools("react-dom");
+	const { createRoot } = tools("react-dom/client");
+	const Clock = ({ time }) => h("p", { id: "clock" }, time);
+	const Shelf = () => h("i", null, "shelf");
+	const Steam = () => h("div", null, h(Shelf), createPortal(h(Clock, { time: "12:00" }), document.body));
+	const holder = document.createElement("div"); /* In Steam's shared page, so not to be found in this one. */
+	const root = createRoot(holder);
+	await act(async () => root.render(h(Steam)));
+	t.after(() => act(async () => root.unmount()));
+	ask({ react: true });
+	const react = window.FrameyReact;
+	assert.deepEqual(
+		[...react.of("#clock")].map(x => x.name),
+		["Clock", "Steam"],
+	);
+	assert.deepEqual(
+		[...react.find("shelf")].map(x => x.name),
+		["Shelf"],
+	);
+	assert.equal(react.find("Clock")[0].element.id, "clock");
 });

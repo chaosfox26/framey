@@ -102,6 +102,7 @@ test("Later lasts when an error of Steam's goes and comes back, until something 
 	const remove = surface.match(/^NO_CARD = "(.*)"$/m)[1];
 	assert.match(surface, /^CLOSE = NO_CARD\.split\(";"\)\[0\]/m);
 	const p = page();
+	delete p.window.fyCall; // Without a line to the service, the page is the only one that can remember it.
 	const error = { ...BROKEN, doubt: true, problem: "Only Clock.", steam: { title: "T", name: "Clock", done: "", over: false } };
 	p.run(error);
 	p.press("Later");
@@ -112,6 +113,25 @@ test("Later lasts when an error of Steam's goes and comes back, until something 
 	assert(p.card());
 	p.window.eval(remove.split(";")[0]);
 	assert.strictEqual(p.card(), null);
+});
+test("the card speaks what it is given, asks the same, and keeps names as they are", () => {
+	const p = page();
+	const words = {
+		"Repair Framey": "Framey reparieren",
+		"Use Framey {v}": "Framey {v} nehmen",
+		"Go back": "Zurückgehen",
+		"Turn off {name}": "{name} ausschalten",
+	};
+	p.run({ ...BROKEN, previous: false, first: "1.0.1", words });
+	const names = p.buttons().map(b => b.textContent);
+	assert.deepStrictEqual(names, ["Framey reparieren", "Framey 1.0.1 nehmen", "Later", "Zurückgehen", "Cancel"]);
+	p.press("Framey 1.0.1 nehmen");
+	assert.match(p.card().textContent, /In Framey 1\.0\.1 your plugins and settings stay\./);
+	p.press("Zurückgehen");
+	assert.strictEqual(p.calls.at(-1).method, "loader_first");
+	const steam = { title: "T", name: "{v} Clock", done: "", over: false };
+	p.run({ ...BROKEN, doubt: true, mark: "other", steam, words });
+	assert.ok(p.button("{v} Clock ausschalten"), "a name with a gap in it is only a name");
 });
 test("text is never read as HTML", () => {
 	const p = page();
@@ -388,6 +408,29 @@ test("after turning it off the card offers what is left to do", () => {
 	assert.deepStrictEqual(names(p), ["Done"]);
 	p.press("Done");
 	assert.strictEqual(p.card(), null);
+});
+test("Done and Later are answers for every window of Framey's, so the service hears them and decides when to ask again", () => {
+	for (const [name, method, card] of [
+		["Done", "card_done", steam({ done: "off", over: true })],
+		["Later", "card_later", STEAM],
+		["Later", "card_later", { ...DOUBT, problem: "A plugin may be in the way." }],
+	]) {
+		const p = page("auto");
+		p.run(card);
+		p.button(name).click();
+		assert(p.card(), "a script pressed it, not a person");
+		assert(p.card().textContent.includes("Press it once more."));
+		assert.deepStrictEqual(p.calls, []);
+		p.press(name);
+		assert.strictEqual(p.card(), null, "at once, without waiting for an answer");
+		assert.deepStrictEqual(p.calls, [{ gen: "rescue", id: 1, plugin: "_core", method, arg: null, t: "made-up" }]);
+		p.run(card);
+		assert(p.card(), "this page hides nothing by itself");
+	}
+	const p = page();
+	p.run(BROKEN);
+	p.press("Later");
+	assert.deepStrictEqual(p.calls, [], "damage in Framey is hidden only here, until this page loads again");
 });
 test("a script in the page cannot press any of them, not even before a person's first press", () => {
 	const p = page("auto");

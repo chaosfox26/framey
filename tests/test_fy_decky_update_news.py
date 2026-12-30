@@ -68,6 +68,21 @@ class FromDeckysStore(News):
         await self.cycle()
         self.assertEqual(((await self.news())["n"], self.host.notices), (0, []))
 
+    async def test_a_version_that_framey_refused_is_no_news_until_something_changes(self):
+        self.decky(31)
+        await self.cycle()
+        self.assertEqual((await self.news())["n"], 1)
+        self.up.record.refused("decky-31", NEW[:7])
+        self.assertEqual((await self.news())["n"], 0)
+        await self.cycle()
+        self.assertEqual((await self.news())["n"], 0, "the daily look does not bring it back")
+        with mock.patch.object(self.host, "VERSION", "9.0.0"):
+            await self.cycle()
+            self.assertEqual((await self.news())["n"], 1, "a newer Framey may take it")
+        self.up.record.refused("decky-31", "c" * 7)
+        await self.cycle()
+        self.assertEqual((await self.news())["n"], 1, "another version was refused")
+
     async def test_the_dot_goes_once_it_is_here(self):
         self.decky(31)
         await self.cycle()

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const vm = require("node:vm");
 const source = require("./decky-compat-source.cjs").compatSource();
-const seam = "return Object.freeze({ load, status, icon, show, hide, goodbye: sayGoodbye, forget, dispose });";
+const seam = "return Object.freeze({ load, status, icon, show, hide, renew, goodbye: sayGoodbye, forget, dispose });";
 assert.equal(source.split(seam).length, 2, "exact current-host seam");
 const context = vm.createContext({ module: { exports: {} } });
 vm.runInContext(

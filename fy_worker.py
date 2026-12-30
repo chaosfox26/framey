@@ -312,6 +312,9 @@ class Rpc:
     def jobs(self, count):
         self.worker.write({"ev": "jobs", "count": count})
 
+    def programs(self):
+        self.worker.write({"ev": "programs"})
+
 
 class Outbox:
     """Sends events to Framey in order, not all at once. `write(data)` sends one line, `lock` guards that and this."""

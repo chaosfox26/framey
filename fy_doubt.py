@@ -55,7 +55,17 @@ async def about_steam(host, text):
     await host.draw_card(later_lasts=True)
 
 
+async def put_away(host, done):
+    """Somebody pressed Done or Later on the card."""
+    if not _presses(host).steam:
+        await _withdraw(host)
+    elif part := host.use("fy_steam_error"):
+        await part.put_away(host, done)
+
+
 async def _offer(host, presses):
+    if part := host.use("fy_steam_error"):
+        await part.asked_for(host)
     if presses.steam:  # That card can start without plugins too, and says more.
         await host.bring_card_back()
         return

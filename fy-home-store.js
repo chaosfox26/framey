@@ -5,7 +5,8 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { BESIDE, PER_PAGE, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
+	const { PER_PAGE, brief, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
+	const T = core.word;
 	core.homePages = core.homePages || {};
 	/* The later screen that tells how an earlier request ended, so that request does not tell it as well. It is kept here,
 	   because Framey may have been closed and opened again since that request. */
@@ -22,6 +23,7 @@
 			keepFocus,
 			landing,
 			loading,
+			makeRoom,
 			onScreen,
 			pager,
 			problem,
@@ -40,6 +42,13 @@
 		} = ui;
 		const ask = extra => ({ source: "stable", offset: 0, limit: 100, sort: "name", ...extra });
 		let store = null;
+		/* The first page keeps its last row for Decky's list, so it holds one plugin less. Ours always stand first. */
+		const FIRST = PER_PAGE - 1,
+			startOf = page => (page ? FIRST + (page - 1) * PER_PAGE : 0),
+			pageWith = place => (place < FIRST ? 0 : 1 + Math.floor((place - FIRST) / PER_PAGE)),
+			decky = () =>
+				framey.pages.decky_store &&
+				row({ name: T("decks.name"), sub: T("decks.sub"), icon: "layers" }, FIRST, () => framey.open("#decky-store"));
 		/* With an id, the newest entry of that plugin is shown, with the message on its page. */
 		const openStore = (page = 0, message, refresh = false, id = "") => {
 			const at = loading("store");
@@ -57,10 +66,9 @@
 					if (message) tell(message);
 					return shop(page);
 				}
-				if (!id && refresh && reply.no_connection === true)
-					return shop(page, "No connection. You can look, but not install.", "ask", true);
+				if (!id && refresh && reply.no_connection === true) return shop(page, T("ht.no_connection"), "ask", true);
 				if (!id) return shop(page, message);
-				details(store.rows[place], place, () => shop(Math.floor(place / PER_PAGE)), message);
+				details(store.rows[place], place, () => shop(pageWith(place)), message);
 			});
 		};
 		const offer = x => {
@@ -74,56 +82,56 @@
 					version: x.version,
 					store: x.picture === true && { source: "stable", id: x.id },
 				};
-			if (x.installed) return { ...item, tag: x.update_available && x.eligible ? "Update" : "Installed" };
-			if (x.eligible !== true && sure.status !== "bad") return { ...item, tag: "Can't add here", tagTone: "ask" };
+			if (x.installed) return { ...item, tag: x.update_available && x.eligible ? T("ht.update") : T("ht.installed") };
+			if (x.eligible !== true && sure.status !== "bad") return { ...item, tag: T("ht.cant_add_here"), tagTone: "ask" };
 			return { ...item, tag: sure.short, tagTone: sure.status === "likely" ? "soft" : sure.status };
 		};
 		/* again keeps Refresh beside the message, in the place of Search, where there is room for it. */
 		const shop = (page = 0, message, tone, again = false) => {
-			const count = Math.max(1, Math.ceil(store.rows.length / PER_PAGE));
+			const count = store.rows.length ? pageWith(store.rows.length - 1) + 1 : 1;
 			page = Math.max(0, Math.min(page, count - 1));
 			const old = store.old && !message,
 				retry = again && page === 0,
 				/* Later pages keep room for two arrows. With Refresh and its mark, the other buttons are on the first page only. */
 				tight = old && page > 0;
 			remember({ tab: "store", ...(page && { page }) });
-			/* A message needs the room of the page count, and beside it that of the button, which is back on the next screen. */
-			const long = text(message).length > (count > 1 ? 20 : BESIDE),
-				file = core.homeFile && core.homeFile(ui),
+			const note = said(message || (old ? T("ht.saved_list") : ""), tone),
+				find = !retry && !tight && act(T("ht.search"), () => search(""));
+			const file = core.homeFile && core.homeFile(ui),
 				addOwn = () => file.start(() => shop(page));
 			show([
 				tabsBar("store"),
-				store.rows.length
-					? rows(
-							...store.rows
-								.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)
-								.map((x, i) =>
-									row(offer(x), page * PER_PAGE + i, () => details(x, page * PER_PAGE + i, () => shop(page))),
-								),
-						)
-					: node("fyh-none", "The Store is empty right now."),
+				!store.rows.length && node("fyh-none", T("ht.the_store_is_empty_right_now")),
+				rows(
+					...store.rows
+						.slice(startOf(page), startOf(page + 1))
+						.map((x, i) => row(offer(x), startOf(page) + i, () => details(x, startOf(page) + i, () => shop(page)))),
+					page === 0 && decky(),
+				),
 				foot(
-					!long && !retry && !tight && act("Search", () => search("")),
+					find,
 					!message &&
 						file &&
 						!tight &&
-						(old ? iconButton("plus", "File or link", addOwn) : act("File or link", addOwn)),
-					(old || retry) && act("Refresh", () => openStore(page, "", true)),
-					said(message || (old ? "Saved list" : ""), tone),
+						(old ? iconButton("plus", T("ht.file_or_link"), addOwn) : act(T("ht.file_or_link"), addOwn)),
+					(old || retry) && act(T("ht.refresh"), () => openStore(page, "", true)),
+					note,
 					/* The buttons need the room of the page count, also where the letters are wider. */
 					pager(page, count, to => shop(to), !!message || !!file),
 				),
 			]);
+			/* A message needs the room of the page count, and may need that of the button, which is back on the next screen. */
+			if (message) makeRoom(note, find);
 		};
 		/* The full Store page: other lists, categories, sorting and everything a plugin declares. */
-		const filters = () => act("More filters", () => framey.open("#discover"));
+		const filters = () => act(T("ht.more_filters"), () => framey.open("#discover"));
 		const search = word => {
 			const back = () => shop();
 			const field = document.createElement("input");
 			field.className = "fyh-field";
 			field.dataset.fy = "";
-			field.setAttribute("aria-label", "Search the Store");
-			field.placeholder = "Search";
+			field.setAttribute("aria-label", T("ht.search_the_store"));
+			field.placeholder = T("ht.search");
 			field.maxLength = 80;
 			field.value = word;
 			const results = node("fyh-rows"),
@@ -139,7 +147,7 @@
 					? hits
 							.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)
 							.map((x, i) => row(offer(x), i, () => details(x, i, () => search(field.value))))
-					: [node("fyh-none", "Nothing matches. Try a shorter word.")];
+					: [node("fyh-none", T("ht.nothing_matches"))];
 				keepFocus(() => {
 					results.replaceChildren(...found);
 					more.replaceChildren(...[filters(), pager(page, count, fill)].filter(Boolean));
@@ -156,17 +164,26 @@
 				story = text(x.description, 4000);
 			const again = () => details(x, index, back);
 			const everything = () =>
-				act("All details", () => (core.openInStore ? core.openInStore(x.id) : framey.open("#discover")));
+				act(T("ht.all_details"), () => (core.openInStore ? core.openInStore(x.id) : framey.open("#discover")));
 			let main;
 			const held = x.eligible === true && text(store.hold.message, 300),
-				update = () => act("Update Framey", () => tab("settings", "check"), "fyh-go");
+				/* One press installs it, so what that yes means stands above the button. Whose it is stands under the name. */
+				adds = x.eligible === true && !x.installed && !held,
+				asks = x.eligible === true && !held && rights(x).asks,
+				update = () => act(T("ht.update_framey"), () => tab("settings", "check"), "fyh-go");
 			if (held)
 				main =
-					store.hold.reason === "newer_list" ? update() : act("Refresh first", () => openStore(0, "", true), "fyh-go");
+					store.hold.reason === "newer_list"
+						? update()
+						: act(T("ht.refresh_first"), () => openStore(0, "", true), "fyh-go");
 			else if (x.eligible === true)
-				main = act(x.installed ? "Update" : "Install", () => review(x, index, again), "fyh-go");
+				main = act(
+					asks ? T("rights.install") : x.installed ? T("ht.update") : T("ht.install"),
+					() => install(x, index, again),
+					"fyh-go fyh-slow" + (asks ? " fyh-hand" : ""),
+				);
 			else if (sure.wantsNewer) main = update();
-			else if (x.installed) main = act("Manage", () => ui.pages.plugins.find(x.id), "fyh-go");
+			else if (x.installed) main = act(T("ht.manage"), () => ui.pages.plugins.find(x.id), "fyh-go");
 			const why = held
 				? held
 				: !x.installed && x.eligible !== true && sure.status !== "bad"
@@ -174,46 +191,26 @@
 					: "";
 			show(
 				[
-					top(back, "Store"),
+					top(back, T("h.store")),
 					about(
 						item,
 						index,
-						[x.version && "Version " + text(x.version, 40), x.installed && "Installed"].filter(Boolean).join(", "),
+						x.version
+							? T(x.installed ? "ht.version_installed" : "ht.version", { v: text(x.version, 40) })
+							: x.installed && T("ht.installed"),
 						"soft",
 						message ? node("fyh-text fyh-why", message) : story && node("fyh-text", story),
 						/* Why nothing can be installed from this list takes the room of the card, which counts once it can be. */
-						!held && text(message, 600).length < 100 && card(sure),
+						!held && !asks && text(message, 600).length < 100 && card(adds ? brief(sure) : sure),
+						/* One warning, not two: this one says more. */
+						asks ? node("fyh-text fyh-whole", rights(x).warning) : adds && node("fyh-text", T("press.trust")),
 						why && node("fyh-text fyh-ask" + (held ? " fyh-why" : ""), why),
 					),
 					foot(
 						main,
-						story.length > 90 ? act("Read more", () => reader(item.name, story, again, everything)) : everything(),
-					),
-				],
-				back,
-			);
-		};
-		const review = (x, index, back) => {
-			const item = offer(x);
-			show(
-				[
-					top(back, x.installed ? "Update" : "Install"),
-					about(
-						item,
-						index,
-						x.version ? "Version " + text(x.version, 40) : "",
-						"soft",
-						node("fyh-text", "Plugins can do anything you can do on this headset."),
-						node(
-							"fyh-text fyh-soft",
-							"Only add it if you trust " +
-								(text(obj(x.source).repository).replace(/^https:\/\/github\.com\//, "") || "its maker") +
-								".",
-						),
-					),
-					foot(
-						act(x.installed ? "Update" : "Install", () => install(x, index, back), "fyh-go"),
-						act("Cancel", back),
+						story.length > 90
+							? act(T("ht.read_more"), () => reader(item.name, story, again, everything))
+							: everything(),
 					),
 				],
 				back,
@@ -236,7 +233,7 @@
 					if (reply.error && alive(at)) draw(now);
 				});
 			};
-			const stopIt = act("Cancel", cancel);
+			const stopIt = act(T("c.cancel"), cancel);
 			const draw = job => {
 				now = job;
 				const { done, total } = obj(job.measured),
@@ -246,11 +243,9 @@
 				const stopping = cancelling || job.state === "cancelling",
 					can = job.can_cancel === true && !stopping && !tooLate;
 				progress(
-					stopping ? "Cancelling…" : text(job.label, 80) + size,
+					stopping ? T("ht.cancelling") : core.say(text(job.label, 80)) + size,
 					(job.index - 1 + share) / job.total,
-					can || stopping
-						? "You can close Framey. This will carry on."
-						: "Too late to cancel. You can close Framey. This will carry on.",
+					can || stopping ? T("h.you_can_close_framey") : T("ht.too_late_to_cancel"),
 					stopIt,
 					can,
 				);
@@ -288,19 +283,23 @@
 			return look;
 		};
 		const tells = (id, { at }) => (teller = { id, told: false, here: () => alive(at) });
+		/* Without that part of the window nothing is sent, and the service says no before anything is fetched. */
+		const rights = x => (core.rightsOf ? core.rightsOf(x) : { sends: {} });
 		const listed = x => () =>
-			call("catalog_install", { source: "stable", id: x.id, identity: x.identity, confirm: true });
+			call("catalog_install", { source: "stable", id: x.id, identity: x.identity, confirm: true, ...rights(x).sends });
 		/* "request" asks the service for the install, so a plugin from a file takes the same way as one from the Store. */
 		const install = (x, index, back, request = listed(x)) => {
 			const item = offer(x);
 			if (teller && teller.told) teller = null;
-			const screen = working("Store", item, index, x.installed ? "Updating" : "Installing", () => openStore()),
+			const screen = working(T("h.store"), item, index, x.installed ? T("ht.updating") : T("ht.installing"), () =>
+					openStore(),
+				),
 				{ at } = screen;
 			/* Adding a plugin can reload this page, so say where to land. */
 			remember({ tab: "plugins", added: x.id });
 			const refused = (wrong, code) =>
 				problem(
-					"Store",
+					T("h.store"),
 					wrong,
 					back,
 					code === "stale_catalog"
@@ -316,7 +315,7 @@
 			return asked.then(reply => {
 				const wrong =
 					reply.error || reply.ok !== x.id
-						? (reply.error && failure(reply)) || "Framey could not confirm it was installed. Check the Plugins page."
+						? (reply.error && failure(reply)) || T("ht.framey_could_not_confirm_it_was_installed")
 						: "";
 				if (wrong) forget(x.id);
 				if (!alive(at)) {
@@ -325,24 +324,23 @@
 					/* Opening Framey again leads to the plugin, and that page says it is ready. */
 					if (!wrong && !onScreen() && landing(x.id)) return;
 					return tell(
-						item.name + (wrong ? (x.installed ? " was not updated" : " was not installed") : " is ready"),
+						T(wrong ? (x.installed ? "ht.was_not_updated" : "ht.was_not_installed") : "ht.is_ready", {
+							name: item.name,
+						}),
 						wrong,
 					);
 				}
-				if (reply.code === "cancelled") return openStore(0, "Cancelled. Nothing was changed.");
+				if (reply.code === "cancelled") return openStore(0, T("ht.cancelled"));
 				/* It is not installed again without being asked. */
 				if (reply.code === "removed") return openStore(0, wrong, false, x.id);
 				if (reply.code === "busy" || reply.busy === true)
 					return waitForFirst(x, item, index).then(waiting => waiting || refused(wrong, reply.code));
 				if (wrong) return refused(wrong, reply.code);
-				const done = () => {
-					const ready = item.name + " is ready";
-					/* The service may load the window again before the next page has its answers. */
-					remember({ tab: "plugins", arrived: x.id });
-					if (ui.pages.plugins) ui.pages.plugins.arrived(x.id, ready);
-					else tab("plugins", 0, ready);
-				};
-				return core.homeNews ? core.homeNews(ui, item.name, done) : done();
+				const ready = T("ht.is_ready", { name: item.name });
+				/* The service may load the window again before the next page has its answers. */
+				remember({ tab: "plugins", arrived: x.id });
+				if (ui.pages.plugins) ui.pages.plugins.arrived(x.id, ready);
+				else tab("plugins", 0, ready);
 			});
 		};
 		/* An earlier request for the same plugin can still be ending, for example after the plugin was removed. Shows how
@@ -351,12 +349,12 @@
 			call("catalog_job").then(reply => {
 				const job = obj(reply.job);
 				if (job.id !== x.id || (job.state !== "running" && job.state !== "cancelling")) return false;
-				const screen = working("Store", item, index, "Finishing the last request", () => openStore());
+				const screen = working(T("h.store"), item, index, T("ht.finishing_the_last_request"), () => openStore());
 				const mine = tells(x.id, screen);
 				mine.look = follow(x.id, screen, job, last => {
 					mine.told = true;
 					if (last.state === "ok") return ui.pages.plugins.added(x.id);
-					openStore(0, text(last.error, 600) || "The last request has ended.", false, x.id);
+					openStore(0, text(last.error, 600) || T("ht.the_last_request_has_ended"), false, x.id);
 				});
 				return true;
 			});
@@ -370,8 +368,8 @@
 						if (last.state === "ok") return ui.pages.plugins.added(id);
 						if (last.state === "failed")
 							problem(
-								"Store",
-								text(last.error, 600) || "The plugin was not added.",
+								T("h.store"),
+								text(last.error, 600) || T("ht.the_plugin_was_not_added"),
 								back,
 								null,
 								null,
@@ -379,7 +377,7 @@
 							);
 					};
 				if (job.state !== "running" && job.state !== "cancelling") return over(job);
-				const screen = working("Store", { id, name: id }, 0, "Installing", back),
+				const screen = working(T("h.store"), { id, name: id }, 0, T("ht.installing"), back),
 					mine = tells(id, screen);
 				mine.look = follow(id, screen, job, last => {
 					mine.told = true;

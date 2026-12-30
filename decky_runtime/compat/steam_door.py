@@ -1,7 +1,7 @@
 """Finds Decky helpers that reach into Steam's page by themselves, and keeps them closed for now.
 
 Steam has a door for testing, a port on this headset, through which a program can change and read
-its pages as a room does (decky_runtime/steam). So it needs the same question and the same yes.
+its pages as a room does (inside_steam). So it needs the same question and the same yes.
 Until that question also covers helpers, such a package is not imported, and one that an older
 Framey imported does not start. Found by what the package's Python files use, never by its name.
 This prevents surprises. It does not stop a helper that hides what it does.

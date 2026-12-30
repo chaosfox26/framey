@@ -239,7 +239,7 @@ t("safe-mode banner appears only in safe mode and points at the file; there is n
   await s.open("modules");
   assert.ok(s.text().includes("Safe mode is on"));
   assert.ok(s.text().includes("No plugins are loaded and nothing runs in the background."));
-  assert.ok(s.text().includes("~/.config/framey/safe"));
+  assert.ok(s.text().includes("Start plugins"));
   assert.throws(() => s.find("Turn off safe mode"));
   assert.equal(s.sent("prefs_set").length, 0);
 });

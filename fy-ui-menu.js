@@ -14,7 +14,7 @@
 	const menu = (o, t) => {
 		const items = t.itemsOf(o.items),
 			layer = t.part("layer"),
-			title = t.txt(o.title) || "Choose",
+			title = t.txt(o.title) || core.say("Choose"),
 			{ page, from } = layer.here(t, title, "Open the menu while it is.");
 		if (!items.length) t.wrong("items needs at least one thing to choose.");
 		if (open.has(t.id)) return t.later(null);

@@ -33,6 +33,8 @@ Serious faults are also shown as a Framey notification shortly after Steam start
 
 A newly chosen profile shows as active only after the fan service has restarted and stayed up for about 3 seconds. Until then the page shows **Switching…**, for at most 15 seconds. If the fan did not switch by then, the page says so.
 
+The page speaks the language chosen in Framey if `locales/` has a file for it: German so far, made by machine. A text that is missing there is shown in English, and the page never waits for the file. A translation keeps every number and every "not", and `tests/js/fan-language.test.js` in Framey checks that.
+
 ## Presets
 
 | Preset | Curve (PWM, read as a function of temperature) |

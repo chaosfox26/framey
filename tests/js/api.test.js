@@ -411,7 +411,8 @@ t("i18n: hostile keys and bounds", () => {
   assert.strictEqual(I.t("p", "long").length, 1024);
 });
 
-t("only English ships", () => {
+t("only English and the languages in words/ ship", () => {
+  const spoken = ["en.json", ...fs.readdirSync(path.join(ROOT, "words"))];
   const found = [];
   const walk = dir => {
     fs.readdirSync(dir, { withFileTypes: true }).forEach(d => {
@@ -419,7 +420,7 @@ t("only English ships", () => {
       const full = path.join(dir, d.name);
       if (d.isDirectory()) return walk(full);
       if (/^fy-strings-/.test(d.name) && d.name !== "fy-strings-en.js") found.push(full);
-      if (path.basename(path.dirname(full)) === "locales" && /\.json$/.test(d.name) && d.name !== "en.json") found.push(full);
+      if (path.basename(path.dirname(full)) === "locales" && /\.json$/.test(d.name) && !spoken.includes(d.name)) found.push(full);
     });
   };
   walk(ROOT);

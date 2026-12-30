@@ -38,6 +38,7 @@ class Record:
         self.last_error = self.last_used = self.limits_applied = self.limits_reason = self.why = (
             None
         )
+        self.unasked = False  # Framey started it by itself, and nobody has called it since
         self.note = None  # why Framey itself rested this backend, in words
 
     @property

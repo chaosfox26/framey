@@ -67,6 +67,46 @@ test("Framey 1.0.1 is one row among the others, and it asks before it goes back"
 		assert.equal(w.sent("loader_roll")[0].arg, "first");
 	}
 });
+/* Two words that differ in English can be one in another language. A button is what it does, not what it is called. */
+const FIRST = { over: { loader: { commit: "1234567", kept: true, first: "1.0.1" }, loader_roll: { ok: true } } };
+test("Back stays Back where another button is called the same", async t => {
+	const w = await open(t, FIRST);
+	w.K.str("de", { "c.back": "Zurück", "s.first_go": "Zurück", "c.cancel": "Zurück" });
+	w.FY.i18n.setLang("de");
+	await w.click("Use Framey 1.0.1");
+	assert.equal(w.filled().length, 1, "the red button is there");
+	const ways = w.controls().filter(e => e.getAttribute("aria-label") === "Zurück" && !e.matches(".fyp-stop"));
+	assert.ok(ways.length);
+	ways.at(-1).click();
+	await settle();
+	assert.equal(w.sent("loader_roll").length, 0);
+	assert.notEqual(w.title(), "Go back to Framey 1.0.1?");
+});
+const PLACES = ["#settings:updates", "#settings:decky", "#settings:status", "#settings:maintenance", "#modules", "#discover"];
+test("no control is lost where every word is the same", async t => {
+	const count = async same => {
+		const found = [];
+		for (const route of PLACES) {
+			const w = await open(t, FIRST);
+			if (same) {
+				w.K.str("de", Object.fromEntries(w.K.wordsIn("en").map(key => [key, "Wort"])));
+				w.FY.i18n.setLang("de");
+			}
+			await w.open(route);
+			let all = 0;
+			for (let turn = 0; turn < 20; turn++) {
+				all += w.box().querySelectorAll("[role='button'],[role='switch']").length;
+				const next = w.control("Next page");
+				if (!next || next.getAttribute("aria-disabled") === "true") break;
+				next.click();
+				await settle();
+			}
+			found.push(route + " " + all);
+		}
+		return found;
+	};
+	assert.deepEqual(await count(true), await count(false));
+});
 test("without a kept copy there is nothing to keep or go back to", async t => {
 	const w = await open(t);
 	assert.equal(w.control("Keep this version"), undefined);

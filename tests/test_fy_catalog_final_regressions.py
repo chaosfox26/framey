@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fy_catalog
 from decky_runtime import catalog as fy_decky_catalog
+from decky_runtime import headers
 import fy_net
 from test_fy_catalog_flow import FakeHost, catalog_data, plugin
 
@@ -56,8 +57,8 @@ class MachOWidthEvidence(unittest.TestCase):
                 with self.subTest(endian=endian, cpu=cpu):
                     header32 = magic32 + struct.pack(endian + "I", cpu) + bytes(20)
                     header64 = magic64 + struct.pack(endian + "I", cpu) + bytes(24)
-                    self.assertEqual(fy_decky_catalog._native_header(header32), ("Mach-O", "unknown"))
-                    self.assertEqual(fy_decky_catalog._native_header(header64), ("Mach-O", architecture))
+                    self.assertEqual(headers.made_for(header32), ("Mach-O", "unknown"))
+                    self.assertEqual(headers.made_for(header64), ("Mach-O", architecture))
 
 
 class InspectionLimitReason(unittest.IsolatedAsyncioTestCase):

@@ -14,8 +14,8 @@
 	const CARRY_ON = "You can close Framey. This will carry on.";
 	const EARLIER =
 		"The last request has finished, so this plugin was added. Its version can be another one than you chose.";
-	/* Nothing went wrong: the person stopped it, or removed the plugin meanwhile. */
-	const CALM = ["cancelled", "removed"];
+	/* Nothing went wrong: the person stopped it or removed the plugin meanwhile, or has to read something first. */
+	const CALM = ["cancelled", "removed", "programs_first"];
 	/* No answer in time. The service may well still be busy with it. */
 	const NO_ANSWER = /^Framey core did not reply in \d/;
 	/* Only these say that the job cannot be stopped any more. Any other failure to cancel can be tried again. */
@@ -117,10 +117,12 @@
 		const { error, note, message, added, unknown } = done;
 		if (unknown)
 			return framey.toast(
-				"Framey could not confirm that " +
-					name +
-					(update ? " was updated" : " was installed") +
-					". Its page shows what is there.",
+				core.say(
+					"Framey could not confirm that " +
+						name +
+						(update ? " was updated" : " was installed") +
+						". Its page shows what is there.",
+				),
 				SHOWN,
 			);
 		const ending = added
@@ -132,8 +134,9 @@
 					: " was not installed",
 			title = name + ending,
 			why = error || note || message;
-		if (why && why.length > 90 && framey.notify) return framey.notify({ title, body: why, duration: 0 });
-		framey.toast(why ? title + ": " + why : title, SHOWN);
+		if (why && why.length > 90 && framey.notify)
+			return framey.notify({ title: core.say(title), body: core.say(why), duration: 0 });
+		framey.toast(core.say(why ? title + ": " + why : title), SHOWN);
 	};
 	/* News that no page has told by now. Asks at most once how an install of an earlier window is doing. */
 	const later = () =>

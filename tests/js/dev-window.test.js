@@ -2,9 +2,10 @@
 // Developer tools in the real Framey window, using only controls a person can see.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const { byPerson } = require("./harness");
 const { boot, FILES, settle } = require("./window-fixture");
 const TARGET = "http://127.0.0.1:8080/devtools/inspector.html?ws=127.0.0.1:8080/page/1";
-const open = async (t, change = {}, files = [...FILES, "fy-dev-window.js", "fy-dev.js"]) => {
+const open = async (t, change = {}, files = [...FILES, "fy-dev-window.js", "fy-dev.js"], runtime = {}) => {
 	const hot = [];
 	const replies = {
 		dev_status: () => ({ enabled: true, exposure: { state: "loopback", addresses: ["127.0.0.1:8080"] }, hot }),
@@ -18,7 +19,7 @@ const open = async (t, change = {}, files = [...FILES, "fy-dev-window.js", "fy-d
 		state_get: { prefs: { dev: { enabled: true } } },
 		...change,
 	};
-	const w = boot(replies, files);
+	const w = boot(replies, files, [], runtime);
 	t.after(() => w.close());
 	w.copied = [];
 	Object.defineProperty(w.env.window.navigator, "clipboard", {
@@ -113,7 +114,7 @@ test("Inside Steam shows what is on, and a refusal says why", async t => {
 	let now = { valve: false, react: false };
 	const w = await open(t, {
 		inside_look: () => now,
-		inside_set: change => (change.valve ? { error: "Steam has no such setting now." } : (now = { ...now, ...change })),
+		inside_set: change => (change.valve ? { ...now, error: "Steam has no such setting now." } : (now = { ...now, ...change })),
 	});
 	assert.equal(w.sent("inside_look").length, 0);
 	await w.click("Inside Steam");
@@ -122,7 +123,79 @@ test("Inside Steam shows what is on, and a refusal says why", async t => {
 	assert.deepEqual(w.sent("inside_set")[0].arg, { react: true });
 	assert.equal(w.control("React in the console").getAttribute("aria-checked"), "true");
 	assert.match(await w.all(), /FrameyReact\.of/);
-	(await w.find("Valve's own menus")).click();
-	await settle();
+	await w.click("Valve's own menus");
 	assert.match(w.toasts() + w.text(), /no such setting/);
+});
+test("Inside Steam says who it is for, what else the menus need, and when it ends", async t => {
+	const w = await open(t, { inside_look: { valve: false, react: false } });
+	await w.click("Inside Steam");
+	const words = await w.all();
+	assert.match(words, /For makers/);
+	assert.doesNotMatch(words, /leave both off/);
+	assert.match(words, /Steam debug addresses/);
+	assert.match(words, /Steam's own developer mode/);
+	assert.match(words, /when Framey or Steam starts again/);
+});
+test("no script can turn on anything inside Steam, not even with the first press", async t => {
+	const off = { valve: false, react: false };
+	const w = await open(t, { inside_look: off, inside_set: { ...off, react: true } }, undefined, { trusted_input: "auto" });
+	await w.click("Inside Steam");
+	for (const name of ["Valve's own menus", "React in the console"]) {
+		const control = await w.find(name);
+		control.click();
+		control.parentElement.firstElementChild.click();
+		await settle();
+		assert.equal(w.control(name).getAttribute("aria-checked"), "false");
+	}
+	assert.equal(w.sent("inside_set").length, 0);
+	assert.match(w.toasts(), /pressed this yourself/);
+	const line = (await w.find("React in the console")).parentElement.firstElementChild;
+	w.env.window.addEventListener("click", byPerson, { capture: true, once: true });
+	line.click();
+	await settle();
+	assert.deepEqual(w.sent("inside_set")[0].arg, { react: true });
+});
+test("React's own tools show only when the service offers them, and say first what happens to Steam", async t => {
+	const off = { valve: false, react: false };
+	const none = await open(t, { inside_look: off });
+	await none.click("Inside Steam");
+	assert.doesNotMatch(await none.all(), /own tools/);
+	let now = { ...off, tools: false };
+	const w = await open(t, { inside_look: () => now, inside_set: change => (now = { ...now, ...change }) });
+	await w.click("Inside Steam");
+	await w.click("React's own tools");
+	assert.equal(w.sent("inside_set").length, 0, "nothing happens before the second press");
+	const words = await w.all();
+	for (const part of [/Node\.js/, /npx react-devtools/, /ssh -R 8097:127\.0\.0\.1:8097/, /Close your game/, /close and open again/, /all its rights/])
+		assert.match(words, part);
+	await new Promise(done => setTimeout(done, 700)); /* A choice with an effect takes no press in its first moment. */
+	await w.click("Load Steam's page again");
+	assert.deepEqual(w.sent("inside_set")[0].arg, { tools: true });
+	await w.click("React's own tools");
+	assert.deepEqual(w.sent("inside_set")[1].arg, { tools: false });
+});
+test("no script can load Steam's page again", async t => {
+	const off = { valve: false, react: false, tools: false };
+	const w = await open(t, { inside_look: off, inside_set: off }, undefined, { trusted_input: "auto" });
+	const byPersonOnce = async name => {
+		const e = await w.find(name);
+		w.env.window.addEventListener("click", byPerson, { capture: true, once: true });
+		e.click();
+		await settle();
+	};
+	await w.click("Inside Steam");
+	await byPersonOnce("React's own tools");
+	await new Promise(done => setTimeout(done, 700));
+	await w.click("Load Steam's page again");
+	assert.equal(w.sent("inside_set").length, 0);
+	assert.match(w.toasts(), /pressed this yourself/);
+	await byPersonOnce("Load Steam's page again");
+	assert.deepEqual(w.sent("inside_set")[0].arg, { tools: true });
+});
+test("a page of Steam that does not answer hides only its own switch", async t => {
+	const w = await open(t, { inside_look: { react: true, error: "Steam's page is not connected now." } });
+	await w.click("Inside Steam");
+	assert.equal(w.control("React in the console").getAttribute("aria-checked"), "true");
+	assert.equal(w.control("Valve's own menus"), undefined);
+	assert.match(w.text(), /not connected/);
 });

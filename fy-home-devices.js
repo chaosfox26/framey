@@ -6,7 +6,8 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	const kit = core && core.homeKit;
 	if (!kit || core.homeDevices) return;
-	const { BESIDE, add, call, failure, list, node, text } = kit;
+	const { add, call, cutOff, failure, list, node, text } = kit;
+	const T = core.word;
 	const PER_PAGE = 3,
 		SETTLE = 500;
 	const style = document.createElement("style");
@@ -62,12 +63,12 @@
 	};
 	const choose = (id, key) =>
 		new Promise((resolve, reject) => {
-			if (asking) return reject(refusal("busy", "Framey is already asking"));
+			if (asking) return reject(refusal("busy", T("hv.framey_is_already_asking")));
 			if (!core.singleWindow() || !framey.pages.home)
-				return reject(refusal("no_window", "This needs Framey's own window"));
+				return reject(refusal("no_window", T("hv.this_needs_frameys_own_window")));
 			if (framey.panelOpen === false || core.shell.owner() !== id)
-				return reject(refusal("not_shown", "Ask while your page is on the screen"));
-			if (!pressed(id)) return reject(refusal("needs_press", "Ask when a button is pressed"));
+				return reject(refusal("not_shown", T("hv.ask_while_your_page_is_on_the_screen")));
+			if (!pressed(id)) return reject(refusal("needs_press", T("hv.ask_when_a_button_is_pressed")));
 			asking = { id, key: String(key), resolve, reject };
 			framey.open("#home");
 		});
@@ -100,10 +101,11 @@
 		const request = more => ({ id: asking.id, key: asking.key, ...more });
 		/* A very long name ends in "…". In the question the address below it says which device it is. */
 		const brief = value => (text(value).length > 32 ? text(value, 31).trim() + "…" : text(value));
-		const plain = (x, about) => (text(x.name) && x.name !== x.address ? "“" + brief(x.name) + "”" : about);
+		const plain = (x, about) =>
+			text(x.name) && x.name !== x.address ? T("hv.quoted", { name: brief(x.name) }) : about;
 
 		const open = () => {
-			const at = show([top(no, "Devices at home"), node("fyh-none fyh-late", "One moment…")], no);
+			const at = show([top(no, T("hv.devices_at_home")), node("fyh-none fyh-late", T("hv.one_moment"))], no);
 			return call("home_ask", request()).then(who => {
 				if (!alive(at)) return;
 				if (who.error) return end("reject", refusal(text(who.code) || "home_failed", failure(who)), true);
@@ -111,23 +113,24 @@
 			});
 		};
 		/* A label that the title has no room for stands in the line below. */
-		const title = who => (text(who.label).length <= 20 ? "Choose " + text(who.label) : "Choose a device");
-		const wants = who => node("fyh-who", brief(who.plugin) + " asks for " + text(who.label, 40));
-		const typing = (who, back) => act("Type its address", () => type(who, text(who.begins, 16), back));
+		const title = who =>
+			text(who.label).length <= 20 ? T("hv.choose_label", { what: text(who.label) }) : T("hv.choose_a_device");
+		const wants = who => node("fyh-who", T("hv.asks_for", { name: brief(who.plugin), what: text(who.label, 40) }));
+		const typing = (who, back) => act(T("hv.type_its_address"), () => type(who, text(who.begins, 16), back));
 		const home = () => ui.pages.plugins.open();
 		const search = who => {
 			if (!asking) return home();
 			const bar = node("fyh-bar");
 			bar.append(document.createElement("i"));
 			bar.setAttribute("role", "progressbar");
-			bar.setAttribute("aria-label", "Looking for devices");
+			bar.setAttribute("aria-label", T("hv.looking_for_devices"));
 			const at = show(
 				[
 					top(no, title(who)),
 					wants(who),
-					add(node("fyh-about"), node("fyh-text", "Looking for devices in your home network…"), bar),
+					add(node("fyh-about"), node("fyh-text", T("hv.looking_for_devices_in_your_home_network")), bar),
 					foot(
-						act("Not now", no),
+						act(T("hv.not_now"), no),
 						typing(who, () => search(who)),
 					),
 				],
@@ -148,11 +151,11 @@
 				again = (to, error) => found(who, reply, to, error);
 			const none =
 				reply.error || reply.searched === false
-					? "Framey cannot search on this headset. You can type the address of the device."
-					: "No device announced itself. Many do not. You can type its address: the device's app or your router shows it.";
+					? T("hv.framey_cannot_search_on_this_headset")
+					: T("hv.no_device_announced_itself");
 			show(
 				[
-					top(no, title(who), pages > 1 && iconButton("update", "Search again", () => search(who))),
+					top(no, title(who), pages > 1 && iconButton("update", T("hv.search_again"), () => search(who))),
 					message ? node("fyh-who fyh-bad", message) : wants(who),
 					devices.length
 						? rows(
@@ -166,7 +169,7 @@
 							)
 						: add(node("fyh-about"), node("fyh-text fyh-why", none)),
 					foot(
-						pages < 2 && act("Search again", () => search(who)),
+						pages < 2 && act(T("hv.search_again"), () => search(who)),
 						typing(who, () => again(at)),
 						pager(at, pages, again, true),
 					),
@@ -179,16 +182,20 @@
 			wait(
 				call("home_look", request(what)),
 				seen => question(who, seen, () => again()),
-				error => (error.length > BESIDE ? trouble(title(who), error, () => again()) : again(error)),
+				error => {
+					again(error);
+					const line = ui.failedLine(error);
+					if (line && cutOff(line)) trouble(title(who), error, () => again());
+				},
 			);
 
-		const KEYS = [..."1234567890", [".", "Dot"], [":", "Colon"], ["", "Delete"]];
+		const KEYS = [..."1234567890", [".", T("hv.dot")], [":", T("hv.colon")], ["", T("hv.delete")]];
 		const type = (who, begun, back, message = "") => {
 			if (!asking) return home();
 			const field = document.createElement("input");
 			field.className = "fyh-field";
 			field.dataset.fy = "";
-			field.setAttribute("aria-label", "Address");
+			field.setAttribute("aria-label", T("hv.address"));
 			field.inputMode = "decimal";
 			field.maxLength = 21;
 			field.value = begun;
@@ -211,11 +218,11 @@
 			});
 			show(
 				[
-					top(back, "Type its address"),
+					top(back, T("hv.type_its_address")),
 					wants(who),
 					add(node("fyh-typed"), field),
 					pad,
-					foot(act("Next", next, "fyh-go"), note),
+					foot(act(T("hv.next"), next, "fyh-go"), note),
 				],
 				back,
 			);
@@ -225,7 +232,7 @@
 			const strict = seen.router === true || seen.sure !== true,
 				name = brief(who.plugin),
 				since = performance.now(),
-				device = plain(seen, seen.router ? "your router" : "this device");
+				device = plain(seen, seen.router ? T("hv.your_router") : T("hv.this_device"));
 			/* Neither answer counts in the first half second: a second press belongs to the screen before. */
 			const calm = run => () => performance.now() - since >= SETTLE && run();
 			const allow = () => {
@@ -243,32 +250,39 @@
 				return wait(
 					sent,
 					() => end("resolve", chosen, true),
-					error => trouble("Nothing was allowed", error, back),
-					"Nothing was allowed",
+					error => trouble(T("hv.nothing_was_allowed"), error, back),
+					T("hv.nothing_was_allowed"),
 				);
 			};
-			const says = text(who.why, 60) && node("fyh-says", "It says: “" + text(who.why, 60) + "”");
+			const says = text(who.why, 60) && node("fyh-says", T("hv.it_says", { why: text(who.why, 60) }));
 			const notes = add(
 				node("fyh-notes"),
 				seen.router
-					? node("fyh-bad", "This is your router. It controls your whole home network.")
-					: strict && node("fyh-ask", "Framey cannot tell for certain which device this is. It could be your router."),
-				node("", "The plugin may do whatever the device allows."),
+					? node("fyh-bad", T("hv.this_is_your_router"))
+					: strict && node("fyh-ask", T("hv.framey_cannot_tell_for_certain_which_device_this_is")),
+				node("", T("hv.the_plugin_may_do_whatever_the_device_allows")),
 				says,
 				!seen.encrypted
-					? node("fyh-soft", "Not encrypted: others at home could read along.")
-					: seen.own_certificate && node("fyh-soft", "The device vouches for itself, as many do."),
-				node("fyh-soft", "Take it back any time: Plugins, " + (name.length <= 16 ? name : "this plugin") + ", More."),
+					? node("fyh-soft", T("hv.not_encrypted_others_at_home_could_read_along"))
+					: seen.own_certificate && node("fyh-soft", T("hv.the_device_vouches_for_itself_as_many_do")),
+				node(
+					"fyh-soft",
+					name.length <= 16 ? T("hv.take_it_back_any_time", { name }) : T("hv.take_it_back_any_time_this_plugin"),
+				),
 			);
 			show(
 				[
-					top(back, strict ? "Look twice" : "Allow this?"),
-					node("fyh-q", "Let " + name + " use " + device + "?"),
-					node("fyh-sub", text(seen.address, 40) + ", port " + seen.port),
+					top(back, strict ? T("hv.look_twice") : T("hv.allow_this")),
+					node("fyh-q", T("hv.let_it_use", { name, device })),
+					node("fyh-sub", T("hv.address_and_port", { address: text(seen.address, 40), port: seen.port })),
 					notes,
 					foot(
-						act("Not now", calm(no)),
-						act(strict ? "Allow anyway" : "Allow", calm(allow), (strict ? "fyh-stop" : "fyh-go") + " fyh-hand"),
+						act(T("hv.not_now"), calm(no)),
+						act(
+							strict ? T("hv.allow_anyway") : T("hv.allow"),
+							calm(allow),
+							(strict ? "fyh-stop" : "fyh-go") + " fyh-hand",
+						),
 					),
 				],
 				back,
@@ -285,18 +299,16 @@
 				const drop = d =>
 					wait(
 						call("home_forget", { id: x.id, key: d.key }),
-						() => manage(x, back, "Removed"),
-						error => problem("Devices at home", error, () => manage(x, back)),
-						text(d.name, 40) + " was not removed",
+						() => manage(x, back, T("hv.removed")),
+						error => problem(T("hv.devices_at_home"), error, () => manage(x, back)),
+						T("hv.was_not_removed", { name: text(d.name, 40) }),
 					);
 				ui.show(
 					[
-						top(back, "Devices at home"),
+						top(back, T("hv.devices_at_home")),
 						node(
 							"fyh-who",
-							reply.error
-								? failure(reply)
-								: name + (devices.length ? " may use:" : " may use no device through Framey."),
+							reply.error ? failure(reply) : T(devices.length ? "hv.may_use" : "hv.may_use_no_device", { name }),
 						),
 						rows(
 							...devices.map(d =>
@@ -307,11 +319,16 @@
 										node("fyh-name", text(d.name, 40)),
 										node("fyh-sub", [text(d.label, 40), text(d.address, 40)].filter(Boolean).join(" · ")),
 									),
-									button("fyh-act", "Remove " + text(d.name, 40), () => drop(d), node("", "Remove")),
+									button(
+										"fyh-act",
+										T("hv.remove_name", { name: text(d.name, 40) }),
+										() => drop(d),
+										node("", T("hv.remove")),
+									),
 								),
 							),
 						),
-						x.has_backend && node("fyh-who", "Its own Python program can reach devices at home without asking."),
+						x.has_backend && node("fyh-who", T("hv.its_own_python_program_can_reach_devices_at_home_without")),
 						message ? foot(said(message)) : node("fyh-rest"),
 					],
 					back,

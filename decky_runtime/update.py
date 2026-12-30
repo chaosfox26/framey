@@ -219,15 +219,15 @@ async def _change(host, dest, package, check, job):
         await asyncio.to_thread(settings.forget)
 
 
-async def install_update(host, data, receipt, check, job):
+async def install_update(host, data, receipt, check, job, brought=None):
     """Wrap a verified package and let it take the place of the version that is there.
 
-    check and receipt: as for install_import.
+    check, receipt and brought: as for install_import.
     """
     check()
     job.stage("verify")
     with work_folder(host) as temporary:
-        package = await prepare(temporary, data, receipt)
+        package = await prepare(host, temporary, data, receipt, brought)
         check()
         dest = check_update(host, receipt["id"], receipt["source"], receipt["name"])
         job.stage("install")

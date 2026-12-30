@@ -13,12 +13,12 @@ from pathlib import Path
 import fy_store
 from fy_catalog import CatalogError, naming_full_storage, settle, work_folder
 
-from . import runtime
+from . import programs, runtime
 from .importer import ImportError as DeckyImportError
 from .importer import import_plugin
 from .package import place
 
-NOT_STARTED = "The imported plugin could not start. Framey's log has the reason"
+NOT_STARTED = "The plugin could not start. Framey's log has the reason"
 
 
 def check_destination(host, pid):
@@ -27,7 +27,7 @@ def check_destination(host, pid):
     if any(path.is_symlink() for path in (dest.parent, *dest.parent.parents)):
         raise CatalogError("linked_output", "The plugin directory cannot contain symbolic links")
     if getattr(host, "pending", lambda _: None)(pid):
-        raise CatalogError("pending", "Finish the pending module operation before importing")
+        raise CatalogError("pending", "Finish the change that is waiting for this plugin first")
     if dest.is_dir() and not dest.is_symlink():
         # A power cut just before the final step leaves this folder empty. Only an empty one goes.
         with contextlib.suppress(OSError):
@@ -37,7 +37,7 @@ def check_destination(host, pid):
         for path in (dest, dest.with_name(".stage-" + pid), dest.with_name(".old-" + pid))
     ):
         raise CatalogError(
-            "existing_output", "Import requires a new module; existing files were kept"
+            "existing_output", "A plugin with this name is already here; existing files were kept"
         )
     return dest
 
@@ -71,13 +71,13 @@ def _discard_owned_import(dest, identity):
     return detached, recovery
 
 
-async def prepare(folder, data, receipt):
+async def prepare(host, folder, data, receipt, brought=None):
     """Wrap a verified package for Framey, in a work folder; returns where it is."""
     package = Path(folder) / "package"
     with naming_full_storage():
         try:
             report = await asyncio.to_thread(
-                import_plugin, data, receipt["hash"], package, receipt["id"]
+                import_plugin, data, receipt["hash"], package, receipt["id"], brought
             )
         except DeckyImportError as error:
             raise CatalogError(error.code, str(error))
@@ -86,6 +86,8 @@ async def prepare(folder, data, receipt):
                 "identity_mismatch",
                 "The package version does not match the selected catalog version",
             )
+        config = fy_store.dirs(receipt["id"], home=host.HOME).config
+        programs.link_settings(package, report["programs"], config)
         fy_store.write_json_atomic(package / ".catalog.json", receipt, 8192)
     return package
 
@@ -124,7 +126,7 @@ async def _start(host, pid, dest, installed, check):
         check()
         current = dest.lstat()
         if (current.st_dev, current.st_ino) != installed:
-            raise CatalogError("load_failed", "The imported module changed before loading")
+            raise CatalogError("load_failed", "The plugin's files changed before it was loaded")
         await settle(host.reload(pid))
         check()
         failure = await why_not(host, pid)
@@ -132,7 +134,7 @@ async def _start(host, pid, dest, installed, check):
             raise CatalogError("load_failed", failure)
         current = dest.lstat()
         if (current.st_dev, current.st_ino) != installed:
-            raise CatalogError("load_failed", "The imported module changed while loading")
+            raise CatalogError("load_failed", "The plugin's files changed while it was loading")
     except Exception as error:
         detached, recovery = await asyncio.to_thread(_discard_owned_import, dest, installed)
         if detached:
@@ -159,17 +161,18 @@ def result(receipt, updated):
     }
 
 
-async def install_import(host, data, receipt, check, job):
+async def install_import(host, data, receipt, check, job, brought=None):
     """Wrap a verified package, put it in place and start it; undo all of it on any failure.
 
     check raises when Decky support was switched off meanwhile. The receipt is saved
-    beside the plugin and says exactly which reviewed version it came from.
+    beside the plugin and says exactly which reviewed version it came from. brought: the programs
+    that were fetched for it, by path.
     """
     check()
     job.stage("verify")
     pid = receipt["id"]
     with work_folder(host) as temporary:
-        package = await prepare(temporary, data, receipt)
+        package = await prepare(host, temporary, data, receipt, brought)
         dest, installed = await _put_in_place(host, pid, package, check, job)
     job.stage("start")
     await _start(host, pid, dest, installed, check)

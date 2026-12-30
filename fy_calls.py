@@ -14,6 +14,7 @@ RELOAD = EDIT + (
     "file_install",
     "dev_mode",
     "own_ready",
+    "language_set",
 )
 
 PAGE_FORBIDDEN = ("file_roots", "safe", "channel")
@@ -45,9 +46,12 @@ for _mod, _names in (
     ("fy_diag", "diag"),
     ("fy_guest", "try_cards try_start try_stop try_alive"),
     ("fy_switches", "dev_mode start_plain"),
+    ("fy_remote", "remote_state remote_on remote_seen"),
+    ("fy_admin_window", "admin_cancel admin_take_back admin_give"),
+    ("fy_language", "language_list language_set"),
     (
         "fy_own",
-        "own_make own_list own_start own_fresh own_watch own_log own_line own_ready own_remove",
+        "own_make own_list own_start own_fresh own_watch own_log own_line own_ready own_guide own_remove",
     ),
     ("fy_report", "report_draft report_link report_open"),
     ("fy_browser", "open_url"),
@@ -56,7 +60,7 @@ for _mod, _names in (
     ("fy_steam_messages", "steam_notify"),
     (
         "fy_decky_runtime",
-        "decky_code_issue decky_code_touch decky_code_revoke decky_room "
+        "decky_code_issue decky_code_touch decky_code_revoke decky_room decky_scripts "
         "decky_runtime_frontend decky_runtime_status decky_runtime_enable decky_runtime_remove decky_runtime_update",
     ),
     ("fy_panel", "panel_status panel_mode panel_launch"),
@@ -66,7 +70,7 @@ for _mod, _names in (
         "catalog_list catalog_details catalog_install catalog_sources catalog_assess catalog_import "
         "catalog_job catalog_cancel",
     ),
-    ("fy_update_news", "update_ask update_news"),
+    ("fy_update_news", "update_news"),
     ("fy_file_install", "file_places file_look link_look file_install"),
     (
         "fy_home_ask",
@@ -84,6 +88,9 @@ LOCKED = frozenset(
         "own_make",
         "own_ready",
         "own_remove",
+        "remote_on",
+        "language_set",
+        "admin_take_back",
     )
 )
 # These wait for the internet first, one of them at a time. They hold the lock for changing
@@ -98,6 +105,7 @@ WAITING = frozenset(
         "batch_apply",
         "companion_fetch",
         "build_try",
+        "admin_give",
     )
 )
 DEV_OFF = {
@@ -231,6 +239,8 @@ async def delegate(host, method, arg):
 async def resync(host):
     if not host.dev_on() and host.MODS.get("fy_dev"):
         host.MODS["fy_dev"].shutdown(host)
+    if not host.dev_on() and host.MODS.get("fy_inside"):
+        await host.MODS["fy_inside"].end(host)
     host.sync_watches()
 
 
@@ -241,6 +251,9 @@ async def settled(host, method, arg):
         else:
             host.upd().disarm()
             await host.upd().record.forget()
+    supervisor = getattr(host, "supervisor", None)
+    if method == "prefs_set" and "workers_max" in arg and supervisor:
+        supervisor.room_changed()
     if method in ("prefs_set", "target_add", "target_remove"):
         host.sync_watches()
 
@@ -298,6 +311,9 @@ async def before_restart(host):
             host.LOCK.release()
         except asyncio.TimeoutError:
             pass
+    reopen = host.use("fy_reopen")
+    if reopen:
+        await reopen.before_restart(host)
 
 
 async def core(host, method, arg):
@@ -333,6 +349,11 @@ async def toggle(host, arg):
     if len(host.TOGGLES) == 5 and t - host.TOGGLES[0] < 1:
         return None
     host.TOGGLES.append(t)
+    if (
+        isinstance(arg, dict) and "again" in arg
+    ):  # No press: Framey has restarted, and its window was open.
+        reopen = host.use("fy_reopen")
+        return await reopen.again(host, press, arg.get("anchor_x")) if reopen else None
     if isinstance(arg, dict) and "anchor_x" in arg:
         doubt = host.use("fy_doubt")
         try:
@@ -368,7 +389,9 @@ async def press(host, anchor_x):
                 words = REPAIR
         except Exception as e:
             host.log("repair card:", str(e) or type(e).__name__)
-    await host.send("bar", "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(words))
+    await host.send(
+        "bar", "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(host.spoken(words))
+    )
     return {"error": words}
 
 
@@ -381,22 +404,39 @@ async def show_panel(host, arg):
 
 async def list_plugins(host, _):
     off, rows = host.settings()["disabled"], []
-    pictures = host.use("fy_pictures")
-    for m in host.manifests():
+    # Each may be broken. Then the rows say less, and the list is still there.
+    pictures, packages = host.use("fy_pictures"), host.use("fy_pkg")
+    rooms, startup, metas = host.use("fy_rooms"), host.use("fy_startup"), host.manifests()
+    if startup:
+        await startup.wake_decky(host, metas)
+    for m in metas:
         row = {**m, "enabled": m["id"] not in off}
-        if host.decky_managed(m):
-            waits = host.waits(m)  # For the person's yes. Until then it is off.
+        waits = host.waits(m)  # For the person's yes. Until then it is off.
+        if rooms and (host.decky_managed(m) or "steam" in m):
             if waits and row["enabled"]:
                 # Off by itself, not by the person. So the window says why.
-                row["question"] = host.use("fy_decky_runtime").why_waiting(host, m)
+                row["question"] = rooms.why_waiting(host, m["id"])
             row["enabled"] = row["enabled"] and not waits
+            row["left"] = "" if row["enabled"] else rooms.may_have_left(host, m["id"])
+            if row["enabled"] and m["id"] in rooms.hearing(host):
+                row["background"] = (
+                    True  # It runs inside Steam, so it goes on while Framey's window is closed.
+                )
+            # Also while it is off: a yes can be taken back at any time.
+            if own := rooms.scripts(host, m["id"]):
+                row["scripts"] = own
+        if host.decky_managed(m):
             allowed = waits or host.runtime_allows(m)
             row["decky_runtime_available"] = allowed
             row["decky_runtime_reason"] = "" if allowed else DECKY_OFF
-            decky = None if row["enabled"] else host.use("fy_decky_runtime")
-            row["left"] = decky.may_have_left(host, m["id"]) if decky else ""
+            if row["enabled"] and (late := host.use("fy_decky_runtime").why_late(host, m["id"])):
+                row["late"] = late
             if pictures and (icon := pictures.drawn(host, m)):
                 row["icon"] = icon
+        if need := packages and packages.right(m):
+            admin = host.use("fy_admin")
+            has = bool(admin and admin.has(host, m["id"]))
+            row["administrator"] = {"right": need, "has": has}
         folder = host.PLUGINS / m["id"]
         row["has_page"], row["linked"] = (folder / "main.js").is_file(), folder.is_symlink()
         row["page"] = host.page_state(m["id"])
@@ -430,7 +470,15 @@ async def asset(host, arg):
 async def status(host, _):
     part = host.use("fy_setup")
     wrong = part.wrong(host) if part else []
-    return {"settings_state": host.settings_state(), **({"setup": wrong} if wrong else {})}
+    rights = host.use("fy_admin_window")
+    waits = rights.waiting(host) if rights else None
+    if waits and not waits["wrong"]:
+        host.spawn(rights.go_on(host))
+    return {
+        "settings_state": host.settings_state(),
+        **({"setup": wrong} if wrong else {}),
+        **({"administrator_waits": waits} if waits else {}),
+    }
 
 
 async def settings_repair(host, _):
@@ -475,9 +523,9 @@ async def plugin_log(host, arg):
 async def switch(host, method, pid):
     if not host.ok_id(pid) or (method == "disable" and not host.manifest(host.PLUGINS / pid)):
         return {"error": "unknown plugin"}
-    decky = host.use("fy_decky_runtime") if method == "disable" else None
-    if decky:
-        await decky.leave(host, pid)  # While it is still on, so that it can save something.
+    rooms = host.use("fy_rooms") if method == "disable" else None
+    if rooms:
+        await rooms.leave(host, pid)  # While it is still on, so that it can save something.
     s = host.settings()
     off = set(s["disabled"])
     off.discard(pid) if method == "enable" else off.add(pid)
@@ -489,13 +537,15 @@ async def switch(host, method, pid):
 
 
 async def enable(host, arg):
-    """Turn a plugin on. A Decky plugin may have a question first ("ask"), and stays off until the answer, which comes
+    """Turn a plugin on. One that works inside Steam has a question first ("ask"), and stays off until the answer, which comes
     as {"id", "yes"}. A page that knows no questions shows "error"."""
     a = arg if isinstance(arg, dict) else {"id": arg}
     pid = a.get("id")
     meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
-    if meta and host.decky_managed(meta) and (decky := host.use("fy_decky_runtime")):
-        ask = await decky.question(host, meta, a.get("yes"))
+    if meta and (rooms := host.use("fy_rooms")):
+        ask = await rooms.question(host, meta, a.get("yes"))
+        if ask and "error" in ask:
+            return ask
         if ask:
             return {"error": ask["elsewhere"], "ask": ask}
     return await switch(host, "enable", pid)
@@ -503,6 +553,10 @@ async def enable(host, arg):
 
 async def disable(host, pid):
     return await switch(host, "disable", pid)
+
+
+async def note_read(host, note):
+    return await host.note_read(note)
 
 
 async def uninstall(host, arg):
@@ -534,6 +588,7 @@ HERE = {
     "store": store_list,
     "asset": asset,
     "status": status,
+    "note_read": note_read,
     "settings_repair": settings_repair,
     "locale": locale,
     "log": plugin_log,

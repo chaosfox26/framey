@@ -131,10 +131,11 @@ class ArchitectureAssessmentTests(unittest.TestCase):
                 self.assertTrue(result["root_required"])
                 self.assertTrue(any("administrator" in reason and "helper" in reason for reason in result["reasons"]))
 
-    def test_remote_programs_are_unverified_even_when_bundled_elf_is_arm64(self):
-        result = self.assess({"bin/bundled": elf(183)}, remote_binary=[{"name": "extra", "url": "https://example.invalid/tool"}])
+    def test_a_program_to_fetch_is_named_even_when_bundled_elf_is_arm64(self):
+        extra = {"name": "extra", "url": "https://example.invalid/tool", "sha256hash": "a" * 64}
+        result = self.assess({"bin/bundled": elf(183)}, remote_binary=[extra])
         self.assertEqual(result["architecture_status"], "evidence_only")
-        self.assertTrue(any("additional programs" in reason and "not been checked" in reason for reason in result["reasons"]))
+        self.assertTrue(any("Framey fetches it from example.invalid" in reason for reason in result["reasons"]))
 
 
     def test_declared_elf_class_and_header_fields_must_be_consistent(self):

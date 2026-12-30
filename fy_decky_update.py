@@ -76,7 +76,8 @@ async def _switch(state, record):
     if wanted:
         ticket = state.data["generation"]
         # Before the fence, while plugins inside Steam can still save.
-        await fy_decky_runtime.leave(state.host())
+        if rooms := state.host().use("fy_rooms"):
+            await rooms.leave(state.host(), only=rooms.DECKY)
         state.check(ticket)  # Perhaps it was switched off meanwhile.
         state.phase = "enabling"
         try:

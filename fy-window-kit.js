@@ -19,7 +19,6 @@ ${SHELL}{background:#101018!important;border-radius:32px!important;box-shadow:0 
 ${SHELL}>.fy-panel-header:not(:has(.fy-hd)){border:0!important;padding:0 2px 0 6px!important;min-height:64px}
 ${SHELL}>.fy-panel-header>div:not([role],.fy-title){font-size:26px!important}
 ${SHELL}>.fy-panel-header>[role="button"]:not(.fy-hd){min-height:64px!important;min-width:64px!important;padding:0 18px!important;border:3px solid transparent!important;border-radius:22px!important;background:none!important;box-shadow:none!important;filter:none!important;color:#a9a9bd!important;font-size:20px!important;outline:0!important}
-${SHELL}>.fy-panel-header>[aria-label="Back"]:not(.fy-hd,[style*="display: none"]){display:flex!important}
 ${SHELL}>.fy-panel-header>[role="button"]:not(.fy-hd):is(:hover,:focus-visible){background:linear-gradient(#1d1d2b,#1d1d2b) padding-box,${RING} border-box!important}
 ${PANEL} .fyp{display:flex!important;flex-direction:column;height:100%;min-height:0;overflow:hidden;opacity:1!important;font:400 20px/1.35 "Motiva Sans","Noto Sans",system-ui,sans-serif;color:#fff}
 ${P}.fyp-body{flex:1;min-height:0;overflow:hidden}
@@ -132,7 +131,7 @@ ${P}.fyp-soft{color:#a9a9bd}${P}.fyp-good{color:#7adf9a}${P}.fyp-bad{color:#ff9a
 				screen.items.push(e);
 			} else if (e.matches("[role='switch']")) screen.items.push(dress(e, "fyp-row"));
 			else if (e.matches("[role='slider']")) screen.items.push(e);
-			else if (e.matches("[data-fy-esc]") && label(e) === T("c.back")) screen.back = e;
+			else if (e.matches("[data-fy-esc='back']")) screen.back = e;
 			else if (e.matches("[role='button']")) screen.acts.push(e);
 			else if (e.childElementCount) [...e.childNodes].forEach(add);
 			else if (e.textContent.trim()) {
@@ -258,11 +257,11 @@ ${P}.fyp-soft{color:#a9a9bd}${P}.fyp-good{color:#7adf9a}${P}.fyp-bad{color:#ff9a
 			fill(body, pages[index]);
 			foot.querySelector(".fyp-pages")?.remove();
 			if (pages.length < 2) return;
-			const before = arrow("Previous page", "m15 5-7 7 7 7", () => turn(-1)),
-				after = arrow("Next page", "m9 5 7 7-7 7", () => turn(1));
+			const before = arrow(T("h.previous_page"), "m15 5-7 7 7 7", () => turn(-1)),
+				after = arrow(T("h.next_page"), "m9 5 7 7-7 7", () => turn(1));
 			before.disabled = index === 0;
 			after.disabled = index === pages.length - 1;
-			const count = node("", index + 1 + " of " + pages.length);
+			const count = node("", T("h.page_of", { page: index + 1, total: pages.length }));
 			count.setAttribute("role", "status");
 			count.style.minWidth = String(pages.length).length * 2 + 4 + "ch";
 			count.style.textAlign = "right";
@@ -271,7 +270,7 @@ ${P}.fyp-soft{color:#a9a9bd}${P}.fyp-good{color:#7adf9a}${P}.fyp-bad{color:#ff9a
 		const usable = e => e.tabIndex >= 0 && e.getAttribute("aria-disabled") !== "true";
 		/* The page arrow with this name, or the other one when this one leads nowhere. */
 		const arrowAt = name =>
-			[name, "Next page", "Previous page"]
+			[name, T("h.next_page"), T("h.previous_page")]
 				.map(x => foot.querySelector('[aria-label="' + x + '"]'))
 				.find(e => e && !e.disabled);
 		/* The page buttons can make the foot taller on a narrow window, so the page is measured again after them. */
@@ -296,7 +295,7 @@ ${P}.fyp-soft{color:#a9a9bd}${P}.fyp-good{color:#7adf9a}${P}.fyp-bad{color:#ff9a
 		const turn = by => {
 			index += by;
 			paint();
-			arrowAt(by > 0 ? "Next page" : "Previous page")?.focus({ preventScroll: true });
+			arrowAt(by > 0 ? T("h.next_page") : T("h.previous_page"))?.focus({ preventScroll: true });
 		};
 		/* Notes where the last screen was left, and returns the place on this one: new, or as you left it. */
 		const visit = (key, name) => {
@@ -390,8 +389,8 @@ ${P}.fyp-soft{color:#a9a9bd}${P}.fyp-good{color:#7adf9a}${P}.fyp-bad{color:#ff9a
 		const said = (text, color) =>
 			text && node("fyp-said fyp-" + (TONE.get(tx("color:" + color).style.color) || "soft"), text);
 		/* A row with a name, a line under it, and an optional control beside it. */
-		const row = (name, sub, onclick, { color = GREY, extra, mark } = {}) => {
-			const e = dress(k.btn(name, onclick), "fyp-row");
+		const row = (name, sub, onclick, { color = GREY, extra, mark, byHand } = {}) => {
+			const e = dress(k.btn(name, onclick, { byHand }), "fyp-row");
 			e.classList.remove("fy-b");
 			e.setAttribute("aria-label", name + (sub ? ", " + sub : ""));
 			if (mark) mark.classList.add("fyp-tile");

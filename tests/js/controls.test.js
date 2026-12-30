@@ -56,6 +56,11 @@ const rain = (more = {}) => ({
 	...more,
 });
 const shop = (more, extra) => ({ catalog_list: { rows: [rain(more)], origin: "network", ...extra } });
+const INSTALLS = sends(
+	"catalog_install",
+	{ source: "stable", id: "rain", identity: "made-up", confirm: true },
+	/Rain Window is ready/,
+);
 const page = env => env.plugin("clock", { name: "Night Clock" });
 const manage = ["Plugins", "Night Clock"],
 	options = [...manage, "More for Night Clock"];
@@ -143,7 +148,7 @@ const SCREENS = [
 			...TABS,
 			"Night Clock": shows(/Start/),
 			"Night Clock (switch)": sends("disable", "clock", /Turned off/),
-			"Update 1": sends("batch_apply", { ids: ["clock"] }, /1 plugin updated/),
+			"Update 1": sends("batch_apply", { ids: ["clock"], keep: true }, /1 plugin updated/),
 		},
 	],
 	["no plugins", { list: [] }, ["Plugins"], { ...TABS, "Open Store": shows(/Rain Window/) }],
@@ -165,7 +170,7 @@ const SCREENS = [
 		},
 	],
 	[
-		"a setting in loader.json is wrong",
+		"a setting written by hand is wrong",
 		{ ...one(), status: { settings_state: "ok", setup: [{ key: "log_level", text: "A made-up reason" }] } },
 		["Plugins"],
 		{
@@ -181,11 +186,11 @@ const SCREENS = [
 		["Plugins"],
 		{ ...TABS, "Try again": sends("list", undefined, /Made-up fault/), Report: reports("home_load_failed") },
 	],
-	["a plugin that works", one(), ["Plugins", "Night Clock", MORE], { ...BACK, "More for Night Clock": shows(/Restart/), Open: opens("clock") }, page],
+	["a plugin that works", one(), ["Plugins", "Night Clock", MORE, "Back"], { ...BACK, "More for Night Clock": shows(/Restart/), Open: opens("clock") }, page],
 	[
 		"a plugin that is hidden from the launcher",
 		{ ...one(), state_get: { order: [], hidden: ["clock"], prefs } },
-		["Plugins", "Night Clock", MORE],
+		["Plugins", "Night Clock", MORE, "Back"],
 		{
 			...BACK,
 			"More for Night Clock": shows(/Restart/),
@@ -496,19 +501,6 @@ const SCREENS = [
 		{ ...LINK_PAGE, Cancel: shows(/The link to a plugin's ZIP/), Manage: shows(/Start/) },
 	],
 	[
-		"the question about updates after an install",
-		{ ...inside(), update_ask: arg => ({ ask: !(arg && arg.answered) }) },
-		[...toInside, "Install"],
-		{
-			Plugins: TABS.Plugins,
-			Store: TABS.Store,
-			Settings: TABS.Settings,
-			Close: closes,
-			Yes: sends("prefs_set", all, /Rain Window is ready/),
-			"Not now": sends("update_ask", { answered: true }, /Rain Window is ready/),
-		},
-	],
-	[
 		"searching the Store",
 		{},
 		["Store", "Search"],
@@ -516,19 +508,19 @@ const SCREENS = [
 	],
 	[
 		"a plugin in the Store",
-		shop({ description: story }),
+		{ ...shop({ description: story }), catalog_install: { ok: "rain" } },
 		["Store", "Rain Window"],
 		{
 			...BACK,
-			Install: shows(/Plugins can do anything you can do/),
+			Install: INSTALLS,
 			"Read more": shows(/It rains outside/, /1 of 2/),
 		},
 	],
 	[
 		"a plugin from a saved list, while the newest one cannot be read: a refresh would not help, so it can be installed",
-		shop({}, { stale: true, hold: null }),
+		{ ...shop({}, { stale: true, hold: null }), catalog_install: { ok: "rain" } },
 		["Store", "Rain Window"],
-		{ "All details": opens("#discover"), ...BACK, Install: shows(/Plugins can do anything you can do/) },
+		{ "All details": opens("#discover"), ...BACK, Install: INSTALLS },
 	],
 	[
 		"a plugin from a saved list that is too old: a refresh can help, so it comes before installing",
@@ -550,9 +542,9 @@ const SCREENS = [
 	],
 	[
 		"a Store plugin with an update",
-		shop({ installed: true, update_available: true }),
+		{ ...shop({ installed: true, update_available: true }), catalog_install: { ok: "rain" } },
 		["Store", "Rain Window"],
-		{ "All details": opens("#discover"), ...BACK, Update: shows(/Plugins can do anything you can do/) },
+		{ "All details": opens("#discover"), ...BACK, Update: INSTALLS },
 	],
 	[
 		"all that a Store plugin says about itself",
@@ -566,24 +558,9 @@ const SCREENS = [
 		},
 	],
 	[
-		"before an install",
-		{ catalog_install: { ok: "rain" } },
-		["Store", "Rain Window", "Install"],
-		{
-			Back: shows(/Version 2\.0\.0/),
-			Close: closes,
-			Cancel: shows(/Version 2\.0\.0/),
-			Install: sends(
-				"catalog_install",
-				{ source: "stable", id: "rain", identity: "made-up", confirm: true },
-				/Rain Window is ready/,
-			),
-		},
-	],
-	[
 		"during an install",
 		{ catalog_install: null, catalog_job: { job }, catalog_cancel: { ok: true, job: 7 } },
-		["Store", "Rain Window", "Install", "Install"],
+		["Store", "Rain Window", "Install"],
 		{ ...BACK, Cancel: sends("catalog_cancel", { job: 7 }, /Cancelling/) },
 	],
 	[
@@ -596,7 +573,8 @@ const SCREENS = [
 			"Updates (switch)": sends("prefs_set", all, /Tells you when one is ready/),
 			"Decky plugins": shows(/Use Decky plugins/),
 			"Decky plugins (switch)": sends("decky_runtime_enable", { enabled: true }, /Decky pluginsOn/),
-			Advanced: shows(/Plugin tools/),
+			Advanced: shows(/Developer mode/),
+			Language: sends("language_list", { page: true }, /Language/),
 			Help: shows(/Framey writes the report for you/),
 			"Check for updates": sends("loader_check", undefined, /Framey 9\.0\.0 is ready/),
 		},
@@ -611,12 +589,13 @@ const SCREENS = [
 			"Updates (switch)": sends("prefs_set", all),
 			"Decky plugins": shows(/Use Decky plugins/),
 			"Decky plugins (switch)": sends("decky_runtime_enable", { enabled: true }),
-			Advanced: shows(/Plugin tools/),
+			Advanced: shows(/Developer mode/),
+			Language: sends("language_list", { page: true }, /Language/),
 			Help: shows(/Framey writes the report for you/),
 			"Update Framey": sends(
 				"loader_update",
 				{ confirm: false, candidate: { tag: "v9.0.0", commit: "abc" } },
-				/Updated\. Framey is restarting\./,
+				/Installed\. Framey opens again soon/,
 			),
 		},
 	],
@@ -673,21 +652,9 @@ const SCREENS = [
 			Close: closes,
 			"Test versions": byHand("prefs_set"),
 			"Test versions (switch)": byHand("prefs_set"),
+			"Plugin test versions": byHand("prefs_set"),
+			"Plugin test versions (switch)": byHand("prefs_set"),
 			"Check for updates": sends("loader_check", undefined, /You have the latest version/),
-		},
-	],
-	[
-		"an update while the older Framey is still kept",
-		{ loader: { kept: true }, loader_check: newer, loader_update: { ok: true } },
-		["Settings", "Check for updates", "Update Framey"],
-		{
-			...BACK,
-			Cancel: shows(/Framey 9\.0\.0 is ready/),
-			Update: sends(
-				"loader_update",
-				{ confirm: false, candidate: { tag: "v9.0.0", commit: "abc" } },
-				/Updated\. Framey is restarting\./,
-			),
 		},
 	],
 	[
@@ -730,8 +697,8 @@ const SCREENS = [
 			"Developer mode": shows(/Developer mode/),
 			"Developer mode (switch)": byHand("dev_mode"),
 			"Add a plugin": shows(/From a link/),
-			"Plugin tools": opens("#modules"),
-			"Next page": shows(/Memory/, /Upkeep checks/, /More settings/),
+			"Remote access": sends("remote_state", undefined, /can sign in to this headset/),
+			"Next page": shows(/Plugin tools/, /Memory/, /Upkeep checks/, /More settings/),
 		},
 	],
 	[
@@ -740,17 +707,53 @@ const SCREENS = [
 		["Settings", "Advanced", "Next page"],
 		{
 			...BACK,
+			"Plugin tools": opens("#modules"),
 			Memory: opens("#settings:worker"),
 			"Upkeep checks": opens("#settings:maintenance"),
 			"More settings": opens("#settings:preferences"),
-			"Previous page": shows(/Plugin tools/),
+			"Previous page": shows(/Remote access/),
 		},
 	],
 	[
 		"adding a plugin from Settings",
 		{},
 		["Settings", "Advanced", "Add a plugin"],
-		{ Back: shows(/Plugin tools/, /Developer mode/), Close: closes, "From a link": shows(/The link to a plugin's ZIP/) },
+		{ Back: shows(/Remote access/, /Developer mode/), Close: closes, "From a link": shows(/The link to a plugin's ZIP/) },
+	],
+	[
+		"a plugin that asks before it works inside Steam",
+		{
+			...one({ enabled: false, question: "It works inside Steam, so Framey asks first." }),
+			enable: { error: "Asks first", ask: { title: "Night Clock", trust: "", may: "What it may do.", more: "", out: [], yes: "Yes", no: "Not now", answer: "a" } },
+		},
+		manage,
+		{ ...BACK, "More for Night Clock": shows(/Restart/), "See the question": sends("enable", "clock", /What it may do/) },
+	],
+	[
+		"a hidden plugin with a yes that can be taken back",
+		{
+			...one({ scripts: { state: "yes", text: "Its own code runs in Steam's windows." } }),
+			state_get: { order: [], hidden: ["clock"], prefs },
+		},
+		manage,
+		{ ...BACK, Start: sends("reload_one", "clock"), "More for Night Clock": shows(/Restart/), "Show it": sends("mod_hide", { id: "clock", hidden: false }, /no longer hidden/), "What it may do": shows(/Its own code runs/) },
+	],
+	[
+		"remote access, off",
+		{ remote_state: { state: "off", can: true } },
+		["Settings", "Advanced", "Remote access"],
+		{ Back: shows(/Developer mode/), Close: closes, "Turn on": shows(/Turn on remote access\?/) },
+	],
+	[
+		"the question before remote access is turned on",
+		{ remote_state: { state: "off", can: true } },
+		["Settings", "Advanced", "Remote access", "Turn on"],
+		{
+			Back: shows(/No computer can sign in/),
+			Close: closes,
+			"Turn on": byHand("remote_on"),
+			"Leave it off": shows(/No computer can sign in/),
+		},
 	],
 	[
 		"Help",
@@ -828,11 +831,16 @@ test("the line for makers opens their page", async t => {
 });
 
 test("no button of these pages is missing from the list above", () => {
-	/* The file picker is not in this window. home-file.test.js presses what follows it. */
-	const known = new Set([...SCREENS.flatMap(screen => Object.keys(screen[3])), "Another file"]);
+	/* The file picker is not in this window. home-file.test.js presses what follows it.
+	   home-update.test.js presses the button for an older version. */
+	const known = new Set([...SCREENS.flatMap(screen => Object.keys(screen[3])), "Another file", "Use the older one"]);
 	const root = path.join(__dirname, "../..");
-	for (const file of ["fy-home.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-home-settings.js", "fy-home-file.js", "fy-news.js"]) {
-		const source = fs.readFileSync(path.join(root, file), "utf8");
+	const lists = ["fy-strings-en.js", "fy-words-home.js"].map(file => fs.readFileSync(path.join(root, file), "utf8")).join("");
+	const english = Object.fromEntries([...lists.matchAll(/^\t\t("[a-z]+\.\w+"):\s+(".*"),$/gm)].map(m => [m[1], m[2]]));
+	assert.ok(Object.keys(english).length > 500);
+	for (const file of ["fy-home.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-home-settings.js", "fy-home-file.js", "fy-home-remote.js", "fy-news.js"]) {
+		/* A label is asked for by its key in the one list, so it is looked up there. */
+		const source = fs.readFileSync(path.join(root, file), "utf8").replace(/\bT\(("[a-z]+\.\w+")\)/g, (call, key) => english[key] || call);
 		for (const [, label] of source.matchAll(/\bact\(\s*"([^"]+)"(?! \+)/g)) assert.ok(known.has(label.split(",")[0]), file + ": " + label);
 		for (const [, label] of source.matchAll(/\btoggle\(\s*"([^"]+)"/g))
 			assert.ok(known.has(label + " (switch)"), file + ": the switch " + label);

@@ -4,14 +4,16 @@ rooms themselves are a list here, so Steam's page is not touched."""
 import asyncio
 import pathlib
 import sys
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE)]
+import fy_rooms  # noqa: E402
 from decky_runtime import runtime  # noqa: E402
-from decky_runtime.steam import ready, rooms  # noqa: E402
+from inside_steam import home, ready, rooms, words  # noqa: E402
 from test_decky_question import Service  # noqa: E402
 
 
@@ -19,7 +21,7 @@ class Kept(rooms.Rooms):
     """Real answers and refusals, and no page."""
 
     def __init__(self, host, news):
-        super().__init__(host, news=news, ready=True)
+        super().__init__(host, news=news, ready=True, kinds=lambda name: fy_rooms._kind(host, name))
         self.did, self.panels = [], []
 
     async def turn_on(self, plugin, person=True):
@@ -44,14 +46,14 @@ class InStep(Service):
         await super().asyncSetUp()
         self.told = []
         self.rooms = Kept(self.fy.host, self.told.append)
-        change = mock.patch.dict(runtime._ROOMS, {self.fy.host: self.rooms})
+        change = mock.patch.dict(fy_rooms._ROOMS, {self.fy.host: self.rooms})
         change.start()
         self.addCleanup(change.stop)
 
     async def settle(self):
         for _ in range(200):
             await asyncio.sleep(0.005)
-            if not runtime._JOBS.get(self.fy.host):
+            if not fy_rooms._JOBS.get(self.fy.host):
                 return
         self.fail("a job did not end")
 
@@ -79,6 +81,84 @@ class InStep(Service):
         await self.settle()
         self.assertEqual(self.rooms.did[5:], [("off", "clock", True), ("on", "clock", False)])
 
+    async def test_one_that_works_while_nobody_looks_gets_a_room_without_a_question(self):
+        self.decky("toaster.toast({})", "timer")
+        self.assertEqual(await self.fy.core("enable", "timer"), {"ok": True})
+        await self.settle()
+        self.assertEqual(self.rooms.did, [("on", "timer", True)])
+        mark = "0123456789abcdef"
+        token = self.fy.new_tok("timer")
+        self.assertEqual(await self.asks(token, {"place": mark}), {"room": True, "why": ""})
+        await self.fy.reload()
+        await self.settle()
+        self.assertEqual(self.rooms.did[1:], [("off", "timer", True), ("on", "timer", False)])
+
+    async def test_without_its_room_it_runs_in_the_window_unless_it_was_stopped(self):
+        self.decky("toaster.toast({})", "timer")
+        self.rooms.answers.rooms_off = True  # Steam kept restarting.
+        self.assertEqual(await self.fy.core("enable", "timer"), {"ok": True})
+        await self.settle()
+        token, mark = self.fy.new_tok("timer"), "0123456789abcdef"
+        self.assertEqual((self.rooms.did, await self.asks(token, {"place": mark})), ([], {"room": False}))
+        self.rooms.answers.turned_off(["timer"], "froze")
+        self.assertIs((await self.asks(token, {"place": mark}))["room"], True, "it would freeze again")
+
+    async def test_a_page_that_is_opened_while_the_room_is_on_its_way_waits_for_it(self):
+        """Otherwise the plugin would run in the window and, a moment later, in its room as well."""
+        mark = "0123456789abcdef"
+        starting = {"room": True, "why": "This plugin is starting inside Steam."}
+        there = {"room": True, "why": ""}
+        cases = (
+            ("toaster.toast({})", False, there),
+            ("toaster.toast({})", True, {"room": False}),
+            ("run()", False, {"room": False}),
+        )
+        for code, rooms_off, in_the_end in cases:
+            with self.subTest(code, rooms_off=rooms_off):
+                self.decky(code, "timer")
+                await self.on("timer")
+                await self.rooms.turn_off("timer")
+                token = self.fy.new_tok("timer")
+                self.rooms.answers.rooms_off = rooms_off
+                gate, look = threading.Event(), home.look
+                self.addCleanup(gate.set)
+                with mock.patch.object(home, "look", lambda *what: gate.wait(9) and look(*what)):
+                    self.told.clear()
+                    await fy_rooms.follow(self.fy.host, "timer")
+                    self.assertEqual(await self.asks(token, {"place": mark}), starting)
+                    gate.set()
+                    await self.settle()
+                self.assertIn("timer", self.told, "the window asks again")
+                self.assertEqual(await self.asks(token, {"place": mark}), in_the_end)
+                await self.rooms.turn_off("timer")
+
+    async def test_the_window_does_not_take_it_over_while_it_is_loaded_anew(self):
+        self.decky("toaster.toast({})", "timer")
+        await self.on("timer")
+        token, mark = self.fy.new_tok("timer"), "0123456789abcdef"
+        await fy_rooms.leave(self.fy.host, "timer")
+        self.assertIs((await self.asks(token, {"place": mark}))["room"], True)
+        await fy_rooms.follow(self.fy.host, "timer")
+        await self.settle()
+        self.assertEqual(await self.asks(token, {"place": mark}), {"room": True, "why": ""})
+
+    async def test_the_page_does_not_wait_for_ever_when_loading_it_anew_failed(self):
+        self.decky("toaster.toast({})", "timer")
+        await self.on("timer")
+        token, mark = self.fy.new_tok("timer"), "0123456789abcdef"
+        for on in (True, False):
+            with self.subTest(on=on), mock.patch.object(fy_rooms, "GIVE_UP", 0.05):
+                await fy_rooms.leave(self.fy.host, "timer")
+                self.told.clear()
+                self.assertEqual(await self.asks(token, {"place": mark}), {"room": True, "why": words.PANEL[""]})
+                if not on:
+                    self.rooms.turn_on = mock.AsyncMock(side_effect=OSError("made up"))
+                await asyncio.sleep(0.2)
+                self.assertIn("timer", self.told, "the window asks again")
+                self.assertEqual(
+                    await self.asks(token, {"place": mark}), {"room": True, "why": ""} if on else {"room": False}
+                )
+
     async def test_a_removed_plugin_leaves_steam_first(self):
         self.decky()
         await self.on()
@@ -97,11 +177,11 @@ class InStep(Service):
         self.decky()
         await self.on()
         self.rooms.did.clear()
-        with mock.patch.object(ready, "READY", False), mock.patch.dict(runtime._ROOMS, clear=True):
+        with mock.patch.object(ready, "READY", False), mock.patch.dict(fy_rooms._ROOMS, clear=True):
             await self.fy.reload()
             await self.settle()
-            self.assertEqual(self.fy.host in runtime._ROOMS, False)
-            self.assertEqual(await runtime.panel(self.fy.host, "clock", "0" * 16), {"room": False})
+            self.assertEqual(self.fy.host in fy_rooms._ROOMS, False)
+            self.assertEqual(await fy_rooms.panel(self.fy.host, "clock", "0" * 16), {"room": False})
             self.assertIn("FRAMEY_DECKY_ROOMS = false", runtime.frontend_bundle())
         self.assertIn("FRAMEY_DECKY_ROOMS = true", runtime.frontend_bundle())
 

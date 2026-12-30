@@ -164,6 +164,9 @@ class Host:
         if page == "bar" and found:
             self.said.append(json.loads(found[1]))
 
+    def spoken(self, words):
+        return words  # The language is English.
+
     def cdp_owner_ok(self):
         return True
 

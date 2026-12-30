@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import urllib.parse
+import weakref
 
 # The card may have been drawn by a Framey that has been repaired and started again since.
 NO_CARD = "(c=>c&&c.remove())(document.getElementById('framey-rescue'));delete window.FYRescueLater"
@@ -18,15 +19,31 @@ def events_ready(host):
         host.FLUSH = host.loop().call_later(0.1, host.flush)
 
 
-def inside_steam(host, only_hearing=False):
-    """The Decky plugins that run inside Steam. Empty when Decky is missing or broken: Framey's window
-    opens all the same."""
-    decky = host.MODS.get("fy_decky_runtime")
+_NOTED = weakref.WeakKeyDictionary()
+
+
+def _works(host, what, error=None):
+    """Notes in the log that this fails, and only once until it has worked again."""
+    noted = _NOTED.setdefault(host, set())
+    if error is None:
+        noted.discard(what)
+    elif what not in noted:
+        noted.add(what)
+        host.log(what, type(error).__name__)
+
+
+def inside_steam(host, hearing=False):
+    """The plugins that run inside Steam and nowhere else, or all whose rooms there are open (`hearing`). Empty when that
+    part is missing or broken: Framey's window opens all the same."""
+    rooms = host.MODS.get("fy_rooms")
+    what = "Nobody says what %s inside Steam:" % ("listens" if hearing else "runs")
     try:
-        return list(decky.hearing(host) if only_hearing else decky.in_steam(host)) if decky else []
-    except Exception as e:
-        host.log("Decky does not say what runs inside Steam:", type(e).__name__)
+        said = list(rooms.hearing(host) if hearing else rooms.only_there(host)) if rooms else []
+    except Exception as error:
+        _works(host, what, error)
         return []
+    _works(host, what)
+    return said
 
 
 def flush(host):
@@ -34,17 +51,23 @@ def flush(host):
     if not host.supervisor:
         return
     events = host.supervisor.events
-    # Plugins inside Steam hear their own events there, also while Framey's window is closed. For one whose room is not
-    # open yet they wait: the window has nobody who listens for them.
-    inside = inside_steam(host)
-    hearing = inside_steam(host, only_hearing=True) if inside else []
+    # Plugins inside Steam hear their own events there, also while Framey's window is closed. For one that is only there,
+    # and whose room is not open yet, they wait: the window has nobody who listens for them. One made for Framey may
+    # have a page in the window too, and that one hears them as well. Without a window they do not wait for one: a new
+    # window hears nothing from before it, of any plugin (clear_events in fy_session.py, and docs/plugins.md says so).
+    inside, both = inside_steam(host), []
+    hearing = inside_steam(host, hearing=True)
     for e in events.take(EVENTS_AT_ONCE, hearing):
+        if e["plugin"] not in inside:
+            both.append(e)
+        what = "events do not reach %s inside Steam:" % e["plugin"]
         try:
-            host.MODS["fy_decky_runtime"].tell(host, e["plugin"], e["name"], e["payload"])
+            host.MODS["fy_rooms"].tell(host, e["plugin"], e["name"], e["payload"])
+            _works(host, what)
         except Exception as error:
-            host.log("an event did not reach a plugin inside Steam:", type(error).__name__)
+            _works(host, what, error)
     window = ui_sender(host)
-    evs = events.take(EVENTS_AT_ONCE, but=inside) if window else []
+    evs = both + events.take(EVENTS_AT_ONCE, but=inside) if window else []
     if evs:
         host.spawn(emit_all(host, evs, event_context(host, evs)))
     if events.pending(hearing) or window and events.pending(but=inside):
@@ -325,6 +348,22 @@ async def emit_all(host, evs, context=None):
 
 async def notify_page(host, plugin, name, payload):
     await call_core(ui_sender(host), host.EVENT, [plugin, name, payload, 0])
+
+
+async def say_note(host, note, notice, read):
+    """Say this in Framey's window until a person has read it there. Only then is read() called: a window may load again
+    before anybody sees it, and the strip of tiles has no room for it. Whoever has something to say says it again each
+    time the window opens, see panel(). `note` names it, as "what it is about|which one": newer words about the same take
+    the place of older ones. The window's side is keepNote in fy-shell.js."""
+    host.UNREAD = {**getattr(host, "UNREAD", {}), note: read}
+    await host.notify_page("_core", "notice", {**notice, "note": note})
+
+
+async def note_read(host, note):
+    read = getattr(host, "UNREAD", {}).pop(note, None) if isinstance(note, str) else None
+    if read:
+        read()
+    return {"ok": True}
 
 
 async def progress(host, job, event):

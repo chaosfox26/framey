@@ -27,7 +27,7 @@ t("late Decky details and versions cannot replace a different selected entry", a
 	assert.ok(selectedDeckyVersion(c).includes("3.0.0"));
 	assert.ok(!c.text().includes("9.9.9"));
 	assert.ok(!c.text().includes("Obsolete Decky alpha details"));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.deepEqual(c.last("catalog_assess").arg, {
 		id: "decky-2",
 		source: "decky_stable",
@@ -58,7 +58,7 @@ t("late Decky details and versions cannot cross a catalog source change", async 
 	await c.answer(stable, deckyDetails(deckyEntry("decky-1", { description: "Obsolete stable Decky metadata" })));
 	assert.ok(selectedDeckyVersion(c).includes("3.0.0"));
 	assert.ok(!c.text().includes("Obsolete stable Decky metadata"));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.deepEqual(c.last("catalog_assess").arg, {
 		id: "decky-1",
 		source: "decky_testing",
@@ -73,7 +73,7 @@ t("repeated inspection clicks send one assessment while the archive is pending",
 	await c.open();
 	await c.click("Details: Decky alpha utility");
 	await selectDeckyVersion(c, "1.0.0");
-	const inspect = c.find("Inspect compatibility");
+	const inspect = c.find("See what it needs");
 	inspect.click();
 	inspect.click();
 	await settle();
@@ -83,7 +83,7 @@ t("repeated inspection clicks send one assessment while the archive is pending",
 	assert.equal(c.last("catalog_assess").arg.version_identity, "d".repeat(64));
 	assert.ok(c.text().includes("Checking the package"));
 	await c.answer(c.last("catalog_assess"), { error: "Example archive unavailable", code: "network" });
-	assert.equal(c.find("Inspect compatibility").getAttribute("aria-disabled"), "false");
+	assert.equal(c.find("See what it needs").getAttribute("aria-disabled"), "false");
 	assert.ok(selectedDeckyVersion(c).includes("1.0.0"));
 });
 
@@ -94,7 +94,7 @@ t("failed and rejected inspections retry the same selected version and source", 
 	await select(c, "Source", "decky_testing");
 	await c.click("Details: Decky alpha utility");
 	await selectDeckyVersion(c, "1.0.0");
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const first = c.last("catalog_assess");
 	assert.equal(first.arg.source, "decky_testing");
 	assert.equal(first.arg.version_identity, "d".repeat(64));
@@ -104,12 +104,12 @@ t("failed and rejected inspections retry the same selected version and source", 
 	assert.ok(!c.text().includes("Archive SHA-256 verified"));
 	assert.ok(selectedDeckyVersion(c).includes("1.0.0"));
 	c.rejectNext("catalog_assess", new Error("Example inspection rejection"));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	assert.ok(c.text().includes("Example inspection rejection"));
 	assert.ok(c.text().includes("ARM64: Not checked"));
 	assert.ok(!c.text().includes("Archive SHA-256 verified"));
 	assert.ok(selectedDeckyVersion(c).includes("1.0.0"));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const retry = c.last("catalog_assess");
 	assert.notEqual(retry.id, first.id);
 	assert.deepEqual(retry.arg, first.arg);
@@ -146,7 +146,7 @@ t("pending archive inspections stay bound to their original Decky source", async
 	await c.click("Filters");
 	await select(c, "Source", "decky_testing");
 	await c.click("Details: Decky alpha utility");
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const testing = c.last("catalog_assess");
 	assert.notEqual(testing.id, stable.id);
 	assert.equal(stable.arg.source, "decky_stable");
@@ -219,7 +219,7 @@ t("changing the selected version invalidates the pending archive assessment", as
 	const currentVersion = c.last("catalog_assess");
 	await selectDeckyVersion(c, "1.0.0");
 	assert.ok(!c.text().includes("Checking the package"));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const olderVersion = c.last("catalog_assess");
 	assert.equal(currentVersion.arg.version_identity, "c".repeat(64));
 	assert.equal(olderVersion.arg.version_identity, "d".repeat(64));
@@ -248,7 +248,7 @@ t("inspection results with the wrong entry, version or hash remain unconfirmed a
 		assert.ok(c.text().includes("could not be confirmed"));
 		assert.ok(!c.text().includes("Unconfirmed assessment content"));
 		assert.ok(!c.text().includes("Archive SHA-256 verified"));
-		assert.equal(c.find("Inspect compatibility").getAttribute("aria-disabled"), "false");
+		assert.equal(c.find("See what it needs").getAttribute("aria-disabled"), "false");
 		assert.equal(c.sent("catalog_install").length, 0);
 	}
 });
@@ -296,7 +296,7 @@ t("a failed reinspection clears the prior archive finding and explains why ARM64
 	await c.answer(c.last("catalog_assess"), verified);
 	assert.ok(c.text().includes("Previous verified native finding"));
 	assert.ok(c.text().includes("Needs an ARM64 build"));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	await c.answer(c.last("catalog_assess"), { error: "Example archive could not be downloaded", code: "network" });
 	assert.ok(c.text().includes("Inspection failed"));
 	assert.ok(c.text().includes("Example archive could not be downloaded"));
@@ -316,7 +316,7 @@ t("Back to browse cannot resurrect an old x86 finding after latest reinspection 
 	verified.assessment.reasons = ["Old latest-version architecture finding"];
 	await c.answer(c.last("catalog_assess"), verified);
 	assert.ok(c.text().includes("Needs an ARM64 build"));
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	await c.answer(c.last("catalog_assess"), { error: "Latest archive inspection failed", code: "network" });
 	assert.ok(c.text().includes("Latest archive inspection failed"));
 	assert.ok(c.text().includes("ARM64: Not checked"));
@@ -332,15 +332,15 @@ t("returning to a version whose inspection is pending cannot start a duplicate a
 	await c.open();
 	await c.click("Details: Decky alpha utility");
 	await selectDeckyVersion(c, "1.0.0");
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const pending = c.last("catalog_assess");
 	assert.equal(pending.arg.version_identity, "d".repeat(64));
 	await selectDeckyVersion(c, "2.0.0");
 	assert.ok(!c.text().includes("Checking the package"));
 	await selectDeckyVersion(c, "1.0.0");
 	assert.ok(c.text().includes("Checking the package"));
-	await c.click("Inspect compatibility");
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
+	await c.click("See what it needs");
 	assert.equal(c.sent("catalog_assess").length, 1);
 	const result = deckyAssessment("decky-1", { version: "1.0.0", hash: "b".repeat(64) });
 	result.assessment.reasons = ["Original pending version inspection completed"];
@@ -355,16 +355,16 @@ t("focused Inspect stays near the inspection controls while pending and after co
 	const c = deckyBoot();
 	await c.open();
 	await c.click("Details: Decky alpha utility");
-	const inspect = c.find("Inspect compatibility");
+	const inspect = c.find("See what it needs");
 	inspect.focus();
 	assert.strictEqual(c.d.activeElement, inspect);
 	const scroller = c.box().parentElement;
 	scroller.scrollTop = 280;
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const pendingFocus = c.d.activeElement;
 	assert.ok(c.box().contains(pendingFocus));
 	assert.ok(
-		["Version", "Inspect compatibility"].includes(pendingFocus.getAttribute("aria-label")) ||
+		["Version", "See what it needs"].includes(pendingFocus.getAttribute("aria-label")) ||
 			(/Checking the package/.test(pendingFocus.textContent) && pendingFocus !== c.box()),
 	);
 	assert.notStrictEqual(pendingFocus, c.find("Back"));
@@ -375,7 +375,7 @@ t("focused Inspect stays near the inspection controls while pending and after co
 	const completedFocus = c.d.activeElement;
 	assert.ok(c.box().contains(completedFocus));
 	assert.ok(
-		["Version", "Inspect compatibility"].includes(completedFocus.getAttribute("aria-label")) ||
+		["Version", "See what it needs"].includes(completedFocus.getAttribute("aria-label")) ||
 			(/Archive inspection/.test(completedFocus.textContent) && completedFocus !== c.box()),
 	);
 	assert.notStrictEqual(completedFocus, c.find("Back"));
@@ -413,9 +413,9 @@ t(
 		const c = deckyBoot();
 		await c.open();
 		await c.click("Details: Decky alpha utility");
-		c.find("Inspect compatibility").focus();
-		await c.click("Inspect compatibility");
-		const pending = c.find("Inspect compatibility");
+		c.find("See what it needs").focus();
+		await c.click("See what it needs");
+		const pending = c.find("See what it needs");
 		const choice = c.box().querySelectorAll('select[aria-label="Version"]')[0];
 		assert.strictEqual(c.d.activeElement, pending);
 		assert.equal(pending.getAttribute("aria-disabled"), "true");
@@ -513,7 +513,7 @@ t("rejected or throwing report previews are recoverable only through another exp
 	assert.match(c.text(), /report.{0,80}(?:unavailable|failed|could not)|(?:unavailable|failed).{0,80}report/i);
 	assert.equal(c.find("Report to Framey").getAttribute("aria-disabled"), "false");
 	assert.ok(selectedDeckyVersion(c).includes("1.0.0"));
-	assert.ok(c.has("Inspect compatibility"));
+	assert.ok(c.has("See what it needs"));
 	await settle();
 	assert.equal(attempts, 1);
 	await c.click("Report to Framey");
@@ -543,7 +543,7 @@ t("a report captures the current Decky entry, version, source and error rather t
 	await select(c, "Source", "decky_testing");
 	await c.click("Details: Decky beta utility");
 	await selectDeckyVersion(c, "1.0.0");
-	await c.click("Inspect compatibility");
+	await c.click("See what it needs");
 	const current = c.last("catalog_assess");
 	await c.answer(obsolete, { error: "Obsolete alpha archive error", code: "obsolete_archive" });
 	await c.answer(current, { error: "Current beta archive is unavailable", code: "current_archive" });

@@ -14,8 +14,10 @@ from unittest import mock
 
 import test_decky_before_the_yes as before
 import test_decky_question as asking
+import fy_rooms  # noqa: E402
 from decky_runtime import runtime
-from decky_runtime.steam import home, shown
+from decky_runtime.steam import decky_plugins
+from inside_steam import home, rooms, shown
 
 MORE = "addPatch('/library', f); SteamClient.User.GetX()"
 CODE = "vendor/decky/dist/index.js"
@@ -386,14 +388,14 @@ class CodeThatIsNotThere(Case):
 
     async def test_a_file_nobody_may_read(self):
         folder = self.decky(asking.GAMES)
-        real, shut = shown.Path.read_bytes, folder / CODE
+        real, shut = Path.read_bytes, folder / CODE
 
         def read(path):
             if path.name == shut.name:
                 raise PermissionError(13, "made up")
             return real(path)
 
-        with mock.patch.object(shown.Path, "read_bytes", read):
+        with mock.patch.object(Path, "read_bytes", read):
             await self.asked()
         await self.fy.reload("clock")
         self.assertFalse(self.loads(), "now it can be read, so it is a different question")
@@ -410,7 +412,7 @@ class WhatItMayHaveLeft(Case):
     async def test_the_list_says_it_for_a_plugin_that_is_off(self):
         await self.allowed("addPatch('/library', f)")
         self.assertEqual((await self.row())["left"], "")
-        kept = runtime.rooms(self.fy.host).answers
+        kept = fy_rooms.rooms(self.fy.host).answers
         kept.may_leave("clock")
         self.assertEqual((await self.row())["left"], "", "it is on")
         await self.fy.core("disable", "clock")
@@ -421,7 +423,7 @@ class WhatItMayHaveLeft(Case):
     async def test_a_decky_part_that_cannot_tell_says_nothing(self):
         self.decky()
         await self.fy.core("disable", "clock")
-        with mock.patch.object(runtime, "may_have_left", side_effect=RuntimeError):
+        with mock.patch.object(rooms.Rooms, "may_have_left", side_effect=RuntimeError):
             self.assertEqual((await self.row())["left"], "")
 
 
@@ -429,7 +431,7 @@ class Looking(Case):
     async def test_it_is_read_once_and_then_only_looked_at(self):
         await self.allowed()
         self.loads()
-        with mock.patch.object(shown.Path, "read_bytes", side_effect=AssertionError):
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError):
             for _ in range(3):
                 self.assertTrue(self.loads())
 
@@ -437,7 +439,7 @@ class Looking(Case):
         self.decky()
         with (
             mock.patch.object(asking.ready, "READY", False),
-            mock.patch.object(shown, "read", side_effect=AssertionError),
+            mock.patch.object(decky_plugins, "read", side_effect=AssertionError),
             mock.patch.object(shown, "mark", side_effect=AssertionError),
         ):
             self.assertTrue(self.loads())

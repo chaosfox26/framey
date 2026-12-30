@@ -193,7 +193,7 @@ def part_ways(root, bak, is_ours, make_room, log):
 
 
 async def tell(host):
-    """Say in the open window what the startup repair did or could not decide, until it has arrived."""
+    """Say in the open window what the startup repair did or could not decide, until somebody has read it."""
     if not host.attached("main"):
         return
     root = host.ROOT.resolve()
@@ -201,13 +201,9 @@ async def tell(host):
     if not mark and not TELL:
         return
     body = KEPT % mark.parent.name if mark else TELL[0]
-    await host.notify_page(
-        "_core", "notice", {"title": "Your plugins need attention", "body": body}
-    )
-    if mark:
-        mark.unlink(missing_ok=True)
-    else:
-        TELL.clear()
+    notice = {"title": "Your plugins need attention", "body": body, "duration": 0}
+    read = (lambda: mark.unlink(missing_ok=True)) if mark else TELL.clear
+    await host.say_note("unfinished|" + (mark.parent.name if mark else ""), notice, read)
 
 
 def finish_resets(folder, log):

@@ -266,6 +266,7 @@ test("a working plugin is only said to be running, and a stopped one says so onc
 	env.window.Framey._k("core-token-for-tests").homePlugin = "clock";
 	env.window.Framey.open("#home");
 	await settle();
+	await env.press("Back");
 	assert.match(env.said(), /Running on this headset/);
 	assert.doesNotMatch(env.said(), /Working on this headset/);
 	assert.match(env.said(), /No problems reported/);
@@ -344,7 +345,7 @@ test("opening Framey again returns to where the person was", async t => {
 	await second.press("Settings");
 	await second.press(/^Advanced/);
 	const third = await open(t, { list: many }, { memory: kept(second) });
-	assert.ok(third.find(/^Plugin tools/));
+	assert.ok(third.find(/^Remote access/));
 	await third.press("Back");
 	assert.ok(third.find("Settings"));
 });
@@ -375,11 +376,12 @@ test("the message about a new Framey leads to a button that updates it", async t
 	env.event("_core", "notice", { title: "Framey update available", actions: [{ id: "open:settings", label: "Open Settings" }] });
 	[...env.document.querySelectorAll("button")].find(x => x.textContent === "Open Settings").click();
 	await settle();
-	assert.ok(env.find("Update Framey"), env.said());
+	assert.ok(env.find("Update"), env.said());
+	assert.match(env.said(), /Framey 9\.0\.0 is ready/);
 	assert.match(env.said(), /Check every day/);
 });
 
-test("an update leaves the older Framey that is kept to the service, and says when it goes", async t => {
+test("an update leaves the older Framey that is kept to the service, and says that going back stays possible", async t => {
 	const newer = { loader: { state: "update", latest: "9.0.0", candidate: { tag: "v9.0.0", commit: "abc" } } };
 	const env = await open(t, { loader: { kept: true }, loader_check: newer, loader_update: { error: "Made-up fault" } });
 	await env.press("Settings");
@@ -388,11 +390,8 @@ test("an update leaves the older Framey that is kept to the service, and says wh
 	assert.doesNotMatch(env.said(), /Finish the last update/, "nothing has to be finished");
 	await env.press("Back");
 	await env.press("Check for updates");
+	assert.match(env.said(), /The old one is kept/);
 	await env.press("Update Framey");
-	assert.match(env.said(), /After this update, that is the Framey you use now, and the older one kept today goes\./);
-	assert.match(env.said(), /If Framey 9\.0\.0 cannot be installed, nothing changes\./);
-	assert.equal(env.sent("loader_update").length, 0, "it asks first");
-	await env.press("Update");
 	assert.equal(env.sent("loader_update").length, 1);
 	assert.match(env.said(), /Made-up fault/);
 	assert.equal(env.sent("loader_done").length, 0, "the page never deletes the older copy itself");
@@ -674,14 +673,14 @@ test("a long failure gets a screen of its own, with a way back and a way to repo
 });
 
 test("a message on a paged list leaves out the page count, and a longer one the button too", async t => {
-	const env = await open(t, { list: many, check: { checked: { made0: { state: "error" } } } });
+	const env = await open(t, { list: many, check: { error: "The list could not be fetched today" } });
 	assert.match(env.said(), /1 of 2/);
 	await env.press("Made up 0", "switch");
 	assert.match(env.said(), /Turned off/);
 	assert.doesNotMatch(env.said(), /1 of 2/);
 	assert.ok(env.find("Next page"));
 	await env.press("Check for updates");
-	assert.match(env.said(), /1 could not be checked/);
+	assert.match(env.said(), /The list could not be fetched today/);
 	assert.equal(env.find("Check for updates"), undefined);
 	await env.press("Next page");
 	assert.ok(env.find("Check for updates"));

@@ -110,6 +110,29 @@ class PanelPartTests(unittest.IsolatedAsyncioTestCase):
         (self.loader.root / "fy-catalog.js").write_text(whole)
         self.assertIn(whole, self.fy.main_code()[0][0])
 
+    async def test_with_german_a_broken_file_of_its_sentences_leaves_the_window_and_the_way_to_english(self):
+        said = "fy-said.js"
+        for kind in ("damaged", "cut off", "missing", "not text"):
+            with self.subTest(kind=kind):
+                await self.restart()
+                await self.loader.core("prefs_set", {"lang": "de"})
+                path = self.loader.root / said
+                if kind == "cut off":
+                    path.write_text(path.read_text()[:900] + MISTAKE)
+                else:
+                    self.spoil(said, kind)
+                page = await self.attach()
+                self.assertTrue(await H.settle(self.loaded), "the window stayed shut")
+                self.assertTrue(await H.settle(page.cards))
+                self.assertIn(said, page.cards()[-1])
+                window = page.panels()[-1]
+                self.assertNotIn("core.saying = ", window)
+                self.assertIn(json.dumps("Schließen"), window, "the words of the list are still German")
+                for other in self.fy.PANEL_JS:
+                    self.assertIn((self.loader.root / other).read_text(), window)
+                self.assertEqual(await self.loader.core("language_set", {"code": "en"}), {"ok": True})
+                self.assertNotIn("words/", self.fy.main_code()[0][0])
+
     async def test_a_broken_first_file_is_named_with_a_way_back(self):
         first = self.fy.PANEL_JS[0]
         for kind in ("damaged", "missing", "not text"):

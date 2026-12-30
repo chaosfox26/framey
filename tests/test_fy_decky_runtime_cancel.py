@@ -93,7 +93,7 @@ class InspectionRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     def assert_runtime_untouched(self):
         self.spawn.assert_not_called()
-        self.assertEqual(self.supervisor._live(), 0)
+        self.assertEqual(self.supervisor.places.taken(), 0)
         self.assertEqual(self.supervisor._tasks, set())
         worker = self.supervisor._ws["untouched"]
         self.assertEqual((worker.state, worker.inflight, len(worker.waiters), len(worker.pending)),

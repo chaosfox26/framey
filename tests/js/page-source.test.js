@@ -24,20 +24,26 @@ t("strings: every key used by the pages exists in the English table, none is unu
   assert.ok(c.FY.i18n.t("core", "m.plan_count", { count: 0 }) === "Nothing to update");
 });
 
-t("strings: fallback to English for another language, to the key for unknown keys; only en ships", async () => {
+t("strings: fallback to English for another language, to the key for unknown keys; only en and words/ ship", async () => {
   const c = boot();
   c.FY.i18n.setLang("pt-BR");
   assert.equal(c.FY.i18n.t("core", "c.back"), "Back");
   assert.equal(c.FY.i18n.t("core", "no.such.key"), "no.such.key");
-  const bad = [];
+  const bad = [], spoken = ["en.json", ...fs.readdirSync(path.join(ROOT, "words"))];
   const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => {
     if (e.name === "node_modules" || e.name === ".git") return;
     const p = path.join(d, e.name);
     if (e.isDirectory()) return walk(p);
-    if (/^fy-strings-(?!en\.)/.test(e.name) || (/[\\/]locales[\\/]/.test(p) && !/en\.json$/.test(p) && !p.includes("fixtures"))) bad.push(p);
+    if (/^fy-strings-(?!en\.)/.test(e.name) || (/[\\/]locales[\\/]/.test(p) && !spoken.includes(e.name) && !p.includes("fixtures"))) bad.push(p);
   });
   walk(ROOT);
   assert.deepEqual(bad.filter(p => !/examples/.test(p)), []);
+});
+
+t("ways out: Back and Cancel are asked for by key, never by their word", async () => {
+  const files = fs.readdirSync(ROOT).filter(f => /^fy-.*\.js$/.test(f));
+  const wrong = files.filter(f => /(?:btn|button)\(T\("c\.(?:back|cancel)"\)|[!=]== T\("c\./.test(fs.readFileSync(path.join(ROOT, f), "utf8")));
+  assert.deepEqual(wrong, []);
 });
 
 t("source hygiene: comments stand on their own line, no innerHTML, no timers or intervals in the page files", async () => {

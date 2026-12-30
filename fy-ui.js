@@ -60,7 +60,8 @@
 		diagnostic("ui.callback_failed");
 		return true;
 	};
-	const sayFailed = () => framey.toast("Action failed. Try again or report the problem to Framey.", 4000);
+	const sayFailed = () =>
+		framey.toast(privateApi.say("Action failed. Try again or report the problem to Framey."), 4000);
 	/* A finished choice says when it failed. A drag only counts the problem, or it would fill the screen. */
 	const invoke = (options, name, control, ...args) => {
 		const failed = error => {
@@ -187,7 +188,8 @@
 		});
 		draw();
 		gate(e, o.disabled);
-		press(e, () => {
+		press(e, ev => {
+			if (id === "core" && o.may && !o.may(ev)) return;
 			v = !v;
 			draw();
 			invoke(o, "onchange", e, v);
@@ -608,8 +610,8 @@
 				diagnostic("ui.control_failed");
 				e.removeAttribute("aria-busy");
 				e.replaceChildren(
-					mk(id, "fy-em", "", "This control did not load."),
-					kit(id, alive).button({ label: "Try again", onclick: load }),
+					mk(id, "fy-em", "", privateApi.say("This control did not load.")),
+					kit(id, alive).button({ label: privateApi.say("Try again"), onclick: load }),
 				);
 			};
 			const load = () => fetched().then(start, failed);

@@ -120,7 +120,7 @@ t("a program for PC chips that a check found is still known after Refresh", asyn
 	});
 	assert.match(c.find("Details: Night Lamp").textContent, /Not checked/);
 	await c.click("Details: Night Lamp");
-	await c.click("Inspect compatibility");
+	await c.look();
 	await c.click("Back");
 	assert.match(c.find("Details: Night Lamp").textContent, /Unlikely/);
 	await c.click("Catalog details");
@@ -135,7 +135,7 @@ t("the way back is under Filters, and the choice is kept while Framey's window l
 	await c.click("Filters");
 	assert.match(c.text(), /ShowAll plugins/);
 	await c.click("Show");
-	assert.match(c.text(), /Without what the headset or Framey cannot do/);
+	assert.match(c.text(), /Leaves out what cannot work/);
 	await c.click("What fits this headset");
 	await c.click("Back");
 	assert.deepEqual(names(c), ["Volume Mixer"]);

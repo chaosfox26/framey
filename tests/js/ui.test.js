@@ -615,7 +615,7 @@ t("detached controls: replacing a live view makes retained controls inert", () =
   const { api, mount, key, w, d } = boot();
   let calls = 0;
   const box = mount(d.createElement("div"));
-  const button = api.ui.button({ label: "Inspect compatibility", onclick: () => calls++ });
+  const button = api.ui.button({ label: "See what it needs", onclick: () => calls++ });
   const slider = api.ui.slider({ label: "Level", value: 4, oninput: () => calls++ });
   const toggle = api.ui.toggle({ label: "Option", onchange: () => calls++ });
   const list = api.ui.list({ items: [{ id: "first", label: "First" }], onselect: () => calls++ });
@@ -866,7 +866,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     const { api, mount, d, w } = boot();
     let reject;
     const pending = new Promise((resolve, fail) => { reject = fail; });
-    const button = mount(api.ui.button({ label: "Inspect compatibility", onclick: () => pending }));
+    const button = mount(api.ui.button({ label: "See what it needs", onclick: () => pending }));
     button.click();
     assert.equal(button.disabled, true);
     reject(new w.DOMException("Inspection cancelled", "AbortError"));

@@ -35,6 +35,8 @@ NO_PAGE = {
 }
 BUSY_NAME = "Another plugin is called %s. Change the name of one of the two first."
 NO_LOG = "Nothing has been written yet."
+# How a plugin gets into the Store. The release changes experimental to main, as in fy_catalog.py.
+GUIDE = "https://github.com/chaosfox26/framey/blob/experimental/docs/get-listed.md"
 
 
 def _room(host):
@@ -249,6 +251,13 @@ def _hand_over(host, pid):
             source.rename(target)
 
 
+async def own_guide(host, _=None):
+    """Opens GUIDE on the headset. The address comes back too: a computer is easier to read on."""
+    report = host.use("fy_report")
+    where = await report.browse(host, GUIDE) if report else ""
+    return {"address": GUIDE, "opened": where in ("steam", "browser"), "in_steam": where == "steam"}
+
+
 async def own_remove(host, pid):
     folder = _find(host, pid)
     if not folder:
@@ -274,6 +283,7 @@ METHODS = {
         own_log,
         own_line,
         own_ready,
+        own_guide,
         own_remove,
     )
 }

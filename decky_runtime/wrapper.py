@@ -240,12 +240,19 @@ def texts(report, files, pid, copied):
             "runtime_abi": 1,
             "wrapper_version": 2,
             **({"note": report["note"]} if report["note"] else {}),
+            # Framey counts what these take, see fy_backend_memory.py.
+            **(
+                {"programs": True} if copied.get("programs") and not report["administrator"] else {}
+            ),
+            # Its helper runs in modules/administrator, with a memory limit of its own.
+            **({"administrator": report["administrator"]} if report["administrator"] else {}),
             **({"made_by": mark} if mark else {}),
         },
         "backend": {
             # The most it may ever grow by. fy_backend_memory.py shares out what is really free.
             "memory_mb": 64,
-            "startup_timeout": 10,
+            # With administrator rights it is unpacked afresh at every start.
+            "startup_timeout": 30 if report["administrator"] else 10,
             "timeout": 60,
             "concurrency": 8,
             "keepalive": report["has_backend"],
@@ -269,7 +276,8 @@ def write(folder, report, files, pid, copied):
     """Write them into a new folder that nothing uses yet.
 
     `report` is the importer's answer, `files` the package's files by path, and `copied` what was
-    put on the disk: {"original_files": {path: SHA-256}, "left_out": number}.
+    put on the disk: {"original_files": {path: SHA-256}, "left_out": number}. "programs" is there too
+    when some of these files did not come with the package but from elsewhere.
     """
     for name, text in texts(report, files, pid, copied).items():
         (folder / name).write_text(text, encoding="utf-8")

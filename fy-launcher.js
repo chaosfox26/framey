@@ -117,10 +117,10 @@ ${TRAY} .fy-launcher{display:flex}
 		...(shell.hasHome()
 			? []
 			: [
-					{ route: "#discover", text: "Framey Store", kind: "store" },
-					{ route: "#decky-store", text: "Decky catalog", kind: "decky" },
-					{ route: "#settings", text: "Options", kind: "settings" },
-					{ route: "#modules", text: "Plugin tools", kind: "plugin" },
+					{ route: "#discover", text: core.say("Framey Store"), kind: "store" },
+					{ route: "#decky-store", text: core.say("Decky catalog"), kind: "decky" },
+					{ route: "#settings", text: core.say("Options"), kind: "settings" },
+					{ route: "#modules", text: core.say("Plugin tools"), kind: "plugin" },
 					...(core.windowPages || [])
 						.filter(t => shell.key(t) !== "#settings:preferences")
 						.map(t => ({ route: shell.key(t), text: shell.label(t), kind: shell.key(t).split(":")[1] })),
@@ -140,14 +140,14 @@ ${TRAY} .fy-launcher{display:flex}
 			launcherBusy = false;
 			launcher.removeAttribute("aria-busy");
 			launcher.dataset.phase = "ready";
-			const message = el("", "That did not open.");
+			const message = el("", core.say("That did not open."));
 			message.className = "fy-launcher-error";
 			message.setAttribute("role", "status");
 			const choice = (name, label, run) => {
-				const button = framey.button(name, "", run);
+				const button = framey.button(core.say(name), "", run);
 				button.className = "fy-launcher-choice";
 				button.style.background = button.style.borderRadius = "";
-				button.setAttribute("aria-label", label);
+				button.setAttribute("aria-label", core.say(label));
 				return button;
 			};
 			const retry = choice("Try again", "Retry opening page", () => launchRoute(route, retry));
@@ -194,7 +194,7 @@ ${TRAY} .fy-launcher{display:flex}
 			});
 			button.className = "fy-launcher-arrow";
 			button.style.background = button.style.borderRadius = "";
-			button.setAttribute("aria-label", direction < 0 ? "Previous shortcuts" : "Next shortcuts");
+			button.setAttribute("aria-label", core.say(direction < 0 ? "Previous shortcuts" : "Next shortcuts"));
 			button.setAttribute("aria-disabled", String(disabled));
 			button.append(launcherIcon(direction < 0 ? "back" : "next"));
 			return button;

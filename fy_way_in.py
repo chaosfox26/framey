@@ -116,5 +116,7 @@ async def launcher(host, anchor_x):
     if await open_inside(host, NO_WINDOW):
         return None
     words = "Framey cannot open yet. Wait for Steam, then press again."
-    await host.send("bar", "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(words))
+    await host.send(
+        "bar", "window.FYBar&&FYBar.say&&FYBar.say(%s)" % json.dumps(host.spoken(words))
+    )
     return {"error": words}

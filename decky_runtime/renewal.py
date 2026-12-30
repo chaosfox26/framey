@@ -27,6 +27,7 @@ ADDED = (
     "asset_profile",
     "original_files",
     "left_out",
+    "programs",
     "implementation",
     "react_dependency",
     "decky_loader_installed",
@@ -159,10 +160,14 @@ def _renew(folder, path, marker):
         raise Changed("decky-provenance.json")
     files = _Unpacked(folder, record["original_files"])
     copied = {"original_files": record["original_files"], "left_out": record.get("left_out", 0)}
+    if "programs" in record:
+        copied["programs"] = record["programs"]
     report = {key: value for key, value in record.items() if key not in ADDED}
     asked = json.loads(files["plugin.json"])
     decision = decky_flags.decide(asked.get("flags", []), report["sha256"], asked.get("name"))
-    if not decision["allowed"]:
+    report.setdefault("administrator", "")  # A record from before there were such rights.
+    # A right that nobody was asked about is never given here: that needs an import with a yes of its own.
+    if not decision["allowed"] or decision.get("right", "") != report["administrator"]:
         return "refused"
     report["note"] = decision["note"]
     new = wrapper.texts(report, files, path.name, copied)

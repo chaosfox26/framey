@@ -104,7 +104,7 @@
 						},
 						{ primary: true },
 					),
-					k.btn(T("c.cancel"), back),
+					k.btn("c.cancel", back),
 				),
 			);
 		};
@@ -216,7 +216,7 @@
 			});
 		};
 		const plan = () => {
-			k.show(tx(TITLE, T("m.updall")), row(k.btn(T("c.back"), back)), col(GREY, T("c.checking")));
+			k.show(tx(TITLE, T("m.updall")), row(k.btn("c.back", back)), col(GREY, T("c.checking")));
 			k.hold(true);
 			return call("batch_plan", {}).then(
 				k.guard(r => {
@@ -228,7 +228,7 @@
 						return k.show(
 							tx(TITLE, T("m.updall")),
 							col(r.error ? BAD : GREY, r.error || T("m.none")),
-							row(k.btn(T("c.back"), back)),
+							row(k.btn("c.back", back)),
 						);
 					const ok = items.filter(x => x.eligible === true);
 					const rest = items.filter(x => x.eligible !== true);
@@ -244,7 +244,7 @@
 									}),
 								{ disabled: !ok.length, primary: true },
 							),
-							k.btn(T("c.cancel"), back),
+							k.btn("c.cancel", back),
 						),
 						...ok.map(x =>
 							col("#fff", T("m.plan_row", { name: x.name || x.id, from: version(x.from), to: version(x.to) }), 19),

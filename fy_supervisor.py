@@ -9,17 +9,15 @@ from pathlib import Path
 import fy_proto
 import fy_store
 from fy_backend_events import EventHub
+from fy_backend_places import Places
 from fy_backend_process import ErrorLog, Processes, clear_temp, overloaded, read_line
 from fy_backend_requests import Requests
-from fy_backend_room import MoreMemory, Room, about_memory, at_work, title
+from fy_backend_room import MoreMemory, Room, about_memory, watching
 from fy_backend_record import Record
 from fy_backend_rules import LIMITS, BackendError, identity, limits
 from fy_backend_start import Start
 
-MAX_WORKERS = 3
-DEFAULT_WORKERS = 3
 QUEUE_MAX = 16
-SLOT_WAIT = 5.0
 PING_GRACE = 2.0
 EXIT_WAIT = 1.0
 UNLOAD_WAIT = 3.5
@@ -42,11 +40,11 @@ class Supervisor:
     def __init__(self, host, spawn=None):
         self.host, self.processes = host, Processes(spawn)
         self._ws, self._tasks, self._freed, self._old = {}, set(), [], set()
-        self._looked = False  # did the last look for programs succeed?
         self._renewing = {}  # plugin: the calls that wait for its new program
         self._seq = itertools.count(1)
         self._closed = self._runtime_warned = False
-        self.memory = Room(host.log)
+        self.memory, self.programs = Room(host.log), watching(self)
+        self.places = Places(self)
         try:
             self.old = importlib.import_module("fy_old_backends").Old(self)
         except Exception as e:
@@ -80,6 +78,24 @@ class Supervisor:
         await self._acquire(w)
         self._release(w)
 
+    def holders(self, pid):
+        """May it start before anybody calls? Then None. Else the names of those who use the room it needs."""
+        return self.places.holders(self._get(pid))
+
+    def only_called(self):
+        return self.places.only_called()
+
+    async def early(self, pid):
+        """Start it before anybody calls, if there is room. Does it run?"""
+        w = self._get(pid)
+        if w.state == "stopped" and not w.starting:
+            if self.holders(pid) is not None:
+                return False
+            w.unasked = True
+            await self._acquire(w, check=True)
+            self._release(w)
+        return w.state == "ready"
+
     def look(self, at=None):
         """Share memory again if one of these plugins made for 1.0 has grown. Without `at`: any. Gives how many run."""
         old = [w for w in self._running() if w.lim.get("old")]
@@ -88,6 +104,10 @@ class Supervisor:
 
     async def room_freed(self, wait):
         await self._freed_by(asyncio.get_running_loop().time() + wait)
+
+    def room_changed(self):
+        """More plugins may run at once than before: whoever waits for room looks again."""
+        self._wake()
 
     def let_go(self, pid, reason):
         """End a backend made for 1.0 without waiting for its farewell. False when `pid` is not one."""
@@ -145,6 +165,7 @@ class Supervisor:
                 if e.code not in ("stopped", "forgotten") or not w.replaced:
                     raise  # else it had not begun, so the new program can take it
         w.calls += 1
+        w.unasked = False
         try:
             if w.lim.get("old"):
                 self.memory.lend(self._running())
@@ -320,17 +341,6 @@ class Supervisor:
             raise BackendError("runtime", "XDG_RUNTIME_DIR is not set")
         return dirs
 
-    def _cap(self):
-        try:
-            value = self.host.settings()["prefs"]["workers_max"]
-        except (KeyError, TypeError, AttributeError):
-            return DEFAULT_WORKERS
-        return (
-            value
-            if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_WORKERS
-            else DEFAULT_WORKERS
-        )
-
     def _prune(self, w, now):
         for times in (w.crashes, w.grown):
             while times and now - times[0] > CRASH_WINDOW:
@@ -476,7 +486,7 @@ class Supervisor:
             w.timer = self._task(self._rest_unused(w))
 
     async def _rest_unused(self, w):
-        looked = await self._look()
+        looked = await self.places.look()
         if not looked or w.program is not None:  # resting would end one a person may still use
             if looked:
                 number, _, began = w.program
@@ -487,22 +497,9 @@ class Supervisor:
             w.timer = None  # stopping cancels the timer, which is this task
             self._stopper(w, "idle")
 
-    async def _look(self):  # for programs of their own; only when somebody may have to rest
-        workers = {x.os_pid: x.pid for x in self._running() if x.os_pid is not None}
-        try:
-            found = await self.processes.programs(workers)
-        except Exception as e:  # nobody rests then, and nobody waits for good because of it
-            self.host.log("Framey could not look for programs of plugins: %s" % e)
-            found = None
-        self._looked = found is not None
-        if found is not None:
-            for x in self._running():
-                x.program = found.get(x.pid)
-        return self._looked
-
     async def _renew(self, w):
         """It ran out of memory, and no call is open. Its program may be at work all the same, so it goes on then."""
-        looked = await self._look()
+        looked = await self.places.look()
         w.held = None
         if w.state == "ready" and not (w.open or w.uninstalling):
             w.renew = False
@@ -545,28 +542,6 @@ class Supervisor:
             if x.proc is not None or x.state in ("starting", "ready", "hung", "stopping")
         ]
 
-    def _live(self):
-        return sum(not x.lim.get("old") for x in self._running())
-
-    def _victim(self, w, waited=False):
-        """Never one with a call or a program that runs: that may be putting a person's files back."""
-        if not self._looked:
-            return None, None
-        return self.memory.victim(
-            [
-                x
-                for x in self._ws.values()
-                if x is not w and self._quiet(x) and x.program is None and not x.lim.get("old")
-            ],
-            waited,
-        )
-
-    async def _rest(self, victim, w, waited=False):
-        victim.note = "Rested to make room for %s." % title(w)
-        stopper = self._stopper(victim, "lru")
-        victim.cut_short = waited
-        await self._join(stopper)
-
     def _ran_out(self, w, error):
         if not about_memory(error):
             return error
@@ -583,7 +558,7 @@ class Supervisor:
             if w.state == "ready" and w.proc is not None and not w.stopping:
                 w.renew = True  # it may be half broken now, so it ends once nothing is running
                 if more:
-                    self._task(self._grow(w))
+                    self._task(self.places.grow(w))
         said = w.short
         return type(said)(said.code, said.message, stage=error.stage, trace=error.trace)
 
@@ -593,72 +568,6 @@ class Supervisor:
         if more and w.state == "stopped" and not w.starting and not self._gone(w, epoch):
             w.starting = w.renewing = True
             w.boot = self._task(self._boot_task(w))
-
-    async def _grow(self, w):
-        await self._look()
-        while w.state == "ready" and self.memory.refusal(self._running(), w):
-            victim, _ = self._victim(w)
-            if victim is None:
-                break
-            await self._rest(victim, w)
-            await self._look()  # that took a moment, and the next one may have started a program
-        self.memory.share(self._running())
-
-    async def _room(self, w, epoch):
-        evicted = []
-        try:
-            await self._make_room(w, epoch, evicted)
-        finally:
-            w.note = None
-            for victim in evicted:
-                victim.evicted = False
-                self._pump(victim)
-
-    async def _make_room(self, w, epoch, evicted):
-        loop = asyncio.get_running_loop()
-        end, looked = loop.time() + SLOT_WAIT, False
-        while True:
-            refusal = self.memory.refusal(self._running(), w)
-            if refusal is None and (w.lim.get("old") or self._live() < self._cap()):
-                was, w.state = w.state, "starting"
-                self.memory.share(self._running())  # what it starts with is set aside from now on
-                refusal = self.memory.refusal(self._running(), w)
-                if refusal is None:
-                    return
-                w.state = was  # another has taken it at this very moment
-                self.memory.share(self._running())
-            if self._gone(w, epoch):
-                raise self._stopped()
-            if not looked:
-                await self._look()
-                looked = True
-                continue
-            waited = loop.time() >= end
-            crowded = refusal is None  # memory is fine: only the number of plugins is in the way
-            victim, why = self._victim(w, waited or crowded)
-            if victim is not None:
-                victim.evicted = True
-                evicted.append(victim)
-                await self._rest(victim, w, waited and not crowded)
-                looked = False
-                continue
-            error, may_wait = refusal or (
-                BackendError("busy_workers", "too many modules running; try again shortly"),
-                True,
-            )
-            if why and may_wait:
-                error = BackendError("memory", why)
-            others = [x for x in self._running() if x is not w]
-            error = BackendError(error.code, error.message + at_work(others))
-            if (
-                not may_wait
-                or waited
-                or not (w.renewing or any(x not in w.checks for x in w.waiters))
-            ):
-                raise error
-            w.note = "Waiting for room. It starts by itself in a few seconds."
-            looked = False
-            await self._freed_by(end)
 
     async def _aborted(self, w, proc=None):
         if proc is not None:
@@ -686,7 +595,7 @@ class Supervisor:
             raise BackendError("no_backend", "module has no backend")
         dirs = self._paths(w.pid)
         await self._alone(w)
-        await self._room(w, epoch)
+        await self.places.take(w, epoch)
         if self._gone(w, epoch):
             raise await self._aborted(w)
         self._gate(w)
@@ -879,6 +788,10 @@ class Supervisor:
             if not w.open:
                 self._arm(w)
                 self._wake()
+            return True
+        if m.get("ev") == "programs":
+            if self.programs:
+                self.programs.look()
             return True
         if "host" in m:
             self.requests.take(w, m)

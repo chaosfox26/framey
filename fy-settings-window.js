@@ -9,7 +9,7 @@
 		const { row } = page.window;
 		const { btn } = k;
 		const about = (name, sub, text) =>
-			row(name, sub, () => k.show(tx(TITLE, name), col("#fff", text), btn(T("c.back"), page.home)));
+			row(name, sub, () => k.show(tx(TITLE, name), col("#fff", text), btn("c.back", page.home)));
 		const onOff = on => T(on ? "s.state_on" : "s.state_off");
 
 		const updates = ({ prefs, loader, support }) => {

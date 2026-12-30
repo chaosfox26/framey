@@ -346,10 +346,18 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
             self.tool.import_plugin(raw, '0' * 64, dest, 'decky-example')
         self.assertFalse(dest.exists())
 
-    def test_root_native_and_remote_binary_profiles_are_refused(self):
+    def test_a_named_program_is_fetched_first_or_nothing_is_imported(self):
+        raw, sha, _ = self.archive({'package.json': b'{"version":"1.0.0","remote_binary":[{"name":"helper",'
+            b'"url":"https://tools.example.com/helper","sha256hash":"' + b'a' * 64 + b'"}]}'})
+        self.assertTrue(self.tool.inspect_package(raw, sha)['eligible'])
+        with self.assertRaisesRegex(self.tool.ImportError, 'have to be fetched first'):
+            self.tool.import_plugin(raw, sha, self.root / 'refused', 'decky-example')
+        self.assertFalse((self.root / 'refused').exists())
+
+    def test_root_pc_programs_and_a_damaged_list_of_programs_are_refused(self):
         variants = [
             ({'plugin.json': b'{"name":"Root","flags":["root"]}'}, {}),
-            ({}, {'example/bin/helper': b'\x7fELF\x02\x01' + b'\x00' * 12 + b'\xb7\x00' + b'\x00' * 44}),
+            ({}, {'example/bin/helper': b'\x7fELF\x02\x01' + b'\x00' * 12 + b'\x3e\x00' + b'\x00' * 44}),
             ({'package.json': b'{"version":"1.0.0","remote_binary":{"name":"helper"}}'}, {}),
         ]
         for changes, extra in variants:

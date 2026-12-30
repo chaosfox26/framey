@@ -29,6 +29,10 @@
 	const trusted = event =>
 		options.trusted === "off" || (options.trusted === "auto" && !seen) || event.isTrusted === true;
 
+	/* fy_rescue.py looks for each text that is given to T in this file and sends what it knows in the chosen language. All others stay
+	   English, and so does the whole card when the part of Framey that knows the language is the damaged one. */
+	const WORDS = options.words || {};
+	const T = (text, gaps = {}) => (WORDS[text] || text).replace(/\{(\w+)\}/g, (gap, name) => gaps[name] ?? gap);
 	const add = (parent, tag, text, css) => {
 		const node = document.createElement(tag);
 		node.textContent = text;
@@ -47,7 +51,7 @@
 	card.dataset.mark = typeof fyCall === "function" ? options.mark : "";
 	card.setAttribute("role", "alertdialog");
 	const steam = options.steam; // An error of Steam's own, and perhaps the plugin that is named for it.
-	const title = steam ? steam.title : options.doubt ? "Framey does not react?" : "Framey needs a repair";
+	const title = steam ? steam.title : options.doubt ? T("Framey does not react?") : T("Framey needs a repair");
 	card.setAttribute("aria-label", title);
 	card.style.cssText =
 		"position:fixed;left:50%;bottom:min(96px,8vh);transform:translateX(-50%);z-index:2147483647;width:520px;max-width:92vw;box-sizing:border-box;padding:24px;border-radius:22px;background:#0e0e1c;border:1px solid #39405c;" +
@@ -58,7 +62,9 @@
 		"div",
 		options.doubt
 			? options.problem
-			: options.problem + " Your plugins and settings are safe. Repairing downloads the newest Framey from GitHub.",
+			: options.problem +
+					" " +
+					T("Your plugins and settings are safe. Repairing downloads the newest Framey from GitHub."),
 		"margin:0 0 18px;",
 	);
 	const buttons = add(card, "div", "", "");
@@ -67,6 +73,7 @@
 	status.dataset.part = "status";
 	status.setAttribute("role", "status");
 
+	const alone = T("Framey is not connected yet. Try again in a few seconds.");
 	/* The message is put together by hand: JSON.stringify can be replaced, and it runs any toJSON in the page. */
 	const offer = (
 		row,
@@ -76,12 +83,12 @@
 		arg,
 		text,
 		counts = trusted,
-		refused = "use the Framey App to repair Framey.",
+		refused = T("Nothing was started. If you did press the button, use the Framey App to repair Framey."),
 	) =>
 		add(row, "button", name, css).addEventListener("click", event => {
 			const say = words => void (status.textContent = words);
-			if (!counts(event)) return say("Nothing was started. If you did press the button, " + refused);
-			if (typeof fyCall !== "function") return say("Framey is not connected yet. Try again in a few seconds.");
+			if (!counts(event)) return say(refused);
+			if (typeof fyCall !== "function") return say(alone);
 			fyCall(
 				'{"gen":"rescue","id":1,"plugin":"_core","method":"' +
 					method +
@@ -103,10 +110,10 @@
 			arg,
 			text,
 			event => options.trusted === "off" || event.isTrusted === true,
-			"press it once more.",
+			T("Nothing was started. If you did press the button, press it once more."),
 		);
 	const plain = css =>
-		byHand(buttons, "Start without plugins", css, "start_plain", "true", "Framey starts again, without plugins.");
+		byHand(buttons, T("Start without plugins"), css, "start_plain", "true", T("Framey starts again, without plugins."));
 	/* A question has buttons of its own, made now and only shown later: a press must not make new ones with functions
 	   that another script may have replaced since. */
 	const ask = words => {
@@ -114,53 +121,64 @@
 		question.style.display = words ? "" : "none";
 		status.textContent = words;
 	};
-	const cancel = () => add(question, "button", "Cancel", QUIET).addEventListener("click", () => ask(""));
+	const cancel = () => add(question, "button", T("Cancel"), QUIET).addEventListener("click", () => ask(""));
 	const later = (name, css) =>
-		add(buttons, "button", name, css).addEventListener("click", () => {
-			window.FYRescueLater = options.problem;
+		add(buttons, "button", name, css).addEventListener("click", event => {
+			/* Framey's own window has this card too. So Done and Later go to the service, which closes it in both and
+			   knows when to ask again. This page alone remembers it about damage, or without a line to the service. */
+			if (options.doubt && options.trusted !== "off" && event.isTrusted !== true)
+				return void (status.textContent = T("Press it once more."));
+			const method = steam && steam.over ? "card_done" : "card_later";
+			if (options.doubt && typeof fyCall === "function")
+				fyCall(
+					'{"gen":"rescue","id":1,"plugin":"_core","method":"' + method + '","arg":null,"t":"' + options.token + '"}',
+				);
+			else window.FYRescueLater = options.problem;
 			card.remove();
 		});
 	const show = () => void (document.body || document.documentElement).appendChild(card);
 	if (steam) {
 		const named = steam.name && !steam.done;
-		if (steam.over) later("Done", FILLED);
+		if (steam.over) later(T("Done"), FILLED);
 		else {
-			if (named) byHand(buttons, "Turn off " + steam.name, FILLED, "suspect_off", "null", "Turning it off.");
+			if (named) byHand(buttons, T("Turn off {name}", steam), FILLED, "suspect_off", "null", T("Turning it off."));
 			else if (options.plain) plain(FILLED);
-			byHand(buttons, "Try again", QUIET, "steam_again", "null", "Trying again.");
+			byHand(buttons, T("Try again"), QUIET, "steam_again", "null", T("Trying again."));
 		}
 		if (steam.name && steam.done !== "removed") {
 			/* The name is in the question. On this button too, a long one would make the card too tall for a small window. */
-			const remove = () => ask("Remove " + steam.name + "? Its settings are kept.");
-			add(buttons, "button", "Remove it", QUIET).addEventListener("click", remove);
-			byHand(question, "Remove", QUIET, "suspect_remove", "null", "Removing it.");
+			const remove = () => ask(T("Remove {name}? Its settings are kept.", steam));
+			add(buttons, "button", T("Remove it"), QUIET).addEventListener("click", remove);
+			byHand(question, T("Remove"), QUIET, "suspect_remove", "null", T("Removing it."));
 			cancel();
 		}
 		if (named && options.plain) plain(QUIET);
-		if (!steam.over) later("Later", QUIET);
+		if (!steam.over) later(T("Later"), QUIET);
 		return show();
 	}
 	if (options.doubt && options.plain) plain(FILLED);
-	const GOING = "Going back. Framey restarts by itself when it is done.";
+	const GOING = T("Going back. Framey restarts by itself when it is done.");
 	offer(
 		buttons,
-		"Repair Framey",
+		T("Repair Framey"),
 		options.doubt && options.plain ? QUIET : FILLED,
 		"loader_update",
 		'{"repair":true,"confirm":true}',
-		"Repairing. Framey restarts by itself when it is done.",
+		T("Repairing. Framey restarts by itself when it is done."),
 	);
-	if (options.previous && !options.doubt) offer(buttons, "Use previous version", QUIET, "loader_roll", "null", GOING);
+	if (options.previous && !options.doubt)
+		offer(buttons, T("Use previous version"), QUIET, "loader_roll", "null", GOING);
 	else if (options.first && !options.doubt) {
-		const WORDS =
-			"In Framey " +
-			options.first +
-			" your plugins and settings stay. It has no safe mode: plugins kept off that way run again. Plugins for the new Framey do not work there, nor does the page of the new Fan Control: the fan keeps the profile it has. Only the Framey App brings the new Framey back.";
-		add(buttons, "button", "Use Framey " + options.first, QUIET).addEventListener("click", () => ask(WORDS));
-		offer(question, "Go back", QUIET, "loader_first", "null", GOING);
+		const old = { v: options.first };
+		const sure = T(
+			"In Framey {v} your plugins and settings stay. It has no safe mode: plugins kept off that way run again. Plugins for the new Framey do not work there, nor does the page of the new Fan Control: the fan keeps the profile it has. Only the Framey App brings the new Framey back.",
+			old,
+		);
+		add(buttons, "button", T("Use Framey {v}", old), QUIET).addEventListener("click", () => ask(sure));
+		offer(question, T("Go back"), QUIET, "loader_first", "null", GOING);
 		cancel();
 	}
 	if (options.plain && !options.doubt) plain(QUIET);
-	later("Later", QUIET);
+	later(T("Later"), QUIET);
 	show();
 });

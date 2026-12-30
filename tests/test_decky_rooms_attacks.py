@@ -16,7 +16,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from decky_runtime.steam import answers, home  # noqa: E402
+from inside_steam import answers, home  # noqa: E402
 from rooms_case import CALM, HEAD, RoomsCase, health, loops  # noqa: E402
 
 HOST_AND_FRAMES = "[!!window.__frameyRooms, document.querySelectorAll('iframe').length]"

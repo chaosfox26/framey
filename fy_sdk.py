@@ -415,6 +415,7 @@ def build(pid, meta, dirs, runtime, rpc):
         _emit=emit_in_turn,
         _busy=getattr(rpc, "busy", None),
         _jobs=getattr(rpc, "jobs", None),
+        _programs=getattr(rpc, "programs", None),
         fetch=fetch,
         resource_url=resource_url,
         resource_revoke=resource_revoke,

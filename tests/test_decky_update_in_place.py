@@ -11,6 +11,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE), str(HERE / "fixtures" / "j")]
+import fy_receipts
 import fy_unfinished_install
 import fy_update_news
 import test_fy_decky_import_flow as flow
@@ -109,12 +110,31 @@ class Update(flow.ImportCase):
         flow.FRAMEY.restore(self.destination())
         self.assertEqual((self.version(), self.hidden()), ("1.0.0", []))
 
+    async def test_who_made_it_is_kept_from_the_next_update_on(self):
+        """An import from before that says nothing, and then nobody can tell whether the maker changed."""
+
+        def known():
+            return fy_receipts.read_decky_receipt(self.destination())["author"]
+
+        self.feed[0]["author"] = "Someone"
+        self.look_again()
+        await self.begin()
+        self.assertEqual(known(), "Someone")
+        path = self.destination() / ".catalog.json"
+        receipt = json.loads(path.read_text())
+        del receipt["author"]
+        path.write_text(json.dumps(receipt))
+        self.assertEqual(known(), "")
+        self.assertTrue((await self.change("2.0.0")).get("updated"))
+        self.assertEqual(known(), "Someone")
+
     async def test_the_daily_look_reads_what_the_real_store_page_says(self):
         async def details(_, arg):
             return await self.catalog.details(arg)
 
         store = SimpleNamespace(METHODS={"catalog_details": details})
-        host = SimpleNamespace(PLUGINS=self.host.PLUGINS, use=lambda _: store)
+        updates = SimpleNamespace(record=SimpleNamespace(refusal=lambda _, latest: None))
+        host = SimpleNamespace(PLUGINS=self.host.PLUGINS, use=lambda _: store, upd=lambda: updates)
         for version, state in (("1.0.0", "update"), ("2.0.0", "current")):
             await (self.begin() if version == "1.0.0" else self.change(version))
             found = await fy_update_news.from_store(host, [{"id": "decky-31"}])
@@ -415,6 +435,27 @@ class Update(flow.ImportCase):
         self.assertTrue(await newer())
         self.assertTrue((await self.change("2.0.0")).get("updated"))
         self.assertFalse(await newer())
+
+    async def test_the_store_names_the_former_maker_only_when_it_is_another_one(self):
+        async def before():
+            self.look_again()
+            arg = {"source": "decky_stable", "id": "decky-31"}
+            return (await self.catalog.details(arg))["entry"]["maker_before"]
+
+        self.feed[0]["author"] = "First Example"
+        self.look_again()
+        self.assertEqual(await before(), "", "it is not installed")
+        await self.begin()
+        self.assertEqual(await before(), "")
+        self.feed[0]["author"] = "Second Example"
+        self.assertEqual(await before(), "First Example")
+        self.assertTrue((await self.change("2.0.0")).get("updated"))
+        self.assertEqual(await before(), "", "the yes counts from now on")
+        path = self.destination() / ".catalog.json"
+        receipt = json.loads(path.read_text())
+        del receipt["author"]
+        path.write_text(json.dumps(receipt))
+        self.assertEqual(await before(), "", "an older Framey wrote no maker down")
 
     async def test_an_older_version_is_no_update_when_the_store_withdraws_the_installed_one(self):
         async def newer():

@@ -36,7 +36,7 @@ const boot = (opts = {}) => {
     return out;
   };
   const env = makeDom({
-    loadFiles: ["fy-api.js"],
+    loadFiles: ["fy-api.js", "fy-strings-en.js"],
     before(w) {
       ["setTimeout", "setInterval", "requestAnimationFrame"].forEach(k => {
         const f = w[k];

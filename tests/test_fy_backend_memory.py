@@ -349,6 +349,75 @@ class Shares(SharesCase):
         self.shares.share([one])
         self.assertEqual(self.limits[1], FREE - 60)
 
+    def fetched(self, *programs, helpers=1, swap=8000):
+        """Plugins whose programs Framey fetched, each helper with 20 MB in use. The first one runs these programs."""
+        found = [worker("one", self.uses(1, 20, 20))]
+        found += [worker("busy%d" % n, self.uses(n, 20, 20)) for n in range(2, helpers + 1)]
+        found[0].lim["programs_count"] = True
+        found[0].meta = {"name": "Save Keeper"}
+        self.programs(36, *programs)
+        self.service("/user.slice/app.slice/framey.service", anon=36 + 20 * helpers + sum(p[3] for p in programs))
+        self.swap(swap)
+        return found
+
+    def test_a_fetched_program_counts_in_full_so_a_second_plugin_has_to_wait(self):
+        """However much swap there is: the service is ended at 150 MB, and the program may still grow."""
+        found = self.fetched((50, 1, 1, 70))
+        self.assertIs(self.shares.fits(found, worker("new")), False)
+        found[0].lim["programs_count"] = False
+        self.assertIs(self.shares.fits(found, worker("new")), True, "any other program: as before")
+        found = self.fetched((50, 1, 1, 15))
+        self.assertIs(self.shares.fits(found, worker("new")), True, "a small one leaves room")
+
+    def test_what_of_a_fetched_program_lies_in_swap_counts_too(self):
+        found = self.fetched((50, 1, 1, 10))
+        with open(self.root / "proc/50/smaps_rollup", "a") as f:
+            f.write(f"SwapPss:  {60 * 1024} kB\n")
+        self.assertIs(self.shares.fits(found, worker("new")), False)
+        self.assertEqual(self.shares.fetched(found).mb, 70)
+
+    def test_a_fetched_program_never_takes_the_helpers_their_least_room(self):
+        for helpers, held in ((1, 80), (2, 57)):
+            found = self.fetched((50, 1, 1, held), helpers=helpers)
+            self.shares.share(found)
+            self.assertLessEqual(self.shares.fetched(found).over, 0)
+            grow = [self.limits[w.os_pid] - 20 for w in found]
+            self.assertGreaterEqual(min(grow), memory.GROWTH_MB)
+            self.assertLessEqual(36 + held + sum(self.limits[w.os_pid] for w in found), memory.ALMOST_MB)
+
+    def test_the_largest_fetched_program_has_to_end_when_all_together_take_too_much(self):
+        for helpers, held in ((1, 84), (2, 62)):
+            found = self.fetched((50, 1, 1, 3), (51, 1, 1, held - 3), helpers=helpers)
+            now = self.shares.fetched(found)
+            self.assertEqual((now.mb, now.largest.number, now.largest.owner), (held, 51, found[0]))
+            self.assertGreater(now.over, 0)
+            self.assertEqual(now.held, 36 + held + 20 * helpers)
+        found[0].lim["programs_count"] = False
+        self.assertIsNone(self.shares.fetched(found), "any other program is left alone")
+        self.assertIsNone(self.shares.fetched([]))
+
+    def test_what_cannot_be_read_does_not_look_like_no_program(self):
+        """The watch ends when none runs, and would not begin again before the next program."""
+        found = self.fetched((50, 1, 1, 60))
+        (self.root / "proc/1/status").write_text("nothing of use\n")
+        now = self.shares.fetched(found)
+        self.assertEqual((now.mb, now.over), (60, 0))
+
+    def test_what_the_rest_of_one_plugin_gives_back(self):
+        found = self.fetched((50, 1, 1, 60), helpers=2)
+        self.assertEqual(self.shares.gives(found[1]), 20 + memory.GROWTH_MB)
+
+    def test_the_plugin_with_the_largest_programs_is_named_when_there_is_little_swap(self):
+        small, big = worker("small", self.uses(1, 20, 20)), worker("big", self.uses(2, 20, 20))
+        small.meta, big.meta = {"name": "Small"}, {"name": "Big"}
+        self.programs(36, (50, 1, 1, 30), (51, 2, 2, 60))
+        folder = self.root / "cgroup/user.slice/app.slice/framey.service/cgroup.procs"
+        folder.write_text(folder.read_text() + "2\n")
+        self.service("/user.slice/app.slice/framey.service", anon=36 + 40 + 90)
+        self.swap(memory.SWAP_MB + 65)
+        self.shares.share([small, big])
+        self.assertIs(self.shares.counted[1], big)
+
     def test_programs_count_as_far_as_there_is_no_swap_for_them(self):
         one = worker("one", self.uses(1, 21, 20))
         for spare, counted in ((8000, 0), (30, 20), (0, 50), (-500, 50)):

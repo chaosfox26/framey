@@ -2,17 +2,27 @@
 
 import asyncio
 import time
+from functools import partial
 
 NEW = 600  # Seconds since .version was written.
+SETTLED = 60  # Seconds after the start until anything about updates is loaded.
 
 PARTS = "Parts of Framey are missing or damaged: "
 
 
-def start_optional(host):
+def look_for_updates(host):
     if host.pref("autocheck") is True and host.upd():
         host.upd().arm_autocheck()
+
+
+def start_optional(host):
+    if host.pref("autocheck") is True:
+        # Starting stays quick: the parts that look for updates are loaded when this time is over.
+        host.loop().call_later(SETTLED, partial(look_for_updates, host))
     if host.dev_on() and host.use("fy_dev"):
         host.MODS["fy_dev"].get(host).resume()
+    if host.dev_on() and host.use("fy_inside"):
+        host.spawn(host.MODS["fy_inside"].end(host, left_over=True))
 
 
 def reads_whole(host, name):
@@ -102,7 +112,33 @@ def flush_install(host):
         host.spawn(host.sync_disk())
 
 
+async def start_decky(host):
+    """Load Decky support, unless no Decky plugin is there: then it rests until somebody opens Decky's list."""
+    runtime = host.use("fy_decky_runtime")
+    if runtime:
+        try:
+            if any(map(host.decky_managed, host.manifests())):
+                await asyncio.wait_for(runtime.resume(host), 30)
+        except Exception as e:
+            host.log("startup decky runtime failed:", str(e) or type(e).__name__)
+
+
+async def wake_decky(host, metas):
+    """Decky plugins that came only after the start, such as with a folder that could not be read then."""
+    if not (host.STARTED and any(map(host.decky_managed, metas))):
+        return
+    runtime = host.use("fy_decky_runtime")
+    if runtime and runtime.status(host).get("resting"):
+        await start_decky(host)
+
+
 async def start_parts(host):
+    rooms = host.use("fy_rooms")
+    if rooms:
+        try:
+            await rooms.startup(host)
+        except Exception as e:
+            host.log("startup rooms failed:", str(e) or type(e).__name__)
     for step in (
         "remove_went_back",
         "more_memory",
@@ -116,19 +152,26 @@ async def start_parts(host):
             getattr(host, step)()
         except Exception as e:
             host.log("startup", step, "failed:", e)
-    # Decky may take long. It loads the programs of its own plugins when it is ready.
-    runtime = host.use("fy_decky_runtime")
-    if runtime:
+    admin = host.use("fy_admin")
+    if admin:
+        host.spawn(admin.settle_at_start(host))
+    if rooms:  # Those made for Framey. Decky's follow when Decky is ready.
         try:
-            await asyncio.wait_for(runtime.resume(host), 30)
+            await rooms.follow(host, only=rooms.FRAMEY)
         except Exception as e:
-            host.log("startup decky runtime failed:", str(e) or type(e).__name__)
+            host.log("startup rooms failed:", str(e) or type(e).__name__)
+    # Decky may take long. It loads the programs of its own plugins when it is ready.
+    await start_decky(host)
     controller = host.use("fy_panel")
     if controller:
         try:
             await controller.get(host).start()
         except Exception:
             host.log("separate panel startup unavailable; using Steam panel")
+    rights = host.use("fy_admin_window")
+    if rights:
+        host.spawn(rights.go_on(host))
+    host.STARTED = True
 
 
 async def clear_pages(host):
@@ -148,8 +191,12 @@ async def down(host):
     await clear_pages(host)
     targets = getattr(host, "targets", None)
     controller = getattr(host, "panel_controller", None)
-    parts = {name: host.MODS.get(name) for name in ("fy_browser", "fy_steam", "fy_decky_runtime")}
+    parts = {
+        name: host.MODS.get(name)
+        for name in ("fy_browser", "fy_steam", "fy_rooms", "fy_decky_runtime")
+    }
     media, dev = host.MODS.get("fy_media"), host.MODS.get("fy_dev")
+    inside = host.MODS.get("fy_inside")
     if host.updates:
         host.updates.disarm()
     if dev:
@@ -163,4 +210,6 @@ async def down(host):
         steps.append(host.supervisor.shutdown(1.5))
     if media:
         steps.append(media.close())
+    if inside:
+        steps.append(inside.end(host))
     await asyncio.wait_for(asyncio.gather(*steps, return_exceptions=True), 6)

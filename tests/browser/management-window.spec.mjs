@@ -71,7 +71,7 @@ const open = async (page, route, size) => {
 			},
 			notes: { notes },
 			ver_install: { error: "The download stopped. ".repeat(30), stage: "download" },
-			inside_look: { valve: true, react: false },
+			inside_look: { valve: true, react: false, tools: false },
 			build_look: {
 				number: 1234567,
 				commit: "c".repeat(40),
@@ -446,6 +446,12 @@ for (const size of [
 		}
 		await press(page, /^Inside Steam/);
 		await shot(page, "developer-inside-" + size.width);
+		await press(page, /^React's own tools/);
+		await shot(page, "developer-tools-" + size.width);
+		/* What it does to Steam is on the same screen as the button that says yes. */
+		await expect(page.getByText(/runs inside Steam with all its rights/)).toBeVisible();
+		await expect(page.getByRole("button", { name: "Load Steam's page again", exact: true })).toBeVisible();
+		await press(page, "Back");
 		await press(page, "Back");
 		await press(page, /^Try a build/);
 		await shot(page, "developer-try-" + size.width);

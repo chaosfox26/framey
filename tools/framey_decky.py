@@ -18,7 +18,8 @@ def _implementation():
 
 
 if __name__ == "__main__":
-    if not (ROOT / "decky_runtime").is_dir():
+    # The ZIP has some of its programs, for the part for administrator rights, but not its scripts.
+    if not (ROOT / "decky_runtime/client.js").is_file():
         sys.exit(INCOMPLETE)
     # Use normal module discovery from this source distribution; no process-wide
     # path insertion or optional runtime download is performed by the CLI shim.

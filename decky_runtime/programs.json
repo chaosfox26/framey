@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "programs": {
+    "c0dae337d0818c8750bd6874615e5965470c7a733243a8bac586a3d81eb6bb28": {
+      "name": "rclone 1.66.0",
+      "does": "It copies files to your cloud storage.",
+      "size": 58523800,
+      "url": "https://downloads.rclone.org/v1.66.0/rclone-v1.66.0-linux-arm64.zip",
+      "bytes": 19600260,
+      "archive": "c50a3ab93082f21788f9244393b19f2426edeeb896eec2e3e05ffb2e8727e075",
+      "member": "rclone-v1.66.0-linux-arm64/rclone",
+      "quiet": true,
+      "fails": {
+        "1": "It could not reach the cloud or use a folder. Check the internet, sign in to the cloud again in the plugin, and check any extra options you gave it",
+        "2": "The two sides could not be compared. Let the plugin compare everything once more (resync)",
+        "3": "A folder was not found, on this headset or in the cloud",
+        "4": "A file was not found, on this headset or in the cloud",
+        "5": "The connection or the cloud had a problem that may pass. Try again later",
+        "6": "Some files could not be copied, and trying again will not help by itself",
+        "7": "Trying again will not help by itself. The cloud account may be full or closed"
+      },
+      "env": {
+        "GOMEMLIMIT": "40MiB",
+        "RCLONE_BUFFER_SIZE": "1M",
+        "RCLONE_DRIVE_CHUNK_SIZE": "1M",
+        "RCLONE_DROPBOX_CHUNK_SIZE": "4M",
+        "RCLONE_ONEDRIVE_CHUNK_SIZE": "2560k",
+        "RCLONE_S3_UPLOAD_CONCURRENCY": "1"
+      }
+    },
+    "fd99687645340163094d8b21390c59102900f3e7bcdd1fc0112622bf72989d4f": {
+      "name": "yt-dlp 2025.10.22",
+      "does": "It finds music on the internet.",
+      "size": 3088707,
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2025.10.22/yt-dlp",
+      "bytes": 3088707
+    }
+  },
+  "replace": [
+    {
+      "plugin": "Decky Cloud Save 1.4.2",
+      "files": {
+        "8cb7a66c028a81f5ed67460d0ae7bb9996ff439451514c8586463eaa905d6f82": 60776600
+      },
+      "with": "c0dae337d0818c8750bd6874615e5965470c7a733243a8bac586a3d81eb6bb28",
+      "started_by": ["bin/rcloneLauncher"],
+      "settings": "settings/decky-cloud-save"
+    }
+  ],
+  "leave": [
+    {
+      "plugin": "MoonDeck 1.13.0",
+      "files": {
+        "0af6d2adfa9b5f6ef7a7413471a24009dcdd5bc9dbcf77e913abf063edde9714": 125728,
+        "12c87f58f3c1918d528eb4ec6f33e470c8fcc4d933bbb16f1f69e02951967dfd": 245336,
+        "1a278214b13e834b9991c302e1eb7620e7b4ec9bc22bde8892819508677089d4": 237288,
+        "23ecdd280b8fb9f3c37785ce7f8c8e2ab8dbf643b21787d17015b06ce4e6fc85": 282584,
+        "2ee32dea5eb631d863b41df89e61c69b73a351fff79119cd4ef82738299bc1aa": 754328,
+        "34886717fd136af672967bfb5796a89ba982dc021a0f80002469c06bd90f57c3": 280512,
+        "39c51acfc22c75a1c6615e256791a71b1fc33faccb8d96363bdc6f84b7785d38": 561192,
+        "40c9924c9dd0be27da3a9bf6de0ac35809f6e1dae05af78e34011978528ebb2a": 274712,
+        "43efdc064049eff1692889df3bbbcfb037461c95605d8d6a24555c591713a0c2": 338640,
+        "46c93c34344ccd9fcbb7150b8ceba06e4a01d2cecb156d20022d05ba8ce89d6f": 54312,
+        "531598b96e1033a5cd70e4287d781385d057c1a2dc346479c0e4bb6e49362d3d": 569720,
+        "531e6f553360f380d23905949970984322192ce3461c9f6fb201df4ef99de5b6": 276760,
+        "5b97114eaae4557a4cc27cd6005c402daa3b8c530de3fc4fcc173659bce508de": 568888,
+        "6aed70f3e267cc8f4d6bdd78c90de9e888f8bbe3ca384d0e89498d2fa3d9cae0": 763392,
+        "73d9e79e350c9d6f23b6bbcfb7bcb5488eaa4f75a3ef7db85eace97a0c8df71c": 321640,
+        "8996500c0ab12d00676865c0633304cf7d2921bebaefa387042714c60043862b": 373072,
+        "948ee571610cc926730d6951cc66c494624135d11778a53af86ccb6c05bb470b": 246824,
+        "bb3f7ab22f6bcbb661d7a98efc9f2d3dd9d8e99b6107d1fb0925ca9a846fc1e5": 502248,
+        "bcacca6e43ab097df3b29f2c635fca78fd1830165cef83c587566beaa414da39": 2797560,
+        "c1840ee1cd2f69c789f73ddc7140b86f4010bab2d2c89e09a9f891c452c4d85d": 330288,
+        "cdee6de52139a7739a08981953a9a054a255afb0c5e3dc4a8b81bb7a12ff4959": 93200,
+        "cfde2d34ca94457a4acbe06ab3d92599b9a799c690ca549f15f6e9a18914456a": 1834696,
+        "d853e6e1a82a4532832efe2c81b990e4ebee7129f026352863d27092f702d07a": 354096,
+        "e021134c0d18cf8c25372b99d549dbf83a8b602c612d50ee07dedd6a09f2faae": 1076560,
+        "e097675f228eb80c9ef6d6d20783e2d5f0008bd9803e2af0c9cd6c9a31a0be13": 274376,
+        "f7bc74244a070561bac8a98bd044136bf2dd7ac43bf8e291c30fce9ad78648ff": 687264
+      },
+      "words": "It brings parts that only make it faster on PC processors. It uses its plain ones here."
+    },
+    {
+      "plugin": "Activity 0.0.5",
+      "files": {
+        "58e4390d4e5b5f82414c5ef019cefccd18f2e4e72b00de0235821962d5a5827d": 806296
+      },
+      "words": "Its part for PC processors cannot run here, so it does not recognise games by their files."
+    }
+  ],
+  "never": [
+    {
+      "plugin": "TS3 QuickAccess 1.2.0",
+      "files": {
+        "72aad3d8ef2f483adb78911ada7db92071e9c4bdaa77f6c3b6f314ce7c1aca57": 227824
+      },
+      "words": "Cannot work on the Steam Frame: TeamSpeak 3 has no version for its processor"
+    }
+  ]
+}

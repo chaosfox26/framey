@@ -31,7 +31,9 @@
 		});
 		const draw = () => {
 			const now = chosen();
-			opener.say(now ? now.label : items.length ? t.txt(o.placeholder) || "Choose" : "Nothing to choose");
+			opener.say(
+				now ? now.label : items.length ? t.txt(o.placeholder) || core.say("Choose") : core.say("Nothing to choose"),
+			);
 			opener.button.disabled = !!o.disabled || !items.length;
 		};
 		opener.button.setAttribute("aria-haspopup", "listbox");
@@ -84,7 +86,7 @@
 		let inside = null,
 			open = null;
 		row.setAttribute("role", "tablist");
-		row.setAttribute("aria-label", t.txt(o.label) || "Tabs");
+		row.setAttribute("aria-label", t.txt(o.label) || core.say("Tabs"));
 		const buttons = items.map(item => {
 			const button = t.ui.button({
 				label: item.label,

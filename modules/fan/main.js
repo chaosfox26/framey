@@ -6,82 +6,167 @@ const PER_PAGE = 4;
 const PER_PAGE_WARNED = 3;
 const REFRESH = 2000;
 const SWITCHING = 15000;
-/* One entry for each code in backend.py's notices(): what is wrong, and what to do. */
+/* All that this page says in English, by key. locales/de.json has the same keys in German. A text that is missing there,
+   or a file that is missing, stays English. These texts are about heat: a translation keeps every number and every "not". */
 const INSTALL = "Run Install / Update in the Framey App";
-const NOTICES = {
-	lost: [
-		"bad",
-		"Nothing is controlling the fan",
-		"Close the game and let the headset cool down, then restart it. If this comes back: " + INSTALL + ".",
-	],
-	no_fan: [
-		"bad",
-		"The fan cannot be found",
-		"Fan Control cannot see or change its speed. Restart the headset. If this stays, look for an update.",
-	],
-	stopped: ["bad", "The fan is not turning", "Turn the headset off and check that nothing blocks the fan."],
-	hot: ["bad", "Too hot", "Close the game and let the headset cool down."],
-	error: ["bad", "The fan service did not restart", "Restart the headset. If this stays: " + INSTALL + "."],
-	no_sensor: ["ask", "The temperature cannot be read", "Restart the headset if this stays."],
-	unproven: [
-		"ask",
-		"SteamOS has a new fan program",
-		"It is running. Fan Control is still checking that the fan follows the heat. There is nothing to do.",
-	],
-	removed: [
-		"ask",
-		"The cooling part is not installed",
-		"A SteamOS update can remove it. " + INSTALL + " to use profiles again.",
-	],
-	unsupported: [
-		"ask",
-		"This SteamOS works differently",
-		"Fan Control cannot find the fan service here, so profiles may do nothing. Look for an update.",
-	],
-	changed: [
-		"ask",
-		"Your profile is not running",
+const WORDS = {
+	/* What is wrong, and what to do: one pair for each code in backend.py's notices(). */
+	lost: "Nothing is controlling the fan",
+	"lost.do": "Close the game and let the headset cool down, then restart it. If this comes back: " + INSTALL + ".",
+	no_fan: "The fan cannot be found",
+	"no_fan.do": "Fan Control cannot see or change its speed. Restart the headset. If this stays, look for an update.",
+	stopped: "The fan is not turning",
+	"stopped.do": "Turn the headset off and check that nothing blocks the fan.",
+	hot: "Too hot",
+	"hot.do": "Close the game and let the headset cool down.",
+	error: "The fan service did not restart",
+	"error.do": "Restart the headset. If this stays: " + INSTALL + ".",
+	no_sensor: "The temperature cannot be read",
+	"no_sensor.do": "Restart the headset if this stays.",
+	unproven: "SteamOS has a new fan program",
+	"unproven.do": "It is running. Fan Control is still checking that the fan follows the heat. There is nothing to do.",
+	removed: "The cooling part is not installed",
+	"removed.do": "A SteamOS update can remove it. " + INSTALL + " to use profiles again.",
+	unsupported: "This SteamOS works differently",
+	"unsupported.do": "Fan Control cannot find the fan service here, so profiles may do nothing. Look for an update.",
+	changed: "Your profile is not running",
+	"changed.do":
 		"A file changed or a change was interrupted, so Valve's own control is running. Choose your profile to bring it back now.",
-	],
-	differs: ["ask", "Another profile is running", "Your last choice is not in use. Choose it again."],
-	unclear: ["ask", "It is not clear which profile is running", "Choose your profile again."],
-	fallback: ["ask", "Your profile did not work", "Valve's own control is running. Choose a profile to try again."],
-	max: ["ask", "Full speed failed before the last switch", "Valve's own control took over. Check that the fan turns."],
-	old: [
-		"ask",
-		"Choose Stock before you update SteamOS",
-		"After an update, this older install can leave the fan without control. " + INSTALL + " to fix that.",
-	],
-	silent: ["bad", "Fan Control is not answering", "The fan carries on as it was. Trying again."],
+	differs: "Another profile is running",
+	"differs.do": "Your last choice is not in use. Choose it again.",
+	unclear: "It is not clear which profile is running",
+	"unclear.do": "Choose your profile again.",
+	fallback: "Your profile did not work",
+	"fallback.do": "Valve's own control is running. Choose a profile to try again.",
+	max: "Full speed failed before the last switch",
+	"max.do": "Valve's own control took over. Check that the fan turns.",
+	old: "Choose Stock before you update SteamOS",
+	"old.do": "After an update, this older install can leave the fan without control. " + INSTALL + " to fix that.",
+	silent: "Fan Control is not answering",
+	"silent.do": "The fan carries on as it was. Trying again.",
+	also: "Also: {notices}",
+
+	/* Why a profile did not work, and what happens next: one pair for each of backend.py's REASONS. */
+	"why.valve": "This SteamOS has a new fan controller.",
+	"why.valve.do": "Your profile comes back by itself once an update supports it.",
+	"why.settings": "The saved profile could not be read.",
+	"why.settings.do": "Choose your profile again.",
+	"why.full": "The headset's storage is full.",
+	"why.full.do": "Free some space, then choose it again.",
+	"why.files": "A file could not be read or written.",
+	"why.start": "It did not keep running.",
+	"why.stopped": "It was running, then stopped by itself.",
+	"why.late": "No fan controller ran at the start.",
+	"why.other": "The cause is not known.",
+	"why.do": "Choose it again, or Fan Control tries at the next start.",
+	valve_runs: "Valve's own control is running.",
+
+	"refused.range": "That is outside the safe range.",
+	"refused.missing": "The cooling part is not installed.",
+	"refused.full": "You already have 8 saved profiles. Remove one first.",
+	"refused.other": "That did not work. The fan carries on as before.",
+	no_switch: "The fan did not switch. {now}",
+	"no_switch.look": "This page shows what is running.",
+
+	"about.Stock": "Valve's own fan control",
+	"about.Cool": "A bit cooler, a bit louder",
+	"about.Cooler": "Cooler still, and louder",
+	"about.100%": "Always full speed, loud",
+	"about.own": "Your own profile",
+
+	now: "Right now",
+	"heat.unknown": "Unknown",
+	"heat.hot": "Too hot",
+	"heat.very_warm": "Very warm",
+	"heat.warm": "Warm",
+	"heat.normal": "Normal",
+	turns: "{n} turns a minute",
+	"turns.unknown": "Speed not measured",
+	fan: "Fan at {speed}",
+	"fan.unknown": "Fan speed unknown",
+
+	on: "On",
+	switching: "Switching…",
+	make: "Make your own",
+	"page.before": "Previous page",
+	"page.after": "Next page",
+	page: "{page} of {all}",
+	remove: "Remove",
+	"remove.name": "Remove {name}",
+	"remove.ask": "Remove {name}?",
+	"remove.keeps": "The fan keeps running as it is.",
+	keep: "Keep it",
+
+	back: "Back to profiles",
+	one: "One speed",
+	rising: "Rising",
+	curve: "Curve",
+	use: "Use this",
+	save: "Save",
+	"now.heat": "Now {heat}",
+	too_slow: "The curve must reach at least 80% by 80 °C.",
+	quiet: "Quiet, but the headset may get warmer.",
+	always: "From 80 °C the fan always runs at 80% or more.",
+	speed: "Speed",
+	slowest: "Slowest",
+	fastest: "Fastest",
+	from: "Speeds up from",
+	by: "Fastest by",
+	bend: "Speeds up",
+	"bend.even": "Even",
+	"bend.later": "Later {n}",
+	"bend.earlier": "Earlier {n}",
+	less: "{what}, less",
+	more: "{what}, more",
+	graph: "Fan speed for each temperature. The buttons below change it too.",
+	point: "Point {n} of {all}",
+	"point.before": "Previous point",
+	"point.after": "Next point",
+	"point.heat": "Point temperature",
+	"point.speed": "Point speed",
 };
-/* One entry for each of backend.py's REASONS: why a profile did not work, and what happens next. */
-const AGAIN = "Choose it again, or Fan Control tries at the next start.";
-const WHY = {
-	valve: ["This SteamOS has a new fan controller.", "Your profile comes back by itself once an update supports it."],
-	settings: ["The saved profile could not be read.", "Choose your profile again."],
-	full: ["The headset's storage is full.", "Free some space, then choose it again."],
-	files: ["A file could not be read or written.", AGAIN],
-	start: ["It did not keep running.", AGAIN],
-	stopped: ["It was running, then stopped by itself.", AGAIN],
-	late: ["No fan controller ran at the start.", AGAIN],
-	other: ["The cause is not known.", AGAIN],
+/* The language that was chosen in Framey, if this page has it. Framey reads the file, and until then this is English. */
+const LANGUAGES = ["de"];
+const language = String((window.FY_RUNTIME || {}).lang || "")
+	.toLowerCase()
+	.split("-")[0];
+let translated = false;
+const say = (key, gaps = {}) => {
+	const chosen = translated ? api.t(key, gaps) : key;
+	return chosen !== key ? chosen : WORDS[key].replace(/\{(\w+)\}/g, (gap, name) => gaps[name] ?? gap);
+};
+/* How serious each notice is. */
+const NOTICES = {
+	lost: "bad",
+	no_fan: "bad",
+	stopped: "bad",
+	hot: "bad",
+	error: "bad",
+	no_sensor: "ask",
+	unproven: "ask",
+	removed: "ask",
+	unsupported: "ask",
+	changed: "ask",
+	differs: "ask",
+	unclear: "ask",
+	fallback: "ask",
+	max: "ask",
+	old: "ask",
+	silent: "bad",
 };
 const explain = applied => {
-	const [why, advice] = WHY[applied.reason] || [];
-	return why ? why + " Valve's own control is running. " + advice : NOTICES.fallback[2];
+	const why = "why." + applied.reason;
+	if (!WORDS[why]) return say("fallback.do");
+	return [say(why), say("valve_runs"), say(WORDS[why + ".do"] ? why + ".do" : "why.do")].join(" ");
 };
+const advice = (code, applied) => (code === "fallback" ? explain(applied) : say(code + ".do"));
 const ANNOUNCED = ["lost", "no_fan", "stopped", "error", "removed", "unsupported", "changed", "fallback", "old"];
 const REFUSED = {
-	"out of range": "That is outside the safe range.",
-	"not installed": "The cooling part is not installed.",
-	"profile limit reached": "You already have 8 saved profiles. Remove one first.",
+	"out of range": "refused.range",
+	"not installed": "refused.missing",
+	"profile limit reached": "refused.full",
 };
-const ABOUT = {
-	Stock: ["fan", "Valve's own fan control"],
-	Cool: ["snow", "A bit cooler, a bit louder"],
-	Cooler: ["snow", "Cooler still, and louder"],
-	"100%": ["fast", "Always full speed, loud"],
-};
+const PICTURES = { Stock: "fan", Cool: "snow", Cooler: "snow", "100%": "fast" };
 const ICONS = {
 	fan: "M11 10C6 5 9 1 13 3C17 4 16 8 14 10M14 11C20 9 23 14 19 17C16 20 13 17 12.500 14M10 13C8 19 2 19 2 14C2 10 6 9 10 11",
 	snow: "M12 3v18M4.200 7.500l15.600 9M19.800 7.500l-15.600 9M9.500 4.500 12 7l2.500-2.500M9.500 19.500 12 17l2.500 2.500",
@@ -203,10 +288,10 @@ const movePoint = (points, i, heat, speed) => {
 	points[i] = [heat, heat >= LIMITS.hotFrom ? Math.max(speed, LIMITS.hotSpeed) : speed];
 };
 const warmth = heat => {
-	if (heat === null) return ["Unknown", "ask"];
-	if (heat >= 95) return ["Too hot", "bad"];
-	if (heat >= 85) return ["Very warm", "ask"];
-	return heat >= 70 ? ["Warm", "soft"] : ["Normal", "good"];
+	if (heat === null) return ["heat.unknown", "ask"];
+	if (heat >= 95) return ["heat.hot", "bad"];
+	if (heat >= 85) return ["heat.very_warm", "ask"];
+	return heat >= 70 ? ["heat.warm", "soft"] : ["heat.normal", "good"];
 };
 
 const shape = (tag, attributes, text) => {
@@ -263,7 +348,7 @@ const openPage = (box, api) => {
 	const own = { kind: "one", cfg: { floor: 60, ceil: 98, t0: 30, t1: 75, s: 0 }, points: [], floor: null };
 	const card = node("fan-card");
 	card.setAttribute("role", "group");
-	card.setAttribute("aria-label", "Right now");
+	card.setAttribute("aria-label", say("now"));
 	const body = node("fan-body");
 	body.style.cssText = "flex:1;min-height:0;display:flex;flex-direction:column";
 	const style = document.createElement("style");
@@ -283,18 +368,20 @@ const openPage = (box, api) => {
 		const codes = warnings();
 		const [word, tone] = warmth(state.temp);
 		const heat = node("fan-heat", state.temp === null ? "– °C" : degrees(state.temp));
-		const turns = state.rpm === null ? "" : (Math.round(state.rpm / 10) * 10).toLocaleString("en") + " turns a minute";
-		const fan = node("fan-turns", node("", state.pwm === null ? "Fan speed unknown" : "Fan at " + percent(state.pwm)));
-		fan.append(node("fan-soft", turns || "Speed not measured"));
-		const kids = [heat, node("fan-name fan-" + tone, word), fan];
+		const turns = (Math.round(state.rpm / 10) * 10).toLocaleString(translated ? language : "en");
+		const fan = node(
+			"fan-turns",
+			node("", state.pwm === null ? say("fan.unknown") : say("fan", { speed: percent(state.pwm) })),
+			node("fan-soft", state.rpm === null ? say("turns.unknown") : say("turns", { n: turns })),
+		);
+		const kids = [heat, node("fan-name fan-" + tone, say(word)), fan];
 		if (codes.length) {
-			const [level, title, advice] = NOTICES[codes[0]];
 			const head = document.createElement("b");
-			head.className = "fan-" + level;
-			head.textContent = title;
-			const also = codes.slice(1).map(code => NOTICES[code][1] + ".");
-			const notice = node("fan-notice", head, node("", codes[0] === "fallback" ? explain(state.applied) : advice));
-			if (also.length) notice.append(node("fan-also fan-soft", "Also: " + also.join(" ")));
+			head.className = "fan-" + NOTICES[codes[0]];
+			head.textContent = say(codes[0]);
+			const also = codes.slice(1).map(code => say(code) + ".");
+			const notice = node("fan-notice", head, node("", advice(codes[0], state.applied)));
+			if (also.length) notice.append(node("fan-also fan-soft", say("also", { notices: also.join(" ") })));
 			notice.setAttribute("role", "alert");
 			notice.dataset.notice = codes[0];
 			kids.push(notice);
@@ -322,11 +409,11 @@ const openPage = (box, api) => {
 		if (pending && Date.now() > pending.until) {
 			pending = null;
 			const who = {
-				valve: "Valve's own control is running.",
-				unsure: NOTICES.unproven[1] + ".",
-				none: NOTICES.lost[1] + ".",
+				valve: say("valve_runs"),
+				unsure: say("unproven") + ".",
+				none: say("lost") + ".",
 			};
-			Framey.toast("The fan did not switch. " + (who[state.control] || "This page shows what is running."), 5000);
+			Framey.toast(say("no_switch", { now: who[state.control] || say("no_switch.look") }), 5000);
 		}
 		paint();
 	};
@@ -346,7 +433,7 @@ const openPage = (box, api) => {
 				return true;
 			}
 			pending = null;
-			Framey.toast(REFUSED[reply.error] || "That did not work. The fan carries on as before.", 5000);
+			Framey.toast(say(REFUSED[reply.error] || "refused.other"), 5000);
 			paint();
 			return false;
 		});
@@ -383,7 +470,9 @@ const openPage = (box, api) => {
 		if (again) again.focus({ preventScroll: true });
 	};
 	const profileRow = (p, index, remove) => {
-		const [icon, about] = (!p.custom && ABOUT[p.name]) || ["own", "Your own profile"];
+		const picture = !p.custom && PICTURES[p.name],
+			icon = picture || "own",
+			about = say("about." + (picture ? p.name : "own"));
 		const tile = node("fan-tile", draw(icon));
 		tile.style.background = RING[index % RING.length];
 		const name = node("fan-name", p.name);
@@ -391,13 +480,13 @@ const openPage = (box, api) => {
 		const open = button("fan-open", "", () => choose(p), tile, node("fan-words", name, node("fan-soft", about)), tag);
 		open.dataset.profile = p.name;
 		const row = node("fan-row", open);
-		if (p.custom) row.append(iconButton("bin", "Remove " + p.name, remove));
+		if (p.custom) row.append(iconButton("bin", say("remove.name", { name: p.name }), remove));
 		return {
 			row,
 			redraw() {
-				const status = isOn(p) ? "On" : isNext(p) ? "Switching…" : "";
+				const status = isOn(p) ? say("on") : isNext(p) ? say("switching") : "";
 				tag.textContent = status;
-				tag.className = status === "On" ? "fan-good" : "fan-soft";
+				tag.className = isOn(p) ? "fan-good" : "fan-soft";
 				open.setAttribute("aria-label", [p.name, about, status].filter(Boolean).join(", "));
 				open.setAttribute("aria-disabled", String(blocked()));
 			},
@@ -414,13 +503,13 @@ const openPage = (box, api) => {
 		const rows = state.profiles
 			.slice(page * count, (page + 1) * count)
 			.map((p, i) => profileRow(p, i, () => confirmRemove(p, first)));
-		const foot = node("fan-foot", act("Make your own", editor));
+		const foot = node("fan-foot", act(say("make"), editor));
 		if (pages > 1) {
-			const before = iconButton("back", "Previous page", () => profiles((page - 1) * count)),
-				after = iconButton("next", "Next page", () => profiles((page + 1) * count));
+			const before = iconButton("back", say("page.before"), () => profiles((page - 1) * count)),
+				after = iconButton("next", say("page.after"), () => profiles((page + 1) * count));
 			before.style.visibility = page ? "" : "hidden";
 			after.style.visibility = page < pages - 1 ? "" : "hidden";
-			foot.append(node("fan-pages", before, node("", page + 1 + " of " + pages), after));
+			foot.append(node("fan-pages", before, node("", say("page", { page: page + 1, all: pages })), after));
 		}
 		show(
 			() => {
@@ -436,23 +525,18 @@ const openPage = (box, api) => {
 			() => {},
 			node(
 				"fan-row",
-				node(
-					"fan-words",
-					node("fan-name", "Remove " + p.name + "?"),
-					node("fan-soft", "The fan keeps running as it is."),
-				),
+				node("fan-words", node("fan-name", say("remove.ask", { name: p.name })), node("fan-soft", say("remove.keeps"))),
 			),
 			node(
 				"fan-foot",
-				act("Remove", () => send("delete", p.name).then(() => profiles(first)), "fan-go"),
-				act("Keep it", () => profiles(first)),
+				act(say("remove"), () => send("delete", p.name).then(() => profiles(first)), "fan-go"),
+				act(say("keep"), () => profiles(first)),
 			),
 		);
 
 	/* The editor. Nothing here reaches the fan until "Use this". */
 	const wanted = () => (own.kind === "curve" ? { points: own.points.map(p => [...p]) } : essence(own.cfg));
-	const problem = () =>
-		own.kind === "curve" && tooSlow(own.points) ? "The curve must reach at least 80% by 80 °C." : "";
+	const problem = () => (own.kind === "curve" && tooSlow(own.points) ? say("too_slow") : "");
 	const switchKind = kind => {
 		const cfg = own.cfg;
 		if (kind === own.kind) return;
@@ -476,12 +560,12 @@ const openPage = (box, api) => {
 		const now = node("fan-now");
 		const kinds = node(
 			"fan-kinds",
-			iconButton("back", "Back to profiles", () => profiles()),
+			iconButton("back", say("back"), () => profiles()),
 		);
 		[
-			["one", "One speed"],
-			["rising", "Rising"],
-			["curve", "Curve"],
+			["one", say("one")],
+			["rising", say("rising")],
+			["curve", say("curve")],
 		].forEach(([kind, label]) => {
 			const e = button("fan-kind", label, () => switchKind(kind), label);
 			e.setAttribute("aria-pressed", String(kind === own.kind));
@@ -490,28 +574,25 @@ const openPage = (box, api) => {
 		kinds.append(now);
 		const said = node("fan-said");
 		said.setAttribute("role", "status");
-		const use = act("Use this", () => choose(wanted()), "fan-go");
-		const save = act("Save", () =>
+		const use = act(say("use"), () => choose(wanted()), "fan-go");
+		const save = act(say("save"), () =>
 			send("save", { name: nextName(), ...wanted() }).then(done => done && profiles(Infinity)),
 		);
 		const redraw = () => {
 			const bad = problem();
-			const fault = state.notices.map(code => NOTICES[code]).find(n => n && n[0] === "bad");
-			now.textContent = state.temp === null ? "" : "Now " + degrees(state.temp);
+			const fault = state.notices.find(code => NOTICES[code] === "bad");
+			now.textContent = state.temp === null ? "" : say("now.heat", { heat: degrees(state.temp) });
 			use.setAttribute("aria-disabled", String(!!bad || blocked()));
 			save.setAttribute("aria-disabled", String(!!bad));
 			const text =
 				bad ||
-				(fault && fault[1] + ".") ||
-				(blocked() && NOTICES.removed[1] + ".") ||
-				(isNext(wanted()) && "Switching…") ||
-				(isOn(wanted()) && "On. ") ||
-				"";
+				(fault && say(fault) + ".") ||
+				(blocked() && say("removed") + ".") ||
+				(isNext(wanted()) && say("switching"));
 			said.className = "fan-said" + (bad ? " fan-ask" : fault ? " fan-bad" : "");
 			const quiet = isQuiet(own.kind === "curve" ? own.points : toPoints(own.cfg));
-			const always =
-				(quiet ? "Quiet, but the headset may get warmer. " : "") + "From 80 °C the fan always runs at 80% or more.";
-			said.textContent = text && text !== "On. " ? text : text + always;
+			said.textContent =
+				text || [isOn(wanted()) && say("on") + ".", quiet && say("quiet"), say("always")].filter(Boolean).join(" ");
 			main.redraw();
 		};
 		const main = own.kind === "curve" ? curve(() => redraw()) : lines(() => redraw());
@@ -521,16 +602,17 @@ const openPage = (box, api) => {
 	const lines = changed => {
 		const cfg = own.cfg;
 		const heat = [LIMITS.coolest, LIMITS.hottest];
-		const bend = v => (v === 0 ? "Even" : v > 0 ? "Later " + v : "Earlier " + -v);
+		const bend = v =>
+			v === 0 ? say("bend.even") : v > 0 ? say("bend.later", { n: v }) : say("bend.earlier", { n: -v });
 		const rows =
 			own.kind === "one"
-				? [["Speed", "ceil", LIMITS.speed, percent, 1]]
+				? [[say("speed"), "ceil", LIMITS.speed, percent, 1]]
 				: [
-						["Slowest", "floor", LIMITS.speed, percent, 1],
-						["Fastest", "ceil", LIMITS.speed, percent, 1],
-						["Speeds up from", "t0", [heat[0], 70], degrees, 1],
-						["Fastest by", "t1", [30, heat[1]], degrees, 1],
-						["Speeds up", "s", [-100, 100], bend, 10],
+						[say("slowest"), "floor", LIMITS.speed, percent, 1],
+						[say("fastest"), "ceil", LIMITS.speed, percent, 1],
+						[say("from"), "t0", [heat[0], 70], degrees, 1],
+						[say("by"), "t1", [30, heat[1]], degrees, 1],
+						[say("bend"), "s", [-100, 100], bend, 10],
 					];
 		const redraws = [];
 		const nodes = rows.map(([label, key, [low, high], words, step]) => {
@@ -561,9 +643,9 @@ const openPage = (box, api) => {
 			return node(
 				"fan-line",
 				node("fan-label", value, node("fan-soft", label)),
-				stepButton("less", label + ", less", () => set(cfg[key] - step)),
+				stepButton("less", say("less", { what: label }), () => set(cfg[key] - step)),
 				slide,
-				stepButton("more", label + ", more", () => set(cfg[key] + step)),
+				stepButton("more", say("more", { what: label }), () => set(cfg[key] + step)),
 			);
 		});
 		return { nodes, redraw: () => redraws.forEach(f => f()) };
@@ -580,7 +662,7 @@ const openPage = (box, api) => {
 		let chosen = 0,
 			held = false;
 		const svg = shape("svg", { viewBox: [0, 0, W, H].join(" "), class: "fan-graph", role: "img" });
-		svg.setAttribute("aria-label", "Fan speed for each temperature. The buttons below change it too.");
+		svg.setAttribute("aria-label", say("graph"));
 		const put = (...args) => {
 			const e = shape(...args);
 			svg.append(e);
@@ -617,7 +699,7 @@ const openPage = (box, api) => {
 				dot.setAttribute("r", i === chosen ? 17 : 12);
 				dot.setAttribute("stroke-width", i === chosen ? 5 : 0);
 			});
-			count.textContent = "Point " + (chosen + 1) + " of " + points.length;
+			count.textContent = say("point", { n: chosen + 1, all: points.length });
 			heatText.textContent = degrees(points[chosen][0]);
 			speedText.textContent = percent(points[chosen][1]);
 			heatLine.style.display = state.temp === null ? "none" : "";
@@ -658,18 +740,23 @@ const openPage = (box, api) => {
 		};
 		const steps = node(
 			"fan-point",
-			node("", iconButton("back", "Previous point", pick(-1)), count, iconButton("next", "Next point", pick(1))),
 			node(
 				"",
-				stepButton("less", "Point temperature, less", nudge(-1, 0)),
-				heatText,
-				stepButton("more", "Point temperature, more", nudge(1, 0)),
+				iconButton("back", say("point.before"), pick(-1)),
+				count,
+				iconButton("next", say("point.after"), pick(1)),
 			),
 			node(
 				"",
-				stepButton("less", "Point speed, less", nudge(0, -1)),
+				stepButton("less", say("less", { what: say("point.heat") }), nudge(-1, 0)),
+				heatText,
+				stepButton("more", say("more", { what: say("point.heat") }), nudge(1, 0)),
+			),
+			node(
+				"",
+				stepButton("less", say("less", { what: say("point.speed") }), nudge(0, -1)),
 				speedText,
-				stepButton("more", "Point speed, more", nudge(0, 1)),
+				stepButton("more", say("more", { what: say("point.speed") }), nudge(0, 1)),
 			),
 		);
 		return { nodes: [svg, steps], redraw };
@@ -694,16 +781,28 @@ const openPage = (box, api) => {
 	return close;
 };
 
-let closePage = () => {};
+let closePage = () => {},
+	drawPage = () => {};
 const api = Framey.register({
 	render(box, own) {
-		closePage();
-		closePage = openPage(box, own);
+		drawPage = () => {
+			closePage();
+			box.replaceChildren();
+			closePage = openPage(box, own);
+		};
+		drawPage();
 	},
 	dispose() {
 		closePage();
 	},
 });
+/* The page does not wait for its German words: what it says about the fan is there at once, in English if need be. */
+if (LANGUAGES.includes(language) && api.i18n)
+	api.i18n.load(language).then(found => {
+		if (!found) return;
+		translated = true;
+		drawPage();
+	});
 
 /* Says a serious fault out loud when Framey starts, because a SteamOS update can cause one and the
    page may not be opened for weeks. Each fault is said once until Steam restarts. */
@@ -726,8 +825,8 @@ const lookOut = () =>
 			sessionStorage[TOLD] = [...before, code].join(" ");
 		} catch (error) {}
 		api.notify({
-			title: NOTICES[code][1],
-			body: code === "fallback" ? explain(applied) : NOTICES[code][2],
+			title: say(code),
+			body: advice(code, applied),
 			duration: 60000,
 		});
 	});

@@ -73,7 +73,7 @@
 					if (page.alive() && !deckyAttempted) runDecky("decky_runtime_status", {});
 				});
 			const value = obj(deckyState);
-			const enabled = value.enabled === true;
+			const enabled = value.enabled === true || value.resting === true;
 			const phaseBusy = ["enabling", "installing", "disabling", "removing"].includes(value.phase);
 			const known = typeof value.enabled === "boolean" && typeof value.installed === "boolean";
 			const toggle = k.sw(T("s.decky_enable"), enabled, (next, el) => {

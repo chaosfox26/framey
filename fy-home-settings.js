@@ -5,11 +5,8 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { BESIDE, PER_PAGE, UNCHANGED, add, call, failure, list, node, obj, plain, text } = core.homeKit;
-	const T = key => framey.i18n.t("core", key);
-	const UNREAD = "Could not read your settings";
-	/* So many letters fit beside a long button and an arrow. */
-	const SHORT = 28;
+	const { PER_PAGE, UNCHANGED, add, call, cutOff, failure, inEnglish, list, node, obj, plain, text } = core.homeKit;
+	const T = core.word;
 	/* Turning Decky plugins on can take a minute, and the person may leave and come back meanwhile. So this is kept here
 	   and not on one screen: which way it is turning, and how to show the news on the Settings page that is open now. */
 	let turning = null,
@@ -25,6 +22,8 @@
 			foot,
 			hold,
 			loading,
+			iconButton,
+			makeRoom,
 			pager,
 			problem,
 			remember,
@@ -32,6 +31,7 @@
 			row,
 			rows,
 			said,
+			shorten,
 			show,
 			tab,
 			tabsBar,
@@ -50,11 +50,12 @@
 				call("loader"),
 				call("panel_status"),
 				call("update_news"),
-			]).then(([state, runtime, loader, panel, found]) => {
+				core.homeRemote ? call("remote_state") : {},
+			]).then(([state, runtime, loader, panel, found, remote]) => {
 				if (!alive(at)) return;
-				data = { state, runtime, loader, panel, found };
-				if (section === "advanced") return advanced(turned === 1 ? 1 : 0);
-				const page = { updates, check: lookNow, decky, help }[section] || settings;
+				data = { state, runtime, loader, panel, found, remote };
+				if (section === "advanced") return advanced(turned);
+				const page = { updates, check: lookNow, decky, help, language }[section] || settings;
 				page();
 			});
 		};
@@ -67,9 +68,9 @@
 				.map(x => text(x.message))
 				.filter(Boolean);
 			return [
-				obj(data.panel).inside_steam === true && "Framey opened inside Steam, because its own window did not work.",
+				obj(data.panel).inside_steam === true && T("hs.framey_opened_inside_steam_because_its_own_window_did_not"),
 				found[0],
-				found.length > 1 && "And " + (found.length - 1) + " more.",
+				found.length > 1 && T("hs.and_more", { count: found.length - 1 }),
 			]
 				.filter(Boolean)
 				.join(" ");
@@ -78,16 +79,16 @@
 		/* Without the daily check Framey only looks when a button is pressed, whatever else was chosen. */
 		const news = () =>
 			!readable()
-				? { sub: UNREAD, tone: "bad" }
+				? { sub: T("hs.could_not_read_your_settings"), tone: "bad" }
 				: obj(data.found).n > 0
-					? { sub: data.found.n + (data.found.n === 1 ? " update ready" : " updates ready") }
+					? { sub: T("hs.updates_ready", { count: data.found.n }) }
 					: prefs().autocheck !== true
-						? { sub: "Only when you check" }
+						? { sub: T("hs.only_when_you_check") }
 						: {
 								sub:
 									prefs().notify_loader || prefs().notify_plugins
-										? "Tells you when one is ready"
-										: "Checks daily, won't tell you",
+										? T("hs.tells_you_when_one_is_ready")
+										: T("hs.checks_daily_wont_tell_you"),
 							};
 		const savePrefs = (change, redraw) =>
 			wait(
@@ -99,60 +100,69 @@
 					else redraw(UNCHANGED, "bad");
 				},
 				failedOn(
-					"Settings",
+					T("h.settings"),
 					error => redraw(error, "bad"),
 					() => redraw(),
 				),
-				"Your settings were not saved",
+				T("hs.your_settings_were_not_saved"),
 			);
+		const briefly = loader => (loader.downgrade ? T("ease.use_older") : T("hs.update"));
 		/* An older version is no update: it is there for whoever wants it, and does not ask to be pressed. */
-		const offer = (loader, brief, run) =>
-			loader.downgrade
-				? act(T(brief ? "ease.use_older" : "ease.use_the_older_one"), run)
-				: act(brief ? "Update" : "Update Framey", run, "fyh-go");
+		const offer = (loader, run) =>
+			loader.downgrade ? act(T("ease.use_the_older_one"), run) : act(T("hs.update_framey"), run, "fyh-go");
 		/* The one button for Framey's own updates. It checks, then turns into the update. */
-		const updateBar = (result, message, tone, redraw, arrow = false) => {
+		const updateBar = (result, message, tone, redraw) => {
 			const loader = obj(obj(result).loader),
-				ready = loader.state === "update";
+				ready = loader.state === "update",
+				/* One line instead of a question: an update costs nobody the way back. */
+				named = { version: text(loader.latest, 40) };
 			const news = ready
-				? "Framey " + text(loader.latest, 40) + (loader.downgrade ? " is older than yours" : " is ready")
+				? loader.downgrade
+					? T("hs.is_older_than_yours", { v: named.version })
+					: T("press.ready_kept", named)
 				: loader.state === "current"
-					? "You have the latest version"
+					? T("hs.you_have_the_latest_version")
 					: obj(data.loader).trying > 0
-						? "You are trying build " + data.loader.trying
-						: version() && "Framey " + version();
-			const words = message || news || " ",
-				note = said(words, tone);
-			/* A longer message and the arrow to the next page both fit beside a shorter button. */
-			const brief = arrow && words.length > SHORT;
+						? T("hs.you_are_trying_build", { n: data.loader.trying })
+						: version() && T("hs.framey_version", { v: version() });
+			const note = said(message || news || " ", tone);
 			const check = () => {
-				note.textContent = "Checking…";
+				note.textContent = T("hs.checking");
 				wait(
 					call("loader_check"),
 					reply => {
 						const found = obj(reply.loader);
 						if (found.state !== "error") return redraw(reply);
 						/* Only the service knows whether it could really look. Any other error is a check that failed. */
-						if (found.code === "no_release") return redraw(null, "No newer version yet");
-						const wrong = plain(text(found.msg)) || "The check did not work.";
-						if (wrong.length <= BESIDE) return redraw(null, wrong, "bad");
-						problem("Updates", wrong, () => redraw(), check, null, "update_check_failed");
+						if (found.code === "no_release") return redraw(null, T("hs.no_newer_version_yet"));
+						const wrong = plain(text(found.msg)) || T("hs.the_check_did_not_work");
+						failedOn(
+							T("hs.updates"),
+							error => redraw(null, error, "bad"),
+							() => redraw(),
+							null,
+							check,
+							"update_check_failed",
+						)(wrong);
 					},
 					failedOn(
-						"Updates",
+						T("hs.updates"),
 						error => redraw(null, error, "bad"),
 						() => redraw(),
 					),
-					"Framey could not check for updates",
+					T("hs.framey_could_not_check_for_updates"),
 				);
 			};
-			const bar = foot(
-				ready
-					? offer(loader, brief, () => upgrade(loader, () => redraw(result), redraw))
-					: act(brief ? "Check again" : "Check for updates", check),
-				note,
-			);
-			return Object.assign(bar, { check });
+			const main = ready
+				? offer(loader, () => install(loader, () => redraw(result), redraw))
+				: act(T("hs.check_for_updates"), check);
+			const brief = ready ? briefly(loader) : T("hs.check_again");
+			/* To be called once it is on the screen. A long name first takes the room of the line, then of the button. */
+			const settle = () => {
+				shorten(note, main, brief);
+				if (!message && ready && !loader.downgrade && cutOff(note)) note.textContent = T("press.ready", named);
+			};
+			return Object.assign(foot(main, note), { check, settle });
 		};
 		const settings = (result, message, tone) => {
 			at();
@@ -166,27 +176,37 @@
 					(error, kind) => settings(result, error, kind),
 				);
 			const bar = updateBar(result, message, tone, settings);
+			/* A picture on the first page of Settings, so that somebody who cannot read the words finds it too. */
+			const languageWord = inEnglish("hs.language") && node("", inEnglish("hs.language")),
+				named = [T("hs.language"), inEnglish("hs.language")].filter(Boolean).join(", "),
+				globe = add(iconButton("globe", named, language, "fyh-globe"), languageWord);
+			bar.append(globe);
 			const turn = show([
 				tabsBar("settings"),
 				rows(
 					row(
-						{ name: "Updates", ...news(), icon: "update" },
+						{ name: T("hs.updates"), ...news(), icon: "update" },
 						0,
 						() => updates(result),
-						readable() && toggle("Updates", prefs().autocheck === true, daily),
+						readable() && toggle(T("hs.updates"), prefs().autocheck === true, daily),
 					),
 					row(
-						{ name: "Decky plugins", sub: decks.sub, icon: "layers", off: !decks.on },
+						{ name: T("hs.decky_plugins"), sub: decks.sub, icon: "layers", off: !decks.on },
 						1,
 						() => decky(),
-						decks.known && toggle("Decky plugins", decks.on, on => changeDecky(on, bar.querySelector(".fyh-said"))),
+						decks.known &&
+							toggle(T("hs.decky_plugins"), decks.on, on => changeDecky(on, bar.querySelector(".fyh-said"))),
 					),
-					row({ name: "Advanced", sub: "Add from a link, tools, checks", icon: "sliders" }, 2, () => advanced()),
+					row({ name: T("hs.advanced"), sub: T("hs.add_from_a_link_tools_checks"), icon: "sliders" }, 2, () =>
+						advanced(),
+					),
 					row(
 						{
-							name: "Help",
+							name: T("hs.help"),
 							icon: "ask",
-							...(steamNews() ? { sub: "Something in Steam has changed", tone: "ask" } : { sub: "Report a problem" }),
+							...(steamNews()
+								? { sub: T("hs.something_in_steam_has_changed"), tone: "ask" }
+								: { sub: T("hs.report_a_problem") }),
 						},
 						3,
 						() => help(),
@@ -194,34 +214,52 @@
 				),
 				bar,
 			]);
+			bar.settle();
+			makeRoom(bar.querySelector(".fyh-said"), languageWord, message && globe);
 			watchDecky(turn, wrong => settings(result, wrong, "bad"));
 		};
 		const home = () => tab("settings");
-		/* Whoever turns this on also gets the versions of Framey that are still being tried. Plugins are not touched by it. */
+		/* Whoever turns these on also gets versions that are still being tried: of Framey itself, or of the plugins. */
 		const testVersions = redraw => {
 			const on = prefs().test_versions === true;
 			const change = next =>
 				savePrefs({ test_versions: next }, (error, kind) =>
-					redraw(error || ((prefs().test_versions === true) === next && "Now check for updates"), kind),
+					redraw(error || ((prefs().test_versions === true) === next && T("hs.now_check_for_updates")), kind),
 				);
 			/* The older way, for makers. This switch does not change it, so it does not say "off" either. */
 			const byFile = prefs().channel === "prerelease" && obj(prefs().dev).enabled === true;
-			const off = byFile ? "Already on in loader.json" : "Off. Finished versions only";
+			const off = byFile ? T("press.by_file") : T("hs.off_finished_versions_only");
+			const early = prefs().test_plugins === true;
+			const forPlugins = next =>
+				savePrefs({ test_plugins: next }, (error, kind) =>
+					redraw(error || (next && prefs().test_plugins === true && T("press.plugin_tests_next")), kind),
+				);
 			const line = row(
-				{ name: "Test versions", sub: on ? "On, for Framey itself" : off, icon: "sliders", byHand: true },
+				{ name: T("hs.test_versions"), sub: on ? T("hs.on_for_framey_itself") : off, icon: "sliders", byHand: true },
 				0,
 				() => change(!on),
-				toggle("Test versions", on, change, false, "fyh-hand"),
+				toggle(T("hs.test_versions"), on, change, false, "fyh-hand"),
 			);
 			return [
-				rows(line),
-				add(
-					node("fyh-about"),
-					node(
-						"fyh-long",
-						"A test version has new things early, but it is tried less and can go wrong. Turn this off and check for updates to go back to the finished version.",
+				rows(
+					line,
+					row(
+						{
+							name: T("press.plugin_tests"),
+							sub: early
+								? T("press.plugin_tests_on")
+								: byFile
+									? T("press.by_file")
+									: T("hs.off_finished_versions_only"),
+							icon: "plugin",
+							byHand: true,
+						},
+						1,
+						() => forPlugins(!early),
+						toggle(T("press.plugin_tests"), early, forPlugins, false, "fyh-hand"),
 					),
 				),
+				add(node("fyh-about"), node("fyh-long", T("hs.a_test_version_has_new_things_early_but_it_is"))),
 			];
 		};
 		const updates = (result, message, tone, page = 0) => {
@@ -230,9 +268,9 @@
 			if (!readable()) {
 				show(
 					[
-						top(home, "Updates"),
-						node("fyh-none", UNREAD),
-						foot(act("Try again", () => tab("settings", "updates"), "fyh-go")),
+						top(home, T("hs.updates")),
+						node("fyh-none", T("hs.could_not_read_your_settings")),
+						foot(act(T("h.try_again"), () => tab("settings", "updates"), "fyh-go")),
 					],
 					home,
 				);
@@ -242,39 +280,43 @@
 				const on = prefs()[key] === true,
 					change = next => savePrefs({ [key]: next }, redraw);
 				return row(
-					{ name, sub: waits ? "Needs the daily check" : sub, icon },
+					{ name, sub: waits ? T("hs.needs_the_daily_check") : sub, icon },
 					index,
-					() => (waits ? redraw("Turn on the daily check first", "ask") : change(!on)),
+					() => (waits ? redraw(T("hs.turn_on_the_daily_check_first"), "ask") : change(!on)),
 					toggle(name, on, change, waits),
 				);
 			};
-			const bar = updateBar(result, message, tone, (found, said, kind) => updates(found, said, kind, page), !page);
+			const bar = updateBar(result, message, tone, (found, said, kind) => updates(found, said, kind, page));
 			if (page) {
 				/* One step further in, so Back leads to Updates and the message has the whole room beside the button. */
 				const first = () => updates(result);
-				show([top(first, "Updates"), ...testVersions((error, kind) => updates(null, error, kind, page)), bar], first);
+				show(
+					[top(first, T("hs.updates")), ...testVersions((error, kind) => updates(null, error, kind, page)), bar],
+					first,
+				);
+				bar.settle();
 				return bar;
 			}
 			bar.append(pager(0, 2, to => updates(result, "", "", to), true));
 			const byHand = prefs().autocheck !== true,
-				ready = "Tell me when one is ready",
+				ready = T("hs.tell_me_when_one_is_ready"),
 				waiting = Array.isArray(obj(data.found).plugins) ? data.found.plugins.length : 0;
 			show(
 				[
-					top(home, "Updates"),
+					top(home, T("hs.updates")),
 					rows(
-						setting("Check every day", "Looks for new versions", "clock", 0, "autocheck"),
+						setting(T("hs.check_every_day"), T("press.asks_github"), "clock", 0, "autocheck"),
 						setting(
-							"Framey updates",
-							obj(data.found).loader ? "One is ready" : ready,
+							T("hs.framey_updates"),
+							obj(data.found).loader ? T("hs.one_is_ready") : ready,
 							"framey",
 							1,
 							"notify_loader",
 							byHand,
 						),
 						setting(
-							"Plugin updates",
-							waiting ? waiting + " ready, under Plugins" : ready,
+							T("hs.plugin_updates"),
+							waiting ? T("hs.ready_under_plugins", { n: waiting }) : ready,
 							"plugin",
 							2,
 							"notify_plugins",
@@ -282,11 +324,11 @@
 						),
 						row(
 							{
-								name: "Versions and notes",
+								name: T("hs.versions_and_notes"),
 								sub:
 									kept() || obj(data.loader).first
-										? "What's new, or go back a version"
-										: "What's new, and older versions",
+										? T("hs.whats_new_or_go_back_a_version")
+										: T("hs.whats_new_and_older_versions"),
 								icon: "undo",
 								plain: true,
 							},
@@ -298,6 +340,7 @@
 				],
 				home,
 			);
+			bar.settle();
 			return bar;
 		};
 		const lookNow = () => {
@@ -307,74 +350,51 @@
 		/* The service keeps one older Framey, and replaces it only once an update is in place. Never delete it from here:
 		   an update that fails or is cancelled would then leave no way back. */
 		const kept = () => obj(data.loader).kept === true;
-		const upgrade = (loader, back, redraw) => {
-			const run = () => install(loader, back, redraw);
-			if (!kept()) return run();
-			show(
-				[
-					top(back, "Updates"),
-					add(
-						node("fyh-about"),
-						node(
-							"fyh-long",
-							"Framey keeps one older version to go back to. After this" +
-								(loader.downgrade ? "" : " update") +
-								", that is the Framey you use now, and the older one kept today goes. If Framey " +
-								text(loader.latest, 40) +
-								" cannot be installed, nothing changes.",
-						),
-					),
-					foot(act("Cancel", back), offer(loader, true, run)),
-				],
-				back,
-			);
-		};
 		const install = (loader, back, redraw, sure = false) => {
 			const candidate = { tag: obj(loader.candidate).tag, commit: obj(loader.candidate).commit };
 			const { at } = working(
-				"Updates",
-				{ name: "Framey " + text(loader.latest, 40), icon: "down" },
+				T("hs.updates"),
+				{ name: T("hs.framey_version", { v: text(loader.latest, 40) }), icon: "down" },
 				0,
-				loader.downgrade ? "Changing…" : "Updating",
+				loader.downgrade ? T("hs.changing") : T("hs.updating"),
 				back,
 			);
 			return call("loader_update", { confirm: sure, candidate }).then(reply => {
 				if (!alive(at)) {
-					const wrong = reply.confirm
-						? "It has a question for you first. Update it again."
-						: reply.error && failure(reply);
-					return wrong && tell("Framey was not updated", wrong);
+					const wrong = reply.confirm ? T("hs.it_has_a_question_for_you_first") : reply.error && failure(reply);
+					return wrong && tell(T("hs.framey_was_not_updated"), wrong);
 				}
 				if (reply.confirm)
 					return show(
 						[
-							top(back, "Updates"),
+							top(back, T("hs.updates")),
 							add(node("fyh-about"), node("fyh-long", text(String(reply.confirm), 420))),
 							foot(
-								act("Cancel", back),
-								act("Continue", () => install(loader, back, redraw, true), "fyh-stop"),
+								act(T("c.cancel"), back),
+								act(T("hs.continue"), () => install(loader, back, redraw, true), "fyh-stop"),
 							),
 						],
 						back,
 					);
 				if (reply.error)
 					return problem(
-						"Updates",
+						T("hs.updates"),
 						plain(text(String(reply.error), 600)),
 						back,
 						() => install(loader, back, redraw),
 						null,
 						"loader_update_failed",
 					);
-				const done = loader.downgrade ? T("ease.older_in_place") : "Updated. Framey is restarting.";
-				redraw(null, reply.current ? "You have the latest version" : done);
+				redraw(null, reply.current ? T("hs.you_have_the_latest_version") : T("press.updated"));
 			});
 		};
 		const deckyNow = () => {
-			const on = obj(data.runtime).enabled;
+			const { enabled, resting } = obj(data.runtime),
+				/* Without a Decky plugin it is not loaded, although it is on. */
+				on = enabled === false && resting === true ? true : enabled;
 			return turning === null
-				? { on: on === true, known: typeof on === "boolean", sub: on === true ? "On" : "Off" }
-				: { on: on === true, known: false, sub: turning ? "Turning on…" : "Turning off…" };
+				? { on: on === true, known: typeof on === "boolean", sub: on === true ? T("hs.on") : T("hs.off") }
+				: { on: on === true, known: false, sub: turning ? T("hs.turning_on") : T("hs.turning_off") };
 		};
 		/* The screen that shows the Decky switch now. Any other screen is left alone when the news comes. */
 		const watchDecky = (turn, redraw) => {
@@ -386,7 +406,7 @@
 			};
 		};
 		const changeDecky = (next, note) => {
-			note.textContent = next ? "Turning on. The first time can take a minute." : "Turning off…";
+			note.textContent = next ? T("hs.turning_on_can_take_a_minute") : T("hs.turning_off");
 			hold();
 			turning = next;
 			call("decky_runtime_enable", { enabled: next }).then(reply => {
@@ -395,7 +415,8 @@
 					wrong = failed || (reply.enabled === next ? "" : UNCHANGED);
 				if (core.optionalRuntime) core.optionalRuntime.invalidate(reply);
 				if (typeof reply.enabled !== "boolean") reply = { ...obj(data.runtime), error: reply.error };
-				if (!decksChanged(reply, wrong) && wrong) tell("Decky plugins did not turn " + (next ? "on" : "off"), wrong);
+				if (!decksChanged(reply, wrong) && wrong)
+					tell(T(next ? "hs.decky_did_not_turn_on" : "hs.decky_did_not_turn_off"), wrong);
 			});
 		};
 		const decky = (message, tone) => {
@@ -407,16 +428,21 @@
 			const note = said(wrong || " ", tone || (wrong ? "bad" : "soft"));
 			const turn = show(
 				[
-					top(home, "Decky plugins"),
+					top(home, T("hs.decky_plugins")),
 					rows(
 						row(
-							{ name: "Use Decky plugins", sub, icon: "layers", off: !on },
+							{ name: T("hs.use_decky_plugins"), sub, icon: "layers", off: !on },
 							1,
 							() => known && change(!on),
-							known && toggle("Use Decky plugins", on, change),
+							known && toggle(T("hs.use_decky_plugins"), on, change),
 						),
 						row(
-							{ name: "Decky support package", sub: "Version, cancel or remove", icon: "sliders", plain: true },
+							{
+								name: T("hs.decky_support_package"),
+								sub: T("hs.version_cancel_or_remove"),
+								icon: "sliders",
+								plain: true,
+							},
 							2,
 							() => framey.open("#settings:decky"),
 						),
@@ -425,93 +451,107 @@
 						node("fyh-about"),
 						card({
 							status: "ask",
-							label: "Some work here, some don't",
+							label: T("hs.some_work_here_some_dont"),
 							lines: [
-								["ask", "Most were made for the Steam Deck"],
-								["ask", "Read a plugin's page before you add it"],
-								["bad", "Plugins built for PC chips won't run"],
+								["ask", T("hs.most_were_made_for_the_steam_deck")],
+								["ask", T("hs.read_a_plugins_page_before_you_add_it")],
+								["bad", T("hs.plugins_built_for_pc_chips_wont_run")],
 							],
 						}),
 					),
-					foot(on && act("Decky Store", () => framey.open("#decky-store"), "fyh-go"), note),
+					foot(on && act(T("hs.decky_store"), () => framey.open("#decky-store"), "fyh-go"), note),
 				],
 				home,
 			);
 			watchDecky(turn, error => decky(error, "bad"));
 		};
-		const advanced = (page = 0, message = "") => {
-			at("advanced", page);
+		const advanced = (from = 0, message = "") => {
 			const link = (name, sub, icon, route, i) => row({ name, sub, icon, plain: true }, i, () => framey.open(route));
-			const change = (name, sub, on, i, icon) =>
-				row(
+			const change = (which, sub, i, icon) => {
+				const { name, now } = SWITCHES[which],
+					on = now();
+				return row(
 					{ name, sub, icon, off: !on },
 					i,
-					() => aboutSwitch(name),
-					toggle(name, on, next => turn(name, next), !readable(), "fyh-hand"),
+					() => aboutSwitch(which),
+					toggle(name, on, next => turn(which, next), !readable(), "fyh-hand"),
 				);
+			};
 			const own = core.homeFile && core.homeFile(ui);
 			const all = [
-				change(
-					"Start without plugins",
-					plainNow() ? "On. No plugin runs" : "When one gets in the way",
-					plainNow(),
-					0,
-					"undo",
-				),
-				change("Developer mode", devNow() ? "On" : "For makers: tools and web links", devNow(), 1, "code"),
+				change("plain", plainNow() ? T("hs.on_no_plugin_runs") : T("hs.when_one_gets_in_the_way"), 0, "undo"),
+				change("dev", devNow() ? T("hs.on") : T("hs.for_makers_tools_and_web_links"), 1, "code"),
 				/* Makers tell people to paste their link in Settings, so the way there starts here too. */
 				own &&
-					row({ name: "Add a plugin", sub: "From a file or a link", icon: "link", plain: true }, 2, () =>
+					row({ name: T("hs.add_a_plugin"), sub: T("hs.from_a_file_or_a_link"), icon: "link", plain: true }, 2, () =>
 						own.start(() => advanced()),
 					),
-				link("Plugin tools", "Versions, order and repair", "sliders", "#modules", 3),
-				link("Memory", "How many plugins run at once", "memory", "#settings:worker", 0),
-				link("Upkeep checks", "Is a plugin still looked after?", "clock", "#settings:maintenance", 1),
-				link("More settings", "News, language and tools", "sliders", "#settings:preferences", 2),
+				core.homeRemote && core.homeRemote(ui).row(obj(data.remote), 3, () => openSettings("advanced")),
+				link(T("hs.plugin_tools"), T("hs.versions_order_and_repair"), "sliders", "#modules", 0),
+				link(T("hs.memory"), T("hs.how_many_plugins_run_at_once"), "memory", "#settings:worker", 1),
+				link(T("hs.upkeep_checks"), T("hs.is_a_plugin_still_looked_after"), "clock", "#settings:maintenance", 2),
+				link(T("hs.more_settings"), T("hs.news_and_tools"), "sliders", "#settings:preferences", 3),
 			].filter(Boolean);
+			const count = Math.ceil(all.length / PER_PAGE),
+				page = Math.max(0, Math.min(Number(from) || 0, count - 1));
+			at("advanced", page);
 			show(
 				[
-					top(home, "Advanced"),
+					top(home, T("hs.advanced")),
 					rows(...all.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)),
 					foot(
 						said(message || " ", "bad"),
-						pager(page, Math.ceil(all.length / PER_PAGE), to => advanced(to), !!message),
+						pager(page, count, to => advanced(to), !!message),
 					),
 				],
 				home,
 			);
 		};
+		/* The page itself comes with the answer, because hardly anybody opens it twice. */
+		const language = () => {
+			const here = hold(),
+				back = home;
+			return call("language_list", { page: true }).then(found => {
+				if (!alive(here)) return;
+				if (found.error || !core.homeLanguage) return problem(T("hs.language"), failure(found), back, language);
+				at("language");
+				core.homeLanguage(ui, back, found);
+			});
+		};
 		const plainNow = () => obj(data.state).safe === true;
 		const devNow = () => obj(prefs().dev).enabled === true;
 		/* What each switch does, and what it opens, before anybody turns it. */
 		const SWITCHES = {
-			"Start without plugins": {
+			plain: {
+				name: T("hs.start_without_plugins"),
 				method: "start_plain",
 				now: plainNow,
 				lines: [
-					["good", "Framey starts, and no plugin runs"],
-					["good", "Then remove the one in the way"],
-					["good", "Nothing is deleted"],
-					["ask", T("ease.window_closes")],
+					["good", T("hs.framey_starts_and_no_plugin_runs")],
+					["good", T("hs.then_remove_the_one_in_the_way")],
+					["good", T("hs.nothing_is_deleted")],
+					["ask", T("press.opens_again")],
 				],
-				doing: "Framey is starting again…",
-				after: T("ease.window_closes"),
+				doing: T("hs.framey_is_starting_again"),
+				after: T("press.opens_again"),
 			},
-			"Developer mode": {
+			dev: {
+				name: T("hs.developer_mode"),
 				method: "dev_mode",
 				now: devNow,
 				lines: [
-					["good", "A page to look inside Framey and Steam"],
-					["ask", "Plugins may use simple web links (http)"],
-					["ask", "Its file opens more of Steam to plugins"],
-					["bad", "You can try builds nobody has checked yet"],
-					["ask", "You can show Valve's unfinished menus"],
+					["good", T("hs.a_page_to_look_inside_framey_and_steam")],
+					["ask", T("hs.plugins_may_use_simple_web_links_http")],
+					["ask", T("hs.its_file_opens_more_of_steam_to_plugins")],
+					["bad", T("hs.you_can_try_builds_nobody_has_checked_yet")],
+					["ask", T("hs.you_can_show_valves_unfinished_menus")],
 				],
-				doing: "Changing…",
+				more: T("hs.others_can_read_or_change_what_comes_over_a_simple"),
+				doing: T("hs.changing"),
 			},
 		};
-		const aboutSwitch = (name, wrong = "") => {
-			const { lines, now } = SWITCHES[name],
+		const aboutSwitch = which => {
+			const { name, lines, more, now } = SWITCHES[which],
 				on = now(),
 				back = () => advanced();
 			show(
@@ -519,28 +559,24 @@
 					top(back, name),
 					add(
 						node("fyh-about"),
-						card({ status: on ? "good" : "soft", label: on ? "It is on" : "It is off", lines }),
-						name === "Developer mode" &&
-							node(
-								"fyh-text fyh-soft",
-								"Others can read or change what comes over a simple link. You do not need this to make a plugin.",
-							),
+						card({ status: on ? "good" : "soft", label: on ? T("hs.it_is_on") : T("hs.it_is_off"), lines }),
+						more && node("fyh-text fyh-soft", more),
 					),
-					foot(
-						act(on ? "Turn off" : "Turn on", () => turn(name, !on), "fyh-hand"),
-						wrong && said(wrong, "bad"),
-					),
+					foot(act(on ? T("hs.turn_off") : T("hs.turn_on"), () => turn(which, !on), "fyh-hand")),
 				],
 				back,
 			);
 		};
-		const turn = (name, on) => {
-			const { method, doing, after } = SWITCHES[name];
+		const turn = (which, on) => {
+			const { name, method, doing, after } = SWITCHES[which];
 			const item = { name, icon: "sliders" },
 				back = () => advanced();
 			const here = after
-				? show([top(back, "Advanced"), about(item, 0, doing, "soft", node("fyh-text fyh-soft", after)), foot()], back)
-				: working("Advanced", item, 0, doing, back).at;
+				? show(
+						[top(back, T("hs.advanced")), about(item, 0, doing, "soft", node("fyh-text fyh-soft", after)), foot()],
+						back,
+					)
+				: working(T("hs.advanced"), item, 0, doing, back).at;
 			return call(method, on).then(reply => {
 				if (reply.error) {
 					const wrong = failure(reply);
@@ -549,7 +585,7 @@
 								name,
 								wrong,
 								() => advanced(),
-								() => turn(name, on),
+								() => turn(which, on),
 							)
 						: tell(name, wrong);
 				}
@@ -561,16 +597,16 @@
 			at("help");
 			show(
 				[
-					top(home, "Help"),
+					top(home, T("hs.help")),
 					add(
 						node("fyh-about"),
-						node("fyh-long", "Framey writes the report for you."),
-						node("fyh-text fyh-soft", "You can read and change it first. Nothing is sent until you send it."),
+						node("fyh-long", T("hs.framey_writes_the_report_for_you")),
+						node("fyh-text fyh-soft", T("hs.you_can_read_and_change_it_first")),
 						steamNews() && node("fyh-text fyh-why fyh-ask", steamNews()),
 					),
 					foot(
-						act("Report a problem", () => reportProblem("", "settings_support"), "fyh-go"),
-						act("Status", () => framey.open("#settings:support")),
+						act(T("hs.report_a_problem"), () => reportProblem("", "settings_support"), "fyh-go"),
+						act(T("hs.status"), () => framey.open("#settings:support")),
 					),
 				],
 				home,
