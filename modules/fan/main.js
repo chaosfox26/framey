@@ -6,8 +6,8 @@ const PER_PAGE = 4;
 const PER_PAGE_WARNED = 3;
 const REFRESH = 2000;
 const SWITCHING = 15000;
-/* All that this page says in English, by key. locales/de.json has the same keys in German. A text that is missing there,
-   or a file that is missing, stays English. These texts are about heat: a translation keeps every number and every "not". */
+/* All that this page says in English, by key. locales/de.json has the same keys in German. A text that is missing or empty
+   there, or a file that is missing, stays English. These texts are about heat: a translation keeps every number and every "not". */
 const INSTALL = "Run Install / Update in the Framey App";
 const WORDS = {
 	/* What is wrong, and what to do: one pair for each code in backend.py's notices(). */
@@ -132,8 +132,8 @@ const language = String((window.FY_RUNTIME || {}).lang || "")
 	.split("-")[0];
 let translated = false;
 const say = (key, gaps = {}) => {
-	const chosen = translated ? api.t(key, gaps) : key;
-	return chosen !== key ? chosen : WORDS[key].replace(/\{(\w+)\}/g, (gap, name) => gaps[name] ?? gap);
+	const chosen = translated ? api.t(key, gaps).trim() : "";
+	return chosen && chosen !== key ? chosen : WORDS[key].replace(/\{(\w+)\}/g, (gap, name) => gaps[name] ?? gap);
 };
 /* How serious each notice is. */
 const NOTICES = {
@@ -344,11 +344,12 @@ const openPage = (box, api) => {
 		pending = null,
 		asking = false,
 		closed = false,
-		update = () => {};
-	const own = { kind: "one", cfg: { floor: 60, ceil: 98, t0: 30, t1: 75, s: 0 }, points: [], floor: null };
+		update = () => {},
+		again = () => {};
+	/* What the editor holds. point is the chosen point of the curve. */
+	const own = { kind: "one", cfg: { floor: 60, ceil: 98, t0: 30, t1: 75, s: 0 }, points: [], floor: null, point: 0 };
 	const card = node("fan-card");
 	card.setAttribute("role", "group");
-	card.setAttribute("aria-label", say("now"));
 	const body = node("fan-body");
 	body.style.cssText = "flex:1;min-height:0;display:flex;flex-direction:column";
 	const style = document.createElement("style");
@@ -386,6 +387,7 @@ const openPage = (box, api) => {
 			notice.dataset.notice = codes[0];
 			kids.push(notice);
 		}
+		card.setAttribute("aria-label", say("now"));
 		card.replaceChildren(...kids);
 	};
 	let drawn = "";
@@ -402,7 +404,8 @@ const openPage = (box, api) => {
 		silent = !!reply.error;
 		if (!silent) {
 			state = settle(reply);
-			if (!known && !state.applied.stock) startFrom(state.applied);
+			/* The editor begins with what runs now, unless somebody has already begun to set values in it. */
+			if (!known && !state.applied.stock && again !== editor) startFrom(state.applied);
 			known = true;
 			if (pending && (same(pending.profile, state.applied) || isRefusal(state))) pending = null;
 		}
@@ -452,10 +455,23 @@ const openPage = (box, api) => {
 		}
 	};
 
-	const show = (redraw, ...kids) => {
+	/* redraw brings the values of this screen up to date, and repeat draws the whole screen again. */
+	const show = (redraw, repeat, ...kids) => {
 		body.replaceChildren(...kids);
 		update = redraw;
+		again = repeat;
 		redraw();
+	};
+	/* Other words, and nothing else: the same screen, the values that were set, a switch under way and the selected
+	   button stay. The button is found by its place, because its name is one of the words. */
+	const reword = () => {
+		if (closed) return;
+		const controls = () => [...body.querySelectorAll(".fan-b,.fan-slide")];
+		const selected = controls().indexOf(document.activeElement);
+		drawn = "";
+		again();
+		paint();
+		if (selected >= 0) controls()[selected]?.focus({ preventScroll: true });
 	};
 
 	/* Runs change, which draws the list again. If the selected button is gone, "Make your own" is selected: it cannot
@@ -503,7 +519,7 @@ const openPage = (box, api) => {
 		const rows = state.profiles
 			.slice(page * count, (page + 1) * count)
 			.map((p, i) => profileRow(p, i, () => confirmRemove(p, first)));
-		const foot = node("fan-foot", act(say("make"), editor));
+		const foot = node("fan-foot", act(say("make"), openEditor));
 		if (pages > 1) {
 			const before = iconButton("back", say("page.before"), () => profiles((page - 1) * count)),
 				after = iconButton("next", say("page.after"), () => profiles((page + 1) * count));
@@ -516,6 +532,7 @@ const openPage = (box, api) => {
 				if (JSON.stringify(state.profiles) !== listed || perPage() !== count) return keepFocus(() => profiles(first));
 				rows.forEach(r => r.redraw());
 			},
+			() => profiles(first),
 			node("fan-rows", ...rows.map(r => r.row)),
 			foot,
 		);
@@ -523,6 +540,7 @@ const openPage = (box, api) => {
 	const confirmRemove = (p, first) =>
 		show(
 			() => {},
+			() => confirmRemove(p, first),
 			node(
 				"fan-row",
 				node("fan-words", node("fan-name", say("remove.ask", { name: p.name })), node("fan-soft", say("remove.keeps"))),
@@ -547,12 +565,16 @@ const openPage = (box, api) => {
 		} else if (kind === "rising" && cfg.floor === cfg.ceil)
 			cfg.floor = own.floor !== null && own.floor < cfg.ceil ? own.floor : Math.max(LIMITS.speed[0], cfg.ceil - 30);
 		own.kind = kind;
-		editor();
+		openEditor();
 	};
 	const nextName = () => {
 		let i = 1;
 		while (state.profiles.some(p => p.name === "Custom " + i)) i++;
 		return "Custom " + i;
+	};
+	const openEditor = () => {
+		own.point = 0;
+		editor();
 	};
 	const editor = () => {
 		card.style.display = "none";
@@ -596,7 +618,7 @@ const openPage = (box, api) => {
 			main.redraw();
 		};
 		const main = own.kind === "curve" ? curve(() => redraw()) : lines(() => redraw());
-		show(redraw, kinds, ...main.nodes, node("fan-foot", use, save, said));
+		show(redraw, editor, kinds, ...main.nodes, node("fan-foot", use, save, said));
 	};
 
 	const lines = changed => {
@@ -659,8 +681,7 @@ const openPage = (box, api) => {
 		const [slow, fast] = LIMITS.speed;
 		const x = heat => left + ((heat - LIMITS.coolest) * (right - left)) / 70;
 		const y = speed => bottom - ((speed - slow) * (bottom - top)) / (fast - slow);
-		let chosen = 0,
-			held = false;
+		let held = false;
 		const svg = shape("svg", { viewBox: [0, 0, W, H].join(" "), class: "fan-graph", role: "img" });
 		svg.setAttribute("aria-label", say("graph"));
 		const put = (...args) => {
@@ -696,12 +717,12 @@ const openPage = (box, api) => {
 			dots.forEach((dot, i) => {
 				dot.setAttribute("cx", x(points[i][0]));
 				dot.setAttribute("cy", y(points[i][1]));
-				dot.setAttribute("r", i === chosen ? 17 : 12);
-				dot.setAttribute("stroke-width", i === chosen ? 5 : 0);
+				dot.setAttribute("r", i === own.point ? 17 : 12);
+				dot.setAttribute("stroke-width", i === own.point ? 5 : 0);
 			});
-			count.textContent = say("point", { n: chosen + 1, all: points.length });
-			heatText.textContent = degrees(points[chosen][0]);
-			speedText.textContent = percent(points[chosen][1]);
+			count.textContent = say("point", { n: own.point + 1, all: points.length });
+			heatText.textContent = degrees(points[own.point][0]);
+			speedText.textContent = percent(points[own.point][1]);
 			heatLine.style.display = state.temp === null ? "none" : "";
 			if (state.temp !== null) {
 				const at = x(clamp(state.temp, LIMITS.coolest, 95));
@@ -715,7 +736,7 @@ const openPage = (box, api) => {
 			const far = points.map(([t, v]) => Math.hypot(x(t) - at.x, y(v) - at.y));
 			const nearest = far.indexOf(Math.min(...far));
 			if (far[nearest] > 60) return;
-			chosen = nearest;
+			own.point = nearest;
 			held = true;
 			svg.setPointerCapture(ev.pointerId);
 			changed();
@@ -724,18 +745,18 @@ const openPage = (box, api) => {
 			if (!held) return;
 			const at = pointer(ev);
 			const heat = LIMITS.coolest + ((at.x - left) * 70) / (right - left);
-			movePoint(points, chosen, heat, slow + ((bottom - at.y) * (fast - slow)) / (bottom - top));
+			movePoint(points, own.point, heat, slow + ((bottom - at.y) * (fast - slow)) / (bottom - top));
 			changed();
 		};
 		svg.onpointerup = svg.onpointercancel = () => {
 			held = false;
 		};
 		const pick = by => () => {
-			chosen = (chosen + by + points.length) % points.length;
+			own.point = (own.point + by + points.length) % points.length;
 			changed();
 		};
 		const nudge = (heat, speed) => () => {
-			movePoint(points, chosen, points[chosen][0] + heat, points[chosen][1] + speed);
+			movePoint(points, own.point, points[own.point][0] + heat, points[own.point][1] + speed);
 			changed();
 		};
 		const steps = node(
@@ -778,22 +799,18 @@ const openPage = (box, api) => {
 		seen.disconnect();
 	};
 	seen.observe(box);
-	return close;
+	return { close, reword };
 };
 
-let closePage = () => {},
-	drawPage = () => {};
+let opened = null;
 const api = Framey.register({
 	render(box, own) {
-		drawPage = () => {
-			closePage();
-			box.replaceChildren();
-			closePage = openPage(box, own);
-		};
-		drawPage();
+		opened?.close();
+		box.replaceChildren();
+		opened = openPage(box, own);
 	},
 	dispose() {
-		closePage();
+		opened?.close();
 	},
 });
 /* The page does not wait for its German words: what it says about the fan is there at once, in English if need be. */
@@ -801,7 +818,7 @@ if (LANGUAGES.includes(language) && api.i18n)
 	api.i18n.load(language).then(found => {
 		if (!found) return;
 		translated = true;
-		drawPage();
+		opened?.reword();
 	});
 
 /* Says a serious fault out loud when Framey starts, because a SteamOS update can cause one and the

@@ -172,7 +172,7 @@ test("a check that failed for a longer reason gets a screen where all of it can 
 	const env = await open(t, { loader_check: { loader: { state: "error", msg: "network error: made-up" } } });
 	await env.press("Settings");
 	await env.press("Check for updates");
-	assert.match(env.said(), /Framey could not reach the internet\. Check your connection\./);
+	assert.match(env.said(), /Framey has no internet\. Check your connection\./);
 	assert.equal(env.find("Check for updates"), undefined, "not squeezed in beside that button");
 	env.replies.loader_check = { loader: { state: "current" } };
 	await env.press("Try again");

@@ -43,6 +43,9 @@ const __FY = (() => {
 		console.warn("Framey: window.Framey already defined; not injecting");
 		return null;
 	}
+	/* Framey's own files ask core.FONT. bar.js and fy-rescue.js run on their own and hold the same list. A font of
+	   Steam's is not in it: Steam's bar would get it and Framey's window not. */
+	const FONT = '"Noto Sans",system-ui,sans-serif';
 	const fyCall = window.fyCall;
 
 	const serializeJSON = JSON.stringify;
@@ -123,7 +126,8 @@ const __FY = (() => {
 		m.dataset.fy = "";
 		m.setAttribute("role", "alert");
 		m.style.cssText =
-			"position:fixed;top:11px;right:11px;z-index:99999;background:#101018;color:#fff;border-radius:14px;padding:14px 24px;font:20px sans-serif";
+			"position:fixed;top:11px;right:11px;z-index:99999;background:#101018;color:#fff;border-radius:14px;padding:14px 24px;font:20px " +
+			FONT;
 		m.textContent = "Framey could not start safely";
 		document.body.append(m);
 		return null;
@@ -458,7 +462,7 @@ const __FY = (() => {
 			}
 			while (toastBox.childElementCount >= 4) toastBox.firstElementChild.remove();
 			const t = el(
-				'background:#1d1d2b;color:#fff;border:3px solid #33334a;border-radius:22px;padding:14px 24px;font:22px "Motiva Sans","Noto Sans",sans-serif',
+				"background:#1d1d2b;color:#fff;border:3px solid #33334a;border-radius:22px;padding:14px 24px;font:22px " + FONT,
 				String(text).slice(0, 200),
 			);
 			toastBox.append(t);
@@ -474,6 +478,7 @@ const __FY = (() => {
 	const K = {
 		/* The same words in the chosen language, once fy-said.js is there. Whoever shows Framey's own words asks here. */
 		say: words => words,
+		FONT,
 		call: (method, arg) => send("_core", method, arg, TOK, "_core"),
 		post: (method, arg) => post(method, arg, TOK, "_core"),
 		pending: () => Object.keys(calls).length,
@@ -535,7 +540,8 @@ const __FY = (() => {
 			return;
 		}
 		const box = (rescue = el(
-			'position:fixed;left:11px;bottom:11px;z-index:99999;box-sizing:border-box;width:440px;max-width:calc(100vw - 22px);padding:8px 10px;border-radius:24px;background:#101018;color:#fff;font:20px/26px "Motiva Sans","Noto Sans",sans-serif',
+			"position:fixed;left:11px;bottom:11px;z-index:99999;box-sizing:border-box;width:440px;max-width:calc(100vw - 22px);padding:8px 10px;border-radius:24px;background:#101018;color:#fff;font:20px/26px " +
+				FONT,
 		));
 		box.setAttribute("role", "alert");
 		const said = el("padding:0 8px;height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis");

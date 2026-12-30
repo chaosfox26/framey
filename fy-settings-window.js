@@ -45,7 +45,7 @@
 			col(auto.failed ? WARN : GREY, auto.text),
 			parts.pref(T("s.notify_loader"), "notify_loader", prefs.notify_loader === true),
 			parts.pref(T("s.notify_plugins"), "notify_plugins", prefs.notify_plugins === true),
-			developer && row(T("s.dev_open"), T("s.dev_sub"), parts.developer),
+			developer && parts.developer && row(T("s.dev_open"), T("s.dev_sub"), parts.developer),
 			about(
 				T("s.safe_about"),
 				onOff(state.safe === true),

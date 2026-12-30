@@ -481,6 +481,12 @@
 			const all = [
 				change("plain", plainNow() ? T("hs.on_no_plugin_runs") : T("hs.when_one_gets_in_the_way"), 0, "undo"),
 				change("dev", devNow() ? T("hs.on") : T("hs.for_makers_tools_and_web_links"), 1, "code"),
+				devNow() &&
+					row(
+						{ name: T("hs.developer_tools"), sub: T("hs.look_inside_and_reload"), icon: "code", plain: true },
+						2,
+						() => (framey.dev ? framey.open("#developer") : advanced(page, T("hs.restart_framey_to_open_them"))),
+					),
 				/* Makers tell people to paste their link in Settings, so the way there starts here too. */
 				own &&
 					row({ name: T("hs.add_a_plugin"), sub: T("hs.from_a_file_or_a_link"), icon: "link", plain: true }, 2, () =>
@@ -490,7 +496,7 @@
 				link(T("hs.plugin_tools"), T("hs.versions_order_and_repair"), "sliders", "#modules", 0),
 				link(T("hs.memory"), T("hs.how_many_plugins_run_at_once"), "memory", "#settings:worker", 1),
 				link(T("hs.upkeep_checks"), T("hs.is_a_plugin_still_looked_after"), "clock", "#settings:maintenance", 2),
-				link(T("hs.more_settings"), T("hs.news_and_tools"), "sliders", "#settings:preferences", 3),
+				link(T("hs.more_settings"), T("hs.news_about_updates"), "sliders", "#settings:preferences", 3),
 			].filter(Boolean);
 			const count = Math.ceil(all.length / PER_PAGE),
 				page = Math.max(0, Math.min(Number(from) || 0, count - 1));

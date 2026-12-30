@@ -6,7 +6,7 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.controls) return;
 	const css = `
-.fy-ly{position:absolute;inset:0;z-index:3;box-sizing:border-box;display:flex;flex-direction:column;padding:12px 26px;background:#101018;color:#fff;font:400 20px/1.35 "Motiva Sans","Noto Sans",system-ui,sans-serif;overflow:hidden;outline:0!important}
+.fy-ly{position:absolute;inset:0;z-index:3;box-sizing:border-box;display:flex;flex-direction:column;padding:12px 26px;background:#101018;color:#fff;font:400 20px/1.35 ${core.FONT};overflow:hidden;outline:0!important}
 .fy-ly[data-fy-small]{padding:8px 14px}
 .fy-ly[data-fy-small] .fy-ly-i{width:64px}
 .fy-ly[data-fy-alone]{position:fixed;left:max(0px,calc(50% - 280px));right:auto;top:11px;bottom:auto;width:min(560px,100%);height:min(520px,calc(100% - 22px));border-radius:32px;box-shadow:0 12px 36px #0006}

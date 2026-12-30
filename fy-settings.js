@@ -342,7 +342,8 @@
 						const parts = workerBox();
 						return parts.length ? parts : [col(GREY, T("s.memory_none"))];
 					},
-					developer: lazyDev,
+					/* Advanced in the Framey window has the way in. Without that page, this one is the only one left. */
+					developer: privateApi.shell.hasHome() ? null : lazyDev,
 					openPanel: openPanelStatus,
 					reload: reloadPlugins,
 					repair: repairSettings,

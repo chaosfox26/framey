@@ -126,8 +126,8 @@ This is about Framey only. **Plugin test versions**, below it on the same page, 
 | Advanced > Memory | How many plugins may run their background part at once, 1 to 3. |
 | Advanced > Upkeep checks | Whether to look up if a plugin's project is still active. |
 | Advanced > Start without plugins | See [When something goes wrong](#when-something-goes-wrong). |
-| Advanced > Developer mode | More tools for people who make plugins. It also lets every plugin use simple web links (http), where others on the way can read or change what comes through, and opens the Steam pages listed in its file to them. You do not need it to make a plugin. |
-| Advanced > More settings | News, language and the developer tools. |
+| Advanced > Developer mode | More tools for people who make plugins. While it is on, **Developer tools** is right under it. It also lets every plugin use simple web links (http), where others on the way can read or change what comes through, and opens the Steam pages listed in its file to them. You do not need it to make a plugin. |
+| Advanced > More settings | News about updates, and what the two switches do. |
 | Help | Write a problem report, or see Framey's status. |
 
 **Upkeep** shows one of these for each plugin: Archived, Unmaintained (declared), Recent activity, No recent activity, or Unknown. It is information only. An old project is not necessarily an abandoned one, and Framey never blocks a plugin because of it.

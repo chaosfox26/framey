@@ -21,7 +21,7 @@
 	style.textContent = `
 ${TRAY}{height:72px!important;border-radius:26px!important;padding:4px!important;background:#101018!important;box-shadow:0 5px 14px #0006!important;overflow:visible!important}
 ${TRAY}>:not(.fy-launcher){display:none!important}
-.fy-launcher{display:none;position:relative;align-items:stretch;justify-content:center;gap:${GAP}px;width:100%;height:${SLOT}px;font:600 19px/1.3 "Motiva Sans","Noto Sans",system-ui,sans-serif}
+.fy-launcher{display:none;position:relative;align-items:stretch;justify-content:center;gap:${GAP}px;width:100%;height:${SLOT}px;font:600 19px/1.3 ${core.FONT}}
 ${TRAY} .fy-launcher{display:flex}
 .fy-launcher[data-phase="opening"]{animation:fy-tray-open 160ms ease-out both}
 .fy-launcher [role="button"]{flex:none;width:${SLOT}px;height:${SLOT}px;justify-content:center;padding:0;border:3px solid transparent;border-radius:22px;background:none;color:#fff;filter:none!important;outline:0!important;user-select:none}

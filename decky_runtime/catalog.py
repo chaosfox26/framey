@@ -1,6 +1,7 @@
 """The Decky Store page's service: browse the public list, inspect a package, start an import."""
 
 import asyncio
+import errno
 import hashlib
 import hmac
 import json
@@ -190,6 +191,9 @@ def package_entries(archive):
     return {"/".join(parts): info for parts, is_dir, _, info in layout if not is_dir}
 
 
+READ_FAILED = "The downloaded package could not be read. Nothing was changed. Try again."
+
+
 def inspect_archive(data, expected_hash, platform="linux-aarch64"):
     if not isinstance(expected_hash, str) or not HEX.fullmatch(expected_hash):
         raise CatalogError("bad_hash", "Choose a version with a valid catalog checksum")
@@ -348,7 +352,10 @@ def _inspect(file, size, platform, right=""):
         EOFError,
         NotImplementedError,
         zlib.error,
-    ):
+    ) as error:
+        # A package can also name a place that no file has (EINVAL). Any other read error is not its fault.
+        if isinstance(error, OSError) and error.errno != errno.EINVAL:
+            raise CatalogError("read_failed", READ_FAILED) from error
         raise CatalogError(
             "bad_archive", "The archive could not be inspected safely within its limits"
         )
@@ -776,7 +783,9 @@ class CatalogService(DeckyCatalog):
         """Bring the programs that the package lacks: {path: file} and their fingerprints, mostly none."""
         try:
             seen = await finish(asyncio.to_thread(inspect_archive, file, digest))
-        except CatalogError:
+        except CatalogError as error:
+            if error.code == "read_failed":
+                raise
             return {}, []  # The import itself reads the package again, and says what is wrong.
         needs, shown = seen["programs"]["needs"], arg.get("programs")
         # The yes names each program that the person was shown. It counts for no other one.

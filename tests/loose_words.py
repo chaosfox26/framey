@@ -105,7 +105,7 @@ def js_tokens(source):
 
 WORD = re.compile(r"[A-Za-z][a-z']+")
 CSS = re.compile(
-    r"(^|[;{])\s*-{0,2}[a-z][a-z-]*\s*:\s*[^\s;][^;]*(;|$|\})|^[^A-Z;]*:[^A-Z;]*;[^A-Z]*$"
+    r",sans-serif$|(^|[;{])\s*-{0,2}[a-z][a-z-]*\s*:\s*[^\s;][^;]*(;|$|\})|^[^A-Z;]*:[^A-Z;]*;[^A-Z]*$"
     r"|\d(px|em|vw|vh|deg|ms|fr)\b|\bpadding-box\b|\blinear$"
 )
 CODE = re.compile(

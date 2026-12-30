@@ -463,7 +463,7 @@ test("a check without a network says all of it", async ({ page }) => {
 	await press(page, "Check for updates");
 	/* It fits beside the button, which now says "Check again", so it needs no screen of its own. */
 	const said = page.locator(".fyh-said");
-	await expect(said).toHaveText("Framey could not reach the internet. Check your connection.");
+	await expect(said).toHaveText("Framey has no internet. Check your connection.");
 	expect(await said.evaluate(e => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
 	expect(await said.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
 	await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
@@ -498,7 +498,7 @@ const twice = async (page, name, part) => {
 for (const [name, method] of [
 	[/^Remove/, "uninstall"],
 	[/^Go back a version/, "rollback"],
-	["Use the older one", "loader_update"],
+	[/^Use (the older one|older)$/, "loader_update"], // The short word is there when the line beside it needs the room.
 ])
 	test("a double press does not answer the question it opens: " + method, async ({ page }) => {
 		await open(page);

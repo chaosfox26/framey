@@ -431,7 +431,9 @@
 		const draw = r => {
 			const b = mk(
 				"div",
-				"background:#101018;color:#fff;border-radius:22px;padding:10px 18px;font:20px/26px sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.5)",
+				"background:#101018;color:#fff;border-radius:22px;padding:10px 18px;font:20px/26px " +
+					privateApi.FONT +
+					";box-shadow:0 4px 18px rgba(0,0,0,.5)",
 			);
 			b.dataset.fy = r.pid;
 			b.setAttribute("role", "status");

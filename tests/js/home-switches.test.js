@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { open, settle, prefs, watchPresses } = require("./home-fixture");
 
+const TOOLS = ["fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-settings.js", "fy-dev-window.js", "fy-dev.js"];
 const state = (safe, dev) => ({ order: [], hidden: [], safe, prefs: { ...prefs, safe, dev: { enabled: dev } } });
 const asked = (env, method) => env.calls.filter(c => c.method === method).map(c => c.arg);
 const byHand = async (env, name, role) => {
@@ -181,4 +182,47 @@ test("coming back to Advanced shows the page that was left", async t => {
 	env.window.Framey.open("#home");
 	await settle();
 	assert.match(env.said(), /Upkeep checks/);
+});
+
+const rowsShown = env => [...env.box().querySelectorAll(".fyh-row .fyh-open")].map(e => e.getAttribute("aria-label").split(",")[0]);
+const DEV = { state_get: state(false, true), dev_status: { enabled: true, exposure: { state: "loopback" }, hot: [] } };
+
+test("Developer tools is right under its switch while developer mode is on, and nowhere while it is off", async t => {
+	const off = await advanced(t);
+	assert.deepEqual(rowsShown(off).slice(0, 3), ["Start without plugins", "Developer mode", "Add a plugin"]);
+	await off.press("Next page");
+	assert.ok(!off.find(/^Developer tools/));
+	const on = await advanced(t, DEV);
+	assert.deepEqual(rowsShown(on), ["Start without plugins", "Developer mode", "Developer tools", "Add a plugin"]);
+});
+
+test("one press opens the tools, and Back leads to Advanced again", async t => {
+	const env = await advanced(t, DEV);
+	TOOLS.forEach(env.load);
+	await env.press(/^Developer tools/);
+	const panel = env.document.querySelector(".fy-panel");
+	assert.match(panel.textContent, /Run diagnostics/);
+	const back = [...panel.querySelectorAll('[role="button"]')].find(e => (e.getAttribute("aria-label") || e.textContent) === "Back");
+	assert.ok(back, "a way back");
+	back.click();
+	await settle();
+	assert.ok(env.find("Developer mode", "switch"), "the page they came from");
+	assert.ok(env.find(/^Developer tools/));
+});
+
+test("tools that did not load say so on the page, and the row stays", async t => {
+	const env = await advanced(t, DEV);
+	await env.press(/^Developer tools/);
+	assert.match(env.said(), /Restart Framey to open them/);
+	assert.ok(env.find(/^Developer tools/));
+});
+
+test("there is one way to the tools: More settings has none beside it", async t => {
+	const env = await advanced(t, DEV);
+	TOOLS.forEach(env.load);
+	env.window.Framey.open("#settings:preferences");
+	await settle();
+	const labels = [...env.document.querySelectorAll('.fy-panel [role="button"]')].map(e => e.textContent);
+	assert.ok(labels.some(text => /About developer mode/.test(text)), labels.join(" | "));
+	assert.ok(!labels.some(text => /^Developer tools/.test(text)));
 });

@@ -65,8 +65,8 @@ class Record:
     def __init__(self, ctx):
         self.ctx, self.host = ctx, ctx.host
         self.after = None
-        # How the last "Update 3" ended, {"id", "results"}, until a window says that it has heard it.
-        self.batch = None
+        # How the last "Update 3" ended, and what was installed then, until a window says that it has heard it.
+        self._batch = None
 
     def store(self, mutate):
         host = self.host
@@ -141,12 +141,42 @@ class Record:
             and not self._has(pid, r.get("latest"))
         }
 
-    def _has(self, pid, latest):
-        """An update that arrived another way, such as from the Store, is no news any more."""
+    def _package(self, pid):
+        """The commit or fingerprint of what is installed, "" when nothing says it."""
         receipt = read_receipt(self.host.PLUGINS / pid) or {"source": {}}
         decky = read_decky_receipt(self.host.PLUGINS / pid) or {}
-        have = self.ctx.sha(pid) or receipt["source"].get("commit") or decky.get("hash") or ""
+        return self.ctx.sha(pid) or receipt["source"].get("commit") or decky.get("hash") or ""
+
+    def _has(self, pid, latest):
+        """An update that arrived another way, such as from the Store, is no news any more."""
+        have = self._package(pid)
         return bool(have) and have[:7] == latest
+
+    def _installed(self, results):
+        """{id: (version, package)} for the plugins of these results that are there."""
+        versions = {m["id"]: m.get("version", "") for m in self.host.manifests()}
+        ids = [x["id"] for x in results if x["id"] in versions]
+        return {pid: (versions[pid], self._package(pid)) for pid in ids}
+
+    def keep_batch(self, number, results):
+        """For the next window, when the one that asked is closed before the end."""
+        self._batch = {"id": number, "results": results, "then": self._installed(results)}
+
+    def late_batch(self, heard=None):
+        """What keep_batch() kept, {"id", "results"}, or None once a window has heard it.
+
+        A plugin that was not updated then, but was since, or is gone, is no news any more."""
+        kept = self._batch
+        if not kept or heard == kept["id"]:
+            self._batch = None
+            return None
+        then, now = kept["then"], self._installed(kept["results"])
+        results = [
+            x
+            for x in kept["results"]
+            if x["state"] in ("ok", "current") or then.get(x["id"]) == now.get(x["id"])
+        ]
+        return {"id": kept["id"], "results": results} if results else None
 
     def waiting(self, state=None):
         """The plugins that have an update, and whether Framey itself has one."""

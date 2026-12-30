@@ -7,7 +7,9 @@
 	const MUTED = "#b8b8cc";
 	const TONES = { soft: MUTED, text: "#fff", good: GOOD, bad: BAD, up: UP, warn: WARN };
 	const FIELD =
-		"box-sizing:border-box;width:100%;min-height:48px;border:2px solid #70708b;border-radius:12px;background:#1a1a28;color:#fff;font:20px sans-serif;padding:10px 12px;margin-top:6px;caret-color:#8fb0ff";
+		"box-sizing:border-box;width:100%;min-height:48px;border:2px solid #70708b;border-radius:12px;background:#1a1a28;color:#fff;font:20px " +
+		core.FONT +
+		";padding:10px 12px;margin-top:6px;caret-color:#8fb0ff";
 	const COPY = ";white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.25";
 	const BREAK = /[\r\n\u2028\u2029]/;
 	/* The panel is too narrow for a long name, so the button says what it does and its label keeps the name. */

@@ -99,7 +99,7 @@ Your plugin's own log is on the headset at `~/.local/state/framey/lamp/plugin.lo
 journalctl --user -u framey.service -n 100 --no-pager
 ```
 
-**Reload by itself.** For a plugin in the test room, use **Change it > Reload when I save**. For one among your other plugins, turn on **Settings > Advanced > Developer mode**, then open **More settings > Developer tools** there and turn on hot reload for your plugin. Hot reload switches off after an hour without changes.
+**Reload by itself.** For a plugin in the test room, use **Change it > Reload when I save**. For one among your other plugins, turn on **Settings > Advanced > Developer mode**, then open **Developer tools** right under it and turn on hot reload for your plugin. Hot reload switches off after an hour without changes.
 
 ## What the example shows
 

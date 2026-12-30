@@ -134,7 +134,7 @@
 	const windowStyle = () => {
 		const style = element("style");
 		style.textContent = `
-.fy-report-window{width:${WIDTH}px!important;max-height:${HEIGHT}px!important;padding:12px 18px!important;border:0!important;border-radius:32px!important;background:#101018!important;font:400 20px/1.4 "Motiva Sans","Noto Sans",system-ui,sans-serif!important}
+.fy-report-window{width:${WIDTH}px!important;max-height:${HEIGHT}px!important;padding:12px 18px!important;border:0!important;border-radius:32px!important;background:#101018!important;font:400 20px/1.4 ${core.FONT}!important}
 .fy-report-window h2{font-size:26px!important;font-weight:600}
 .fy-report-window button{min-height:64px!important;min-width:64px;padding:0 22px!important;border:3px solid transparent!important;border-radius:22px!important;background:#1d1d2b!important;font-size:20px!important;outline:0}
 .fy-report-window button[data-main]{background:#4168d8!important}
@@ -203,7 +203,9 @@
 		);
 		const dialog = element(
 			"section",
-			"box-sizing:border-box;width:520px;max-width:100%;height:calc(100vh - 22px);max-height:620px;overflow:hidden;display:flex;flex-direction:column;gap:6px;background:#000;color:#fff;border:2px solid #ff35c8;border-radius:16px;padding:10px;font:20px/1.35 sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.4)",
+			"box-sizing:border-box;width:520px;max-width:100%;height:calc(100vh - 22px);max-height:620px;overflow:hidden;display:flex;flex-direction:column;gap:6px;background:#000;color:#fff;border:2px solid #ff35c8;border-radius:16px;padding:10px;font:20px/1.35 " +
+				core.FONT +
+				";box-shadow:0 8px 28px rgba(0,0,0,.4)",
 		);
 		dialog.setAttribute("role", "dialog");
 		dialog.setAttribute("aria-modal", "true");

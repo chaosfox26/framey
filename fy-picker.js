@@ -75,7 +75,7 @@
 		const sheet = document.createElement("style");
 		style.style.display = "none";
 		sheet.textContent = `
-.fy-pick-window{padding:16px 22px!important;background:#101018!important;font:400 20px/1.35 "Motiva Sans","Noto Sans",system-ui,sans-serif!important}
+.fy-pick-window{padding:16px 22px!important;background:#101018!important;font:400 20px/1.35 ${privateApi.FONT}!important}
 .fy-pick-window [role="button"]{min-height:64px!important;min-width:64px!important;padding:0 23px!important;border:3px solid transparent!important;border-radius:22px!important;background:#1d1d2b!important;box-shadow:none!important;filter:none!important;outline:0!important}
 .fy-pick-window [role="button"].fy-p{background:#4168d8!important}
 .fy-pick-window [role="option"]{box-sizing:border-box;flex:none;height:64px!important;min-height:64px!important;margin:0!important;border:3px solid transparent!important;border-radius:22px!important;background:none!important;box-shadow:none!important;filter:none!important;outline:0!important}
@@ -137,7 +137,9 @@
 				return e;
 			};
 			const view = box(
-				"position:fixed;top:0;left:0;right:0;bottom:0;z-index:100000;box-sizing:border-box;padding:8px;background:#000;color:#fff;font:20px sans-serif;overflow:hidden;display:flex;flex-direction:column",
+				"position:fixed;top:0;left:0;right:0;bottom:0;z-index:100000;box-sizing:border-box;padding:8px;background:#000;color:#fff;font:20px " +
+					privateApi.FONT +
+					";overflow:hidden;display:flex;flex-direction:column",
 			);
 			const space = inWindow() ? WINDOW : SMALL;
 			if (space === WINDOW) {

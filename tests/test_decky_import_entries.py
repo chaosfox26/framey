@@ -1,5 +1,6 @@
 """What the import writes to the disk: only files that the package check has seen."""
 
+import errno
 import hashlib
 import io
 import json
@@ -11,9 +12,11 @@ import unittest
 import warnings
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fy_pkg
+import fy_update_sources
 from decky_runtime import catalog, importer
 
 BASE = (
@@ -119,6 +122,31 @@ class ImportedFiles(unittest.TestCase):
             )
         self.assertEqual(caught.exception.code, "bad_package")
         self.assertFalse(self.plugin.exists())
+
+    def failing(self, error):
+        """The code of an import whose package cannot be read, for this reason."""
+        with (
+            mock.patch.object(catalog, "package_entries", side_effect=error),
+            self.assertRaises(importer.ImportError) as caught,
+        ):
+            self.bring_in()
+        self.assertFalse(self.plugin.exists())
+        return caught.exception
+
+    def test_a_read_error_is_not_the_fault_of_the_package(self):
+        found = self.failing(OSError(errno.EIO, "made up"))
+        self.assertEqual(found.code, "read_failed")
+        self.assertIn("Try again", str(found))
+        self.assertNotIn(found.code, fy_update_sources.REFUSED)
+
+    def test_a_place_that_no_file_has_is_the_fault_of_the_package(self):
+        found = self.failing(OSError(errno.EINVAL, "made up"))
+        self.assertEqual(found.code, "bad_package")
+
+    def test_a_package_that_changed_on_its_way_may_be_fetched_again(self):
+        with self.assertRaises(importer.ImportError) as caught:
+            importer.import_plugin(packed(), "0" * 64, self.plugin, "decky-sample")
+        self.assertEqual(caught.exception.code, "digest_mismatch")
 
 
 if __name__ == "__main__":

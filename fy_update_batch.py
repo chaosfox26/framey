@@ -181,7 +181,7 @@ class Batch:
         await self.record.push(host.settings())
         number = secrets.token_hex(4)
         if keep:
-            self.record.batch = {"id": number, "results": results}
+            self.record.keep_batch(number, results)
         return {
             "batch": number,
             "results": results,

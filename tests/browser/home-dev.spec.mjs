@@ -1,6 +1,8 @@
 /* "Make your own": the line under Framey's first screens, and the cards behind it. */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test, expect } from "@playwright/test";
-import { backend, build, calls, close, fits, open, press, shot } from "./home-room.mjs";
+import { backend, build, calls, close, fits, instead, open, press, rebuilt, shot } from "./home-room.mjs";
 
 test.afterEach(close);
 
@@ -237,6 +239,45 @@ test("a message and a corner label show outside the page, and go away with it", 
 	await press(page, "Back");
 	await expect(page.getByText("Hello from the corner")).toHaveCount(0);
 });
+
+const speakGerman = async page => {
+	const words = readFileSync(resolve(import.meta.dirname, "../../words/de.json"), "utf8");
+	await backend.call("fixture_language", ["de", words]);
+	await page.evaluate(() => window.Framey._k("test-token").call("language_set", { code: "de" }));
+	await rebuilt;
+	await page.evaluate(() => window.Framey.open("#home"));
+	await expect(page.locator(".fyh-row").first()).toBeVisible();
+};
+for (const [language, speak, words] of [
+	["English", async () => {}, ["Settings", /^Advanced/, "Developer mode", /^Developer tools/, "Next page"]],
+	["German", speakGerman, ["Optionen", /^Erweitert/, "Entwicklermodus", /^Werkzeuge zum Entwickeln/, "Nächste Seite"]],
+])
+	test(
+		"in " + language + ", Developer tools fits right under its switch, and so do the pages after it",
+		async ({ page }) => {
+			const [settings, advanced, mode, tools, next] = words;
+			await open(page);
+			await speak(page);
+			instead.state_get = async () => {
+				const state = await backend.call("state_get");
+				return { ...state, prefs: { ...state.prefs, dev: { enabled: true } } };
+			};
+			await press(page, settings);
+			await press(page, advanced);
+			await expect(page.getByRole("switch", { name: mode })).toHaveAttribute("aria-checked", "true");
+			const names = await page
+				.locator(".fyh-row .fyh-open")
+				.evaluateAll(all => all.map(e => e.getAttribute("aria-label")));
+			expect(names[2]).toMatch(tools);
+			await page.mouse.move(2, 2);
+			await whole(page);
+			await shot(page, "tools-row-" + language);
+			await press(page, next);
+			await whole(page);
+			await press(page, next);
+			await whole(page);
+		},
+	);
 
 test("the switches for developer mode and for starting without plugins fit, and do what they say", async ({ page }) => {
 	await open(page);

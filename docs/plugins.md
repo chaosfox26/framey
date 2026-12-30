@@ -346,7 +346,7 @@ A reply is `{ok: true, available: true, source, data}`. A plugin may ask 10 time
 
 ### Controls and trusted input
 
-`api.ui` builds controls that take focus and respond to Enter and Space; sliders and lists also respond to the arrow keys. Each returns an element you append to `box`.
+`api.ui` builds controls that take focus and respond to Enter and Space; sliders and lists also respond to the arrow keys. Each returns an element you append to `box`. Their words are in Noto Sans, as in the rest of Framey's window; the list named Steam's own font first until 1.1, which the window does not have.
 
 | Control | Options |
 |---|---|
@@ -734,7 +734,7 @@ Framey is failure containment, not a security sandbox. Treat any installed plugi
 
 ## Developer tools
 
-Developer mode is switched on in **Settings > Advanced > Developer mode**, or by the file `~/.config/framey/developer` (a JSON object, may be `{}`). A file that cannot be parsed, or is over 4 KB, still switches developer mode on, and its `targets` are then ignored. It adds the **Developer** page and enables:
+Developer mode is switched on in **Settings > Advanced > Developer mode**, or by the file `~/.config/framey/developer` (a JSON object, may be `{}`). A file that cannot be parsed, or is over 4 KB, still switches developer mode on, and its `targets` are then ignored. It adds the **Developer** page, which opens from **Developer tools** right under the switch, and enables:
 
 - **Hot reload** (per plugin, Developer page): reloads a plugin when its files change, watching with inotify where available and polling otherwise. Each switch turns itself off after an hour without changes; at most 8 plugins at a time. Files named `.stage-*`, `.old-*`, `.git`, `__pycache__`, `*.swp` and `*~` are ignored.
 - **Inside Steam** (Developer page): three tools that show how Steam's pages are built. All go off when Framey or Steam starts again and when developer mode is turned off. Framey sends nothing of this to Steam for anybody who is not in developer mode.

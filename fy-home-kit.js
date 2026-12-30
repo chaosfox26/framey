@@ -50,7 +50,7 @@
 ${P}{background:#101018!important;border-radius:32px!important;box-shadow:0 12px 36px #0006!important;padding:12px!important}
 ${P}>.fy-panel-header,${P}>[role="tablist"],${P}>.fy-turn{display:none!important}
 ${P}>[role="tabpanel"]{padding:0!important;overflow:hidden!important;display:flex}
-${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column;font:400 20px/1.3 "Motiva Sans","Noto Sans",system-ui,sans-serif;color:#fff}
+${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column;font:400 20px/1.3 ${core.FONT};color:#fff}
 .fyh svg{display:block;flex:none}
 .fyh-b{position:relative;box-sizing:border-box;display:flex;align-items:center;border-radius:22px;border:3px solid transparent;outline:0!important;color:inherit;text-align:left;min-width:64px!important;min-height:64px!important;filter:none!important}
 .fyh-b:hover,[data-by="keys"] .fyh-b:focus{background:linear-gradient(#1d1d2b,#1d1d2b) padding-box,linear-gradient(135deg,#5585ff,#d940b8) border-box}

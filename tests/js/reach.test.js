@@ -37,7 +37,7 @@ const PAGES = {
 	},
 	"#settings:worker": { way: ["Settings", "Advanced", "Next page", "Memory"], calls: "prefs_set" },
 	"#settings:maintenance": { way: ["Settings", "Advanced", "Next page", "Upkeep checks"], calls: "maint_prefs" },
-	"#settings:preferences": { way: ["Settings", "Advanced", "Next page", "More settings"], calls: "prefs_set autocheck_status" },
+	"#settings:preferences": { way: ["Settings", "Advanced", "Next page", "Next page", "More settings"], calls: "prefs_set autocheck_status" },
 	"#settings:support": { way: ["Settings", "Help", "Status"], calls: "status panel_status report_draft reload" },
 	clock: { way: ["Plugins", "Night Clock"], calls: "" },
 };
@@ -45,10 +45,11 @@ const PAGES = {
 const MAKERS = "Add-on dev? Check here";
 const WALKS = {
 	"add a plugin from a file or a link": { way: ["Settings", "Advanced", "Add a plugin", "From a file"], calls: "file_places" },
-	"turn remote access on": { way: ["Settings", "Advanced", "Remote access", "Turn on", "Turn on"], calls: "remote_state remote_on" },
+	"turn remote access on": { way: ["Settings", "Advanced", "Next page", "Remote access", "Turn on", "Turn on"], calls: "remote_state remote_on" },
 	"see the languages": { way: ["Settings", "Language"], calls: "language_list" },
 	"start without plugins": { way: ["Settings", "Advanced", "Start without plugins", "Turn on"], calls: "start_plain" },
 	"turn developer mode off": { way: ["Settings", "Advanced", "Developer mode", "Turn off"], calls: "dev_mode" },
+	"open the developer tools": { way: ["Settings", "Advanced", "Developer tools", "Run diagnostics"], calls: "dev_status diag" },
 	"try an example and leave it": {
 		way: [MAKERS, "A lamp", "Try it", "Back"],
 		calls: "try_cards own_list try_start try_stop",
@@ -77,7 +78,7 @@ const ELSEWHERE = {
 	"the window itself": "panel panel_launch panel_mode fail asset locale toggle badge note_read",
 	"the settings file when it is damaged": "settings_repair",
 	"a report": "report_link report_open",
-	"Developer tools, in developer mode": "dev_set dev_status devtools_info diag",
+	"Developer tools, in dev-window.test.js": "dev_set devtools_info",
 	"an install that is running": "catalog_job catalog_cancel",
 	"the tile of a plugin": "picture",
 	"the dot on the tile, in home-news.test.js": "update_news",
@@ -192,7 +193,8 @@ const ANSWERS = {
 };
 const open = () => {
 	const env = makeDom({
-		loadFiles: PANEL_JS.filter(file => file !== "inject.js"),
+		/* Developer mode is on in these answers, so its files are here too. */
+		loadFiles: [...PANEL_JS.filter(file => file !== "inject.js"), "fy-dev-window.js", "fy-dev.js"],
 		before(window) {
 			window.FY_RUNTIME = {
 				version: "1.0.0",

@@ -44,8 +44,7 @@ async def from_store(host, manifests):
 async def _news(host, arg):
     record = host.upd().record
     heard = arg.get("heard") if isinstance(arg, dict) else None
-    if record.batch and heard == record.batch["id"]:
-        record.batch = None
+    late = record.late_batch(heard)
     plugins, loader = record.waiting()
     manifests = host.manifests()
     store = [m["id"] for m in manifests if read_receipt(host.PLUGINS / m["id"])]
@@ -55,7 +54,7 @@ async def _news(host, arg):
         "plugins": plugins,
         "store": store,
         "decky": _from_decky(host, manifests),
-        **({"batch": record.batch} if record.batch else {}),
+        **({"batch": late} if late else {}),
     }
 
 

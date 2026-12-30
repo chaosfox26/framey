@@ -22,6 +22,8 @@ from .compat import decky_flags, steam_door
 
 ROOT = Path(__file__).resolve().parent
 PIECE = 65536
+# Not the fault of the package: the same one can go well next time.
+PASSING = ("read_failed", "digest_mismatch")
 PAGE_MAX = 5_000_000  # The page is read whole, unlike the other files.
 
 
@@ -103,6 +105,8 @@ def _contents(file, digest):
         zipfile.BadZipFile,
         zlib.error,
     ) as error:
+        if isinstance(error, CatalogError) and error.code in PASSING:
+            raise ImportError(error.message, error.code) from error
         raise ImportError(
             "The selected Decky package could not be verified", "bad_package"
         ) from error

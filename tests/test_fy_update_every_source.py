@@ -220,7 +220,11 @@ class EverySource(InstallBase):
 
     async def test_a_version_that_framey_refuses_is_remembered_and_a_passing_trouble_is_not(self):
         self.host.upd = lambda: self.up
-        for code, state in (("storage_full", None), ("unsupported_profile", "refused")):
+        for code, state in (
+            ("storage_full", None),
+            ("read_failed", None),
+            ("unsupported_profile", "refused"),
+        ):
             self.answers["catalog_import", "decky-31"] = {"error": "Made up.", "code": code}
             rows, _ = await self.update("decky-31")
             self.assertEqual(rows["decky-31"]["error"], "Made up.")
@@ -239,6 +243,36 @@ class EverySource(InstallBase):
         self.assertIn("batch", await news(self.host, {"heard": "another"}))
         self.assertNotIn("batch", await news(self.host, {"heard": reply["batch"]}))
         self.assertNotIn("batch", await news(self.host, None))
+
+    async def test_the_note_leaves_out_what_was_updated_or_removed_since(self):
+        self.host.upd = lambda: self.up
+        news = fy_update_news.METHODS["update_news"]
+        for pid in ("lamp", "clock"):
+            self.answers["catalog_install", pid] = {"error": "The made-up reason.", "code": "x"}
+        self.answers["catalog_import", "decky-31"] = {"error": "Made up.", "code": "x"}
+        clock = {"source": {"repository": STORE, "commit": SHA_A, "path": "clock"}}
+        self.came_from("clock", clock)
+        await self.up.batch_apply(["lamp", "clock", "decky-31", "night"], True)
+
+        async def named():
+            late = (await news(self.host, None)).get("batch", {"results": []})
+            return [x["id"] for x in late["results"]]
+
+        self.assertEqual(await named(), ["lamp", "clock", "decky-31", "night"])
+        newer = {"source": {"repository": STORE, "commit": SHA_B, "path": "clock"}}
+        self.came_from("clock", newer, "2.0.0")
+        self.assertEqual(await named(), ["lamp", "decky-31", "night"], "from its card")
+        self.decky(hash=NEW)
+        self.assertEqual(await named(), ["lamp", "night"])
+        self.host.PLUGINS.joinpath("lamp").rename(self.host.PLUGINS / ".old-lamp")
+        self.assertEqual(await named(), ["night"], "the one that went well is still said")
+
+    async def test_no_note_is_left_when_all_of_it_is_settled(self):
+        self.host.upd = lambda: self.up
+        self.answers["catalog_import", "decky-31"] = {"error": "Made up.", "code": "x"}
+        await self.up.batch_apply(["decky-31"], True)
+        self.decky(hash=NEW)
+        self.assertNotIn("batch", await fy_update_news.METHODS["update_news"](self.host, None))
 
     async def test_the_window_hears_which_one_it_is_at(self):
         await self.update()

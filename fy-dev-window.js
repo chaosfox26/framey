@@ -49,7 +49,7 @@
 					row(T("d.try"), T("d.try_sub"), () => privateApi.tryBuild({ k, show, ask, home })),
 				k.btn(T("d.run"), diagnostics, { primary: true }),
 				report(),
-				back(() => framey.open("#settings:preferences")),
+				back(() => framey.open(privateApi.shell.hasHome() ? "#home" : "#settings:preferences")),
 			]);
 		};
 		const load = () =>

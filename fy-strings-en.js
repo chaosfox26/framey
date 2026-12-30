@@ -562,7 +562,7 @@
 		"f.no_release_found": "Could not check. No release was found.",
 		"f.the_app_adds_it": "The Framey app for your computer adds this one.",
 		"f.the_app_updates_it": "The Framey app for your computer updates this one.",
-		"f.no_internet": "Framey could not reach the internet. Check your connection.",
+		"f.no_internet": "Framey has no internet. Check your connection.",
 		"f.took_too_long": "The answer took too long. Try again.",
 		"f.the_disk_is_full": "the disk is full",
 		"f.same_name_as_framey": "Has the same name as a part of Framey",

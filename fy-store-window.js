@@ -43,7 +43,7 @@ ${W}{background:#101018!important;border-radius:32px!important;box-shadow:0 12px
 ${W}>.fy-panel-header,${W}>[role="tablist"],${W}>.fy-turn{display:none!important}
 ${W}>[role="tabpanel"]{padding:0!important;overflow:hidden!important;display:flex}
 ${W}>[role="tabpanel"]>div{flex:1;min-width:0}
-.fys{height:100%;max-width:100%;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;background:#101018;font:400 20px/1.3 "Motiva Sans","Noto Sans",system-ui,sans-serif;color:#fff}
+.fys{height:100%;max-width:100%;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;background:#101018;font:400 20px/1.3 ${core.FONT};color:#fff}
 .fys svg{display:block;flex:none}
 ${S} .fys-b{position:relative;box-sizing:border-box;display:flex;align-items:center;min-width:64px!important;min-height:64px!important;padding:0;margin:0;border-radius:22px!important;border:3px solid transparent!important;outline:0!important;background:none!important;box-shadow:none!important;filter:none!important;transform:none;color:inherit;text-align:left;font-size:20px!important;font-weight:400;cursor:pointer}
 ${ringed("fys-b")}{background:linear-gradient(${LIFT},${LIFT}) padding-box,${GLOW} border-box!important}
@@ -117,7 +117,7 @@ ${S} .fys-look{flex:none;margin:-3px}
 .fys-bar i{display:block;width:35%;height:100%;border-radius:5px;background:${GLOW};animation:fys-wait 1.4s ease-in-out infinite alternate}
 .fys-bar[data-part] i{animation:none;transition:width .25s}
 @keyframes fys-wait{from{transform:translateX(0)}to{transform:translateX(186%)}}
-${S} .fys-field{display:block;width:calc(100% - 28px);margin:10px 14px 0;height:64px;box-sizing:border-box;padding:0 22px;border:3px solid transparent;border-radius:22px;outline:0;background:${LIFT};color:#fff;font:600 24px "Motiva Sans","Noto Sans",system-ui,sans-serif}
+${S} .fys-field{display:block;width:calc(100% - 28px);margin:10px 14px 0;height:64px;box-sizing:border-box;padding:0 22px;border:3px solid transparent;border-radius:22px;outline:0;background:${LIFT};color:#fff;font:600 24px ${core.FONT}}
 ${S} .fys-field:focus{border-color:#5585ff}
 .fys-none{padding:28px 14px;font-size:22px;color:#a9a9bd;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){.fys-bar i{animation:none;width:100%}}`;

@@ -2,6 +2,7 @@
 	if (window.FYBar) return;
 	const fyCall = window.fyCall;
 	const stringify = JSON.stringify;
+	const FONT = '"Noto Sans",system-ui,sans-serif'; // As in inject.js.
 	if (typeof fyCall !== "function" || !/\[native code\]/.test(Function.prototype.toString.call(fyCall))) return;
 	try {
 		Object.defineProperty(window, "fyCall", { value: fyCall, writable: false, configurable: true });
@@ -69,7 +70,9 @@
 		".fy-bb{position:relative;flex:none;align-self:center;margin:0 6px 0 2px;width:48px;height:48px;z-index:99999;overflow:visible;cursor:pointer;outline:0;user-select:none;-webkit-tap-highlight-color:transparent}" +
 		".fy-bb::before{content:'';position:absolute;left:6px;top:6px;width:36px;height:36px;border-radius:50%;background:#fff;opacity:0;transition:opacity .15s ease}" +
 		".fy-bb>i{position:absolute;left:0;top:0;width:48px;height:48px;background:center/24px 24px no-repeat;transition:filter .15s ease,transform .15s ease}" +
-		".fy-bb>span{position:absolute;left:50%;top:44px;transform:translate(calc(-50% + var(--x,0px)),var(--y,0px));padding:0 6px;border-radius:6px;background:rgba(8,8,16,.92);color:#fff;font:600 14px/18px sans-serif;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s ease}" +
+		".fy-bb>span{position:absolute;left:50%;top:44px;transform:translate(calc(-50% + var(--x,0px)),var(--y,0px));padding:0 6px;border-radius:6px;background:rgba(8,8,16,.92);color:#fff;font:600 14px/18px " +
+		FONT +
+		";white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s ease}" +
 		".fy-bb.fy-on>i{filter:brightness(1.2)}" +
 		".fy-bb:hover>i,.fy-bb:focus-visible>i{filter:brightness(1.35)}" +
 		".fy-bb:focus-visible{outline:3px solid #8fb0ff;outline-offset:3px;border-radius:8px}" +

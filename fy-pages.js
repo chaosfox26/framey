@@ -14,7 +14,8 @@
 		["bar", "position:fixed;top:0;left:0;right:0;z-index:99990;display:flex;flex-direction:column"],
 	]);
 	const FULL =
-		"position:fixed;top:0;left:0;right:0;bottom:0;z-index:99998;box-sizing:border-box;overflow:auto;padding:24px;background:#101018;color:#fff;font:20px sans-serif";
+		"position:fixed;top:0;left:0;right:0;bottom:0;z-index:99998;box-sizing:border-box;overflow:auto;padding:24px;background:#101018;color:#fff;font-size:20px" +
+		(privateApi ? ";font-family:" + privateApi.FONT : "");
 	const BACK = "height:56px;width:160px;margin-bottom:16px";
 	const pages = new Map();
 	const zones = {};

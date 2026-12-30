@@ -76,7 +76,7 @@ test("the news can be read to its end, comes back until it is dismissed, and the
 		await page.evaluate(() => window.Framey.open("#home"));
 		const end = page.getByText(/Settings, Advanced shows how\.$/);
 		await expect(end).toBeInViewport({ ratio: 1 });
-		await shot(page, "remote-news-" + width, page.locator("body"));
+		await shot(page, "remote-news-" + width, page); // All of it: the body itself has no height, and a picture of it waits for ever.
 	}
 	expect(calls).not.toContain("remote_seen");
 	await page.getByRole("button", { name: "Dismiss" }).click();

@@ -40,7 +40,7 @@ const REASONS = [
 	["Release not found on GitHub", "Could not check. No release was found."],
 	["needs signed privileged setup", "The Framey app for your computer adds this one."],
 	["use the protected update action", "The Framey app for your computer updates this one."],
-	["network error: refused", "Framey could not reach the internet. Check your connection."],
+	["network error: refused", "Framey has no internet. Check your connection."],
 	["timed out after 20 s", "The answer took too long. Try again."],
 	["Could not save: [Errno 28] No space left on device", "Could not save: the disk is full"],
 	["[Errno 13] Permission denied", "Permission denied"],

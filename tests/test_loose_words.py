@@ -50,6 +50,7 @@ class Reader(unittest.TestCase):
         const rule = /"It's not a string"/, half = total / 2 / 1;
         el("display:flex;gap:6px"); el("0 12px 36px #0006"); q(".fy-panel > button");
         if (event.key === "Enter" || kind === "Some kind") go("application/json", "fy-panel-header");
+        const FONT = '"Some Font",system-ui,sans-serif';
         svg("M5 8h14l1 13H4L5 8Z"); T("m.title"); console.log("Only for the log");
         """
         self.assertEqual(js(source), [])

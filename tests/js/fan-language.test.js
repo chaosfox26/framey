@@ -1,6 +1,6 @@
 "use strict";
 /* Fan Control's page in German. Its texts are about heat, so each keeps the numbers and every "not" of the English one,
-   and the page never waits for its German words. */
+   and the page never waits for its German words. When they arrive late, they change the words and nothing else. */
 const assert = require("node:assert/strict");
 const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -20,6 +20,7 @@ const sorted = (text, what) => (text.match(what) || []).sort();
 test("German has each text of the page, and nothing else", () => {
 	assert.ok(Object.keys(english).length > 90);
 	assert.deepEqual(Object.keys(german).sort(), Object.keys(english).sort());
+	for (const [key, text] of Object.entries(german)) assert.match(text, /\S/, key + " is empty");
 });
 
 test("every number, gap, button of the App and name of a profile stays as it is", () => {
@@ -45,7 +46,8 @@ const STATE = {
 	settling: false,
 	notices: ["lost", "hot"],
 };
-const open = async (t, lang, strings) => {
+/* With late, the words wait until env.arrive() is called. */
+const open = async (t, lang, strings, late = false, state = STATE) => {
 	const env = makeDom({
 		loadFiles: ["fy-api.js", "fy-ui.js", "fy-pages.js"],
 		before(window) {
@@ -65,8 +67,11 @@ const open = async (t, lang, strings) => {
 	env.onCall(raw => {
 		const call = JSON.parse(raw);
 		env.calls.push(call);
-		if (call.method === "get") setImmediate(() => env.answer(call, STATE));
-		if (call.method === "locale" && strings) setImmediate(() => env.answer(call, { strings }));
+		if (call.method === "get" && state) setImmediate(() => env.answer(call, state));
+		if (call.method !== "locale" || !strings) return;
+		const arrive = () => env.answer(call, { strings });
+		if (late) env.arrive = () => (arrive(), flush());
+		else setImmediate(arrive);
 	});
 	env.loadPlugin("fan", "modules/fan/main.js", { name: "Fan Control", version: "1.0.3" });
 	env.window.Framey.open("fan");
@@ -91,11 +96,122 @@ test("the page speaks German, with a warning first", async t => {
 });
 
 test("without its words, or while they are on their way, the warning is there in English", async t => {
-	for (const strings of [null, {}, { hot: "Zu heiß" }]) {
+	for (const strings of [null, {}, { hot: "Zu heiß" }, { lost: "", "lost.do": " " }]) {
 		const env = await open(t, "de", strings);
 		assert.ok(env.said().includes("Nothing is controlling the fan"), env.said());
 		assert.ok(env.said().includes("let the headset cool down"));
 	}
+});
+
+/* What a person sees and does, by the words on the button. */
+const handle = env => {
+	const all = what => [...env.document.querySelectorAll(".fan " + what)];
+	const named = name => all(".fan-b").find(e => e.getAttribute("aria-label") === name);
+	return {
+		all,
+		named,
+		press(name, times = 1) {
+			for (let i = 0; i < times; i++) {
+				assert.ok(named(name), "no button " + name + " in: " + env.said());
+				named(name).click();
+			}
+		},
+		values: () => all(".fan-label b").map(e => e.textContent),
+		focused: () => env.document.activeElement.getAttribute("aria-label"),
+	};
+};
+
+test("late words leave the person in the editor, with the values they set", async t => {
+	const env = await open(t, "de", german, true),
+		{ press, values, named, focused } = handle(env);
+	press("Make your own");
+	press("Rising");
+	press("Slowest, less", 3);
+	press("Speeds up from, more", 2);
+	named("Speeds up from, more").focus();
+	const set = values();
+	await env.arrive();
+	assert.deepEqual(values().slice(0, 4), set.slice(0, 4));
+	assert.equal(values()[4], german["bend.even"], "the words are German now");
+	assert.equal(named("Steigend").getAttribute("aria-pressed"), "true");
+	assert.equal(focused(), german.more.replace("{what}", german.from), "the same button is selected");
+	press("Zurück zu den Profilen");
+	press("Eigenes Profil");
+	assert.deepEqual(values().slice(0, 4), set.slice(0, 4), "and they are still there after a look at the list");
+	assert.equal(env.sent("set").length + env.sent("save").length, 0, "the fan was asked for nothing");
+});
+
+test("a first answer about the fan that comes late does not replace the values that were set", async t => {
+	const env = await open(t, "de", german, true, null),
+		{ press, values } = handle(env);
+	press("Make your own");
+	press("Rising");
+	const set = values();
+	env.answer(env.sent("get")[0], { ...STATE, applied: { floor: 80, ceil: 90, t0: 40, t1: 60, s: 0 } });
+	await env.arrive();
+	assert.deepEqual(values().slice(0, 4), set.slice(0, 4));
+	press(german.use);
+	const { floor, ceil, t0, t1 } = env.sent("set")[0].arg;
+	assert.deepEqual([floor, ceil, t0, t1], [68, 98, 30, 75], "what is shown is what is sent");
+});
+
+test("late words keep the chosen point of a curve", async t => {
+	const env = await open(t, "de", german, true),
+		{ press, all, named } = handle(env);
+	press("Make your own");
+	press("Curve");
+	press("Next point", 2);
+	press("Point speed, more", 4);
+	const steps = () => all(".fan-step").map(e => e.textContent),
+		line = () => all("polyline")[0].getAttribute("points");
+	const [set, drawn] = [steps(), line()];
+	await env.arrive();
+	assert.deepEqual([steps(), line()], [set, drawn]);
+	assert.equal(all(".fan-count")[0].textContent, "Punkt 3 von 7");
+	named("Zurück zu den Profilen").click();
+	press("Eigenes Profil");
+	assert.equal(all(".fan-count")[0].textContent, "Punkt 1 von 7", "opened anew, it begins at the first point");
+});
+
+test("late words do not hide a switch that is under way", async t => {
+	const env = await open(t, "de", german, true),
+		{ all } = handle(env);
+	const row = () => all(".fan-open")[1].textContent;
+	all(".fan-open")[1].click();
+	assert.match(row(), /Switching…/);
+	await env.arrive();
+	assert.ok(row().includes(german.switching), row());
+	assert.equal(env.sent("set").length, 1);
+});
+
+test("late words keep the question whether to remove a profile, and the page of the list", async t => {
+	const many = Array.from({ length: 7 }, (_, i) => ({ ...STATE.profiles[1], name: "Custom " + (i + 1), ceil: 90 + i }));
+	const env = await open(t, "de", german, true, { ...STATE, profiles: [STATE.profiles[0], ...many] }),
+		{ press, all } = handle(env);
+	const names = () => all(".fan-name").slice(1).map(e => e.textContent);
+	press("Next page");
+	const shown = names();
+	assert.ok(!shown.includes("Stock"));
+	await env.arrive();
+	assert.deepEqual(names(), shown);
+
+	const other = await open(t, "de", german, true),
+		asked = handle(other);
+	asked.press("Remove Custom 1");
+	await other.arrive();
+	assert.ok(other.said().includes(german["remove.ask"].replace("{name}", "Custom 1")), other.said());
+	assert.equal(other.sent("delete").length, 0);
+});
+
+test("late words that come after the person went on to another page ask the fan for nothing", async t => {
+	const env = await open(t, "de", german, true);
+	env.plugin("other");
+	env.window.Framey.open("other");
+	await flush();
+	const reads = env.sent("get").length;
+	await env.arrive();
+	assert.equal(env.sent("get").length, reads);
+	assert.equal(env.document.querySelectorAll(".fan-card").length, 0);
 });
 
 test("in English, or in a language it does not have, it asks for nothing", async t => {

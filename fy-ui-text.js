@@ -5,7 +5,7 @@
 	if (!core || !core.controls) return;
 	const css = `
 .fy-tx-l{padding:0 4px 6px;color:#a9a9bd;font-size:20px;line-height:1.25;overflow-wrap:anywhere}
-.fy-tx-i{display:block;box-sizing:border-box;width:100%;height:64px;margin:0;padding:0 18px;border:2px solid transparent;border-radius:22px;outline:0!important;background:#1d1d2b;color:#fff;font:600 22px/1.35 "Motiva Sans","Noto Sans",system-ui,sans-serif}
+.fy-tx-i{display:block;box-sizing:border-box;width:100%;height:64px;margin:0;padding:0 18px;border:2px solid transparent;border-radius:22px;outline:0!important;background:#1d1d2b;color:#fff;font:600 22px/1.35 ${core.FONT}}
 textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 .fy-tx-i::placeholder{color:#8a8aa0}
 .fy-tx-i:is(:hover,:focus){background:linear-gradient(#1d1d2b,#1d1d2b) padding-box,linear-gradient(115deg,#5585ff,#ff66c4) border-box}

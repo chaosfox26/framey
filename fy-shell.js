@@ -34,7 +34,9 @@
 	const landingIndex = { "#plugins": 0, "#browse": 0 };
 	const landingFocus = { "#plugins": "", "#browse": "" };
 	const panel = el(
-		'position:fixed;top:11px;right:11px;z-index:99999;box-sizing:border-box;max-width:calc(100vw - 22px);overflow:hidden;background:#101018;color:#fff;border-radius:32px;padding:12px;display:none;flex-direction:column;gap:10px;font:20px "Motiva Sans","Noto Sans",system-ui,sans-serif;box-shadow:0 12px 36px #0006',
+		"position:fixed;top:11px;right:11px;z-index:99999;box-sizing:border-box;max-width:calc(100vw - 22px);overflow:hidden;background:#101018;color:#fff;border-radius:32px;padding:12px;display:none;flex-direction:column;gap:10px;font:20px " +
+			core.FONT +
+			";box-shadow:0 12px 36px #0006",
 	);
 	panel.setAttribute("role", "region");
 	panel.setAttribute("aria-label", "Framey");

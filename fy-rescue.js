@@ -40,9 +40,12 @@
 		parent.appendChild(node);
 		return node;
 	};
-	const FONT = "font:400 16px/1.45 sans-serif;color:#dfe3f0;";
+	const FONT = '"Noto Sans",system-ui,sans-serif'; // As in inject.js, which may be the damaged file.
+	const WRITING = "font:400 16px/1.45 " + FONT + ";color:#dfe3f0;";
 	const BUTTON =
-		"font:600 16px/1 sans-serif;min-height:52px;padding:0 22px;border-radius:14px;cursor:pointer;margin:0 10px 10px 0;";
+		"font:600 16px/1 " +
+		FONT +
+		";min-height:52px;padding:0 22px;border-radius:14px;cursor:pointer;margin:0 10px 10px 0;";
 	const FILLED = BUTTON + "border:0;background:#5585ff;color:#fff;";
 	const QUIET = BUTTON + "border:1px solid #39405c;background:transparent;color:#dfe3f0;";
 
@@ -55,8 +58,8 @@
 	card.setAttribute("aria-label", title);
 	card.style.cssText =
 		"position:fixed;left:50%;bottom:min(96px,8vh);transform:translateX(-50%);z-index:2147483647;width:520px;max-width:92vw;box-sizing:border-box;padding:24px;border-radius:22px;background:#0e0e1c;border:1px solid #39405c;" +
-		FONT;
-	add(card, "div", title, "font:600 20px/1.3 sans-serif;color:#fff;margin:0 0 8px;");
+		WRITING;
+	add(card, "div", title, "font:600 20px/1.3 " + FONT + ";color:#fff;margin:0 0 8px;");
 	add(
 		card,
 		"div",
