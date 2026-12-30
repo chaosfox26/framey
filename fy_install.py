@@ -661,7 +661,9 @@ async def uninstall(host, arg):
     if host.supervisor:
         said = await host.supervisor.uninstall(pid, wipe, do_purge=False)
     admin = host.use("fy_admin")
-    right = admin and admin.right(host.manifest(p))
+    right = admin and admin.concerns(host, pid)
+    rights = host.use("fy_admin_window")
+    own = rights and rights.own_service(host, pid)
     store = host.use("fy_store")
     if store:
         store.discard_held(host.PLUGINS, pid)
@@ -674,16 +676,27 @@ async def uninstall(host, arg):
         host.log(untidied)
     if right:
         try:
-            await admin.removed(host, pid, wipe)
+            if behind := await admin.leaves(host, pid, wipe):
+                warnings.append(
+                    "%s was removed, but the settings from its time with administrator rights stay with that part: %s"
+                    % (pid, behind)
+                )
         except Exception as e:
             warnings.append(
                 "%s was removed, but its part with administrator rights could not be: %s"
                 % (pid, str(e).removesuffix(admin.NOTHING))
             )
             host.log(warnings[-1])
+    if own:
+        warnings.append(
+            "%s was removed. Its own installer had also set up %s.service with administrator rights. "
+            "That still runs, and its own uninstaller removes it" % (pid, own)
+        )
     pictures = host.use("fy_pictures")
-    for step in ("answer", "data", "settings", "icon", "devices at home"):
+    for step in ("answer", "data", "settings", "icon", "devices at home", "administrator switch"):
         try:
+            if step == "administrator switch" and rights:
+                rights.gone(host, pid)
             if step == "answer":
                 forget_yes(host, pid)
             elif step == "settings":

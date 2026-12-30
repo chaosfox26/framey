@@ -8,6 +8,7 @@ import re
 import stat
 from pathlib import Path
 
+import fy_admin_entry
 import fy_store
 
 REPO = re.compile(
@@ -96,7 +97,8 @@ def read_decky_receipt(path):
 
 
 def read_receipt(path):
-    """Which entry of Framey's own Store a plugin came from, or None."""
+    """Which entry of Framey's own Store a plugin came from, or None. "administrator" and "supported" as that entry
+    said them; "" and False when it did not, or when this Framey cannot read it."""
     raw = _receipt(path)
     if raw is None:
         return None
@@ -116,6 +118,16 @@ def read_receipt(path):
                 "commit": src["commit"],
                 "path": package_path(src.get("path", "")),
             },
+            "administrator": _wants(raw.get("administrator", "")),
+            "supported": raw.get("supported") is True,
         }
     except (CatalogError, KeyError, TypeError):
         return None
+
+
+def _wants(raw):
+    try:
+        fy_admin_entry.check(raw)
+    except ValueError:
+        return ""
+    return raw

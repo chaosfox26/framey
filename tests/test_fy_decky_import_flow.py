@@ -163,6 +163,14 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
         self.catalog = fy_catalog.Catalog(self.host, metadata, archive)
         fy_catalog._instances[self.host] = self.catalog
 
+    def now_in_store(self, package):
+        """The made-up store has this package as version 1.0.0 from now on."""
+        sha = hashlib.sha256(package).hexdigest()
+        self.payloads["1.0.0"], self.hashes["1.0.0"] = package, sha
+        self.feed[0]["versions"][1]["hash"] = sha
+        self.archives[decky.CDN + sha + ".zip"] = package
+        self.host.clock += 86400  # The list from before is old.
+
     async def selection(self, version="1.0.0", source="decky_stable"):
         reply = await self.catalog.details({"source": source, "id": "decky-31"})
         entry = reply["entry"]
@@ -325,34 +333,15 @@ class DeckyImportFlow(ImportCase):
         self.assertFalse(self.destination().exists())
 
     async def test_profile_flags_are_rejected_without_executing_original_backend(self):
-        self.payloads["1.0.0"] = original_package(flags=["root"])
-        self.hashes["1.0.0"] = hashlib.sha256(self.payloads["1.0.0"]).hexdigest()
-        self.feed[0]["versions"][1]["hash"] = self.hashes["1.0.0"]
-        self.archives[decky.CDN + self.hashes["1.0.0"] + ".zip"] = self.payloads["1.0.0"]
+        self.now_in_store(original_package(flags=["teleport"]))
         result = await self.invoke(await self.selection())
         self.assertEqual(result["code"], "unsupported_profile")
         self.assertFalse(self.destination().exists())
 
-    async def test_a_listed_package_from_the_store_may_run_its_scripts_and_nothing_else(self):
-        self.payloads["1.0.0"] = original_package(
-            flags=["root"], extra={"assets/on.sh": "#!/bin/sh\n", "assets/other.sh": "#!./on.sh\n"}
-        )
-        self.hashes["1.0.0"] = hashlib.sha256(self.payloads["1.0.0"]).hexdigest()
-        self.feed[0]["versions"][1]["hash"] = self.hashes["1.0.0"]
-        self.archives[decky.CDN + self.hashes["1.0.0"] + ".zip"] = self.payloads["1.0.0"]
-        listed = self.root / "reviewed.json"
-        listed.write_text(
-            json.dumps(
-                {
-                    "schema": 1,
-                    "packages": {
-                        self.hashes["1.0.0"]: {"note": "Runs without administrator rights."}
-                    },
-                }
-            )
-        )
-        with mock.patch("decky_runtime.compat.decky_flags.LIST", listed):
-            result = await self.invoke(await self.selection())
+    async def test_a_package_from_the_store_may_run_its_scripts_and_nothing_else(self):
+        extra = {"assets/on.sh": "#!/bin/sh\n", "assets/other.sh": "#!./on.sh\n"}
+        self.now_in_store(original_package(flags=["root"], extra=extra))
+        result = await self.invoke(await self.selection())
         self.assertEqual(result.get("ok"), "decky-31", result)
         assets = self.destination() / "vendor/decky/assets"
         self.assertEqual((assets / "on.sh").stat().st_mode & 0o777, 0o755)

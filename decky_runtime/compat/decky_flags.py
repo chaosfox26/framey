@@ -1,14 +1,13 @@
-"""Decide whether a Decky plugin may come in: by its flags, and by Framey's own two lists.
+"""Decide whether a Decky plugin may come in, by its flags, and whether it asks for administrator rights.
 
-decide() is the front door; only the Store's page also gets HELD, notes() and rights(). A listed package was read
-by a person, who found that it does its work without administrator rights, or which one right it needs
-("administrator" in the list). Nothing here gives that right: modules/administrator does, after a yes.
+decide() and right() are the front door; only the Store's page also gets HELD and notes(). A plugin with the flag "root"
+comes in like any other and runs without these rights. Its card has a switch for them, off at first: see fy_admin.py.
 """
 
 import json
-import re
 from pathlib import Path
 
+# What a person who read these packages has to tell whoever installs one. It lets nobody in and keeps nobody out.
 LIST = Path(__file__).with_name("reviewed.json")
 LIST_MAX = 65536
 # Plugins kept out for now because of what they do, by name, so that a new version is kept out
@@ -29,13 +28,11 @@ HELD = {
 # "debug" reloads a plugin its author edits. Decky looks only for exactly "root", so "_root"
 # has always meant an ordinary user, and nothing reads the other two.
 HARMLESS = frozenset(("debug", "_debug", "_root", "global-dfl"))
-RIGHTS = ("network",)  # As in modules/administrator/units.py.
-_SHA = re.compile(r"[0-9a-f]{64}\Z")
+RIGHT = "backend"  # Its whole backend, as in Decky Loader. The word of fy_admin_entry.py.
 
 
 def _answer(code, note="", right=""):
-    allowed = code in ("ok", "reviewed", "administrator")
-    return {"allowed": allowed, "code": code, "note": note, "right": right}
+    return {"allowed": code in ("ok", "administrator"), "code": code, "note": note, "right": right}
 
 
 def _quoted(value):
@@ -44,54 +41,29 @@ def _quoted(value):
     return '"' + (text if len(text) <= 60 else text[:57] + "...") + '"'
 
 
-def _packages():
-    """Framey's list by fingerprint. A list that cannot be read lets nobody in."""
+def notes():
+    """What the person has to know about each package that somebody read, by its fingerprint."""
     try:
         with LIST.open("rb") as stream:
             raw = stream.read(LIST_MAX + 1)
-        value = json.loads(raw) if len(raw) <= LIST_MAX else None
-    except (OSError, ValueError, RecursionError):
+        value = json.loads(raw) if len(raw) <= LIST_MAX else {}
+        packages = value["packages"] if value["schema"] == 1 else {}
+        found = {sha256: entry["note"] for sha256, entry in packages.items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return {}
-    if not isinstance(value, dict) or value.get("schema") != 1:
-        return {}
-    packages = value.get("packages")
-    return packages if isinstance(packages, dict) else {}
+    return {sha256: note for sha256, note in found.items() if isinstance(note, str) and note}
 
 
-def notes():
-    """What the person has to know about each listed package, by its fingerprint."""
-    answers = {sha256: _reviewed(sha256) for sha256 in _packages()}
-    return {sha256: answer["note"] for sha256, answer in answers.items() if answer["allowed"]}
-
-
-def rights():
-    """Which right a listed package needs, by its fingerprint. Only packages that need one."""
-    answers = {sha256: _reviewed(sha256) for sha256 in _packages()}
-    return {sha256: answer["right"] for sha256, answer in answers.items() if answer["right"]}
-
-
-def _reviewed(sha256):
-    """The answer for a package that asks for administrator rights."""
-    packages = _packages()
-    if not isinstance(sha256, str) or not _SHA.match(sha256) or sha256 not in packages:
-        return _answer("root", "It asks for administrator rights, which Framey does not give")
-    entry = packages[sha256]
-    note = entry.get("note") if isinstance(entry, dict) else None
-    if not isinstance(note, str) or not note:
-        return _answer("bad_review", "Framey's list has something it cannot use for this package")
-    right = entry.get("administrator", "")
-    if not right:
-        return _answer("reviewed", note)
-    if right not in RIGHTS:
-        return _answer("root", "It asks for administrator rights that Framey cannot give yet")
-    return _answer("administrator", note, right)
+def right(flags):
+    """The right that a package with these flags asks for, or "". Decky Loader reads the same flag."""
+    return RIGHT if isinstance(flags, list) and "root" in flags else ""
 
 
 def decide(flags, sha256="", name=""):
     """May a package with these flags, this fingerprint and this name be used?
 
     Returns "allowed", a fixed "code", a "note" for the person (when refused: the reason), and the "right" that
-    it needs as administrator, or "".
+    it asks for, or "".
     """
     held = HELD.get(" ".join(name.split()).casefold()) if isinstance(name, str) else None
     if held:
@@ -101,4 +73,7 @@ def decide(flags, sha256="", name=""):
     for flag in flags:
         if flag != "root" and flag not in HARMLESS:
             return _answer("unknown_flag", "It asks for something Framey lacks: " + _quoted(flag))
-    return _reviewed(sha256) if "root" in flags else _answer("ok")
+    asks = right(flags)
+    if not asks:
+        return _answer("ok")
+    return _answer("administrator", notes().get(sha256, "") if sha256 else "", asks)

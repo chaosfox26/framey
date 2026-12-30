@@ -1,7 +1,6 @@
-"""Waiting for the Framey App, taking rights back and giving them again, with a made-up part and Store."""
+"""The switch "Administrator rights" as the person left it, with a made-up part: on, off, waiting for the App, and wrong."""
 
 import json
-import shutil
 import sys
 import tempfile
 import unittest
@@ -12,38 +11,44 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import fy_admin
 import fy_admin_window as window
-import fy_catalog
+import fy_admin_wish as wish
 from fy_catalog import CatalogError
 
-MISSING = {"error": "no part", "code": "administrator_missing"}
-NOW = {"ok": True, "version": 1, "framey": "1.1", "plugins": {}}
-ASKED = {"id": "net-sample", "name": "Net sample", "administrator": "network", "confirm": True}
-META = {"id": "net-sample", "version": "1.0.0", "backend": {"administrator": "network"}}
+PID = "clock"
+COMMIT = "a" * 40
+SERVICE = {"service": "root/night-clock.service", "does": {"en": "This one sets the clock."}}
 
 
 class Host:
+    ROOT, VERSION = ROOT, "1.1"
+
     def __init__(self, home):
         self.HOME, self.PLUGINS, self.CONF = home, home / "plugins", home / "conf/settings.json"
-        (self.PLUGINS / "net-sample").mkdir(parents=True)
-        (self.PLUGINS / "net-sample/plugin.json").write_text(json.dumps(META))
+        self.SYSTEM = home / "steamos"
         self.CONF.parent.mkdir()
-        self.VERSION = "1.1"
-        self.asked, self.reply, self.reload = [], {"ok": "net-sample"}, mock.AsyncMock()
+        self.off, self.reload, self.spawned = [], mock.AsyncMock(), []
 
-    def use(self, name):
-        if name == "fy_catalog":
-            return mock.Mock(METHODS={"catalog_install": self.install})
-        return __import__(name)
+    def plugin(self, pid, administrator=None, **meta):
+        folder = self.PLUGINS / pid
+        folder.mkdir(parents=True)
+        (folder / "plugin.json").write_text(json.dumps({"id": pid, "version": "1.0.0", **meta}))
+        if administrator:
+            source = {"repository": "https://github.com/example/clock", "commit": COMMIT, "path": ""}
+            receipt = {"v": 1, "id": pid, "source": source, "administrator": administrator}
+            (folder / ".catalog.json").write_text(json.dumps(receipt))
 
-    async def install(self, _, arg):
-        self.asked.append(arg)
-        return self.reply
+    def settings(self):
+        return {"disabled": self.off}
 
     def ok_id(self, pid):
-        return pid == "net-sample"
+        return isinstance(pid, str) and pid.isalnum()
 
     def manifest(self, folder):
-        return json.loads((folder / "plugin.json").read_text())
+        file = folder / "plugin.json"
+        return json.loads(file.read_text()) if file.exists() else None
+
+    def spawn(self, job):
+        self.spawned.append(job)
 
     def log(self, *_):
         pass
@@ -51,69 +56,176 @@ class Host:
 
 class Window(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.host = Host(Path(self.enterContext(tempfile.TemporaryDirectory())))
-        self.part = self.enterContext(
-            mock.patch.object(fy_admin, "ask", mock.AsyncMock(return_value=NOW))
-        )
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.host, self.asked, self.fails = Host(self.home), [], {}
+        self.host.plugin(PID, SERVICE)
+        self.door = self.home / "door"
+        self.door.touch()
+        for name, value in (
+            ("ask", self.ask),
+            ("DOOR", str(self.door)),
+            ("KEPT", str(self.home / "part") + "/"),
+        ):
+            self.enterContext(mock.patch.object(fy_admin, name, value))
 
-    def wait(self):
-        return window.wait_for_app(self.host, "catalog_install", ASKED, MISSING)
+    async def ask(self, do, far=None, id=None):  # noqa: A002
+        """The part: it keeps a note for each plugin that has a right, and puts its service in place."""
+        self.asked.append(do)
+        if not self.door.exists():
+            raise CatalogError("administrator_missing", fy_admin.MISSING + fy_admin.NOTHING)
+        if do in self.fails:
+            raise fy_admin._failed(self.fails[do])
+        now = self.home / "part" / str(id) / "now.json"
+        unit = self.host.SYSTEM / window.SERVICES / "night-clock.service"
+        if do == "use":
+            now.parent.mkdir(parents=True, exist_ok=True)
+            now.write_text('{"right": "service"}')
+            unit.parent.mkdir(parents=True, exist_ok=True)
+            unit.touch()
+        if do in ("remove", "undo"):
+            now.unlink(missing_ok=True)
+            unit.unlink(missing_ok=True)
+        next_one = {PID: {"next": {"package": COMMIT}}}
+        return {"ok": True, "version": 1, "framey": "1.1", "plugins": next_one}
 
-    async def test_a_yes_waits_for_the_app_and_goes_on_by_itself(self):
-        reply = self.wait()
-        self.assertTrue(reply["waits"])
-        self.assertIn("goes on by itself", reply["error"])
-        self.part.side_effect = CatalogError("administrator_missing", "still no part")
-        await window.go_on(self.host)
-        self.assertEqual(self.host.asked, [])
-        self.assertEqual(window.waiting(self.host)["name"], "Net sample")
-        self.part.side_effect = None
-        self.host.reply = {"error": "no internet", "code": "download_failed"}
-        await window.go_on(self.host)
-        self.assertEqual(window.waiting(self.host)["wrong"], "", "the internet may come back")
-        self.host.reply = {"ok": "net-sample"}
-        await window.go_on(self.host)
-        self.assertEqual(self.host.asked, [ASKED, ASKED])
-        self.assertIsNone(window.waiting(self.host))
+    def card(self):
+        return window.card(self.host, PID)
 
-    async def test_the_window_hears_what_it_is_that_waits(self):
-        self.assertEqual((self.wait(), window.waiting(self.host)["kind"])[1], "update")
-        shutil.rmtree(self.host.PLUGINS / "net-sample")
-        self.assertEqual(window.waiting(self.host)["kind"], "install")
-        window.wait_for_app(self.host, "admin_give", ASKED, MISSING)
-        self.assertEqual(window.waiting(self.host)["kind"], "give")
+    def state(self):
+        card = self.card()
+        return card["on"], card["has"], card["waits"], card["wrong"]
 
-    async def test_it_ends_with_its_reason_after_a_day_or_when_the_person_cancels(self):
-        self.wait()
-        self.host.reply = {"error": "The list changed", "code": "stale_catalog"}
+    async def test_it_is_off_at_first_and_one_press_is_the_whole_yes(self):
+        card = self.card()
+        self.assertEqual((card["right"], card["does"]), ("service", SERVICE["does"]))
+        self.assertEqual(self.state(), (False, False, "", ""))
         await window.go_on(self.host)
-        self.assertEqual(window.waiting(self.host)["wrong"], "The list changed")
-        await window.go_on(self.host)
-        self.assertEqual(len(self.host.asked), 1, "never again by itself")
-        self.wait()
-        with mock.patch.object(window.time, "time", lambda: 9e9):
-            self.assertIn("a day", window.waiting(self.host)["wrong"])
-            await window.go_on(self.host)
-        self.assertEqual(len(self.host.asked), 1)
-        self.assertEqual(await window.cancel(self.host, None), {"ok": True})
-        self.assertIsNone(window.waiting(self.host))
+        self.assertEqual(self.asked, [], "nothing goes on by itself")
+        self.assertEqual(await window.turn_on(self.host, PID), {"ok": PID})
+        self.assertEqual(self.state(), (True, True, "", ""))
+        self.assertEqual(self.asked, ["version", "fetch", "list", "use", "keep"])
+        self.asked.clear()
+        self.assertEqual(await window.turn_off(self.host, PID), {"ok": PID})
+        self.assertEqual((self.state(), self.asked), ((False, False, "", ""), ["remove"]))
 
-    async def test_the_app_finds_a_note_while_the_part_is_wanted_and_missing(self):
+    async def test_without_the_part_it_waits_for_the_app_as_long_as_that_takes(self):
+        self.door.unlink()
+        self.assertEqual(await window.turn_on(self.host, PID), {"ok": PID, "waits": "app"})
+        self.assertEqual(self.state(), (True, False, "app", ""))
         note = self.host.CONF.parent / "administrator-wanted"
-        for code in ("administrator_missing", "administrator_silent"):
-            self.part.side_effect = CatalogError(code, "no part")
-            with self.assertRaises(CatalogError):
-                await fy_admin.ready(self.host)
-            self.assertEqual(note.read_bytes(), b"")
-            self.part.side_effect = None
-            await fy_admin.ready(self.host)
-            self.assertFalse(note.exists())
-        note.touch()
-        await window.cancel(self.host, None)
-        self.assertFalse(note.exists())
+        self.assertTrue(note.exists(), "the App reads this")
+        self.asked.clear()
+        await window.go_on(self.host)
+        self.assertEqual(self.asked, [])
+        self.door.touch()
+        await window.go_on(self.host)
+        self.assertEqual((self.state(), note.exists()), ((True, True, "", ""), False))
+
+    async def test_turning_it_off_while_it_waits_ends_the_waiting(self):
+        self.door.unlink()
+        await window.turn_on(self.host, PID)
+        await window.turn_off(self.host, PID)
+        self.assertEqual(self.state(), (False, False, "", ""))
+        self.assertFalse((self.host.CONF.parent / "administrator-wanted").exists())
+
+    async def test_a_failure_stays_on_the_card_and_only_a_passing_one_is_tried_again(self):
+        for step, code, words, stays in (
+            ("fetch", "offline", "Check the Wi-Fi", True),
+            ("use", "not_started", "did not start", False),
+            ("fetch", "fingerprint", "not the one the Store names", False),
+        ):
+            with self.subTest(code):
+                self.fails = {step: code}
+                said = await window.turn_on(self.host, PID)
+                self.assertRegex(said["error"], words)
+                on, has, waits, wrong = self.state()
+                self.assertEqual((on, has, waits, wrong), (stays, False, "", said["error"]))
+                self.fails = {}
+                await window.go_on(self.host)
+                self.assertEqual(self.card()["has"], stays)
+                await window.turn_off(self.host, PID)
+                self.assertEqual(self.state(), (False, False, "", ""))
+
+    async def test_a_new_version_that_does_not_start_is_undone(self):
+        self.fails = {"keep": "failed"}
+        await window.turn_on(self.host, PID)
+        self.assertEqual(self.asked[-1], "undo")
+
+    async def test_turned_off_during_the_download_it_is_not_given(self):
+        async def fetch(*_):
+            wish.turn(self.host, PID, False)
+
+        with mock.patch.object(fy_admin, "fetch", fetch):
+            await window.turn_on(self.host, PID)
+        self.assertNotIn("use", self.asked)
+        self.assertEqual(self.state(), (False, False, "", ""))
+
+    async def test_the_plugin_turned_off_and_on_takes_its_service_along(self):
+        await window.turn_on(self.host, PID)
+        self.asked.clear()
+        self.assertEqual(await window.followed(self.host, PID, False), "")
+        self.assertEqual(await window.followed(self.host, PID, True), "")
+        self.assertEqual(self.asked, ["rest", "wake"])
+        self.fails = {"rest": "silent"}
+        self.assertIn("Restart the headset", await window.followed(self.host, PID, False))
+
+    async def test_a_plugin_that_is_off_waits_until_it_is_on_again(self):
+        wish.turn(self.host, PID, True)
+        self.host.off = [PID]
+        self.assertEqual(window.pending(self.host), [])
+        self.host.off = []
+        self.assertEqual(await window.followed(self.host, PID, True), "")
+        self.assertEqual(len(self.host.spawned), 1)
+        await self.host.spawned[0]
+        self.assertEqual(self.state(), (True, True, "", ""))
+
+    async def test_what_its_own_installer_set_up_is_said_until_framey_looks_after_it(self):
+        system = self.host.SYSTEM / window.SERVICES
+        system.mkdir(parents=True)
+        (system / "night-clock.service").touch()
+        self.assertTrue(self.card()["own"])
+        self.assertEqual(window.own_service(self.host, PID), "night-clock")
+        await window.turn_on(self.host, PID)
+        self.assertFalse(self.card()["own"])
+
+    async def test_battery_limit_from_its_own_installer_has_the_switch_too(self):
+        """It has no receipt of the Store. Framey knows it by its number and its name."""
+        self.host.plugin("battery", name="Battery Limit")
+        self.assertIn("pauses charging", window.card(self.host, "battery")["does"]["en"])
+        self.host.plugin("lamp", name="Lamp")
+        self.assertIsNone(window.card(self.host, "lamp"))
+        self.assertEqual(await window.state(self.host, "lamp"), {})
+        self.assertEqual((await window.turn_on(self.host, "lamp"))["code"], "bad_arg")
+
+    async def test_an_older_version_is_to_be_updated_first(self):
+        with mock.patch.object(fy_admin, "package", lambda *_: "b" * 40):
+            said = await window.turn_on(self.host, PID)
+        self.assertRegex(said["error"], "Update it first")
+        self.assertEqual((self.card()["on"], self.card()["update"]), (False, True))
+        async with fy_admin.swap(self.host, PID, SERVICE):
+            pass
+        self.assertEqual((self.card()["wrong"], self.card()["update"]), ("", False), "it is newer")
+
+    async def test_removed_and_installed_again_it_begins_without(self):
+        await window.turn_on(self.host, PID)
+        window.gone(self.host, PID)
+        self.assertFalse(wish.on(self.host, PID))
+
+    def test_a_file_that_cannot_be_read_is_no_wish(self):
+        self.assertEqual(wish.known(self.host), {})
+        (self.host.CONF.parent / wish.FILE).write_text("{")
+        self.assertIsNone(wish.known(self.host))
+        self.assertFalse(wish.on(self.host, PID))
+        self.assertEqual(window.pending(self.host), [])
+
+
+class Part(unittest.IsolatedAsyncioTestCase):
+    """Whether the part is there and new enough."""
 
     async def test_an_older_part_renews_itself_and_goes_on_as_it_is_when_that_fails(self):
-        answers = {"version": {**NOW, "framey": "1.0.2"}, "look": {"renewed": True}}
+        host = Host(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        now = {"ok": True, "version": 1, "framey": "1.1"}
+        answers = {"version": {**now, "framey": "1.0.2"}, "look": {"renewed": True}}
         asked = []
 
         async def ask(do, *_, **__):
@@ -123,48 +235,17 @@ class Window(unittest.IsolatedAsyncioTestCase):
             return answers[do]
 
         with mock.patch.object(fy_admin, "ask", ask):
-            await fy_admin.ready(self.host)
+            await fy_admin.ready(host)
             self.assertEqual(asked, ["version", "look"])
             answers["look"] = CatalogError("administrator_offline", "no internet")
-            await fy_admin.ready(self.host)
+            await fy_admin.ready(host)
             answers["version"] = {"version": 0}  # Too old for this Framey, and it could not renew.
             with self.assertRaisesRegex(CatalogError, "needs your password once"):
-                await fy_admin.ready(self.host)
+                await fy_admin.ready(host)
             asked.clear()
-            answers["version"] = NOW
-            await fy_admin.ready(self.host)
+            answers["version"] = now
+            await fy_admin.ready(host)
             self.assertEqual(asked, ["version"], "nothing is fetched while it is new enough")
-
-    async def test_only_a_missing_app_makes_it_wait(self):
-        other = {"error": "full", "code": "administrator_full"}
-        self.assertEqual(window.wait_for_app(self.host, "catalog_install", ASKED, other), other)
-        self.assertIsNone(window.waiting(self.host))
-        with mock.patch.object(fy_catalog.Catalog, "install", mock.AsyncMock(return_value=MISSING)):
-            reply = await fy_catalog.METHODS["catalog_install"](self.host, ASKED)
-        self.assertTrue(reply["waits"])
-
-    async def test_a_note_of_somebody_else_is_no_request(self):
-        for odd in ("{", "[]", json.dumps({"method": "uninstall", "arg": {}, "until": 1})):
-            (self.host.CONF.parent / window.FILE).write_text(odd)
-            self.assertIsNone(window.waiting(self.host))
-
-    async def test_rights_go_with_one_press_and_come_back_after_the_same_yes(self):
-        self.assertEqual(
-            await window.take_back(self.host, {"id": "net-sample"}), {"ok": "net-sample"}
-        )
-        self.assertEqual([x.args[0] for x in self.part.await_args_list][-1], "remove")
-        self.host.reload.assert_awaited_with("net-sample")
-        said = await window.give(self.host, {"id": "net-sample"})
-        self.assertEqual(said["code"], "administrator_first")
-        with mock.patch.object(fy_admin, "give", mock.AsyncMock()) as given:
-            self.assertEqual(await window.give(self.host, ASKED), {"ok": "net-sample"})
-        given.assert_awaited_once()
-
-    async def test_the_right_goes_also_when_the_settings_do_not_come(self):
-        broken = mock.AsyncMock(side_effect=CatalogError("administrator_settings", "too large"))
-        with mock.patch.object(fy_admin, "_bring_settings", broken):
-            await window.take_back(self.host, {"id": "net-sample"})
-        self.assertEqual([x.args[0] for x in self.part.await_args_list], ["remove"])
 
 
 if __name__ == "__main__":

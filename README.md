@@ -30,6 +30,8 @@ No computer app for you? [Install it by hand](docs/using.md#install-by-hand).
 
 Plugins can do anything you can do on the headset, so only add ones you trust.
 
+One to start with: [Battery Limit](https://github.com/EpicGazel/frame-battery) by EpicGazel stops charging at a level you choose, which is easier on a battery that is often plugged in. It is in the Store.
+
 ## Make a plugin
 
 A plugin is a small folder: a text file about it, one JavaScript file, and Python if you need it. There is nothing to build. The [quickstart](docs/developer-quickstart.md) gets one running in a few minutes.
@@ -47,7 +49,7 @@ A plugin is a small folder: a text file about it, one JavaScript file, and Pytho
 
 ## Good to know
 
-- It runs as your own user, never as administrator. It needs Python 3 and nothing else, and both are already on the headset.
+- It runs as your own user. A plugin can ask for administrator rights: they are a switch on its card, off at first, with an orange warning. It needs Python 3 and nothing else, and both are already on the headset.
 - It keeps the version you had before, for itself and for each plugin, so an update can be undone.
 - One broken plugin does not stop the others. That keeps faults apart. It is **not** a security sandbox.
 - It lives in your home folder, which a SteamOS update does not replace.

@@ -1,0 +1,18 @@
+{
+  "name": "Battery Limit",
+  "version": "0.3.4",
+  "maker": "EpicGazel",
+  "source": "https://github.com/EpicGazel/frame-battery",
+  "commit": "7fa4a395acbd8e4e5d95cdc41f0b13ed0317a9d8",
+  "license": "GPL-2.0-only",
+  "why": "Framey supports this plugin, so its tests run its maker's own files, unchanged. They are not kept here: the test takes them from a clone, at this commit, and checks each against its checksum.",
+  "sha256": {
+    "LICENSE": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+    "README.md": "da23bac8952c24d2337c963ecf59f4783b7f123a94c2f00b912e82275b953a7c",
+    "backend.py": "c91d31640ab194b9573ede28cde0410f3690bbbf45998812083bdf5bf044955d",
+    "main.js": "698b273b680995ebcd1347c8b47feef5ebf5d673bf8db4072191e10a1a55868a",
+    "plugin.json": "6f127cf2adc77bebc86a3fb5c40d05ca0017064430f71257722315cf15897b9c",
+    "root/frame-battery.service": "07d2febb5d5516eaa53806838a2d43dec75bbd812f58569e4b876ec8ebff3976",
+    "root/limiter.py": "af3b3d9e585d0c28d51f3beb5e4256ef234d26af04faafc23e929bc63d3e2893"
+  }
+}

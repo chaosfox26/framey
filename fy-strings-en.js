@@ -504,6 +504,8 @@
 		"ease.all_plugins": "All plugins",
 
 		"press.trust": "It can do anything you can do on this headset.",
+		/* Below a message, where the other one has no room. */
+		"press.trust_short": "It can do anything you can do here.",
 		"press.plugin_tests": "Plugin test versions",
 		"press.plugin_tests_on": "On, where a maker offers them",
 		"press.plugin_tests_next": "Look for updates under Plugins",

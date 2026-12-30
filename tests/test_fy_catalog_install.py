@@ -27,7 +27,7 @@ def entry(**extra):
             "source": {"repository": REPOSITORY, "commit": SHA, "path": "examples/sample"}, **extra}
 
 
-def archive(manifest=None, path="examples/sample"):
+def archive(manifest=None, path="examples/sample", files=None):
     manifest = manifest or {"id": "sample", "name": "Sample", "version": "1.1.0", "platform": ["linux-aarch64"]}
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
@@ -36,6 +36,8 @@ def archive(manifest=None, path="examples/sample"):
         package.writestr("project/" + path + "/plugin.json", json.dumps(manifest))
         package.writestr("project/" + path + "/main.js", "Framey.register({render(){}});")
         package.writestr("project/" + path + "/.source", "https://example.org/not-authoritative")
+        for name, text in (files or {}).items():
+            package.writestr("project/" + path + "/" + name, text)
     return out.getvalue()
 
 

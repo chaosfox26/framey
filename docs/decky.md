@@ -20,7 +20,7 @@ It then appears under **Plugins** like any other. **All details** on the card ha
 
 If a plugin takes more than a second to start or to answer, its page says so. If the start then fails, the page says why.
 
-**To get another version**, open the plugin in the Decky Store again. Its card offers **Update** when a newer one is out, and any older one is under **All details > Version**. **Update** under **Plugins** brings the newer one too, together with all other updates. If the plugin has another maker than before, or now needs a program from elsewhere or administrator rights that you did not agree to, Framey asks you first. Your settings stay, and Framey keeps the version you had, so that you can go back under **Plugins**. If the new one does not start, the former version and its settings come back by themselves. Other files that the plugin changed do not. A plugin you installed with an older Framey gets the newer Framey's own files by itself; the plugin's files stay as they are.
+**To get another version**, open the plugin in the Decky Store again. Its card offers **Update** when a newer one is out, and any older one is under **All details > Version**. **Update** under **Plugins** brings the newer one too, together with all other updates. If the plugin has another maker than before, or now needs a program from elsewhere that you did not agree to, Framey asks you first. Your settings stay, and Framey keeps the version you had, so that you can go back under **Plugins**. If the new one does not start, the former version and its settings come back by themselves. Other files that the plugin changed do not. A plugin you installed with an older Framey gets the newer Framey's own files by itself; the plugin's files stay as they are.
 
 Please report problems to [Framey](https://github.com/chaosfox26/framey/issues), not to Decky or the plugin's author.
 
@@ -28,7 +28,6 @@ Please report problems to [Framey](https://github.com/chaosfox26/framey/issues),
 
 Framey refuses a package before running anything if it:
 
-- asks to run as administrator, except four whose code we read: nearly all their work needs no such rights here, and they run without them,
 - needs a program made for PC processors, as far as Framey can see. A program made for the headset's processor (ARM64) comes in, a few PC programs are replaced (see below), and a few PC parts that a plugin works without stay off,
 - fetches files that are not programs for this headset, such as Windows programs, or names more than three programs to fetch,
 - seems to change Steam's own pages from its Python part, because Framey cannot ask you about that yet, or
@@ -38,13 +37,31 @@ Before you change to another version, and before a check that downloads more tha
 
 For some plugins there is something you should know first, for example a part that cannot work here. Then the plugin's page in the Decky Store says it before you install it, and its page under Plugins keeps saying it.
 
-Some plugins need a program from elsewhere, such as `rclone` for cloud saves. Framey fetches it only after you said yes. The question names each program, where it comes from and how large it is, or that its size is not known. Then Framey checks that it is exactly the file that was named, by its fingerprint, and otherwise keeps nothing. Such a program can read and change your files, as you can. It never runs as administrator, and it goes when you remove the plugin.
+Some plugins need a program from elsewhere, such as `rclone` for cloud saves. Framey fetches it only after you said yes. The question names each program, where it comes from and how large it is, or that its size is not known. Then Framey checks that it is exactly the file that was named, by its fingerprint, and otherwise keeps nothing. Such a program can read and change your files, as you can. It runs as administrator only while the plugin does (see [Administrator rights](#administrator-rights)), and it goes when you remove the plugin.
 
 Such a program shares the memory that Framey and all plugins have together. Linux would end Framey itself at 150 MB, so what a fetched program takes counts in full: another plugin may have to wait until it is done, or rest meanwhile. If all together would pass 145 MB, Framey ends the program and its log says so. The plugin and Framey go on. We measured `rclone` in our test room with made-up files. With 200 small files it took up to 23 MB, about 77 MB together with Framey and its plugin. With eight large files it took 71 MB, about 125 MB together. Those are the limits that Framey sets for `rclone`; a real cloud may need more or less.
 
 Framey finds programs and changes to Steam's pages by reading the package's files. A plugin that hides them is not found, so install only what you trust.
 
-A plugin may run scripts of its own, and **All details** says so. That means files its package marks as programs, and scripts for an interpreter of the system, such as `/bin/sh`. They run as you, never as administrator. Framey gives this right only during the install, to the files it has just checked. A script that arrives later does not get it. If the plugin changes one of the checked scripts afterwards, that script keeps the right: the plugin runs as you too and could give it the right itself.
+A plugin may run scripts of its own, and **All details** says so. That means files its package marks as programs, and scripts for an interpreter of the system, such as `/bin/sh`. They run as you, or as administrator while the plugin does. Framey gives this right only during the install, to the files it has just checked. A script that arrives later does not get it. If the plugin changes one of the checked scripts afterwards, that script keeps the right: the plugin runs as you too and could give it the right itself.
+
+### Administrator rights
+
+Some Decky plugins ask for administrator rights, with the word `root` in their `plugin.json`. Installing one is an ordinary install and gives none. The plugin's card then has the switch **Administrator rights**, off at first, with an orange warning.
+
+- **Off:** the plugin runs as you do. Some work fully that way, some only in part, and some do not start. Then the card says that the plugin stopped and may need these rights.
+- **On:** its whole Python part runs as administrator, as Decky Loader runs it, with every program it starts. **It can then do everything on this headset, also change the system.** Framey sets no limits for it but one: 1 GB of memory, so that a fault cannot take all of it.
+- **Off again,** plugin off, **Remove** and removing Framey stop that part at once. An update leaves the switch as it is.
+- **What it changed in the system can stay,** a file in `/etc` for example. A plugin that tidies up when it is removed can do that only while the switch is on. So remove it first, and do not turn the switch off before.
+- **Files it makes in your own folders** while the switch is on belong to the administrator and stay so. With the switch off, the plugin may not be able to change them, and neither may you. Decky Loader does the same.
+- **Its settings and data come along** when you turn the switch, however large, as long as there is free space. If they cannot come back, the switch goes off all the same, the plugin goes on with its older ones, and the card says so. The newer ones are kept and count again when you turn the switch on, unless some were changed meanwhile: then those written last count. Links among them come back to you, but are not taken along when you turn the switch on.
+- **Where they lie** while it is on: `/var/lib/framey-admin/room/kept/`. That folder is on the headset's large disk, where SteamOS keeps its own large folders.
+- **The first time** Framey needs your password, once, in the Framey App on your computer.
+- **Only the newest version** in Decky's ordinary store can have the rights. For an older one or a test version the card says so.
+
+Nobody has tried these plugins as administrator on a Steam Frame yet. We read them, and the Decky Store says for each what to expect.
+
+### What we tried
 
 On 28 December 2026 the Decky Store had 121 plugins. We tried each one once, three of them a day later, in a closed test room with a stand-in for Steam and without internet, sound or Bluetooth:
 
@@ -54,7 +71,7 @@ On 28 December 2026 the Decky Store had 121 plugins. We tried each one once, thr
 | 15 | Its page opens, but something it asks for is missing |
 | 14 | Needs internet, sound, Bluetooth or a program that the test room does not have |
 | 35 | Stops, or cannot do its work, without Steam's own pages |
-| 50 | Not let in: asks for administrator rights, brings or fetches a program, or is held back for now |
+| 50 | Not let in then: asks for administrator rights, brings or fetches a program, or is held back for now. Those that only ask for administrator rights come in since 30 December |
 
 This says how far they get, not that they are useful. Nobody has yet confirmed one working fully on a Steam Frame.
 
@@ -86,7 +103,7 @@ For plugin makers. Framey does not include Decky, React or Decky's controls. It 
 | Several script files | `.js` files under `dist/`: 64 of them, 2 MiB each, 8 MiB in all | Packages loaded by name, or from the web |
 | Files | `openFilePicker`, with Framey's own picker: your home folder and other drives | Folders of the system |
 | Its own icon | A drawing (`svg`) of plain shapes, once its page has been opened. It then stands in the list of plugins | Pictures and letters as icons, colour gradients, animation |
-| Python | `decky` paths, logger, events, settings; `_main`, `_unload`, `_uninstall` and the other hooks; moving old settings | Administrator rights |
+| Python | `decky` paths, logger, events, settings; `_main`, `_unload`, `_uninstall` and the other hooks; moving old settings; administrator rights, while their switch is on | |
 
 A plugin that uses something missing says which feature it needed.
 
@@ -128,7 +145,7 @@ A real port works better than a converted package, and it does not need Decky su
 | `useQuickAccessVisible` | `api.visible`, `api.onVisible` |
 | `plugin.json` flags, `package.json` | Framey's [`plugin.json`](plugins.md#pluginjson) |
 
-Two differences to plan for: a backend starts on its first call and stops after two quiet minutes unless you set `keepalive`, and it never has administrator rights.
+Two differences to plan for: a backend starts on its first call and stops after two quiet minutes unless you set `keepalive`, and it has administrator rights only if Framey offers a [switch](plugins.md#administrator-rights) for them.
 
 Keep the original licence and credits.
 

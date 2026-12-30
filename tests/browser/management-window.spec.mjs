@@ -5,16 +5,21 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
 const loader = readFileSync(resolve(root, "fy_frontend.py"), "utf8");
 const files = [...loader.match(/\nPANEL_JS = \(([^)]*)\)/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
-const source =
+const german = JSON.parse(readFileSync(resolve(root, "words/de.json"), "utf8"));
+/* As the service sends them: right after the English ones comes the file that reads sentences, then the words. */
+const spoken =
+	readFileSync(resolve(root, "fy-said.js"), "utf8") +
+	`\n__FY._k(__fyt).str("de",${JSON.stringify(german.words)});__FY._k(__fyt).saying?.(${JSON.stringify(german.said)});`;
+const source = (lang = "en") =>
 	"(function(__fyt){" +
 	[...files, "fy-picker.js", "fy-try-build.js", "fy-dev-window.js", "fy-dev.js"]
 		.filter((f, i, all) => all.indexOf(f) === i)
-		.map(f => readFileSync(resolve(root, f), "utf8"))
+		.map(f => readFileSync(resolve(root, f), "utf8") + (lang === "de" && f === "fy-strings-en.js" ? "\n" + spoken : ""))
 		.join("\n") +
 	"\n})('test-token')";
 const LONG = "Release notes with several words. ".repeat(160) + "END-OF-NOTES";
 
-const open = async (page, route, size) => {
+const open = async (page, route, size, lang = "en") => {
 	page.on("pageerror", error => {
 		throw error;
 	});
@@ -129,7 +134,8 @@ const open = async (page, route, size) => {
 			if (c.id) queueMicrotask(() => window.Framey._reply(c.gen, c.id, window.replies[c.method] || {}));
 		}.bind(null);
 	}, LONG);
-	await page.addScriptTag({ content: source });
+	await page.evaluate(chosen => (window.FY_RUNTIME.lang = chosen), lang);
+	await page.addScriptTag({ content: source(lang) });
 	await page.evaluate(to => window.Framey.open(to), route);
 	await expect(page.locator(".fyp-foot")).toBeVisible();
 	await expect(page.locator(".fyp-body")).not.toContainText("Loading...");
@@ -461,6 +467,42 @@ for (const size of [
 		await expect(page.getByText(/By a-maker-with-a-rather-long-name-of-forty, commit ccccccc/)).toBeVisible();
 		await expect(page.getByText(/Nobody has read or accepted/)).toBeVisible();
 		await press(page, "Try this build");
+	});
+	test("developer tools fit in German" + at, async ({ page }) => {
+		await open(page, "#developer", size, "de");
+		const say = id => german.words[id];
+		await shot(page, "developer-de-" + size.width);
+		/* "Next page" and "Back" have their German names here, so press() cannot turn the page: every row is asked for by name. */
+		const next = page.getByRole("button", { name: "Nächste Seite", exact: true });
+		const row = async id => {
+			const target = page.getByRole("button", { name: new RegExp("^" + say(id)) }).first();
+			while (!(await target.count())) await next.click();
+			await target.click();
+			await expect(page.locator(".fyp-body")).not.toContainText(german.said["Loading..."] || "Loading...");
+			await fits(page);
+			await shot(page, "developer-de-" + id + "-" + size.width);
+		};
+		/* What another file hands to this page is German too, and no line of Framey's own is cut off. */
+		await expect(page.getByText(german.said["Debug port is open to other devices"], { exact: true })).toBeVisible();
+		await expect(page.getByRole("button", { name: german.said["Report to Framey"], exact: true })).toBeVisible();
+		const cut = await page
+			.locator(".fyp-name, .fyp-sub")
+			.evaluateAll(all => all.filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
+		expect(cut).toEqual([]);
+		const back = () => page.getByRole("button", { name: german.words["c.back"], exact: true }).click();
+		for (const id of ["d.hot", "d.targets", "d.run"]) {
+			await row(id);
+			await back();
+		}
+		await row("d.inside");
+		await row("d.tools");
+		await expect(page.getByText(say("d.tools_warn"))).toBeVisible();
+		await expect(page.getByRole("button", { name: say("d.tools_go"), exact: true })).toBeVisible();
+		await back();
+		await back();
+		await row("d.try");
+		await row("d.try_look");
+		await expect(page.getByRole("button", { name: say("d.try_go"), exact: true })).toBeVisible();
 	});
 	test("a report can be read, edited and sent from big pages" + at, async ({ page }) => {
 		await open(page, "#settings:support", size);

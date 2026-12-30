@@ -6,7 +6,7 @@ const path = require("node:path");
 const { ROOT } = require("./harness");
 const { boot, entry, run } = require("./catalog-window-fixture.cjs");
 const source = fs.readFileSync(path.join(ROOT, "decky_runtime/frontend/known.js"), "utf8");
-const table = [...source.matchAll(/^([0-9a-f]{12}) ([0-9]+D?|ok|tried|later|[a-z]1?) ([^|\n]+?)(?: \| (.+))?$/gm)].map(
+const table = [...source.matchAll(/^([0-9a-f]{12}) ([0-9]+D?|ok|tried|later|[a-z][14]?) ([^|\n]+?)(?: \| (.+))?$/gm)].map(
 	([, hash, needs, name, own]) => ({ hash, needs, name, own: own ? own.split(" | ") : [] }),
 );
 const tests = [];
@@ -49,7 +49,7 @@ t("the table has all 121 plugins once, and 15 that should work", () => {
 	assert.equal(table.length, 121);
 	assert.equal(new Set(table.map(each => each.hash)).size, 121);
 	assert.equal(table.filter(each => each.needs === "ok").length, 15);
-	assert.equal(table.filter(each => /^[a-z]1?$/.test(each.needs)).length, 11);
+	assert.equal(table.filter(each => /^[a-z][14]?$/.test(each.needs)).length, 11);
 	for (const each of table)
 		if (/^(later|tried)$/.test(each.needs)) assert.ok(each.own.length, each.name + " says why in its own words");
 });
@@ -105,7 +105,8 @@ t("a different package of the same plugin is not judged", async () => {
 });
 
 /* Framey's package check lets in these packages and no others: tried with all 121 on 28 December 2026
- * (tools/decky_run in the notes), six of them on 29 December. CSS Loader and Web Browser wait for a question (steam_door.py). */
+ * (tools/decky_run in the notes), six of them on 29 December and those with the flag "root" on 30 December. Decky Zerotier,
+ * Decky Clash, ShadowDeck and XIVOmega come in as well, but bring a program for PC chips, which that check does not see. CSS Loader and Web Browser wait for a question (steam_door.py). */
 const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner, Junk-Store, HLTB for Deck,
 	IsThereAnyDeal for Deck, PlayCount, Volume Mixer, Discord Status, Volume Boost, MangoPeel, Reshadeck,
 	Picture in Picture, MusicControl, Brightness Bar, RadiYo!, BT Wake Control, KDE Connect, Notebook, AutoSuspend,
@@ -115,7 +116,9 @@ const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner
 	Mixer, Audio Output Switcher, Deckamine, WiFi Locker, TunnelDeck, Network Sentinel, Audio Loader, Battery Tracker,
 	MuteOnSleep, EmuDecky, Bluetooth, Steamback, SteamGridDB, Free Loader, Launch Options, Decky Ludusavi, DeckSP,
 	Virtual Surround Sound, Game Sync, PlayTime, CheatDeck, Deck Settings, TabMaster, Shotty, AlarMe,
-	Quick Launch, Better Keyboard, MoonDeck, Activity, Decky Cloud Save, Game Theme Music`.split(/,\s+/);
+	Quick Launch, Better Keyboard, MoonDeck, Activity, Decky Cloud Save, Game Theme Music,
+	Decky DoT DNS, Decky Sunshine, IPv6 Enabler Plugin, SSH Switch, DeckyClocker, steamdeck-input-disabler,
+	Games Prefix Manager, Docky, Output Manager, Decky Zerotier, Decky Clash, ShadowDeck, XIVOmega`.split(/,\s+/);
 
 t("Install is left out for exactly the plugins that the importer does not let in", () => {
 	const left = held => {
@@ -124,7 +127,7 @@ t("Install is left out for exactly the plugins that the importer does not let in
 	};
 	const all = table.map(each => each.name);
 	assert.deepEqual(left(HELD).sort(), all.filter(name => !LET_IN.includes(name)).sort());
-	assert.equal(left(HELD).length, 46);
+	assert.equal(left(HELD).length, 33);
 	assert.deepEqual(left(undefined), left(HELD), "also when the importer's list is missing");
 });
 
@@ -147,7 +150,7 @@ for (const name of ["MuraDeck", "Quick User Switcher", "AutoFlatpaks"])
 		}
 		const alone = await show(known, {}, {}, MISSING);
 		assert.ok(!alone.c.has("Install"), "without the importer's list");
-		assert.match(alone.text, /package check still refuses it|Needs administrator rights/);
+		assert.match(alone.text, /package check still refuses it|list of plugins it holds back is missing|Needs|May use/);
 	});
 
 t("without a usable list of what is held back, a package nobody has read is not offered, and the page says why", async () => {
@@ -199,7 +202,7 @@ t("three that can be installed but cannot do their job yet say so and why, befor
 
 /* The service's words for every package that asks for administrator rights. */
 const HELPER =
-	"Requests administrator access through Decky; it needs a Steam Frame helper before it can be used here.";
+	"It asks for administrator rights. Its card has a switch for them, off at first.";
 /* Every page of "All details", then back on the plugin's page. */
 const everything = async c => {
 	await c.click("All details");
@@ -251,19 +254,17 @@ t("whoever has the plugin reads the note on its page in the Store too, and anoth
 });
 
 t("the packages this page calls fine without administrator rights are those of Framey's own list", () => {
-	const here = table.filter(each => each.own.some(line => /runs it without them/.test(line)));
+	const here = table.filter(each => each.own.some(line => /^Works without administrator rights, too/.test(line)));
 	assert.deepEqual(here.map(each => each.name).sort(), ["Better Keyboard", "Quick Launch", "TunnelDeck", "WiFi Locker"]);
 	assert.ok(here.every(each => ["ok", "later", "tried"].includes(each.needs)));
-	/* The list arrives when round1/decky-easy is joined; until then there is nothing to compare with. */
-	if (!fs.existsSync(reviewedFile)) return;
 	const listed = Object.keys(JSON.parse(fs.readFileSync(reviewedFile, "utf8")).packages);
-	assert.deepEqual(here.map(each => each.hash).sort(), listed.map(hash => hash.slice(0, 12)).sort());
+	for (const { hash } of here) assert.ok(listed.some(each => each.startsWith(hash)));
 });
 
-t("a package that Framey's own list lets in is offered although the store's tag says root", async () => {
+t("a package that works without the rights says that, and that it has a switch for them", async () => {
 	for (const [name, limit] of [
 		["WiFi Locker", /can stay tied to one router\. If trying again does not help, forget the network in Steam's settings/],
-		["TunnelDeck", /cannot install OpenVPN, even if its switch shows on/],
+		["TunnelDeck", /Installing OpenVPN needs administrator rights, even if its switch shows on/],
 	]) {
 		const [hash] = Object.entries(REVIEWED).find(([, entry]) => entry.name === name);
 		const known = { ...named(name), hash };
@@ -274,19 +275,21 @@ t("a package that Framey's own list lets in is offered although the store's tag 
 		);
 		assert.match(row, /Should work/, name);
 		assert.match(text, limit, name);
-		assert.match(text, /Asks for administrator rights\. Framey runs it without them/, name);
+		assert.match(text, /Works without administrator rights, too/, name);
 		assert.ok(!/Nothing missing was found|tested/i.test(text), name);
 		assert.equal(c.filled(), 1, name);
 		await c.look();
 		assert.match(c.text(), /Should work/, name);
 		const all = await everything(c);
-		assert.ok(!/needs a Steam Frame helper|required by package metadata/.test(all), name);
+		assert.ok(!/That is coming|required by package metadata/.test(all), name);
 		assert.match(all, /A made-up second finding/, "what else the check found stays");
 	}
 	const other = { name: "Example", hash: "123456789abc" };
 	const { c } = await show(other, {}, checked(other, { root_required: true, flags: ["root"], reasons: [HELPER] }));
 	await c.look();
-	assert.match(await everything(c), /needs a Steam Frame helper/, "true for every other package");
+	assert.ok(c.has("Install"));
+	assert.match(c.text(), /It has a switch for administrator rights, off at first/);
+	assert.match(await everything(c), /Its card has a switch for them/);
 });
 
 t("a plugin that needs a program the headset lacks is not said to contain one for PC chips", async () => {
@@ -304,13 +307,13 @@ t("an import that would certainly be refused is not offered, and the card says w
 	for (const name of ["Decky Localsend", "MicroSDeck", "Wine Cellar"]) {
 		const { c, text } = await show(named(name));
 		assert.ok(!c.has("Install"), name);
-		assert.match(text, /package check still refuses it|administrator rights|made for PC chips/, name);
+		assert.match(text, /package check still refuses it|made for PC chips/, name);
 		assert.ok((await c.offers("See what it needs")), "the check may stay");
 		assert.equal(c.filled(), 0);
 	}
 	const rights = await show({ ...named("Volume Mixer"), hash: "123456789abc" }, { tags: ["root"] });
-	assert.ok(!rights.c.has("Install"));
-	assert.match(rights.text, /administrator rights/);
+	assert.ok(rights.c.has("Install"));
+	assert.match(rights.text, /switch for administrator rights, off at first/);
 });
 
 t("a saved list promises no import for a plugin that would be refused anyway", async () => {
@@ -381,8 +384,8 @@ t("this page and the importer know the same harmless flags", () => {
 /* The owner's helper asked for this when unmarked scripts were allowed to run. The card says the larger thing. */
 t("before an install the details say that the plugin runs scripts of its own", async () => {
 	const known = { name: "Example", hash: "123456789abc" };
-	const page = async scripts => {
-		const { c } = await show(known, {}, checked(known, scripts === undefined ? {} : { own_scripts: scripts }));
+	const page = async (scripts, more = {}) => {
+		const { c } = await show(known, {}, checked(known, { ...(scripts !== undefined && { own_scripts: scripts }), ...more }));
 		await c.look();
 		assert.match(c.text(), /It can do anything you can do on this headset\./);
 		return everything(c);
@@ -390,6 +393,7 @@ t("before an install the details say that the plugin runs scripts of its own", a
 	assert.match(await page(2), /It can run 2 scripts of its own, never as administrator\./);
 	assert.match(await page(1), /It can run 1 script of its own, never as administrator\./);
 	assert.ok(!/scripts? of its own/.test(await page(0)));
+	assert.match(await page(2, { root_required: true }), /scripts of its own, as administrator only while its switch for that is on\./);
 	/* An answer without the number, or no check at all: say what may be, not nothing. */
 	const unsure = /It may run scripts of its own, never as administrator\./;
 	assert.match(await page(undefined), unsure);
@@ -487,19 +491,15 @@ t("before a version is put in again the page says how large it is and where it i
 
 t("once a version has been checked, the check decides and not the store's tag, on the list too", async () => {
 	const known = { name: "Example", hash: "123456789abc" };
-	const { c, row } = await show(known, { tags: ["root"] }, checked(known, {}));
-	assert.match(row, /Not yet/);
-	assert.ok(!c.has("Install"));
+	const { c, row, text } = await show(known, { tags: ["root"] }, checked(known, {}));
+	assert.ok(!/Not yet/.test(row));
+	assert.match(text, /administrator rights/);
 	await c.look();
-	assert.ok(c.has("Install"));
 	assert.ok(!/administrator rights/.test(c.text()));
-	await c.click("Back");
-	assert.ok(!/Not yet/.test(c.find("Details: Example").textContent));
 	const real = await show(known, {}, checked(known, { root_required: true, flags: ["root"] }));
+	assert.ok(!/administrator rights/.test(real.text));
 	await real.c.look();
 	assert.match(real.c.text(), /administrator rights/);
-	await real.c.click("Back");
-	assert.match(real.c.find("Details: Example").textContent, /Not yet/);
 });
 
 t("a plugin that will probably not work can be installed, but not as the main button", async () => {

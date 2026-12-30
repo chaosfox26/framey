@@ -129,7 +129,7 @@ class ArchitectureAssessmentTests(unittest.TestCase):
             with self.subTest(files=tuple(files)):
                 result = self.assess(files, flags=["root"])
                 self.assertTrue(result["root_required"])
-                self.assertTrue(any("administrator" in reason and "helper" in reason for reason in result["reasons"]))
+                self.assertTrue(any("administrator" in reason and "switch" in reason for reason in result["reasons"]))
 
     def test_a_program_to_fetch_is_named_even_when_bundled_elf_is_arm64(self):
         extra = {"name": "extra", "url": "https://example.invalid/tool", "sha256hash": "a" * 64}

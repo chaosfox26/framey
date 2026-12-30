@@ -628,19 +628,62 @@ When a call times out, the caller gets `backend call timed out after N s; module
 
 ### Administrator rights
 
-Almost no plugin needs them. One that does, for example to join a private network, names the right in `plugin.json`:
+Almost no plugin needs them. One that does can have them. The person turns them on with a switch on the plugin's card, which is **off at first**. So your plugin always has to run without them too, and say on its page what does not work then.
+
+**What the person sees.** Installing asks nothing about it: the Store shows an orange mark, "Administrator rights", with one sentence about what yours does with them, or for a whole backend that it can do everything on the headset. After that the switch stands on the plugin's card and above its page, with the same sentence. Turning it on is the whole yes. Turning it off stops your part at once, and so do turning the plugin off, removing it and removing Framey. An update leaves the switch as it is.
+
+There are two ways to make such a plugin. Both work only from Framey's Store: a zip, a link, a folder or GitHub updates give no rights.
+
+**1. A service of your own.** The best way if a small program has to go on working while Framey is closed. Put an ordinary systemd service file into a folder of your package, with everything that it starts beside it:
+
+```
+plugin.json
+main.js
+backend.py
+root/my-clock.service
+root/clock.py
+```
+
+Nothing in `plugin.json` speaks of it. The [entry in the Store](../catalog/README.md) does:
+
+```json
+"administrator": {
+  "service": "root/my-clock.service",
+  "words": { "@CONFIG@": "~/.config/my-clock/settings.json" },
+  "does": { "en": "This one sets the headset's clock." }
+},
+"must_know": ["administrator"]
+```
+
+- `service` is the file in the package. Its name is the name of the service, in small letters. Take one that is yours alone: Framey refuses a name that already has a folder in `/var/lib` without a service of that name.
+- Everything else in that folder goes to `/var/lib/NAME/`, here `/var/lib/my-clock/clock.py`. That is what your `ExecStart` names. Only the administrator can change it there.
+- `words` are places that you leave open in the service file. Each is written `@WORD@` and stands for a place in the person's home folder, so that your service finds the settings that your page writes. Leave it out if you need none.
+- `does` is the sentence beside the switch, up to 110 letters. English is needed, other languages are welcome.
+
+Framey changes nothing else. Your service runs as you wrote it, with the limits in your own file, so set some: `NoNewPrivileges=yes`, `MemoryMax=` and `ProtectHome=read-only` are a good start. What has to be undone when it ends belongs in `ExecStopPost=`. Tell your page how it is through a file in `RuntimeDirectory=`; that folder is gone when the switch is off. If your service writes a log, call it `/var/log/NAME.log`, because Framey deletes that one with the plugin's settings. A new version that does not start is taken back, and the one before it runs again.
+
+If somebody set your service up with an installer of your own, the card says so. Turning the switch on takes that service over, so it never runs twice.
+
+[Battery Limit](https://github.com/EpicGazel/frame-battery) by EpicGazel is made this way.
+
+**2. Your whole backend.** For a plugin whose `backend.py` itself needs the rights while its page is in use:
 
 ```json
 "framey": {"min": "1.1"},
-"backend": {"administrator": "network"}
+"backend": {"administrator": "backend"}
 ```
 
-- **Rights.** `network` is the only one today: the backend may change the headset's network and open `/dev/net/tun` (`CAP_NET_ADMIN`). Any other name is refused.
-- **`framey.min` must be 1.1 or newer.** An older Framey would start the plugin without its right and say nothing.
-- **Only from Framey's Store,** and only when its entry names the same right. A zip, a link, a folder and GitHub updates are refused, because no other way is checked by the part that gives the right. So while you make the plugin, leave the line out: everything but the right itself can be tried that way.
-- **What the person sees:** one warning that says what the right allows, with **Install anyway** and **Cancel**. They can take the right back on the plugin's card at any time. Then the backend does not start, and calls fail with the reason.
-- **Where the backend runs:** in an account of its own, not in the person's. It cannot see their home folder. `fy.settings` and `fy.dirs` work as usual and have their own place; Framey brings settings and files along when a version gains or loses the right, up to 64 MB and 5000 files. Memory is limited to 100 MB for the backend with its programs.
-- **Your page** runs as before and gets no right.
+The Store's entry then says `"administrator": "backend"`.
+
+- While the switch is off, the same backend runs as every other one does, as the person.
+- While it is on, the backend and every program it starts run as `root`, without a fence. The orange warning says that your plugin can then do everything on the headset. So take the first way if a small service is enough.
+- `HOME` is `/root` then. The person's account is in `FRAMEY_ACCOUNT`. A file that you write into their home folder belongs to `root`, so give it to them with `os.chown`.
+- `fy.settings` and `fy.dirs` work as usual and have their own place there. Framey brings settings and files along each time, however many, as long as there is free space. They lie on the headset's large disk while the switch is on. What you print goes to `worker.err` in the usual log folder.
+- Memory is limited to 1 GB for the backend with its programs. They count apart from the 150 MB of Framey.
+- What you changed in the system stays when the switch goes off, so undo it in `unload`.
+- Your page runs as before and gets no right.
+
+While you make the plugin, start your service by hand on your own headset. Everything but the switch itself can be tried that way.
 
 ### Sharing memory
 

@@ -8,7 +8,7 @@ plugins and their settings as they are. If the new one does not work, the one be
 The part renews itself the same way: see do_look in door.py. For that, `place.py --list` names the files. `place.py --units ACCOUNT`
 writes the service files of the part it lies in.
 
-Front door: files, version, newer, place for the App, put, unfinished and finish for the part itself.
+Front door: files, version, newer, place for the App, put, unfinished, finish and away for the part itself.
 """
 
 import json
@@ -31,10 +31,19 @@ from shelf import Shelf  # noqa: E402
 FOLDER = "part-"  # What each version of the part lies in.
 NOTE = "unfinished"  # There while one version takes the place of another.
 
-OWN = ("asked.py", "shelf.py", "units.py", "door.py", "fetch.py", "launch.py", "place.py")
+OWN = (
+    "asked.py",
+    "shelf.py",
+    "units.py",
+    "service.py",
+    "door.py",
+    "fetch.py",
+    "launch.py",
+    "place.py",
+)
 # What the fetcher and a helper need to run. They lie beside framey.py; Decky support comes as a whole.
 CORE = (
-    "fy_admin_settings.py fy_worker.py fy_proto.py fy_sdk.py fy_store.py fy_give_back.py fy_catalog.py fy_catalog_compat.py fy_catalog_feed.py "
+    "fy_admin_entry.py fy_admin_settings.py fy_worker.py fy_proto.py fy_sdk.py fy_store.py fy_give_back.py fy_catalog.py fy_catalog_compat.py fy_catalog_feed.py "
     "fy_catalog_format.py fy_catalog_install.py fy_catalog_job.py fy_fetch.py fy_net.py fy_pkg.py fy_receipts.py "
     "fy_update_keep.py fy_update_words.py"
 ).split()
@@ -110,6 +119,7 @@ def put(account, sources, number, home=units.HOME, systemd=None):
     systemd = systemd or units.Units()
     home.mkdir(mode=0o755, exist_ok=True)
     home.chmod(0o755)
+    make_room(home)
     _tidy(home)
     new = home / (FOLDER + secrets.token_hex(4))
     new.mkdir(mode=0o755)
@@ -135,6 +145,37 @@ def put(account, sources, number, home=units.HOME, systemd=None):
     _done(home)
 
 
+def make_room(home):
+    """One folder for all that can be large, under the same name everywhere: packages, settings and unpacked plugins.
+
+    It leads to the large disk where SteamOS has a folder for that. This is decided once, when the part is first put in
+    place, so nothing is ever looked for in the wrong one of two places.
+    """
+    room = home / units.ROOM
+    if room.is_dir():
+        return
+    room.unlink(missing_ok=True)
+    if not units.LARGE.is_dir():
+        room.mkdir(mode=0o755)
+        return
+    there = units.LARGE / home.name
+    there.mkdir(mode=0o755, exist_ok=True)
+    # From a part that SteamOS has lost since. The settings stay, but every plugin begins without rights.
+    for old in ("plugins", "coming", "cache"):
+        shutil.rmtree(there / old, ignore_errors=True)
+    room.symlink_to(there)
+
+
+def away(home):
+    """Everything of the part but its service files."""
+    room = home / units.ROOM
+    if room.is_symlink():
+        shutil.rmtree(os.readlink(room), ignore_errors=True)
+        if room.exists():
+            return  # The link says where the rest is.
+    shutil.rmtree(home, ignore_errors=True)
+
+
 def _done(home):
     os.sync()
     (home / NOTE).unlink(missing_ok=True)
@@ -154,8 +195,8 @@ def _back(home, before, account, systemd):
     finally:  # Also when systemctl is what failed.
         for door in (units.FETCH, units.DOOR):
             systemd.erase(door)
-        if not (home / "plugins").is_dir():
-            shutil.rmtree(home, ignore_errors=True)
+        if not any((home / units.ROOM / x).is_dir() for x in ("plugins", "kept")):
+            away(home)
 
 
 def _point(home, name):
@@ -186,12 +227,12 @@ def own_units(home, account):
 
 def write_units(account, home=units.HOME, systemd=None):
     """This part's own service files: for its doors, and for each plugin that has a helper."""
-    systemd, shelf = systemd or units.Units(), Shelf(home / "plugins")
+    systemd, shelf = systemd or units.Units(), Shelf(home / units.ROOM / "plugins")
     systemd.put(units.fetcher() | units.door(account))
     for folder in sorted(shelf.folder.iterdir()) if shelf.folder.is_dir() else ():
         now, file = shelf.now(folder.name), systemd.folder / (units.name(folder.name) + ".socket")
         if now and file.exists():
-            systemd.put(units.helper(folder.name, now["right"], account))
+            systemd.put(units.helper(folder.name, account))
 
 
 def finish(home, systemd=None):

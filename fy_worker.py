@@ -847,7 +847,8 @@ class Worker:
             leave(0)
 
 
-def main(kind=Worker, limit=limit_boot):
+def main(kind=Worker, limit=limit_boot, guard=None):
+    """guard() makes sure that nobody gains rights. Only a plugin that has them all already brings another one."""
     rfd, wfd = os.dup(0), os.dup(1)
     nul = os.open(os.devnull, os.O_RDONLY)
     os.dup2(nul, 0)
@@ -871,7 +872,7 @@ def main(kind=Worker, limit=limit_boot):
     limit()
     Unlimited().everywhere()
     oom_score(more=OOM_FIRST)
-    safe, reason = privileges()
+    safe, reason = (guard or privileges)()
     if not safe:
         worker = kind(None, wfd)
         worker.reply(0, err=fy_proto.error("exception", reason, stage="import"))

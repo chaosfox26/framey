@@ -1,23 +1,13 @@
 "use strict";
-/* Administrator rights in the window, with made-up answers: nothing here can give or take any. */
+/* The switch "Administrator rights" in the window, with made-up answers: nothing here can give or take any. */
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { open, plugin, prefs, watchPresses } = require("./home-fixture");
+const { open, plugin, settle, watchPresses } = require("./home-fixture");
 
-const ID = "net-sample";
-const item = more => ({
-	id: ID,
-	name: "Net sample",
-	version: "2.0.0",
-	identity: "f".repeat(64),
-	eligible: true,
-	administrator: "network",
-	installed_right: "",
-	kind: "plugin",
-	compat: { state: "ok" },
-	...more,
-});
-const store = more => ({ catalog_list: { rows: [item(more)], total: 1 }, catalog_install: { ok: ID } });
+const ID = "night-clock";
+const DOES = { en: "This one sets the headset's clock.", de: "Dieses stellt die Uhr." };
+const off = { right: "service", does: DOES, on: false, has: false, waits: "", wrong: "", own: false };
+const on = { ...off, on: true, has: true };
 const asked = (env, method) => env.calls.filter(c => c.method === method).map(c => c.arg);
 const look = async (t, answers) => {
 	const env = await open(t, answers);
@@ -25,163 +15,179 @@ const look = async (t, answers) => {
 	env.real = true;
 	return env;
 };
-const WARNING = /it can change the headset's whole network/;
+const card = async (t, administrator, more = {}, answers = {}) => {
+	const list = [plugin(ID, "Night Shift Clock", { has_page: false, administrator, ...more })];
+	const env = await look(t, { list, ...answers });
+	await env.press("Plugins");
+	await env.press(/^Night Shift Clock/);
+	return env;
+};
+const orange = env => env.document.querySelector(".fyh-rights .fyh-warn").textContent;
+const toggle = env => env.find("Administrator rights", "switch");
 
-test("the Store shows one warning, and Install anyway is the whole yes", async t => {
-	const env = await look(t, store());
-	await env.press("Store");
-	await env.press(/^Net sample/);
-	assert.match(env.said(), WARNING);
-	assert.doesNotMatch(env.said(), /anything you can do/, "one warning, not two");
+test("the switch is off at first, and the warning beside it says what it does", async t => {
+	const env = await card(t, off);
+	assert.equal(toggle(env).getAttribute("aria-checked"), "false");
+	assert.match(orange(env), /can change the system.*sets the headset's clock.*off now/);
+	env.replies.admin_on = () => {
+		env.replies.list = [plugin(ID, "Night Shift Clock", { has_page: false, administrator: on })];
+		return { ok: ID };
+	};
 	env.real = false;
-	await env.press("Install anyway");
-	assert.equal(asked(env, "catalog_install").length, 0, "a script pressed it");
+	await env.press("Administrator rights", "switch");
+	assert.equal(asked(env, "admin_on").length, 0, "a script pressed it");
 	env.real = true;
-	await env.press("Install anyway");
+	await env.press("Administrator rights", "switch");
+	assert.deepEqual(asked(env, "admin_on"), [ID], "one press, and no question after it");
+	assert.equal(toggle(env).getAttribute("aria-checked"), "true");
+	assert.match(orange(env), /can change the system.*Turning this off stops it at once/);
+	await env.press("Administrator rights", "switch");
+	assert.deepEqual(asked(env, "admin_off"), [ID]);
+});
+
+const everything = { right: "backend", does: {}, on: false, has: false, waits: "", wrong: "", own: false };
+
+test("a plugin that runs as administrator says that it can then do everything", async t => {
+	const env = await card(t, everything);
+	assert.match(orange(env), /With this on, the plugin can do everything on this headset.*off now/);
+	const now = await card(t, { ...everything, on: true, has: true });
+	assert.match(orange(now), /can do everything on this headset.*Turning this off stops that at once/);
+	const wrong = await card(t, { ...everything, wrong: "Its part with administrator rights did not start." });
+	assert.match(orange(wrong), /can do everything on this headset/);
+	assert.match(wrong.said(), /did not start/);
+});
+
+test("a plugin that stopped because it lacks them has the switch on its card, which says so", async t => {
+	const env = await card(t, everything, { fail: { msg: "Permission denied, made up" } });
+	assert.equal(toggle(env).getAttribute("aria-checked"), "false");
+	assert.match(orange(env), /The plugin stopped\. It may not work without these rights.*can do everything on this headset/);
+	assert.ok(env.find("Report"), "the reason is still in the report");
+	env.replies.admin_on = { ok: ID };
+	await env.press("Administrator rights", "switch");
+	assert.deepEqual(asked(env, "admin_on"), [ID]);
+});
+
+test("without the App's part the same place says what to do, and goes on by itself", async t => {
+	const env = await card(t, { ...off, on: true, waits: "app" });
+	assert.match(orange(env), /password once.*Framey App.*by itself/);
+	assert.equal(toggle(env).getAttribute("aria-checked"), "true");
+	env.replies.admin_state = on;
+	env.replies.list = [plugin(ID, "Night Shift Clock", { has_page: false, administrator: on })];
+	env.clock.tick(4100);
+	await settle();
+	await settle();
+	assert.match(orange(env), /Turning this off/);
+	const list = await look(t, {
+		list: [plugin(ID, "Night Shift Clock", { has_page: false, administrator: { ...off, on: true, waits: "app" } })],
+	});
+	await list.press("Plugins");
+	assert.match(list.said(), /Waits for the Framey App/);
+});
+
+test("what went wrong stands under the warning, and what its own installer set up is said", async t => {
+	const wrong = await card(t, { ...off, wrong: "Its part with administrator rights did not start." });
+	assert.match(orange(wrong), /can change the system/);
+	assert.match(wrong.said(), /did not start/);
+	const own = await card(t, { ...off, own: true });
+	assert.match(orange(own), /own installer.*Framey looks after/);
+});
+
+test("a plugin that is off, broken or needs no rights shows no switch", async t => {
+	for (const [administrator, more] of [
+		[off, { enabled: false }],
+		[off, { fail: { msg: "Made up" } }],
+		[null, {}],
+	]) {
+		const env = await card(t, administrator, more);
+		assert.equal(toggle(env), undefined);
+	}
+});
+
+test("the Store shows the orange mark before the install, which is an ordinary one", async t => {
+	const item = more => ({
+		id: ID,
+		name: "Night Shift Clock",
+		version: "2.0.0",
+		identity: "f".repeat(64),
+		eligible: true,
+		supported: true,
+		administrator: { service: "root/clock.service", does: DOES },
+		kind: "plugin",
+		compat: { state: "ok" },
+		...more,
+	});
+	const env = await look(t, { catalog_list: { rows: [item()], total: 1 }, catalog_install: { ok: ID } });
+	await env.press("Store");
+	await env.press(/^Night Shift Clock/);
+	assert.match(env.said(), /Supported by Framey/);
+	assert.match(orange(env), /off at first.*can change the system.*sets the headset's clock/);
+	await env.press("Install");
 	const [sent] = asked(env, "catalog_install");
-	assert.deepEqual([sent.administrator, sent.name, sent.confirm], ["network", "Net sample", true]);
+	assert.ok(!("administrator" in sent), "installing gives no rights");
 });
 
-test("an update asks only when it needs more than the plugin has", async t => {
-	for (const [has, button] of [
-		["network", "Update"],
-		["", "Install anyway"],
-	]) {
-		const env = await look(t, store({ installed: true, update_available: true, installed_right: has }));
-		await env.press("Store");
-		await env.press(/^Net sample/);
-		assert.equal(WARNING.test(env.said()), !has);
-		await env.press(button);
-		assert.equal(asked(env, "catalog_install")[0].administrator, "network");
-	}
+const strip = async (t, answers) => {
+	const env = await look(t, answers);
+	const box = env.window.document.body.appendChild(env.window.document.createElement("div"));
+	const made = env.window.__S.K.rightsStrip(ID);
+	box.append(made.box);
+	await settle();
+	return { env, made };
+};
+test("the switch stands above the plugin's own page too", async t => {
+	const { made } = await strip(t, { admin_state: off, admin_on: { ok: ID } });
+	assert.match(made.box.textContent, /Administrator rights.*can change the system/);
 });
 
-test("what waits for the Framey App is said in the list, with what to do and a way out", async t => {
-	const env = await look(t, { status: { administrator_waits: { name: "Net sample", wrong: "", now: false } } });
-	await env.press("Plugins");
-	assert.match(env.said(), /Net sample waits for the Framey App/);
-	await env.press("What to do");
-	assert.match(env.said(), /Open the newest Framey App.*goes on by itself/);
-	await env.press("Do not install it");
-	assert.equal(asked(env, "admin_cancel").length, 1);
-	const ended = await look(t, {
-		status: { administrator_waits: { name: "Net sample", wrong: "Made up.", now: false } },
-	});
-	await ended.press("Plugins");
-	assert.match(ended.said(), /Net sample was not installed/);
-	await ended.press("What to do");
-	assert.match(ended.said(), /Made up\./);
+const REASON = "The part for administrator rights does not answer.";
+test("an off that did not work shows the switch on, with the reason, and looks again by itself", async t => {
+	const env = await card(t, { ...on, still: true, wrong: REASON });
+	assert.equal(toggle(env).getAttribute("aria-checked"), "true");
+	assert.match(orange(env), /not off yet.*still change the system.*tries again/);
+	assert.match(env.said(), /does not answer/);
+	env.replies.admin_state = off;
+	env.replies.list = [plugin(ID, "Night Shift Clock", { has_page: false, administrator: off })];
+	env.clock.tick(4100);
+	await settle();
+	await settle();
+	assert.equal(toggle(env).getAttribute("aria-checked"), "false");
 });
 
-test("where only an update brings the right back, the card leads to the update", async t => {
-	const row = plugin(ID, "Net sample", { has_page: false, has_backend: true, administrator: { right: "network", has: false } });
-	const news = { n: 1, plugins: [ID], store: [ID], decky: {} };
-	const known = await look(t, { list: [row], update_news: news, ...store({ installed: true, update_available: true }) });
-	await known.press("Plugins");
-	await known.press(/^Net sample/);
-	assert.match(known.said(), /Only an update brings them back/);
-	assert.ok(!known.find("Give rights"));
-	await known.press("Update");
-	assert.match(known.said(), WARNING, "the Store's page asks once");
-	const old = await look(t, { list: [row], admin_give: { error: "Made up.", code: "administrator_other_version" } });
-	await old.press("Plugins");
-	await old.press(/^Net sample/);
-	await old.press("Give rights");
-	await old.press("Give rights anyway");
-	assert.match(old.said(), /Only an update brings them back/);
-	assert.ok(old.find("Update") && !old.find("Give rights anyway"));
+test("on, but its part did not start: the reason stands there too", async t => {
+	const env = await card(t, { ...on, wrong: "Its part with administrator rights did not start." });
+	assert.match(env.said(), /did not start/);
 });
 
-test("rights go with one press, and come back after the same warning", async t => {
-	const mine = has => ({
-		list: [plugin(ID, "Net sample", { has_page: false, has_backend: true, administrator: { right: "network", has } })],
-		admin_take_back: { ok: ID },
-		admin_give: { ok: ID },
-	});
-	const env = await look(t, mine(true));
-	await env.press("Plugins");
-	await env.press(/^Net sample/);
-	await env.press("Take back rights");
-	assert.deepEqual(asked(env, "admin_take_back"), [{ id: ID }]);
-	const without = await look(t, mine(false));
-	await without.press("Plugins");
-	await without.press(/^Net sample/);
-	assert.match(without.said(), /does not run without its administrator rights/);
-	await without.press("Give rights");
-	assert.match(without.said(), WARNING);
-	assert.equal(asked(without, "admin_give").length, 0);
-	await without.press("Give rights anyway");
-	assert.equal(asked(without, "admin_give")[0].administrator, "network");
+test("a no that the card does not hold is said: on the card and above the page", async t => {
+	const busy = { busy: true, error: "Busy: another check or update is running" };
+	const env = await card(t, off, {}, { admin_on: busy, admin_state: off });
+	await env.press("Administrator rights", "switch");
+	assert.equal(toggle(env).getAttribute("aria-checked"), "false");
+	assert.match(env.said(), /another check or update is running/);
+	const wrong = { ...off, wrong: REASON };
+	const kept = await card(t, off, {}, { admin_on: { error: REASON }, admin_state: wrong });
+	kept.replies.list = [plugin(ID, "Night Shift Clock", { has_page: false, administrator: wrong })];
+	await kept.press("Administrator rights", "switch");
+	assert.equal(kept.said().split("does not answer").length, 2, "once, not twice");
+	const page = await strip(t, { admin_state: off, admin_on: busy });
+	page.made.box.querySelector("[role=switch]").click();
+	await settle();
+	assert.match(page.env.document.body.textContent, /another check or update is running/);
 });
 
-test("what waits is called what it is: an update and rights are no install", async t => {
-	const waits = (kind, wrong = "") => ({
-		status: { administrator_waits: { name: "Net sample", wrong, now: false, kind } },
-	});
-	for (const [kind, stop, stopped, ended] of [
-		["install", "Do not install it", /will not be installed/, /was not installed/],
-		["update", "Do not update it", /stays as it is/, /was not updated/],
-		["give", "Do not give them", /stays without them/, /did not get its rights/],
-	]) {
-		const env = await look(t, waits(kind));
-		await env.press("Plugins");
-		await env.press("What to do");
-		assert.doesNotMatch(env.said(), /pressed Install/);
-		await env.press(stop);
-		assert.match(env.said(), stopped);
-		const late = await look(t, waits(kind, "Made up."));
-		await late.press("Plugins");
-		assert.match(late.said(), ended);
-	}
+test("above its page, and only for a plugin with a service, it says that no command is needed", async t => {
+	const { made } = await strip(t, { admin_state: off });
+	assert.match(made.box.textContent, /No command needed, just this switch/);
+	const whole = await strip(t, { admin_state: everything });
+	assert.match(whole.made.box.textContent, /can do everything on this headset.*off now/, "it does not say that it stopped");
+	assert.doesNotMatch(whole.made.box.textContent, /command/);
+	assert.doesNotMatch(orange(await card(t, off)), /command/);
 });
 
-test("a plugin with rights and code of its own in Steam's windows offers both", async t => {
-	const own = { right: "network", has: true };
-	const env = await look(t, {
-		list: [
-			plugin(ID, "Net sample", { administrator: own, scripts: { state: "yes", text: "It may run its own code." } }),
-		],
-		admin_take_back: { ok: ID },
-		decky_scripts: { ok: true },
-	});
-	await env.press("Plugins");
-	for (const [button, method] of [
-		["Take back rights", "admin_take_back"],
-		["Take back its code", "decky_scripts"],
-	]) {
-		await env.press(/^Net sample/);
-		await env.press("What it may do");
-		assert.match(env.said(), /own code/);
-		assert.match(env.said(), /administrator rights/);
-		await env.press(button);
-		assert.equal(asked(env, method).length, 1);
-		await env.press("Back");
-	}
-});
-
-test("a hidden plugin offers what can be taken back too", async t => {
-	const rights = { administrator: { right: "network", has: true } },
-		scripts = { scripts: { state: "yes", text: "It may run its own code." } };
-	for (const [has, buttons] of [
-		[rights, ["Take back rights"]],
-		[scripts, ["Take back its code"]],
-		[{ ...rights, ...scripts }, ["Take back rights", "Take back its code"]],
-	]) {
-		const env = await look(t, {
-			list: [plugin(ID, "Net sample", has)],
-			state_get: { order: [ID], hidden: [ID], prefs },
-		});
-		await env.press("Plugins");
-		await env.press(/^Net sample/);
-		await env.press("What it may do");
-		for (const button of ["Take back rights", "Take back its code"])
-			assert.equal(!!env.find(button), buttons.includes(button), button);
-	}
-});
-
-test("a plugin without rights shows none of this", async t => {
-	const env = await look(t, { list: [plugin("plain", "Plain")] });
-	await env.press("Plugins");
-	assert.equal(env.find("What to do"), undefined);
-	assert.doesNotMatch(env.said(), /rights/);
+test("when only a newer version can have them, the card offers the update that is there", async t => {
+	const older = { ...off, wrong: "Update it first.", update: true };
+	const env = await card(t, older);
+	assert.equal(env.find("Update"), undefined);
+	const ready = await card(t, older, {}, { update_news: { n: 1, plugins: [ID], store: [ID] } });
+	assert.ok(ready.find("Update"), ready.said());
 });

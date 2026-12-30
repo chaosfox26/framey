@@ -165,10 +165,10 @@ def _renew(folder, path, marker):
     report = {key: value for key, value in record.items() if key not in ADDED}
     asked = json.loads(files["plugin.json"])
     decision = decky_flags.decide(asked.get("flags", []), report["sha256"], asked.get("name"))
-    report.setdefault("administrator", "")  # A record from before there were such rights.
-    # A right that nobody was asked about is never given here: that needs an import with a yes of its own.
-    if not decision["allowed"] or decision.get("right", "") != report["administrator"]:
+    if not decision["allowed"]:
         return "refused"
+    # This gives nothing: a right counts only while the person's switch is on.
+    report["administrator"] = decision["right"] if report["has_backend"] else ""
     report["note"] = decision["note"]
     new = wrapper.texts(report, files, path.name, copied)
     last = new.pop("plugin.json")

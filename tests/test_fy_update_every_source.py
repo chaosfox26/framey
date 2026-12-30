@@ -159,41 +159,14 @@ class EverySource(InstallBase):
         self.assertEqual(rows["decky-31"]["state"], "ask")
         self.assertIn("program", rows["decky-31"]["reason"])
 
-    async def test_an_administrator_right_that_was_agreed_to_goes_along_and_another_one_is_asked_about(self):
-        self.decky(administrator="network")
-        self.listed["decky-31"] = {"installed_right": "network"}
-        await self.update("decky-31")
-        self.assertEqual(self.asked("catalog_import")[0]["administrator"], "network")
-        self.sent.clear()
-        self.decky()
-        self.answers["catalog_import", "decky-31"] = {"error": "x", "code": "administrator_first"}
-        rows, _ = await self.update("decky-31")
-        self.assertNotIn("administrator", self.asked("catalog_import")[0])
-        self.assertEqual(rows["decky-31"]["state"], "ask")
-        self.assertIn("administrator rights", rows["decky-31"]["reason"])
-
-    async def test_a_right_that_was_taken_back_does_not_come_back_with_an_update(self):
-        self.decky(administrator="network")
-        for now in ({"installed_right": ""}, {"installed_right": "other"}, {}):
-            self.listed["decky-31"] = now
-            self.sent.clear()
-            self.answers["catalog_import", "decky-31"] = {"error": "x", "code": "administrator_first"}
-            rows, _ = await self.update("decky-31")
-            self.assertNotIn("administrator", self.asked("catalog_import")[0], now)
-            self.assertEqual(rows["decky-31"]["state"], "ask", now)
-
-    async def test_a_plugin_made_for_framey_keeps_the_right_it_has_and_is_asked_about_another(self):
-        self.listed["lamp"] = {"administrator": "network", "installed_right": "network"}
-        rows, _ = await self.update("lamp")
-        self.assertEqual(rows["lamp"]["state"], "ok")
-        self.assertEqual(self.asked("catalog_install")[0]["administrator"], "network")
-        self.sent.clear()
-        self.listed["lamp"]["installed_right"] = ""
-        self.answers["catalog_install", "lamp"] = {"error": "x", "code": "administrator_first"}
-        rows, _ = await self.update("lamp")
-        self.assertNotIn("administrator", self.asked("catalog_install")[0])
-        self.assertEqual(rows["lamp"]["state"], "ask")
-        self.assertIn("in the Store says what for", rows["lamp"]["reason"])
+    async def test_an_update_never_asks_about_administrator_rights(self):
+        """The switch on the plugin's card stays as the person left it."""
+        self.decky(administrator="backend")
+        self.listed["lamp"] = {"administrator": "backend"}
+        rows, _ = await self.update("lamp", "decky-31")
+        self.assertEqual([rows[x]["state"] for x in ("lamp", "decky-31")], ["ok", "ok"])
+        for method in ("catalog_install", "catalog_import"):
+            self.assertNotIn("administrator", self.asked(method)[0])
 
     async def test_each_list_is_fetched_anew_once(self):
         self.came_from("wind", {"source": {"repository": STORE, "commit": SHA_A, "path": "wind"}})

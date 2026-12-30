@@ -447,35 +447,31 @@
 		"hd.show_the_code": "Show the code",
 		"hd.make_a_plugin": "Make a plugin",
 
-		"rights.network":
-			"It needs administrator rights: it can change the headset's whole network. What you send could be read or redirected, and the picture from your computer can stop. You can remove it at any time.",
-		"rights.unknown": "It needs administrator rights that this Framey does not know. Update Framey first.",
-		"rights.install": "Install anyway",
-		"rights.take_back": "Take back rights",
-		"rights.taken_back": "Its administrator rights are gone",
-		"rights.not_taken_back": "The rights of {name} were not taken back",
-		"rights.give": "Give rights",
-		"rights.give_anyway": "Give rights anyway",
-		"rights.given": "It has its administrator rights",
-		"rights.not_given": "{name} did not get its rights",
-		"rights.without": "It does not run without its administrator rights.",
-		"rights.only_update": "It does not run without its administrator rights. Only an update brings them back.",
-		"rights.waits": "{name} waits for the Framey App",
-		"rights.goes_on": "{name} is going on by itself",
-		"rights.ended": "{name} was not installed",
-		"rights.ended_update": "{name} was not updated",
-		"rights.ended_give": "{name} did not get its rights",
-		"rights.what": "What to do",
+		"rights.title": "Administrator rights",
+		"rights.off": "With this on, the plugin can change the system. {does} It is off now, so that does not happen.",
+		"rights.short": "With this on, the plugin can change the system. {does}",
+		"rights.off_page": "With this on, the plugin can change the system. {does} No command needed, just this switch.",
+		"rights.on": "The plugin can change the system. {does} Turning this off stops it at once.",
+		"rights.still":
+			"You turned this off, but it is not off yet: the plugin can still change the system. Framey tries again.",
 		"rights.app":
-			"Open the newest Framey App on your computer, press Install / Update and enter your password. That is needed only once. {name} then goes on by itself, if that is within a day.",
-		"rights.stop": "Do not install it",
-		"rights.stop_update": "Do not update it",
-		"rights.stop_give": "Do not give them",
-		"rights.stopped": "It will not be installed",
-		"rights.stopped_update": "It stays as it is",
-		"rights.stopped_give": "It stays without them",
-		"rights.may": "What it may do",
-		"rights.take_back_code": "Take back its code",
-		"rights.close": "All right",
+			"Framey needs your password once. On your computer, get the newest Framey App from github.com/chaosfox26/framey-app, press Install / Update and enter it. Then this goes on by itself.",
+		"rights.coming": "It is on its way. You can close Framey.",
+		"rights.own":
+			"Its own installer gave it these rights already, so it can change the system. Turn this on, and Framey looks after that part instead.",
+		"rights.store": "It has a switch for them, off at first. With it on, the plugin can change the system. {does}",
+		"rights.all_off":
+			"With this on, the plugin can do everything on this headset, also change the system. It is off now, so parts of the plugin may not work.",
+		"rights.all_need":
+			"The plugin stopped. It may not work without these rights. With this on, it can do everything on this headset, also change the system.",
+		"rights.all_short": "With this on, the plugin can do everything on this headset, also change the system.",
+		"rights.all_on":
+			"The plugin can do everything on this headset, also change the system. Turning this off stops that at once.",
+		"rights.all_store":
+			"It has a switch for them, off at first. With it on, the plugin can do everything on this headset, also change the system.",
+		"rights.waits": "Waits for the Framey App",
+		"rights.not_given": "{name} did not get its administrator rights",
+		"rights.not_taken": "{name} still has its administrator rights",
+		"rights.supported": "Supported by Framey",
 	});
 })();

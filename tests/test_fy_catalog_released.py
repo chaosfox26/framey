@@ -28,7 +28,7 @@ FIELDS = set(
 )
 # Fields that came after the first release: name -> True when it protects people. Those must be
 # named in the entry's must_know, so that a Framey which does not know them leaves the entry out.
-LATER = {}
+LATER = {"administrator": True, "supported": False}
 NEEDED = {"id", "name", "source"}
 
 VERSION = re.compile(r"\d{1,9}(\.\d{1,9}){0,3}(-[0-9A-Za-z]{1,32}(\.[0-9A-Za-z]{1,32}){0,7})?", re.A)

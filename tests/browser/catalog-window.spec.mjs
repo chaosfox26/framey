@@ -426,8 +426,8 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 			versions: [{ name: "1", identity: "version-one", hash: LIMITS_HASH.padEnd(64, "0") }],
 		},
 		null,
-		"Framey runs it without them",
-		"Framey runs it without them",
+		"Works without administrator rights, too",
+		"Works without administrator rights, too",
 	],
 	...Object.entries(NOTED).flatMap(([hash, { name, note }]) =>
 		[null, { installed: true, catalog_managed: true, installed_version: "1.0.0-beta.12", update_available: true }].map(
@@ -547,6 +547,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 			await expect(box.locator(".fys-line").last()).toContainText(
 				/^Nobody has recorded a test in VR$|Nobody has run it here$|^Nobody has tried it in the headset yet$/,
 			);
+			await shot(page, "after-a-failure-" + name.replace(/\W+/g, "-"));
 			await fitsIn(page);
 		}
 		expect(errors).toEqual([]);
@@ -630,6 +631,7 @@ test("three lines of message above a long reason still leave who tried it readab
 	await expect(said).toContainText("did not work.");
 	expect(await said.evaluate(node => Math.round(node.clientHeight / 26)), "lines of the message").toBe(3);
 	await expect(box.locator(".fys-line").last()).toContainText("Nobody has run it here");
+	await shot(page, "after-a-long-failure");
 	await fitsIn(page);
 });
 

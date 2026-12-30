@@ -161,7 +161,8 @@ def _report(contents, expected_hash):
         "state": "experimental" if not reasons else "unsupported",
         "reasons": reasons,
         "note": decision["note"] if decision["allowed"] else "",
-        "administrator": decision["right"],
+        # Without a helper there is nothing that could run as administrator.
+        "administrator": decision["right"] if assessment["has_backend"] else "",
         "runtime_verified": False,
         "native_binary_count": assessment["native_binary_count"],
         "architecture": assessment["architecture"],

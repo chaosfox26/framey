@@ -47,7 +47,7 @@ for _mod, _names in (
     ("fy_guest", "try_cards try_start try_stop try_alive"),
     ("fy_switches", "dev_mode start_plain"),
     ("fy_remote", "remote_state remote_on remote_seen"),
-    ("fy_admin_window", "admin_cancel admin_take_back admin_give"),
+    ("fy_admin_window", "admin_on admin_off admin_state"),
     ("fy_language", "language_list language_set"),
     (
         "fy_own",
@@ -90,7 +90,7 @@ LOCKED = frozenset(
         "own_remove",
         "remote_on",
         "language_set",
-        "admin_take_back",
+        "admin_off",
     )
 )
 # These wait for the internet first, one of them at a time. They hold the lock for changing
@@ -105,7 +105,7 @@ WAITING = frozenset(
         "batch_apply",
         "companion_fetch",
         "build_try",
-        "admin_give",
+        "admin_on",
     )
 )
 DEV_OFF = {
@@ -405,7 +405,8 @@ async def show_panel(host, arg):
 async def list_plugins(host, _):
     off, rows = host.settings()["disabled"], []
     # Each may be broken. Then the rows say less, and the list is still there.
-    pictures, packages = host.use("fy_pictures"), host.use("fy_pkg")
+    pictures, receipts = host.use("fy_pictures"), host.use("fy_receipts")
+    rights = host.use("fy_admin_window")
     rooms, startup, metas = host.use("fy_rooms"), host.use("fy_startup"), host.manifests()
     if startup:
         await startup.wake_decky(host, metas)
@@ -433,10 +434,10 @@ async def list_plugins(host, _):
                 row["late"] = late
             if pictures and (icon := pictures.drawn(host, m)):
                 row["icon"] = icon
-        if need := packages and packages.right(m):
-            admin = host.use("fy_admin")
-            has = bool(admin and admin.has(host, m["id"]))
-            row["administrator"] = {"right": need, "has": has}
+        # Said by Framey, whatever the plugin writes about itself.
+        row["administrator"] = rights.card(host, m["id"]) if rights else None
+        origin = receipts and receipts.read_receipt(host.PLUGINS / m["id"])
+        row["supported"] = bool(origin and origin["supported"])
         folder = host.PLUGINS / m["id"]
         row["has_page"], row["linked"] = (folder / "main.js").is_file(), folder.is_symlink()
         row["page"] = host.page_state(m["id"])
@@ -471,13 +472,11 @@ async def status(host, _):
     part = host.use("fy_setup")
     wrong = part.wrong(host) if part else []
     rights = host.use("fy_admin_window")
-    waits = rights.waiting(host) if rights else None
-    if waits and not waits["wrong"]:
+    if rights:
         host.spawn(rights.go_on(host))
     return {
         "settings_state": host.settings_state(),
         **({"setup": wrong} if wrong else {}),
-        **({"administrator_waits": waits} if waits else {}),
     }
 
 
@@ -533,7 +532,9 @@ async def switch(host, method, pid):
     host.save(s)
     host.FAILS.pop(pid, None)
     await host.reload(pid, method)
-    return {"ok": True}
+    rights = host.use("fy_admin_window")
+    wrong = await rights.followed(host, pid, method == "enable") if rights else ""
+    return {"error": wrong} if wrong else {"ok": True}
 
 
 async def enable(host, arg):

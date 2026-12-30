@@ -123,13 +123,13 @@ export default [
 		files: ["decky_runtime/frontend/known.js"],
 		/* The importer's lists, put before this file. */
 		languageOptions: {
-			globals: { FRAMEY_DECKY_HELD: "readonly", FRAMEY_DECKY_NOTES: "readonly", FRAMEY_DECKY_RIGHTS: "readonly" },
+			globals: { FRAMEY_DECKY_HELD: "readonly", FRAMEY_DECKY_NOTES: "readonly" },
 		},
 		rules: {
 			"no-unused-vars": [
 				"error",
 				{
-					varsIgnorePattern: "^(FRAMEY_DECKY_(HARMLESS|ASKABLE)|frameyDecky(Expected|Note))$",
+					varsIgnorePattern: "^(FRAMEY_DECKY_(HARMLESS|ASKABLE)|frameyDecky(Expected|Note|Asks))$",
 					args: "none",
 					caughtErrors: "none",
 				},
@@ -147,7 +147,7 @@ export default [
 				FRAMEY_DECKY_STEPS: "readonly",
 				frameyDeckyExpected: "readonly",
 				frameyDeckyNote: "readonly",
-				frameyDeckyRight: "readonly",
+				frameyDeckyAsks: "readonly",
 				createFrameyDeckyReport: "writable",
 				createFrameyDeckyCheck: "writable",
 				createFrameyDeckyExpect: "writable",

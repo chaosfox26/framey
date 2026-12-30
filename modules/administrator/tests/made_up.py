@@ -1,4 +1,4 @@
-"""A made-up plugin that needs the network right, shaped as those in Decky's store are, and a made-up store for it.
+"""A made-up Decky plugin with the flag "root", shaped as those in Decky's store are, and a made-up store for it.
 
 Its program is fetched from elsewhere and makes a network interface, which nobody may do without the right.
 """
@@ -12,7 +12,6 @@ from pathlib import Path
 ID = "decky-31"
 CDN = "https://cdn.tzatzikiweeb.moe/file/steam-deck-homebrew/versions/"
 STORE = "https://plugins.deckbrew.xyz/plugins"
-LIST = "https://raw.githubusercontent.com/chaosfox26/framey/main/decky_runtime/compat/reviewed.json"
 TOOL = "https://tools.example.com/join"
 PROGRAM = b"""#!/usr/bin/env python3
 import subprocess, sys
@@ -22,8 +21,8 @@ print("joined " + name if made.returncode == 0 else "not joined: " + made.stderr
 subprocess.run(["ip", "link", "del", name], capture_output=True)
 """
 HELPER = """
-import os, pathlib, subprocess
-import decky
+import os, pathlib, re, subprocess, sys, time
+import decky, helpers
 KEPT = pathlib.Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "kept"
 def able(work):
     try: work(); return True
@@ -33,11 +32,29 @@ class Plugin:
         return subprocess.run([decky.DECKY_PLUGIN_DIR + "/bin/join", name], capture_output=True, text=True).stdout.strip()
     async def keep(self, value): KEPT.write_text(value)
     async def crash(self): os._exit(9)
+    async def hang(self, alone=False):
+        # `alone`: nothing else in its program runs meanwhile, no other thread either.
+        print("it hangs", file=sys.stderr, flush=True)
+        re.match("(a+)+$", "a" * 60 + "b") if alone else time.sleep(3000)
+    async def many(self, count, size):
+        for x in range(count): (pathlib.Path(decky.DECKY_PLUGIN_RUNTIME_DIR) / str(x)).write_bytes(b"x" * size)
+    async def link(self, to): (pathlib.Path(decky.DECKY_PLUGIN_RUNTIME_DIR) / "link").symlink_to(to)
+    async def shout(self, words):
+        print(words, file=sys.stderr, flush=True)
+        await decky.emit("shouted", words, 7)
+    async def _uninstall(self): pathlib.Path("/var/made-up-store/tidied").write_text(str(os.getuid()))
+    async def write(self, place, words): pathlib.Path(place).write_text(words)
+    async def told(self):
+        names = ("HOME", "USER", "DECKY_USER", "DECKY_USER_HOME", "DECKY_PLUGIN_SETTINGS_DIR",
+                 "DECKY_PLUGIN_RUNTIME_DIR", "DECKY_PLUGIN_LOG_DIR", "DECKY_PLUGIN_DIR")
+        assert all(getattr(decky, x) == os.environ[x] for x in names)
+        assert all(os.path.isdir(os.environ[x]) for x in names[4:])
+        return {**{x: os.environ[x] for x in names}, "user": helpers.get_user()}
     async def about(self, person):
         status = dict(x.split(":", 1) for x in open("/proc/self/status").read().splitlines())
         return {"version": VERSION, "pid": os.getpid(), "account": os.getuid(), "right": status["CapEff"].strip(),
                 "kept": KEPT.read_text() if KEPT.exists() else None, "etc": able(lambda: open("/etc/made-up", "w")),
-                "package": able(lambda: open("/var/lib/framey-admin/plugins/decky-31/now.json", "a")),
+                "package": able(lambda: open("/var/lib/framey-admin/room/plugins/decky-31/now.json", "a")),
                 "person": able(lambda: os.listdir(person))}
 """
 
@@ -63,7 +80,7 @@ def commit(version):
     return sha(version.encode())[:40]
 
 
-def own_package(version, right="network"):
+def own_package(version, right="backend"):
     needs = {"backend": {"administrator": right}, "framey": {"min": "1.1"}} if right else {}
     meta = {"id": OWN, "name": "Net sample", "version": version, **needs}
     packed = io.BytesIO()
@@ -75,7 +92,7 @@ def own_package(version, right="network"):
     return packed.getvalue()
 
 
-def own_list(version, right="network"):
+def own_list(version, right="backend"):
     needs = {"administrator": right, "framey": {"min": "1.1"}} if right else {}
     source = {"repository": OWN_FROM, "commit": commit(version), "path": "plugin"}
     entry = {"id": OWN, "name": "Net sample", "version": version, "source": source, **needs}
@@ -90,7 +107,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def package(version, program=PROGRAM, right="network"):
+def package(version, program=PROGRAM, right="backend"):
     named = [{"name": "join", "url": TOOL, "sha256hash": sha(program)}]
     files = {
         "plugin.json": json.dumps(
@@ -108,16 +125,6 @@ def package(version, program=PROGRAM, right="network"):
     return packed.getvalue()
 
 
-def reviewed(*packages, right="network"):
-    entry = {
-        "name": "Original fixture",
-        "reason": "Made up.",
-        "note": "Administrator rights: made up.",
-        "administrator": right,
-    }
-    return json.dumps({"schema": 1, "packages": {sha(data): entry for data in packages}}).encode()
-
-
 class Store:
     """{address: bytes} as files in a folder. download() stands in for the internet."""
 
@@ -128,7 +135,7 @@ class Store:
     def put(self, url, data):
         (self.folder / sha(url.encode())).write_bytes(data)
 
-    def offer(self, version, right="network", program=PROGRAM):
+    def offer(self, version, right="backend", program=PROGRAM):
         """The newest version now; the one before it is still named."""
         data = package(version, program, right)
         old = self.folder / "rows"
@@ -139,11 +146,10 @@ class Store:
             STORE, json.dumps([{"id": 31, "name": "Original fixture", "versions": rows}]).encode()
         )
         self.put(CDN + sha(data) + ".zip", data)
-        self.put(LIST, reviewed(*[data] if right else [], right=right))
         self.put(TOOL, PROGRAM)
         return data
 
-    def offer_own(self, version, right="network"):
+    def offer_own(self, version, right="backend"):
         data = own_package(version, right)
         self.put(own_address(version), data)
         self.put(CATALOG, own_list(version, right))
@@ -172,3 +178,30 @@ class Store:
         file.write_bytes(data)
         if progress:
             progress(len(data), len(data))
+
+
+BATTERY = "battery"  # The real one of its maker, unchanged: see battery-limit.json and box.py.
+BATTERY_FILES = Path("/var/battery-limit")
+
+
+def offer_battery(store, version="0.3.4", limiter=None):
+    """Framey's own list as it is, with the package that it names. Another version is made up from the same files."""
+    listed = json.loads((Path(__file__).resolve().parents[3] / "catalog/index.json").read_text())
+    entry = next(x for x in listed["plugins"] if x["id"] == BATTERY)
+    files = {
+        x.relative_to(BATTERY_FILES).as_posix(): x.read_bytes()
+        for x in BATTERY_FILES.rglob("*")
+        if x.is_file()
+    }
+    if version != entry["version"]:
+        entry["version"], entry["source"]["commit"] = version, commit(version)
+        files["plugin.json"] = files["plugin.json"].replace(b"0.3.4", version.encode())
+    if limiter:
+        files["root/limiter.py"] = limiter
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr("frame-battery-%s/%s" % (entry["source"]["commit"], name), data)
+    address = "%s/archive/%s.zip" % (entry["source"]["repository"], entry["source"]["commit"])
+    store.put(address, packed.getvalue())
+    store.put(CATALOG, json.dumps(listed).encode())

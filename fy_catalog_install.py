@@ -31,11 +31,10 @@ NOTICES = (
     "NOTICE.md",
     "THIRD_PARTY_NOTICES",
 )
-RIGHTS_FIRST = "Nothing was changed. This plugin needs administrator rights. Open its page again and read what it can do first."
-RIGHTS_OLD = "Nothing was changed. This plugin needs administrator rights, and this Framey cannot give them. Update Framey first."
 OTHER_RIGHTS = (
     "The package asks for other administrator rights than the Store names, so nothing was changed"
 )
+NO_SERVICE = "The package lacks the part that needs administrator rights, so nothing was changed"
 NOT_RESTORED = (
     "The new version could not start, and the version you had could not be put back. "
     "Restart Framey, then choose Restore previous version in Plugins."
@@ -230,8 +229,12 @@ async def _unpack(host, row, data, extracted):
         raise CatalogError("bad_package", "The package manifest is not valid")
     if "privileged" in manifest or pid == "fan":
         raise CatalogError("protected", "Use Framey App for protected components")
-    if fy_pkg.right(manifest) != row.get("administrator", ""):
+    asks = row.get("administrator", "")
+    service = asks["service"] if isinstance(asks, dict) else ""
+    if fy_pkg.right(manifest) != ("" if service else asks):
         raise CatalogError("identity_mismatch", OTHER_RIGHTS)
+    if service and not (package / service).is_file():
+        raise CatalogError("identity_mismatch", NO_SERVICE)
     decision = fy_catalog_compat.decide(manifest, host)
     if decision["state"] == "incompatible":
         raise CatalogError("incompatible", decision["msg"])
@@ -281,7 +284,14 @@ def _record_origin(row, package, manifest):
     )
     fy_store.write_json_atomic(
         package / ".catalog.json",
-        {"v": 1, "id": row["id"], "source": source, "identity": row["identity"]},
+        {
+            "v": 1,
+            "id": row["id"],
+            "source": source,
+            "identity": row["identity"],
+            # For the card, and for its switch "Administrator rights".
+            **{key: row[key] for key in ("administrator", "supported") if row.get(key)},
+        },
         8192,
     )
 
@@ -409,27 +419,23 @@ async def _put_in_place(host, row, data, job, update):
         return await asyncio.to_thread(swap_in, host, row["id"], copy, job)
 
 
-async def agree(host, right, arg):
-    """Before anything is fetched: the person said yes to exactly this right, and Framey can give it."""
-    if not right:
-        return
-    if arg.get("administrator") != right:
-        raise CatalogError("administrator_first", RIGHTS_FIRST)
-    admin = with_rights(host)
-    if admin is None:
-        raise CatalogError("administrator_missing", RIGHTS_OLD)
-    await admin.ready(host)
-
-
-def with_rights(host):
+def _with_rights(host):
     """The part that gives plugins administrator rights and takes them away, or None."""
     return host.use("fy_admin") if hasattr(host, "use") else None
 
 
-def moved_along(host, pid, right):
+async def fetch_along(host, pid, asks, package, job):
+    """For a plugin whose switch "Administrator rights" is on: that part fetches the same package for itself."""
+    admin = _with_rights(host)
+    if admin and admin.moves_along(host, pid, asks):
+        await job.wait(admin.ready(host))
+        await job.wait(admin.fetch(host, pid, package, job.measure))
+
+
+def moved_along(host, pid, asks):
     """Around a change of a plugin's files: its part with administrator rights changes along."""
-    admin = with_rights(host)
-    return admin.swap(host, pid, right) if admin else contextlib.nullcontext()
+    admin = _with_rights(host)
+    return admin.swap(host, pid, asks) if admin else contextlib.nullcontext()
 
 
 async def _change(host, row, data, job, update):
@@ -451,8 +457,7 @@ async def install_package(host, row, job, update):
     pid = row["id"]
     job.stage("download")
     data = await _download(host, row, job)
-    if row.get("administrator"):
-        await job.wait(with_rights(host).fetch(host, pid, row["source"]["commit"], job.measure))
+    await fetch_along(host, pid, row.get("administrator", ""), row["source"]["commit"], job)
     job.stage("verify")
     async with job.changing():
         updated = await finish(_change(host, row, data, job, update))

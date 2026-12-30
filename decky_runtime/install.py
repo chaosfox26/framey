@@ -111,13 +111,34 @@ async def _put_in_place(host, pid, package, check, job):
         return dest, await asyncio.to_thread(host.stage_swap, pid, fill, keep=True, new_only=True)
 
 
-async def why_not(host, pid):
-    """ "" when the plugin started. Its own words can hold private details, so only the log gets them."""
+async def why_not(host, pid, ran_without=False):
+    """ "" when the plugin started. Its own words can hold private details, so only the log gets them.
+
+    One without the administrator rights it asks for may be unable to start. That is no reason to take it off again,
+    unless the version from before ran without them.
+    """
     health = getattr(host, "backend_check", None)
     failure = await settle(health(pid)) if health else ""
     if failure:
         getattr(host, "log", lambda *_: None)("import", pid, "did not start:", failure)
-    return NOT_STARTED if failure else ""
+    return NOT_STARTED if failure and (ran_without or not lacks_rights(host, pid)) else ""
+
+
+def lacks_rights(host, pid):
+    """It asks for administrator rights, and its switch is off."""
+    admin = _admin(host)
+    return bool(admin and admin.asks(host, pid) and not admin.has(host, pid))
+
+
+async def runs_without_rights(host, pid):
+    """Also for a version that never asked for any."""
+    admin = _admin(host)
+    return not (admin and admin.has(host, pid)) and not await why_not(host, pid, True)
+
+
+def _admin(host):
+    use = getattr(host, "use", None)
+    return use("fy_admin") if use else None
 
 
 async def _start(host, pid, dest, installed, check):

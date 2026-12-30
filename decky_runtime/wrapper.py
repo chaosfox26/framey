@@ -241,17 +241,15 @@ def texts(report, files, pid, copied):
             "wrapper_version": 2,
             **({"note": report["note"]} if report["note"] else {}),
             # Framey counts what these take, see fy_backend_memory.py.
-            **(
-                {"programs": True} if copied.get("programs") and not report["administrator"] else {}
-            ),
-            # Its helper runs in modules/administrator, with a memory limit of its own.
+            **({"programs": True} if copied.get("programs") else {}),
+            # It has this right only while its switch is on, see fy_admin.py.
             **({"administrator": report["administrator"]} if report["administrator"] else {}),
             **({"made_by": mark} if mark else {}),
         },
         "backend": {
             # The most it may ever grow by. fy_backend_memory.py shares out what is really free.
             "memory_mb": 64,
-            # With administrator rights it is unpacked afresh at every start.
+            # As administrator it runs from a copy, which its first start unpacks.
             "startup_timeout": 30 if report["administrator"] else 10,
             "timeout": 60,
             "concurrency": 8,

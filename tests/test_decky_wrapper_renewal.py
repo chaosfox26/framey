@@ -157,25 +157,23 @@ class OnePlugin(Case):
             self.assertEqual(renewal.renew(self.path), "refused")
         self.assertEqual(snapshot(self.path), before)
 
-    def test_a_record_from_before_administrator_rights_is_renewed_and_gains_none(self):
-        record = self.path / "decky-provenance.json"
-        known = json.loads(record.read_text())
-        known.pop("administrator", None)
-        record.write_text(json.dumps(known))
-        before = snapshot(self.path)
-        allowed = {"allowed": True, "code": "administrator", "note": "", "right": "network"}
+    def test_a_right_on_the_list_is_only_noted_and_gives_nothing(self):
+        """What a plugin has is decided by the switch on its card, see fy_admin.py."""
+        allowed = {"allowed": True, "code": "administrator", "note": "", "right": "backend"}
         with mock.patch.object(renewal.decky_flags, "decide", return_value=allowed):
-            self.assertEqual(renewal.renew(self.path), "refused", "nobody said yes to that right")
-        self.assertEqual(snapshot(self.path), before)
-        self.assertEqual(renewal.renew(self.path), "renewed")
+            self.assertEqual(renewal.renew(self.path), "renewed")
+        manifest = json.loads((self.path / "plugin.json").read_text())
+        self.assertEqual(manifest["decky_compat"]["administrator"], "backend")
 
     def test_todays_note_about_the_plugin_is_taken_over(self):
-        answer = {"allowed": True, "code": "reviewed", "note": "A new note"}
+        answer = {"allowed": True, "code": "administrator", "note": "A new note", "right": "backend"}
         with mock.patch.object(renewal.decky_flags, "decide", return_value=answer) as decide:
             renewal.renew(self.path)
         self.assertEqual(decide.call_args.args, ([], hashlib.sha256(package()).hexdigest(), "Twin"))
         manifest = json.loads((self.path / "plugin.json").read_text())
         self.assertEqual(manifest["decky_compat"]["note"], "A new note")
+        # A plugin that came in before there was a switch gets one too.
+        self.assertEqual(manifest["decky_compat"]["administrator"], "backend")
 
     def test_stopped_after_each_file_the_next_start_finishes_it(self):
         real, whole = renewal._put, None

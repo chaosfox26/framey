@@ -362,7 +362,7 @@
 		};
 		const confirmPieces = () => [
 			...plan.pieces,
-			...copy("Permissions warning", plan.risk || RISK, "text"),
+			...copy("Permissions warning", RISK, "text"),
 			{ label: plan.confirmLabel, button: plan.confirm, run: confirm(plan), primary: true, hand: plan.hand },
 			{ label: plan.cancelLabel, button: "Cancel", run: details },
 		];

@@ -52,7 +52,7 @@ Your card shows the name of your GitHub account and what you wrote about the plu
 
 ## Administrator rights
 
-A plugin that needs them can be listed too. Its card says so before anybody installs it, and whoever wants it presses **Install anyway**. We read its code with particular care, so it may take longer.
+A plugin that needs them can be listed too. Its card says so in orange before anybody installs it, and a switch on it turns them on. It is off at first. [How to make such a plugin](plugins.md#administrator-rights). We read its code with particular care, so it may take longer.
 
 ## What we cannot list
 

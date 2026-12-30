@@ -112,14 +112,14 @@ def backend_runtime(host, pid):
 def backend_before(host, pid):
     """The words that go before the command that starts a plugin's program: () for nearly all."""
     meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
-    if fy_pkg.right(meta):
+    decky = bool(meta) and host.decky_managed(meta)
+    if decky or fy_pkg.right(
+        meta
+    ):  # No other program can run with rights. A service of its own is apart from it.
         admin = host.use("fy_admin")
-        if not admin:  # Never started without its rights instead: it would run as another plugin than was said.
-            raise OSError(
-                "a part of Framey is missing. Open the Framey App and press Install / Update"
-            )
-        return admin.before_start(host, pid)
-    if not meta or not host.decky_managed(meta):
+        if admin and (words := admin.before_start(host, pid)):
+            return words
+    if not decky:
         return ()
     try:
         return host.use("fy_decky_runtime").before_start(host, meta)

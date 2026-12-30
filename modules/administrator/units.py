@@ -1,22 +1,27 @@
-"""How SteamOS starts each part, and what a plugin's helper may do there: the text of the unit files.
+"""How SteamOS starts each part of this module, and each plugin's helper: the text of the unit files.
 
 A helper starts when Framey connects to its door and ends when Framey hangs up, so nothing runs while nobody
-asks. The limits are set through SteamOS and tested in ordinary use; they were not attacked on purpose.
+asks. It is the plugin's whole backend, and an administrator like any other, as in Decky Loader. A plugin that
+brings a service of its own has none here, see service.py. Only what fetches is fenced in.
 
-Front door: RIGHTS, helper(), fetcher(), door(), write() for a small file, and Units, which writes, starts and takes them away.
+Front door: helper(), fetcher(), door(), write() for a small file, and Units, which writes, starts and takes them away.
 """
 
-import hashlib
 import os
 import subprocess
 from pathlib import Path
 
 HOME = Path("/var/lib/framey-admin")
+ROOM = (
+    "room"  # In that folder: where everything lies that can be large. See make_room() in place.py.
+)
+# /var has 224 MB for all of SteamOS. This is where SteamOS keeps large folders of /var/lib itself, on the large disk.
+LARGE = Path("/home/.steamos/offload/var/lib")
 PYTHON = "/usr/bin/python3 -I -B %s/part/" % HOME
 DOOR = "framey-admin"
 DOOR_AT = "/run/framey-admin.sock"
 
-# For everything that is not the administrator's part itself.
+# For what fetches: it reads what comes from the internet.
 FENCE = """NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -39,13 +44,6 @@ InaccessiblePaths=-/run/dbus -/run/systemd/private -/run/framey-admin.sock -/run
 InaccessiblePaths=-/etc/frame-fan -/var/lib/frame-fan -/run/frame-fan.lock
 """
 NONE = "CapabilityBoundingSet=\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n"
-RIGHTS = {
-    "network": """CapabilityBoundingSet=CAP_NET_ADMIN
-AmbientCapabilities=CAP_NET_ADMIN
-DeviceAllow=/dev/net/tun rw
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-""",
-}
 FETCH = DOOR + "-fetch"
 FETCH_DOOR = "/run/framey-admin-fetch.sock"
 
@@ -54,9 +52,12 @@ def name(plugin):
     return "framey-admin-p-" + plugin
 
 
-def helper(plugin, right, account):
-    """{file name: text} for one plugin."""
-    who = "fa-" + hashlib.sha256(plugin.encode()).hexdigest()[:16]
+def helper(plugin, account):
+    """{file name: text} for one plugin. `account`: the person's, which the plugin asks for by name.
+
+    The memory is more than any plugin of Decky's store should need. It only keeps a broken one from taking all.
+    When the helper ends, SteamOS ends every program that it started.
+    """
     socket = """[Unit]
 Description=Door to the helper of the Framey plugin {plugin}
 [Socket]
@@ -77,26 +78,24 @@ ExecStart={python}launch.py {plugin}
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-DynamicUser=yes
-User={who}
-StateDirectory=framey-admin-p/{plugin}
-CacheDirectory=framey-admin-p/{plugin}
-Environment=FRAMEY_PLUGIN={plugin} HOME=/var/lib/framey-admin-p/{plugin}
-Environment=TMPDIR=/var/cache/framey-admin-p/{plugin}
-Nice=10
-MemoryMax=100M
-TasksMax=64
+User=root
+Environment=HOME=/root USER=root FRAMEY_ACCOUNT={account}
+Environment=STATE_DIRECTORY={room}/kept/{plugin} CACHE_DIRECTORY={room}/cache/{plugin}
+MemoryMax=1G
 TimeoutStopSec=10
 """
-    words = {"plugin": plugin, "account": account, "python": PYTHON, "who": who}
+    words = {"plugin": plugin, "account": account, "python": PYTHON, "room": HOME / ROOM}
     return {
         name(plugin) + ".socket": socket.format(**words),
-        name(plugin) + "@.service": service.format(**words) + FENCE + RIGHTS[right],
+        name(plugin) + "@.service": service.format(**words),
     }
 
 
 def fetcher():
-    """{file name: text} for the part that fetches: an account without any right. Only the door may ask it."""
+    """{file name: text} for the part that fetches: an account without any right. Only the door may ask it.
+
+    PrivateTmp gives it a /var/tmp of its own, which SteamOS keeps on the large disk and empties at the end.
+    """
     return {
         FETCH + ".socket": """[Unit]
 Description=Door to what fetches Framey's plugins with administrator rights
@@ -119,7 +118,7 @@ StandardInput=socket
 StandardOutput=socket
 StandardError=journal
 DynamicUser=yes
-CacheDirectory=framey-admin-fetch
+Environment=TMPDIR=/var/tmp HOME=/var/tmp
 Nice=10
 MemoryMax=150M
 TasksMax=32
@@ -155,13 +154,13 @@ StandardInput=socket
 StandardOutput=socket
 StandardError=journal
 PrivateNetwork=yes
-ProtectHome=yes
+ProtectHome=read-only
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/etc/systemd/system /var/lib /var/cache
+ReadWritePaths=/etc/systemd/system /var/lib /var/cache /run -/var/log -%s
 MemoryMax=100M
 """
-        % PYTHON,
+        % (PYTHON, LARGE),
     }
 
 
@@ -186,6 +185,13 @@ class Units:
         subprocess.run(
             ["systemctl", *words], check=True, stdin=subprocess.DEVNULL, stdout=2, timeout=60
         )
+
+    def about(self, unit, *names):
+        """{name: value} of what SteamOS says about a unit."""
+        words = ["systemctl", "show", unit, "-p", ",".join(names)]
+        done = subprocess.run(words, check=True, capture_output=True, text=True, timeout=60)
+        said = dict(x.split("=", 1) for x in done.stdout.splitlines() if "=" in x)
+        return {name: said.get(name, "") for name in names}
 
     def put(self, files):
         """Write the units of one door or more, new or changed, and open them. What runs there goes on."""

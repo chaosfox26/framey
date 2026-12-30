@@ -26,12 +26,11 @@ class Launched(unittest.TestCase):
         for name, source in place.files(FRAMEY).items():
             (self.home / "part" / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, self.home / "part" / name)
-        kept = self.home / "plugins" / made_up.ID
+        kept = self.home / "room/plugins" / made_up.ID
         kept.mkdir(parents=True)
         self.data = made_up.package("1.0.0")
         files = {
             "package.zip": self.data,
-            "reviewed.json": made_up.reviewed(self.data),
             "bin/join": made_up.PROGRAM,
         }
         for data in files.values():
@@ -49,12 +48,12 @@ class Launched(unittest.TestCase):
             folder.mkdir()
 
     def keep_own(self):
-        data, kept = made_up.own_package("1.0.0"), self.home / "plugins" / made_up.OWN
+        data, kept = made_up.own_package("1.0.0"), self.home / "room/plugins" / made_up.OWN
         kept.mkdir()
         (kept / made_up.sha(data)).write_bytes(data)
         about = {
             "version": "1.0.0",
-            "right": "network",
+            "right": "backend",
             "package": made_up.commit("1.0.0"),
             "path": "plugin",
             "files": {made_up.sha(data): "package.zip"},
@@ -74,7 +73,11 @@ class Launched(unittest.TestCase):
         its.close()
         self.line, self.answers, self.number = ours, ours.makefile("rb"), 0
         self.greeting = json.loads(self.answers.readline())["settings"]
-        ours.sendall(b'{"files": []}\n')
+        errors, end = os.pipe()
+        socket.send_fds(ours, [b'{"files": []}\n'], [end])
+        os.close(end)
+        self.errors = open(errors, "rb", buffering=0)
+        self.addCleanup(self.errors.close)
         self.addCleanup(lambda: (run.kill(), run.wait(), self.answers.close(), ours.close()))
         wrong = {x: "/nowhere" for x in ("config", "data", "runtime", "logs")}
         marker = {"decky_compat": {"sha256": sha256 or made_up.sha(self.data)}}
@@ -100,9 +103,38 @@ class Launched(unittest.TestCase):
             about = self.call("about", str(self.home))
             self.assertEqual((about["version"], about["kept"]), ("1.0.0", kept))
             self.assertRegex(self.call("join", "made-up"), "joined")
+            self.call("shout", "made-up words")
+            self.assertEqual(self.errors.read(100), b"made-up words\n")
             self.call("keep", "a value")
             self.line.shutdown(socket.SHUT_WR)
             self.assertEqual(run.wait(20), 0)
+
+    def test_one_that_hangs_ends_soon_after_framey_lets_go_and_starts_again(self):
+        """It waits inside its own code, so nothing that it is asked reaches it any more."""
+        run, first = self.start()
+        self.assertTrue(first["ok"], first)
+        self.call("keep", "a value")
+        asked = {"op": "call", "id": 99, "method": "hang", "arg": {"args": [], "legacy": False}}
+        self.line.sendall(json.dumps(asked).encode() + b"\n")
+        self.assertEqual(self.errors.read(100), b"it hangs\n")
+        self.line.shutdown(socket.SHUT_WR)
+        _, first = self.start()  # At once, while the old one is still there.
+        self.assertTrue(first["ok"], first)
+        self.assertIsNotNone(run.poll(), "never two at once")
+        self.assertEqual(self.call("about", "/")["kept"], "a value")
+
+    def test_what_a_plugin_changed_in_its_own_folder_stays_until_another_package_comes(self):
+        mine = self.home / "cache/plugin/vendor/decky/mine.txt"
+        for expected in (False, True, False):
+            run, first = self.start()
+            self.assertTrue(first["ok"], first)
+            self.assertEqual(mine.exists(), expected)
+            self.call("write", str(mine), "a change")
+            self.line.shutdown(socket.SHUT_WR)
+            self.assertEqual(run.wait(20), 0)
+            if expected:
+                now = self.home / "room/plugins" / made_up.ID / "now.json"
+                now.write_text(json.dumps({**json.loads(now.read_text()), "version": "1.0.1"}))
 
     def test_a_plugin_made_for_framey_runs_the_same_way(self):
         self.keep_own()

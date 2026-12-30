@@ -22,6 +22,20 @@ def carry(source, target):
             data = data[os.write(target, data) :]
 
 
+class Line(fy_admin_settings.Line):
+    """Its first words take our error output along, so that what the plugin prints lands in its log, as ever."""
+
+    def __init__(self, raw, line):
+        super().__init__(raw)
+        self.first = line
+
+    def write(self, data):
+        if self.first:
+            data = data[socket.send_fds(self.first, [data], [2]) :]
+            self.first = None
+        super().write(data)
+
+
 def main(plugin, config, data):
     line = socket.socket(socket.AF_UNIX)
     try:
@@ -31,7 +45,9 @@ def main(plugin, config, data):
         return 1
     try:
         with line.makefile("rwb", buffering=0) as raw:
-            fy_admin_settings.answer(fy_admin_settings.Line(raw), {"config": config, "data": data})
+            left = fy_admin_settings.answer(Line(raw, line), {"config": config, "data": data})
+            if left:
+                print("Links among its settings that stay behind:", left, file=sys.stderr)
     except (OSError, ValueError) as error:
         print("Its settings could not be handed over:", error, file=sys.stderr)
         return 1

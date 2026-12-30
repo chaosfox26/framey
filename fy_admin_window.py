@@ -1,149 +1,228 @@
-"""What a person does with administrator rights in the window: waiting for the Framey App, taking rights back, giving
-them again.
+"""The switch "Administrator rights" on a plugin's card.
 
-The first plugin that needs a right needs the Framey App once. What the person said yes to is kept until then, for a
-day at most, and goes on by itself when the App is done. Nothing asks in between: it looks when Framey starts and when
-the window opens.
+Turning it on is the whole yes. When the administrator's part was never set up, the switch stays on and waits for the
+Framey App. Then it goes on by itself: Framey looks when it starts and when its window opens.
 
-Front door: METHODS for the window, wait_for_app for whoever could not go on, waiting for the window's status, go_on.
+Front door: METHODS for the window, card for the list of plugins, go_on, followed for a plugin turned on or
+off, and own_service and gone for its removal.
 """
 
-import contextlib
+import os
 import time
+from pathlib import Path
 
 import fy_admin
-import fy_store
-from fy_catalog_format import CatalogError, clean_text
-from fy_pkg import right
+import fy_admin_entry
+import fy_admin_wish
+from fy_catalog_format import CatalogError
+from fy_update_words import UpdateError
 
-DAY = 86400
-FILE = "administrator-waiting.json"
+SERVICES = "etc/systemd/system"
 # The plugin is not to blame, so the next look tries again.
 LATER = frozenset(
-    "download_failed administrator_offline administrator_busy administrator_missing administrator_silent busy "
-    "server_retry rate_limited".split()
+    "administrator_offline administrator_busy administrator_missing administrator_silent busy".split()
 )
-ENDED = "It waited a day for the Framey App, and nothing was changed. Try it again."
-APP = (
-    "Framey needs your password once for this. Open the newest Framey App on your computer, press Install / Update "
-    "and enter it. Then this goes on by itself."
+_going = set()  # (host, plugin) that is on its way right now.
+AGAIN = (
+    60  # Seconds between two tries to bring one in line. Each may keep SteamOS busy for as long.
 )
-_going = set()  # Hosts where it goes on right now.
+_tried = {}  # {(host, plugin): when}
 
 
-def _file(host):
-    return host.CONF.parent / FILE
+def own_service(host, pid):
+    """Its service that somebody set up with the maker's own installer, or ""."""
+    unit = fy_admin_entry.unit(fy_admin.asks(host, pid))
+    if not unit or host.SYSTEM is None or fy_admin.has(host, pid):
+        return ""
+    there = (host.SYSTEM / SERVICES / (unit + ".service")).exists()
+    return unit if there else ""
 
 
-def _kept(host):
-    kept = fy_store.read_json(_file(host), None, 8192)
-    whole = isinstance(kept, dict) and isinstance(kept.get("arg"), dict)
-    known = whole and kept.get("method") in ("catalog_install", "catalog_import", "admin_give")
-    return kept if known and isinstance(kept.get("until"), (int, float)) else None
-
-
-def _keep(host, kept):
-    fy_store.write_json_atomic(_file(host), kept)
-
-
-def _forget(host):
-    with contextlib.suppress(FileNotFoundError):
-        _file(host).unlink()
-
-
-def wait_for_app(host, method, arg, reply):
-    """Keep what the person said yes to, when only the App is missing. Returns what the window is told."""
-    if reply.get("code") != "administrator_missing" or host in _going:
-        return reply
+def _gone(host, pid):
+    """Its service was taken away behind Framey's back, for example by its maker's own uninstaller."""
+    if fy_admin.has(host, pid) != fy_admin_entry.SERVICE or host.SYSTEM is None:
+        return False
+    unit = fy_admin_entry.unit(fy_admin.asks(host, pid))
+    if not unit:
+        return False
     try:
-        name = clean_text(arg.get("name", ""), 80, "name") or str(arg.get("id"))[:80]
-        _keep(host, {"method": method, "arg": arg, "name": name, "until": time.time() + DAY})
-    except (CatalogError, OSError, ValueError, TypeError) as error:
-        host.log("administrator rights: what waits for the App could not be kept:", error)
-        return reply
-    return {**reply, "error": APP, "waits": True}
+        os.stat(host.SYSTEM / SERVICES / (unit + ".service"))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass  # Not allowed to look: that does not say that it is gone.
+    return False
 
 
-def waiting(host):
-    """{"name", "kind", "wrong", "now"} for the window, or None. "wrong" says why it ended with nothing done."""
-    kept = _kept(host)
-    if not kept:
+def astray(host):
+    """Plugins that have their rights although the switch is off, or whose service is gone although it is on."""
+    wishes, off = fy_admin_wish.known(host), host.settings()["disabled"]
+    if wishes is None or not host.PLUGINS.is_dir():
+        return []
+    return [
+        pid
+        for pid in sorted(x.name for x in host.PLUGINS.iterdir() if host.ok_id(x.name))
+        if fy_admin.has(host, pid)
+        and (
+            pid not in off and _gone(host, pid)
+            if wishes.get(pid, {}).get("on")
+            else fy_admin.asks(host, pid)
+        )
+    ]
+
+
+def card(host, pid):
+    """What the card shows, or None for a plugin that wants no such rights.
+
+    "on" is the switch and "has" whether it counts already. "waits" is "app" or "now" in between, and "wrong" says why
+    it did not go. "still" is a switch that was turned off and has its rights nevertheless, so "on" stays true. "update"
+    says that only a newer version can have them. "own" is a service that the maker's own installer set up.
+    """
+    wants = fy_admin.asks(host, pid)
+    if not wants:
         return None
-    late = not 0 <= kept["until"] - time.time() <= DAY
-    pid = kept["arg"].get("id")
-    there = host.ok_id(pid) and (host.PLUGINS / pid).exists()
-    give = kept["method"] == "admin_give"
+    on, wrong = fy_admin_wish.on(host, pid), fy_admin_wish.wrong(host, pid)
+    has = bool(fy_admin.has(host, pid))
+    still = has and not on
+    waits = ""
+    if on and not has:
+        waits = "now" if (host, pid) in _going else "" if Path(fy_admin.DOOR).exists() else "app"
+    elif on and pid not in host.settings()["disabled"] and _gone(host, pid):
+        has, waits = False, "" if wrong else "now"
     return {
-        "name": str(kept.get("name", ""))[:80],
-        "kind": "give" if give else "update" if there else "install",
-        "wrong": str(kept.get("wrong") or (ENDED if late else ""))[:600],
-        "now": host in _going,
+        **fy_admin_entry.parts(wants),
+        "on": on or still,
+        "has": has,
+        "still": still,
+        "waits": waits,
+        "wrong": wrong,
+        "update": wrong == fy_admin.WORDS["other_version"],
+        "own": bool(own_service(host, pid)),
     }
 
 
+def pending(host):
+    """Plugins whose switch is on and does not count yet. One that is turned off waits until it is on again."""
+    off = host.settings()["disabled"]
+    return [
+        pid
+        for pid, wish in (fy_admin_wish.known(host) or {}).items()
+        if wish["on"]
+        and pid not in off
+        and (host, pid) not in _going
+        and (host.PLUGINS / pid).exists()
+        and fy_admin.asks(host, pid)
+        and not fy_admin.has(host, pid)
+    ]
+
+
 async def go_on(host):
-    """Do what waits, once the part is there."""
-    said = waiting(host)
-    if not said or said["wrong"] or host in _going:
+    """Give what waits, once the part is there, and try again what did not work."""
+    if not Path(fy_admin.DOOR).exists():
         return
-    kept = _kept(host)
-    _going.add(host)
+    for pid in pending(host):
+        await _give(host, pid)
+    for pid in astray(host):
+        now = time.monotonic()
+        if now - _tried.get((host, pid), -AGAIN) >= AGAIN:
+            _tried[host, pid] = now
+            await _bring_in_line(host, pid)
+
+
+async def _bring_in_line(host, pid):
+    import fy_update_base
+
     try:
-        await fy_admin.ready(host)
-        if kept["method"] == "admin_give":
-            reply = await give(host, kept["arg"])
-        else:
-            reply = await host.use("fy_catalog").METHODS[kept["method"]](host, kept["arg"])
+        async with fy_update_base.changing(host):
+            await fy_admin.settle(host, only=pid)
+    except (CatalogError, UpdateError) as error:
+        host.log("plugin", pid, "with administrator rights is not in line yet:", error)
+
+
+async def _give(host, pid):
+    _going.add((host, pid))
+    try:
+        await fy_admin.give(host, pid, lambda: fy_admin_wish.on(host, pid))
+        if pid in host.settings()["disabled"]:
+            await fy_admin.follow_switch(host, pid, False)
+        if fy_admin_wish.on(host, pid):
+            fy_admin_wish.turn(host, pid, True)
+        return {"ok": pid}
     except CatalogError as error:
-        reply = {"error": error.message, "code": error.code}
-    except Exception as error:
-        host.log("administrator rights: going on failed:", type(error).__name__, error)
-        reply = {"error": "Framey could not go on. Try it again.", "code": "failed"}
+        if not fy_admin_wish.on(host, pid):
+            return {"ok": pid}  # Turned off again meanwhile.
+        if error.code == "administrator_missing":
+            fy_admin_wish.turn(host, pid, True)
+            return {"ok": pid, "waits": "app"}
+        said = error.message.removesuffix(fy_admin.NOTHING)
+        fy_admin_wish.turn(host, pid, error.code in LATER, said)
+        return {"error": said, "code": error.code}
     finally:
-        _going.discard(host)
-    if _kept(host) != kept or reply.get("code") in LATER:
-        return  # Cancelled or replaced meanwhile, or for the next time.
-    if reply.get("error"):
-        _keep(host, {**kept, "wrong": str(reply["error"])})
-    else:
-        _forget(host)
+        _going.discard((host, pid))
 
 
-async def cancel(host, _):
-    _forget(host)
-    fy_admin.wanted(host, False)
-    return {"ok": True}
+def _asked(host, pid):
+    if not host.ok_id(pid) or not host.manifest(host.PLUGINS / pid):
+        raise CatalogError("bad_arg", "unknown plugin")
+    return pid
 
 
-def _asked(host, arg):
-    pid = arg.get("id") if isinstance(arg, dict) else None
-    meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
-    if not right(meta):
-        raise CatalogError("bad_arg", "This plugin needs no administrator rights")
-    return pid, meta
-
-
-async def take_back(host, arg):
+async def turn_on(host, pid):
     try:
-        pid, _ = _asked(host, arg)
-        await fy_admin.take_back(host, pid)
+        if not fy_admin.asks(host, _asked(host, pid)):
+            raise CatalogError("bad_arg", "This plugin needs no administrator rights")
     except CatalogError as error:
         return {"error": error.message, "code": error.code}
-    return {"ok": pid}
+    fy_admin_wish.turn(host, pid, True)
+    if fy_admin.has(host, pid) or (host, pid) in _going:
+        return {"ok": pid}
+    return await _give(host, pid)
 
 
-async def give(host, arg):
-    """Give an installed plugin its right again, after the same yes as at the installation."""
+async def turn_off(host, pid):
     try:
-        pid, meta = _asked(host, arg)
-        if arg.get("administrator") != right(meta):
-            raise CatalogError(
-                "administrator_first", "Read what it can do first, then press again."
-            )
-        await fy_admin.give(host, pid, meta)
+        fy_admin_wish.turn(host, _asked(host, pid), False)
     except CatalogError as error:
-        return wait_for_app(host, "admin_give", arg, {"error": error.message, "code": error.code})
+        return {"error": error.message, "code": error.code}
+    if not pending(host):
+        fy_admin.wanted(host, False)
+    try:
+        if fy_admin.has(host, pid):
+            _tried.pop((host, pid), None)
+            if behind := await fy_admin.take_back(host, pid):
+                fy_admin_wish.turn(host, pid, False, behind)
+    except CatalogError as error:
+        said = error.message.removesuffix(fy_admin.NOTHING)
+        if fy_admin.has(host, pid):
+            fy_admin_wish.turn(host, pid, False, said)  # The card says it, and go_on() tries again.
+        return {"error": said, "code": error.code}
     return {"ok": pid}
 
 
-METHODS = {"admin_cancel": cancel, "admin_take_back": take_back, "admin_give": give}
+async def followed(host, pid, on):
+    """After a plugin was turned on or off. Returns what went wrong, or ""."""
+    said = ""
+    try:
+        await fy_admin.follow_switch(host, pid, on)
+    except CatalogError as error:
+        said = error.message.removesuffix(fy_admin.NOTHING)
+    if on and pid in (*pending(host), *astray(host)):
+        _tried.pop((host, pid), None)
+        host.spawn(go_on(host))
+        return ""  # What is missing comes by itself now.
+    return said
+
+
+def gone(host, pid):
+    """The plugin was removed. Installed again, it begins without rights."""
+    fy_admin_wish.turn(host, pid, False)
+    if not pending(host):
+        fy_admin.wanted(host, False)
+
+
+async def state(host, pid):
+    """The same as in the list, for the plugin's own page."""
+    return (card(host, pid) if host.ok_id(pid) else None) or {}
+
+
+METHODS = {"admin_on": turn_on, "admin_off": turn_off, "admin_state": state}

@@ -46,7 +46,7 @@ class Kept(unittest.TestCase):
 
     def put(self, version, data, wanted=None):
         files = {wanted or told(data): ("package.zip", [data[:3], data[3:]])}
-        self.shelf.put("example", {"version": version, "right": "network"}, files)
+        self.shelf.put("example", {"version": version, "right": "backend"}, files)
         self.shelf.use("example")
         self.shelf.keep("example")
 
@@ -155,8 +155,7 @@ class Turns(unittest.TestCase):
     def test_a_copy_that_breaks_off_never_takes_the_place_of_the_settings(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (home / "account").write_text("made-up")
-        self.enterContext(mock.patch.object(door, "KEPT", home / "kept"))
-        kept = home / "kept" / "decky-31"
+        kept = home / "room/kept/decky-31"
         kept.mkdir(parents=True)
         part = door.Door(home, systemd=mock.Mock(folder=home / "units"))
 
@@ -164,7 +163,7 @@ class Turns(unittest.TestCase):
             return part.answer(json.dumps({"do": what, "id": "decky-31"}))
 
         def wait(number, data):
-            about = {"version": number, "right": "network"}
+            about = {"version": number, "right": "backend"}
             part.shelf.put("decky-31", about, {told(data): ("package.zip", [data])})
 
         (kept / "one").write_text("old")

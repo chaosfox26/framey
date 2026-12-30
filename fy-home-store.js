@@ -40,6 +40,7 @@
 			unavailable,
 			working,
 		} = ui;
+		const rights = core.homeRights && core.homeRights(ui);
 		const ask = extra => ({ source: "stable", offset: 0, limit: 100, sort: "name", ...extra });
 		let store = null;
 		/* The first page keeps its last row for Decky's list, so it holds one plugin less. Ours always stand first. */
@@ -169,7 +170,7 @@
 			const held = x.eligible === true && text(store.hold.message, 300),
 				/* One press installs it, so what that yes means stands above the button. Whose it is stands under the name. */
 				adds = x.eligible === true && !x.installed && !held,
-				asks = x.eligible === true && !held && rights(x).asks,
+				mark = (adds || x.update_available === true) && rights && rights.mark(x),
 				update = () => act(T("ht.update_framey"), () => tab("settings", "check"), "fyh-go");
 			if (held)
 				main =
@@ -177,33 +178,35 @@
 						? update()
 						: act(T("ht.refresh_first"), () => openStore(0, "", true), "fyh-go");
 			else if (x.eligible === true)
-				main = act(
-					asks ? T("rights.install") : x.installed ? T("ht.update") : T("ht.install"),
-					() => install(x, index, again),
-					"fyh-go fyh-slow" + (asks ? " fyh-hand" : ""),
-				);
+				main = act(x.installed ? T("ht.update") : T("ht.install"), () => install(x, index, again), "fyh-go fyh-slow");
 			else if (sure.wantsNewer) main = update();
 			else if (x.installed) main = act(T("ht.manage"), () => ui.pages.plugins.find(x.id), "fyh-go");
 			const why = held
-				? held
-				: !x.installed && x.eligible !== true && sure.status !== "bad"
-					? plain(text(x.reason, 300))
-					: "";
+					? held
+					: !x.installed && x.eligible !== true && sure.status !== "bad"
+						? plain(text(x.reason, 300))
+						: "",
+				says = story && node("fyh-text", story);
 			show(
 				[
 					top(back, T("h.store")),
 					about(
 						item,
 						index,
-						x.version
-							? T(x.installed ? "ht.version_installed" : "ht.version", { v: text(x.version, 40) })
-							: x.installed && T("ht.installed"),
+						[
+							x.version
+								? T(x.installed ? "ht.version_installed" : "ht.version", { v: text(x.version, 40) })
+								: x.installed && T("ht.installed"),
+							x.supported === true && T("rights.supported"),
+						]
+							.filter(Boolean)
+							.join(" · "),
 						"soft",
-						message ? node("fyh-text fyh-why", message) : story && node("fyh-text", story),
+						message ? node("fyh-text fyh-why", message) : says,
+						mark,
 						/* Why nothing can be installed from this list takes the room of the card, which counts once it can be. */
-						!held && !asks && text(message, 600).length < 100 && card(adds ? brief(sure) : sure),
-						/* One warning, not two: this one says more. */
-						asks ? node("fyh-text fyh-whole", rights(x).warning) : adds && node("fyh-text", T("press.trust")),
+						!held && !mark && text(message, 600).length < 100 && card(adds ? brief(sure) : sure),
+						adds && node("fyh-text", T("press.trust")),
 						why && node("fyh-text fyh-ask" + (held ? " fyh-why" : ""), why),
 					),
 					foot(
@@ -215,6 +218,13 @@
 				],
 				back,
 			);
+			/* The orange words are read whole. They say what it does, so the description gives them its room. */
+			const room = mark && says && says.parentNode,
+				full = () => room.scrollHeight > room.clientHeight;
+			if (room && full()) {
+				says.style.webkitLineClamp = 1;
+				if (full()) says.remove();
+			}
 		};
 		/* Says how far an install is, and offers Cancel for as long as that can still work. It asks once; after that the
 		   service tells. Older services do neither, and then the plain waiting screen stays as it is. */
@@ -283,10 +293,8 @@
 			return look;
 		};
 		const tells = (id, { at }) => (teller = { id, told: false, here: () => alive(at) });
-		/* Without that part of the window nothing is sent, and the service says no before anything is fetched. */
-		const rights = x => (core.rightsOf ? core.rightsOf(x) : { sends: {} });
 		const listed = x => () =>
-			call("catalog_install", { source: "stable", id: x.id, identity: x.identity, confirm: true, ...rights(x).sends });
+			call("catalog_install", { source: "stable", id: x.id, identity: x.identity, confirm: true });
 		/* "request" asks the service for the install, so a plugin from a file takes the same way as one from the Store. */
 		const install = (x, index, back, request = listed(x)) => {
 			const item = offer(x);

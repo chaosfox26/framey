@@ -12,9 +12,7 @@ function createFrameyDeckyReport({ storeView, canImport }) {
 			? LIMIT + " " + INDEPENDENT + " "
 			: INDEPENDENT + " This tab only browses and inspects original packages; it cannot install or run them. ") +
 		SUPPORT;
-	/* known: what is expected of the package. One that should work needs no administrator rights here, whatever it asks. */
-	const inspectionReport = (result, known) => {
-		const without = known && known.status === "should" && result.root_required === true && known.reasons[0];
+	const inspectionReport = result => {
 		const CHIPS = {
 			unknown: "ARM64 compatibility remains unverified.",
 			aarch64: "AArch64 native binaries were found. This does not establish Framey compatibility.",
@@ -31,9 +29,7 @@ function createFrameyDeckyReport({ storeView, canImport }) {
 				.map(line =>
 					canImport() && line === NEEDS_PORT
 						? "Original frontend targets Decky’s interface and loader APIs; nobody confirmed that all of it works here."
-						: without && line.startsWith("Requests administrator access")
-							? without + "."
-							: line,
+						: line,
 				)
 				.filter(Boolean)
 				.join("\n");
@@ -74,7 +70,7 @@ function createFrameyDeckyReport({ storeView, canImport }) {
 				"Root access: " +
 					tell(
 						result.root_required,
-						without ? "asked for by package metadata, not given" : "required by package metadata",
+						canImport() ? "asked for by package metadata; its switch is off at first" : "required by package metadata",
 						"not declared by package metadata",
 					),
 				"Archive SHA-256 verified.",

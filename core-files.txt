@@ -78,9 +78,11 @@ fy-window-kit.js
 fy-words-home.js
 fy_access.py
 fy_admin.py
+fy_admin_entry.py
 fy_admin_line.py
 fy_admin_settings.py
 fy_admin_window.py
+fy_admin_wish.py
 fy_app_lock.py
 fy_backend_events.py
 fy_backend_farewell.py

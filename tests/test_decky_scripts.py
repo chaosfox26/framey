@@ -105,12 +105,11 @@ class ScriptTests(Packages):
         with self.assertRaisesRegex(importer.ImportError, "could not be verified"):
             importer.inspect_package(data, sha)
 
-    def test_a_script_gets_the_ordinary_right_only_and_administrators_stay_refused(self):
-        script = "#!/bin/sh\nsudo id\n"
-        data, sha = self.package(["root"], {"on.sh": script})
-        self.assertIn("administrator rights", self.refused(data, sha))
-        data, sha = self.package([], {"on.sh": script})
-        self.assertEqual(self.mode(self.bring_in(data, sha), "on.sh"), 0o755)
+    def test_a_script_gets_the_ordinary_right_only_whatever_its_plugin_asks_for(self):
+        for flags in ([], ["root"]):
+            data, sha = self.package(flags, {"on.sh": "#!/bin/sh\nsudo id\n"})
+            folder = self.bring_in(data, sha, "flags-%d" % len(flags))
+            self.assertEqual(self.mode(folder, "on.sh"), 0o755)
 
     def test_the_check_before_an_import_counts_the_scripts_that_will_run(self):
         files = {"on.sh": SCRIPT, "marked.sh": SCRIPT, "own.sh": "#!./tool\n", "notes.txt": "x"}

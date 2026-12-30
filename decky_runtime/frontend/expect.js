@@ -2,14 +2,24 @@
 function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 	const { text, object, tested } = storeView;
 	const { chosen, evidence, latest, onDetails } = check;
+	const list = value => (Array.isArray(value) ? value : []);
 	const OTHER_CHIP = "Includes a program built for Intel/AMD processors; your headset needs an ARM64 build.";
+	const RIGHTS =
+		"It has a switch for administrator rights, off at first. With it on, the plugin can do everything on this headset";
+	const tagged = (item, word) => list(item.tags).some(tag => text(tag, 40).toLowerCase() === word);
+	/* Its package says it. Until somebody has looked inside, what was read here counts, and at last the store's tag. */
+	const asks = (item, version, view) => {
+		const seen = object(evidence(item, view).result).root_required,
+			known = frameyDeckyAsks(version.hash);
+		return typeof seen === "boolean" ? seen : typeof known === "boolean" ? known : tagged(item, "root");
+	};
+	/* Said before the install. A plugin that cannot be installed has no switch either. */
+	const rightsOf = (item, version, view) =>
+		asks(item, version, view) && !object(expected(item, view)).refused ? RIGHTS : "";
 	/* The note stands first, because the window makes room by leaving out the lines that come after it. */
-	const noteFor = (item, view) => {
+	const notesFor = (item, view) => {
 		const version = (onDetails(item, view) && chosen(item)) || latest(item);
-		if (!version) return "";
-		return [frameyDeckyRight(version.hash) && "Needs administrator rights", frameyDeckyNote(version.hash)]
-			.filter(Boolean)
-			.join(". ");
+		return version ? [frameyDeckyNote(version.hash), rightsOf(item, version, view)].filter(Boolean) : [];
 	};
 	const NOT_YET = "Framey cannot run such plugins yet";
 	const ASKABLE = [...FRAMEY_DECKY_ASKABLE].map(step => FRAMEY_DECKY_STEPS[step]);
@@ -23,22 +33,13 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 			? { status: "later", reasons: [rights], basis: NOT_YET, refused: true, out: !ASKABLE.includes(rights) }
 			: known;
 	};
-	/* What the importer refuses in a package nobody has read. The store's tag counts only until it was checked. */
+	/* What the importer refuses in a package nobody has read. */
 	const refused = (item, view) => {
-		const version = onDetails(item, view) ? chosen(item) || latest(item) : latest(item),
-			right = frameyDeckyRight(version ? version.hash : item.hash),
-			result = object(evidence(item, view).result),
-			some = (list, matters) => Array.isArray(list) && list.some(matters),
-			tags = (Array.isArray(item.tags) ? item.tags : []).map(tag => text(tag, 40).toLowerCase()),
+		const result = object(evidence(item, view).result),
+			strange = flag => flag !== "root" && !FRAMEY_DECKY_HARMLESS.includes(flag),
 			step =
-				result.root_required === true || (result.root_required !== false && tags.includes("root"))
-					? "4"
-					: some(result.flags, flag => !FRAMEY_DECKY_HARMLESS.includes(flag)) || result.has_frontend === false
-						? "1"
-						: result.steam_door === true
-							? "D"
-							: "";
-		if (step && !FRAMEY_DECKY_BUILT.includes(step) && !(step === "4" && right)) return FRAMEY_DECKY_STEPS[step];
+				list(result.flags).some(strange) || result.has_frontend === false ? "1" : result.steam_door === true ? "D" : "";
+		if (step && !FRAMEY_DECKY_BUILT.includes(step)) return FRAMEY_DECKY_STEPS[step];
 		return text(object(result.programs).why, 300);
 	};
 	/* Whoever has it knows what works, unless the newer version cannot be brought in. */
@@ -83,7 +84,7 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 			...(known
 				? [
 						{ copy: EXPECT[known.status].label + ".", tone: "text" },
-						{ copy: noteFor(item, view), tone: "warn" },
+						...notesFor(item, view).map(copy => ({ copy, tone: "warn" })),
 						...known.reasons,
 						(known.basis || JUDGED) + ".",
 					]
@@ -102,8 +103,8 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 		const found = evidence(item, view),
 			test = tested(item),
 			known = canImport() && !found.wrongChip && expected(item, view),
-			note = noteFor(item, view),
-			noted = note ? [["ask", note]] : [],
+			noted = notesFor(item, view).map(note => ["ask", note]),
+			own = noted.length > 0 && frameyDeckyNote(object((onDetails(item, view) && chosen(item)) || latest(item)).hash),
 			verified = object(item.compatibility).runtime_verified === true;
 		const status = !canImport() || found.wrongChip ? "incompatible" : verified ? "compatible" : "unverified";
 		const said = {
@@ -133,7 +134,7 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 				tone: "good",
 				label: "Installed",
 				short: "Installed",
-				warns: !!note,
+				warns: noted.length > 0,
 				lines: [
 					...noted,
 					["good", now ? "Version " + now + " is on this headset" : "It is on this headset"],
@@ -146,7 +147,9 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 		if (known && !verified) {
 			/* What limits a plugin that should work is no good news, so it gets no tick. */
 			const tone = known.status === "never" ? "bad" : "ask",
-				why = [...noted, ...known.reasons.map(reason => [tone, reason])].slice(0, 2);
+				[first, ...others] = known.reasons.map(reason => [tone, reason]),
+				/* Its note, the heaviest reason, and its switch: the first two of these are said. */
+				why = [own && noted[0], first, own ? noted[1] : noted[0], ...others].filter(Boolean).slice(0, 2);
 			return {
 				...EXPECT[known.status],
 				lines: [...(why.length ? why : [["good", "Nothing missing was found"]]), ["ask", known.basis || JUDGED]],
@@ -162,5 +165,5 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 			],
 		});
 	};
-	return Object.freeze({ card, certain, compat, expected, newerDoesNot, refusal });
+	return Object.freeze({ asks, rightsOf, card, certain, compat, expected, newerDoesNot, refusal });
 }

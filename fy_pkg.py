@@ -24,7 +24,7 @@ def _loads(data):
 
 API_GENERATION = 1
 ARCHIVE_MAX = 20_000_000
-RIGHTS = ("network",)
+RIGHTS = ("backend",)
 RIGHTS_SINCE = "1.1"
 RIGHTS_BY_STORE = (
     "It needs administrator rights, and Framey gives those only through its Store. Get it there."

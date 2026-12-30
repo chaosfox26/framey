@@ -44,6 +44,34 @@
       }
     },
     {
+      "id": "battery",
+      "name": "Battery Limit",
+      "version": "0.3.4",
+      "description": "Stops charging at a level you choose, and goes on when the battery has fallen to a second level. That is easier on a battery that is often plugged in.",
+      "category": "system",
+      "tags": ["battery", "charging"],
+      "license": "GPL-2.0-only",
+      "homepage": "https://github.com/EpicGazel/frame-battery",
+      "channel": "stable",
+      "updated": "2026-12-01",
+      "kind": "plugin",
+      "platform": ["linux-aarch64"],
+      "source": {
+        "repository": "https://github.com/EpicGazel/frame-battery",
+        "commit": "7fa4a395acbd8e4e5d95cdc41f0b13ed0317a9d8"
+      },
+      "supported": true,
+      "administrator": {
+        "service": "root/frame-battery.service",
+        "words": { "@CONFIG@": "~/.config/frame-battery/limit.json" },
+        "does": {
+          "en": "This one pauses charging at the level you choose.",
+          "de": "Dieses hält das Laden bei dem Stand an, den du wählst."
+        }
+      },
+      "must_know": ["administrator"]
+    },
+    {
       "id": "fan",
       "name": "Fan Control",
       "description": "Shows and changes Steam Frame fan behavior. Requires Framey App signed privileged setup because its cooling components run as root. This project listing is informational; it cannot be installed from the catalog.",

@@ -19,14 +19,13 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import units
 from asked import LINE_MAX, Refused, read
+from service import Services
 from shelf import BLOCK, Shelf
 
 VERSION = 1
 SILENT = 60  # Seconds without a word from the fetcher.
 PATIENCE = 60  # Seconds that a change waits for the one before it.
 SPARE = 32 << 20
-KEPT = Path("/var/lib/private/framey-admin-p")  # Settings and data of the helpers.
-CACHE = Path("/var/cache/private/framey-admin-p")
 # A file of this part, inside its folder.
 NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*){0,7}")
 FAILED = "failed-version"  # The renewal that did not work last.
@@ -36,8 +35,12 @@ COPY = ".before-"  # No plugin's name begins with a dot.
 class Door:
     def __init__(self, home=units.HOME, say=None, systemd=None):
         self.home = Path(home)
-        self.shelf = Shelf(self.home / "plugins")
+        self.large = self.home / units.ROOM
+        self.shelf = Shelf(self.large / "plugins")
+        # Settings and data of the helpers, and what is made anew for them.
+        self.kept, self.cache = self.large / "kept", self.large / "cache"
         self.units = systemd or units.Units()
+        self.services = Services(self.home, self.units)
         self.say = say or (lambda value: print(json.dumps(value), flush=True))
 
     def answer(self, line):
@@ -93,6 +96,8 @@ class Door:
         return file.read_text().strip() if file.exists() else ""
 
     def do_list(self):
+        from fy_admin_entry import SERVICE
+
         def about(plugin, which):
             found = self.shelf.now(plugin, which)
             return found and {key: found.get(key) for key in ("version", "right", "package")}
@@ -101,24 +106,32 @@ class Door:
             was = self.shelf.now(plugin, "undo")
             return was and {"package": (was["now"] or {}).get("package")}
 
+        def all_of(plugin):
+            found = {one: about(plugin, one) for one in which}
+            service = found["now"] and found["now"]["right"] == SERVICE
+            return {
+                **found,
+                "undo": undone(plugin),
+                "rests": self.services.resting(plugin),
+                "there": self.services.whole(plugin) if service else None,
+            }
+
         folder = self.shelf.folder
         names = sorted(x.name for x in folder.iterdir()) if folder.is_dir() else []
         which = ("now", "next", "before")
-        return {
-            "plugins": {
-                x: {**{one: about(x, one) for one in which}, "undo": undone(x)} for x in names
-            }
-        }
+        return {"plugins": {x: all_of(x) for x in names}}
 
     def do_fetch(self, id):  # noqa: A002
         """Only one is fetched at a time, but other changes need not wait for it."""
-        coming = Shelf(self.home / "coming")
+        from fy_admin_entry import BACKEND, SERVICE
+
+        coming = Shelf(self.large / "coming")
         with self.alone("fetching", 0):
             shutil.rmtree(coming.folder, ignore_errors=True)
             try:
                 with self.fetching({"id": id}) as stream:
                     about = self.heard(stream)
-                    if about.get("right") not in units.RIGHTS:
+                    if about.get("right") not in (BACKEND, SERVICE):
                         raise Refused("not_yet")
                     files = about.pop("files")
                     self.room(sum(x["size"] for x in files))
@@ -136,7 +149,7 @@ class Door:
         """Renew this part from Framey's newest package. Whoever asks names nothing, and it never becomes older."""
         import place
 
-        coming = Shelf(self.home / "coming")
+        coming = Shelf(self.large / "coming")
         with self.alone("fetching", 0):
             shutil.rmtree(coming.folder, ignore_errors=True)
             try:
@@ -179,7 +192,7 @@ class Door:
         return failed if place.newer(failed, now) else now
 
     def room(self, size):
-        if size + SPARE > shutil.disk_usage(self.home).free:
+        if size + SPARE > shutil.disk_usage(self.large).free:
             raise Refused("full")
 
     @contextlib.contextmanager
@@ -221,7 +234,7 @@ class Door:
         return self.opened(id, self.shelf.use(id))
 
     def exchange(self, plugin):
-        settings, copy = KEPT / plugin, KEPT / (COPY + plugin)
+        settings, copy = self.kept / plugin, self.kept / (COPY + plugin)
         self.shelf.confirm(
             plugin
         )  # Else a copy that breaks off could be taken for the one of an earlier exchange.
@@ -242,11 +255,11 @@ class Door:
         was = self.shelf.now(id, "undo")
         if was:
             self.units.end(units.name(id))
-            copy = KEPT / (COPY + id)
+            copy = self.kept / (COPY + id)
             if copy.is_dir() or not was["settings"]:  # Else a power cut came after this step.
-                shutil.rmtree(KEPT / id, ignore_errors=True)
+                shutil.rmtree(self.kept / id, ignore_errors=True)
             if copy.is_dir():
-                copy.rename(KEPT / id)
+                copy.rename(self.kept / id)
         if self.shelf.undo(id) is None:
             return self.do_remove(id)
         return self.opened(id, self.shelf.now(id))
@@ -254,7 +267,7 @@ class Door:
     def do_keep(self, id):  # noqa: A002
         """The update works, or what was fetched is not wanted any more."""
         self.shelf.keep(id)
-        shutil.rmtree(KEPT / (COPY + id), ignore_errors=True)
+        shutil.rmtree(self.kept / (COPY + id), ignore_errors=True)
         return {}
 
     def do_restore(self, id):  # noqa: A002
@@ -262,20 +275,44 @@ class Door:
         return self.opened(id, self.shelf.restore(id))
 
     def opened(self, plugin, now):
-        self.units.put(units.helper(plugin, now["right"], self.account()))
+        from fy_admin_entry import SERVICE
+
+        if now["right"] == SERVICE:
+            self.close(plugin)
+            package = next(sha for sha, name in now["files"].items() if name == "package.zip")
+            file = self.shelf.folder / plugin / package
+            self.services.put(plugin, now, file, self.account())
+        else:
+            self.services.drop(plugin)
+            self.units.put(units.helper(plugin, self.account()))
         return {"version": now["version"]}
+
+    def close(self, plugin):
+        """No helper of this plugin any more, if there was one."""
+        if (self.units.folder / (units.name(plugin) + ".socket")).exists():
+            self.units.rest(units.name(plugin))
+        self.units.drop(units.name(plugin))
+
+    def do_rest(self, id):  # noqa: A002
+        """The plugin is turned off, or its helper has to go. That one ends with Framey's line to it, unless it hangs."""
+        self.services.rest(id)
+        self.units.end(units.name(id))
+        return {}
+
+    def do_wake(self, id):  # noqa: A002
+        self.services.wake(id)
+        return {}
 
     def account(self):
         return (self.home / "account").read_text().strip()
 
     def do_remove(self, id):  # noqa: A002
-        if (self.units.folder / (units.name(id) + ".socket")).exists():
-            self.units.rest(units.name(id))
-        self.units.drop(units.name(id))
+        self.services.drop(id)
+        self.close(id)
         self.shelf.remove(id)
         for left in (
-            CACHE / id,
-            KEPT / (COPY + id),
+            self.cache / id,
+            self.kept / (COPY + id),
         ):  # Unpacked again at every start, and the way back.
             shutil.rmtree(left, ignore_errors=True)
         return {}
@@ -284,14 +321,16 @@ class Door:
         """The settings and data of a plugin that is not in use any more."""
         if self.shelf.now(id):
             raise Refused("in_use")
-        for place in (KEPT, CACHE):
+        self.services.forget(id)
+        for place in (self.kept, self.cache):
             shutil.rmtree(place / id, ignore_errors=True)
             if (place / id).exists():
                 raise Refused("not_removed")
         return {}
 
     def do_log(self, id):  # noqa: A002
-        words = ["journalctl", "-q", "-o", "cat", "-n", "200", "-u", units.name(id) + "@*.service"]
+        unit = self.services.name(id) or units.name(id) + "@*"
+        words = ["journalctl", "-q", "-o", "cat", "-n", "200", "-u", unit + ".service"]
         done = subprocess.run(
             words, capture_output=True, text=True, errors="replace", timeout=20, check=True
         )
@@ -299,27 +338,22 @@ class Door:
 
     def do_leave(self):
         """Take away every plugin with its settings, and then this part itself."""
-        places = (self.shelf.folder, KEPT, CACHE)
+        import place
+
+        places = (self.shelf.folder, self.kept, self.cache)
         for plugin in sorted(
             x
-            for x in {x.name for place in places if place.is_dir() for x in place.iterdir()}
+            for x in {
+                *(x.name for one in places if one.is_dir() for x in one.iterdir()),
+                *self.services.known(),
+            }
             if not x.startswith(".")
         ):
             self.do_remove(plugin)
             self.do_forget(plugin)
         self.units.drop(units.FETCH)
         self.units.drop(units.DOOR)
-        for place in (KEPT, CACHE, Path("/var/cache/private/framey-admin-fetch"), self.home):
-            shutil.rmtree(place, ignore_errors=True)
-        for link in (
-            "/var/cache/framey-admin-fetch",
-            "/var/lib/framey-admin-p",
-            "/var/cache/framey-admin-p",
-        ):
-            if os.path.islink(link):
-                os.unlink(link)
-            else:
-                shutil.rmtree(link, ignore_errors=True)
+        place.away(self.home)
         if self.home.exists():
             raise Refused("not_removed")
         return {}

@@ -736,7 +736,7 @@ const SCREENS = [
 			state_get: { order: [], hidden: ["clock"], prefs },
 		},
 		manage,
-		{ ...BACK, Start: sends("reload_one", "clock"), "More for Night Clock": shows(/Restart/), "Show it": sends("mod_hide", { id: "clock", hidden: false }, /no longer hidden/), "What it may do": shows(/Its own code runs/) },
+		{ ...BACK, Start: sends("reload_one", "clock"), "More for Night Clock": shows(/Restart/), "Show it": sends("mod_hide", { id: "clock", hidden: false }, /no longer hidden/), "Take it back": sends("decky_scripts", { id: "clock", answer: false }) },
 	],
 	[
 		"remote access, off",

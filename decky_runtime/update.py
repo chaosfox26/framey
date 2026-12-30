@@ -10,6 +10,7 @@ import os
 import shutil
 from pathlib import Path
 
+import fy_pkg
 import fy_store
 from fy_catalog import CatalogError, naming_full_storage, settle, work_folder
 from fy_catalog_install import NOT_RESTORED, ROLLED_BACK, frozen
@@ -17,7 +18,7 @@ from fy_update_keep import KeptCopy
 from fy_update_words import UpdateError
 
 from . import runtime
-from .install import NOT_STARTED, prepare, result, why_not
+from .install import NOT_STARTED, prepare, result, runs_without_rights, why_not
 from .package import need_room, place
 
 SETTINGS_FOLDER = "~/.config/framey/plugins/"
@@ -186,6 +187,8 @@ async def _change(host, dest, package, check, job):
     with naming_full_storage():
         # Does a yes to the version that is still there count for the new one? If not, that one waits.
         await runtime.before_install(host, pid, package, update=True)
+    asks = fy_pkg.right(fy_store.read_json(package / "plugin.json", None, 1 << 20))
+    ran_without = bool(asks) and await runs_without_rights(host, pid)
     # Up to here nothing was stopped or changed.
     kept, changed = KeptCopy(host, dest), False
     try:
@@ -198,7 +201,7 @@ async def _change(host, dest, package, check, job):
         check()
         await settle(host.reload(pid))
         check()
-        failure = await why_not(host, pid)
+        failure = await why_not(host, pid, ran_without)
         if failure:
             raise CatalogError("load_failed", failure)
     except Exception as error:

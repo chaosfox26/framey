@@ -120,7 +120,6 @@
 					state,
 					settings: status.settings_state,
 					setup: list(status.setup).filter(one => text(obj(one).text)),
-					waits: obj(status.administrator_waits),
 					plugins: list(found)
 						.filter(x => typeof x.id === "string")
 						.map(x => ({ ...x, paused: state.safe === true }))
@@ -166,6 +165,7 @@
 			if (isStarting(x)) return { ...item, sub: T("hp.starting") };
 			if (obj(x.scripts).state === "asked") return { ...item, sub: T("hp.has_a_question_for_you"), tone: "ask" };
 			if (x.waiting) return { ...item, sub: T("hp.needs_starting"), tone: "ask" };
+			if (obj(x.administrator).waits === "app") return { ...item, sub: T("rights.waits"), tone: "ask" };
 			if (isReady(x)) return { ...item, sub: T("hp.update_ready") };
 			if (helperWaits(x)) return { ...item, helper: "waits", sub: T("hp.its_helper_waits_for_room") };
 			if (x.background) return { ...item, helper: "runs", sub: T("hp.keeps_running_in_the_background") };
@@ -297,15 +297,6 @@
 				const all = data.setup.map(one => core.say(text(one.text, 600))).join("\n\n");
 				main = act(T("hp.what_is_wrong"), () => reader(T("hp.unusual_settings"), all, () => openPlugins(page)));
 			}
-			const waits =
-				!message &&
-				rights &&
-				rights.waiting(
-					data.waits,
-					() => openPlugins(page),
-					word => openPlugins(page, word),
-				);
-			if (waits) [message, tone, main] = [waits.word, "ask", waits.button];
 			const note = said(message || " ", tone);
 			const at = show([
 				tabsBar("plugins"),
@@ -338,7 +329,7 @@
 						)
 					: node("fyh-none", lost ? T("hp.your_plugins_come_back_with_their_folder") : T("hp.no_plugins_yet")),
 				foot(
-					all.length || data.setup.length || waits ? main : act(T("hp.open_store"), () => tab("store"), "fyh-go"),
+					all.length || data.setup.length ? main : act(T("hp.open_store"), () => tab("store"), "fyh-go"),
 					note,
 					pager(page, count, to => plugins(to), !!message),
 				),
@@ -550,38 +541,18 @@
 			else if (x.waiting) main = act(T("hp.start"), start, "fyh-go");
 			else if (pageOf(x.id)) main = act(T("hp.open"), () => framey.open(x.id), "fyh-go");
 			else main = turn(false);
-			const needs =
-				x.enabled && !x.pending && !unfit && rights
-					? rights.card(
-							x,
-							() => manage(x, index),
-							again,
-							() => inStore(x),
-							isReady(x),
-						)
-					: {};
-			main = needs.main || main;
-			second = second || needs.second;
+			/* A plugin may have stopped because it lacks these rights, so the switch stands there then too. */
+			const mayNeed = x.enabled && !x.pending && !!x.fail && !unfit && obj(x.administrator).right === "backend",
+				showRights = (fine || mayNeed) && !starting && rights,
+				/* It stands above the switch already, so it is not said twice. */
+				switchCard = showRights && rights.card(x, error => again(error, error && "bad"));
+			if (switchCard && obj(x.administrator).update && isReady(x) && fromStore(x) && ui.pages.store)
+				second = act(T("hp.update"), () => inStore(x));
 			if (concealed)
 				second = act(T("hp.show_it"), () =>
 					go("mod_hide", { id: x.id, hidden: false }, T("hp.it_is_no_longer_hidden"), T("hp.is_still_hidden", item)),
 				);
-			/* The card has room for one of the two, so with both a page of their own holds them. For a hidden plugin too. */
-			const both = () =>
-				show(
-					[
-						top(() => manage(x, index), item.name),
-						add(
-							node("fyh-about"),
-							needs.second && node("fyh-text fyh-whole", needs.says),
-							code && node("fyh-text fyh-whole", core.say(text(scripts.text, 200))),
-						),
-						foot(needs.second, code && code("rights.take_back_code")),
-					],
-					() => manage(x, index),
-				);
 			if (code && !second) second = code("hp.take_it_back");
-			else if (code && second === needs.second) second = act(T("rights.may"), both);
 			const at = show(
 				[
 					top(
@@ -594,14 +565,22 @@
 						index,
 						x.enabled && !x.fail && sure.status === "bad"
 							? x.version && T("hp.version", { v: text(x.version, 40) })
-							: item.sub,
+							: x.supported && !item.tone
+								? [item.sub, T("rights.supported")].join(" · ")
+								: item.sub,
 						x.enabled && !x.fail && sure.status === "bad" ? "soft" : item.tone,
 						word && node("fyh-text fyh-" + (tone || "soft"), word),
 						/* A plugin that stopped has said so above. The rest is only worth reading if it holds a reason. */
-						(!x.fail || unfit) && !starting && card(full ? { ...sure, lines: [] } : sure),
+						switchCard,
+						(!x.fail || unfit) &&
+							!starting &&
+							!(switchCard && sure.status !== "bad") &&
+							card(full ? { ...sure, lines: [] } : sure),
 						obj(x.compat).badge === "name" && !word && node("fyh-text", text(x.compat.msg, 200)),
-						noted && node("fyh-text fyh-why fyh-ask", noted),
+						/* What went wrong with its rights needs the room, and the note is back when that is mended. */
+						noted && !(switchCard && obj(x.administrator).wrong) && node("fyh-text fyh-why fyh-ask", noted),
 						quiet &&
+							!switchCard &&
 							!x.background && // It says so below, or why it does not.
 							!x.late &&
 							!word &&
@@ -625,7 +604,6 @@
 									.filter(Boolean)
 									.join(" "),
 							),
-						needs.words && !word && node("fyh-text fyh-why fyh-ask", needs.words),
 						late && node("fyh-text fyh-soft", late),
 						asksNow && !word && node("fyh-text", core.say(text(scripts.text, 200))),
 						x.waiting && !word && !noted && node("fyh-text", T("hp.press_start_to_load_it")),
@@ -639,11 +617,12 @@
 						second || devicesOf(x, () => manage(x, index)),
 						unfit && x.enabled && !sure.wantsNewer && code && code("hp.take_it_back"),
 						x.fail && act(T("h.report"), () => reportProblem(text(x.fail.msg, 600), "plugin_failed", x)),
-						concealed && (needs.second || code) && act(T("rights.may"), both),
+						concealed && code && code("hp.take_it_back"),
 					),
 				],
 				back,
 			);
+			if (switchCard) ui.onLeave(rights.follow(x, () => again()));
 			shows(at, [x], () => manage(x, index, message, tone));
 		};
 		/* After an install: the list, or the plugin itself when it is hidden and that has to be said. */

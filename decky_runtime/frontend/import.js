@@ -2,7 +2,7 @@
 function createFrameyDeckyImport({ context, store, check, expect, report, canImport }) {
 	const { copy, text, object, job: storeJob } = context.storeView;
 	const { chosen, onDetails, versions } = check;
-	const { expected } = expect;
+	const { rightsOf, asks, expected } = expect;
 	const list = value => (Array.isArray(value) ? value : []);
 	/* What the service said about the programs of a package when it was asked to install it without a look first. */
 	const told = new Map();
@@ -90,17 +90,18 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 			unsure: "Framey could not confirm the result. Refresh the list before you try again.",
 		});
 	};
-	/* What a plugin can do with the one administrator right it asks for: said in place of the usual last sentence. */
-	const WITH_RIGHT = {
-		network:
-			"It needs administrator rights: it can change the headset's whole network. What you send could be read or redirected, and the picture from your computer can stop. You can remove it at any time.",
-	};
-	/* Said before a version is changed: what a plugin may start on its own. */
-	const scriptsOf = version => {
-		const count = check.now().version === version.identity && object(check.now().result).own_scripts;
+	/* Said before a version is changed: what a plugin may start on its own. Installing gives no administrator rights: the
+	   switch for them, with its warning, is on the plugin's card. See fy-home-rights.js. */
+	const scriptsOf = (item, version, view) => {
+		const count = check.now().version === version.identity && object(check.now().result).own_scripts,
+			known = Number.isInteger(count) && count >= 0;
 		if (count === 0) return "";
-		if (!Number.isInteger(count) || count < 0) return " It may run scripts of its own, never as administrator.";
-		return " It can run " + (count === 1 ? "1 script" : count + " scripts") + " of its own, never as administrator.";
+		return (
+			(known ? " It can run " + (count === 1 ? "1 script" : count + " scripts") : " It may run scripts") +
+			(asks(item, version, view)
+				? " of its own, as administrator only while its switch for that is on."
+				: " of its own, never as administrator.")
+		);
 	};
 	/*
 	 * What programs.py says about the programs of the package: after a look at it, or in answer to a first import that
@@ -149,7 +150,6 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 			.map(each => text(each, 400))
 			.filter(Boolean);
 	const importRequest = (item, version, needs) => {
-		const right = frameyDeckyRight(version.hash);
 		return Object.freeze({
 			source: item._catalogSource,
 			id: item.id,
@@ -158,8 +158,6 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 			profile: 1,
 			confirm: true,
 			...(needs.length && { programs: needs.map(need => text(need.sha256, 64)) }),
-			/* Framey gives it only when this names exactly what the package needs. The warning stands before it. */
-			...(right && { administrator: right, name: text(item.name, 80) }),
 			...(item.installed === true && { update: true }),
 		});
 	};
@@ -174,17 +172,10 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 		const before = text(item.maker_before, 120);
 		return before ? "Its maker is now " + (text(item.author, 120) || "not named") + ". It was " + before + "." : "";
 	};
-	/* One press. Shown first are only administrator rights that nobody said yes to yet, another maker than before, and
-	   a program that has to be fetched from elsewhere. */
+	/* One press. Shown first are only another maker than before, and a program that has to be fetched from elsewhere. */
 	const importNow = (item, version, view) => {
-		const right = frameyDeckyRight(version.hash);
 		if (importBlocked(item, version, view)) return;
-		if (
-			(right && right !== item.installed_right) ||
-			otherMaker(item) ||
-			programsOf(item, version, view).needs.length > 0
-		)
-			return reviewImport(item, version, view);
+		if (otherMaker(item) || programsOf(item, version, view).needs.length > 0) return reviewImport(item, version, view);
 		const start = begin(item, version, [], view);
 		view.redraw();
 		return start && start();
@@ -193,10 +184,9 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 		if (importBlocked(item, version, view)) return;
 		const known = expected(item, view),
 			changing = item.installed === true && change(item, version),
-			right = frameyDeckyRight(version.hash),
-			/* An update that needs what the plugin has already is an ordinary update. */
-			asks = right && item.installed_right !== right,
-			note = asks ? "" : frameyDeckyNote(version.hash),
+			own = frameyDeckyNote(version.hash),
+			rights = rightsOf(item, version, view),
+			note = [own, rights && rights + "."].filter(Boolean).join(" "),
 			maker = otherMaker(item),
 			programs = programsOf(item, version, view);
 		const expectation = known
@@ -228,18 +218,17 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 				(context.storeView.namesFetches ? "" : fetching(programs.needs) + " ") +
 				(changing ? kept + (known && known.status !== "should" ? " " + expectation : "") : expectation) +
 				(note && " " + note) +
-				(asks ? "" : scriptsOf(version)),
-			risk: asks ? WITH_RIGHT[right] : undefined,
+				scriptsOf(item, version, view),
 			/* For a question with too little room. That it can do anything you can do, scripts too, always stays below it. */
 			brief: (
 				(maker && maker + " ") +
 				(changing ? "Its settings stay, and you can go back to " + (had ? "version " + had : "it") + "." : "") +
-				(note && " " + note)
+				(own && " " + own)
 			).trim(),
 			fetches: [programs.words.join(" "), fetching(programs.needs)].filter(Boolean),
 			still,
-			/* Where a yes stays with the new version, only a person's own press may start this. The same for administrator rights. */
-			hand: still.length > 0 || !!asks,
+			/* Where a yes stays with the new version, only a person's own press may start this. */
+			hand: still.length > 0,
 			get from() {
 				return room + " · " + view.data.sourceName;
 			},
@@ -258,7 +247,7 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 					...copy("What may not work", report.LIMIT, "warn"),
 				];
 			},
-			confirm: asks ? "Install anyway" : changing ? changing.confirm : "Install",
+			confirm: changing ? changing.confirm : "Install",
 			confirmLabel: changing ? changing.confirm : "Confirm installation",
 			cancelLabel: "Cancel installation",
 			blocked: () => importBlocked(item, version, view),

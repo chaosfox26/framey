@@ -69,12 +69,12 @@ t("what will hardly work is left out at first, and one press shows it", async ()
 
 t("what waits for Framey is on the list with its reason, and what works stands first", async () => {
 	const c = await show([RIGHTS, TRIED, WAITS, NEW, GOOD]);
-	assert.deepEqual(names(c), ["Volume Mixer", "Simple Timer", "Night Lamp", "SSH Switch"]);
+	assert.deepEqual(names(c), ["SSH Switch", "Volume Mixer", "Simple Timer", "Night Lamp"]);
 	assert.doesNotMatch(c.text(), /hidden/);
-	assert.match(c.find("Details: SSH Switch").textContent, /Not yet/);
+	assert.match(c.find("Details: SSH Switch").textContent, /Should work/, "its switch gives it what it needs");
 	await c.click("Details: SSH Switch");
-	assert.match(c.text(), /Needs administrator rights\. That is coming/);
-	assert.doesNotMatch(c.text(), /to do its job/, "said once");
+	assert.match(c.text(), /It has a switch for administrator rights, off at first/);
+	assert.ok(c.has("Install"));
 	await c.click("Back");
 	await c.click("Next page");
 	assert.deepEqual(names(c), ["Steamback"]);
@@ -93,7 +93,7 @@ t("another order the person chose is left as it is", async () => {
 t("exactly these are left out of Decky's list at first", () => {
 	const ask = new Function("FRAMEY_DECKY_HELD", known + "\nreturn frameyDeckyExpected;")({ muradeck: "Example" });
 	const all = [...known.matchAll(/^([0-9a-f]{12}) (\S+) ([^|\n]+?)(?: \|.*)?$/gm)];
-	const cannot = needs => /^[a-z]1?$/.test(needs) || /^\d*[18]\d*D?$/.test(needs);
+	const cannot = needs => /^[a-z][14]?$/.test(needs) || /^\d*[18]\d*D?$/.test(needs);
 	for (const [, hash, needs, name] of all) assert.equal(ask(hash, name).out === true, cannot(needs), name);
 	assert.equal(all.length, 121);
 	assert.equal(ask("f".repeat(12), "MuraDeck").out, true, "held back by name, in every version");

@@ -3,6 +3,7 @@
 import asyncio
 from contextvars import ContextVar
 import json
+import os
 from pathlib import Path
 import weakref
 
@@ -72,7 +73,6 @@ def frontend_bundle():
     held = "const FRAMEY_DECKY_HELD = " + json.dumps(decky_flags.HELD) + ";\n"
     held += "const FRAMEY_DECKY_ROOMS = " + json.dumps(_rooms_ready()) + ";\n"
     held += "const FRAMEY_DECKY_NOTES = " + json.dumps(decky_flags.notes()) + ";\n"
-    held += "const FRAMEY_DECKY_RIGHTS = " + json.dumps(decky_flags.rights()) + ";\n"
     return "(function(){\n" + held + source + "\nreturn createFrameyDeckyProvider();\n})"
 
 
@@ -154,6 +154,8 @@ class _BackendAdapter:
             patch_registry=decky_patches,
             flag_rules=decky_flags,
             program_started=getattr(framey_api, "_programs", None),
+            # Only the part that starts a plugin as administrator names it: modules/administrator/units.py.
+            account=os.environ.get("FRAMEY_ACCOUNT", ""),
         )
         # Private to Framey. Long calls also work under a core that does not have it.
         self._work = decky_calls.Work(getattr(framey_api, "_busy", None))
@@ -192,7 +194,9 @@ class _BackendAdapter:
         if type(envelope) is dict and set(envelope) == {"files"}:
             from .compat import decky_files
 
-            return await asyncio.to_thread(decky_files.answer, envelope["files"], Path.home())
+            return await asyncio.to_thread(
+                decky_files.answer, envelope["files"], self._bridge.person_home
+            )
         if envelope == {"streams": True}:
             return self._stream_address()
         if type(envelope) is dict and set(envelope) == {"ticket"}:

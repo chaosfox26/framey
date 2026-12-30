@@ -205,8 +205,7 @@ test("the yes to its own code can be taken back on every card, also of a plugin 
 			await env.press(/^Desk Lamp/);
 			if (more.hidden) assert.ok(env.find("Show it"), env.said());
 			assert.ok(env.said().includes("Its own code: yes"), env.said());
-			if (more.hidden) await env.press("What it may do");
-			await env.press(more.hidden ? "Take back its code" : "Take it back");
+			await env.press("Take it back");
 			assert.deepEqual(said, [false]);
 			assert.ok(!env.find("Take it back"));
 		});

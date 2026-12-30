@@ -96,6 +96,7 @@ ${S} .fys-look{flex:none;margin:-3px}
 .fys-tight .fys-head .fys-name{font-size:24px;line-height:28px}
 .fys-text{margin:14px 0 0;height:52px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .fys-from{margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fys-from.fys-long{white-space:normal}
 .fys-whole{height:auto;-webkit-line-clamp:4}
 .fys-full{height:auto;max-height:234px;-webkit-line-clamp:9}
 .fys-card{margin-top:14px;padding:12px 18px 14px;border-radius:22px;background:${LIFT}}
@@ -721,7 +722,10 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				main = !(notice && notice.busy) && actions.find(piece => piece.primary),
 				/* What is seldom needed stands under "All details", above everything else that is known. */
 				extra = actions.filter(piece => piece !== main && !piece.primary && !piece.report && !piece.aside),
-				trust = !(notice && notice.busy) && actions.some(piece => piece.trust);
+				trust =
+					!(notice && notice.busy) &&
+					actions.some(piece => piece.trust) &&
+					node("fys-text fys-whole fys-soft", T("press.trust"));
 			/* A long reason gets the room of the card. All of it, however long, is under "All details". */
 			const said = trouble
 					? (notice ? say(notice.copy) + " " : "") + say(trouble.message)
@@ -787,13 +791,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				),
 			);
 			const verdict = !(notice && notice.busy) && !long && card(known);
-			const about = add(
-				node("fys-about"),
-				head,
-				...words,
-				verdict,
-				trust && node("fys-text fys-whole fys-soft", T("press.trust")),
-			);
+			const about = add(node("fys-about"), head, ...words, verdict, trust);
 			const screen = [
 				top("", goBack),
 				about,
@@ -825,6 +823,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				if (tooTall()) about.classList.add("fys-close");
 				/* What is still too much is the sentence above the warning. All of it is under "All details". */
 				if (warns && said && tooTall()) words.forEach(each => each.classList.remove("fys-whole"));
+				if (trust && tooTall()) trust.textContent = T("press.trust_short");
 			};
 			return screen;
 		};
@@ -838,11 +837,12 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				fetches = (plan.fetches || []).slice(),
 				fetched = fetches.length && node("fys-text fys-full fys-ask", fetches.shift()),
 				warning = plan.warning && node("fys-text fys-full fys-ask", plan.warning),
-				risk = node("fys-text fys-whole", plan.risk || core.storeView.RISK);
+				risk = node("fys-text fys-whole", core.storeView.RISK),
+				from = node("fys-from fys-soft", plan.from);
 			const about = add(
 				node("fys-about"),
 				node("fys-text fys-whole", plan.subtitle),
-				node("fys-from fys-soft", plan.from),
+				from,
 				fetched,
 				warning,
 				line,
@@ -876,8 +876,11 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					if (plan.brief) warning.textContent = say(plan.brief);
 					else if (warning) warning.remove();
 				}
-				if (!plan.risk && tooTall()) risk.textContent = say(core.storeView.RISK_BRIEF);
+				if (tooTall()) risk.textContent = say(core.storeView.RISK_BRIEF);
 				shorter(0);
+				/* Where it comes from is read to its end where a second line has room. */
+				from.classList.toggle("fys-long", from.scrollWidth > from.clientWidth);
+				if (tooTall()) from.classList.remove("fys-long");
 			};
 			return screen;
 		};

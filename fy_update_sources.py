@@ -14,11 +14,6 @@ NO_PACKAGE = "Decky's store gives no package for the new version"
 # What a person has to agree to first, by the code that the Store answers with.
 ASKS = {
     "programs_first": "It now fetches a program from elsewhere. Its page in Decky's list says which.",
-    "administrator_first": "It now needs administrator rights. Its page in Decky's list says what for.",
-}
-# The same for a plugin on Framey's own list.
-RIGHTS_FIRST = {
-    "administrator_first": "It now needs administrator rights. Its card in the Store says what for."
 }
 
 # The package itself does not fit, so the same version ends the same way next time.
@@ -49,12 +44,7 @@ class Sources:
         if not entry.get("eligible"):
             return {"state": "skipped", "reason": entry.get("reason", "")}
         chosen = {"id": pid, "identity": entry["identity"], "confirm": True}
-        right = entry.get("administrator")
-        if right and entry.get("installed_right") == right:
-            chosen["administrator"] = right
-        reply = await self._done(pid, "catalog_install", chosen, but=RIGHTS_FIRST)
-        if reply.get("code") in RIGHTS_FIRST:
-            return {"state": "ask", "reason": RIGHTS_FIRST[reply["code"]]}
+        await self._done(pid, "catalog_install", chosen)
         return {"state": "ok", "to": entry["version"]}
 
     async def _decky(self, pid, receipt):
@@ -78,9 +68,6 @@ class Sources:
             # Only what the person said yes to. If the new version needs anything else, the Store does nothing and says so.
             **({"programs": receipt["programs"]} if receipt["programs"] else {}),
         }
-        # A right that the person took back must not come back without a question.
-        if receipt["administrator"] and entry.get("installed_right") == receipt["administrator"]:
-            chosen["administrator"] = receipt["administrator"]
         try:
             reply = await self._done(pid, "catalog_import", chosen, but=ASKS)
         except UpdateError as error:

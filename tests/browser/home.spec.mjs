@@ -599,6 +599,7 @@ test("an offline Store offers a refresh and never installs from the saved list",
 	await backend.call("fixture_offline");
 	await press(page, "Store");
 	await expect(page.getByText("Saved list")).toBeVisible();
+	await turnTo(page, /^Starter/);
 	await press(page, /^Starter/);
 	await expect(page.getByText(/^This list came with Framey/)).toBeVisible();
 	await shot(page, "store-offline");

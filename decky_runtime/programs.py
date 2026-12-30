@@ -55,7 +55,8 @@ TOO_MUCH = "Names more programs to fetch, or longer names, than Framey can show 
 TURNED_OFF = "Needs %s from %s. Framey does not fetch programs for plugins now"
 ALSO_PC = "It also brings programs for PC processors. They stay off here."
 WITH_RIGHTS = (
-    "It gets the same administrator rights as the plugin, and it goes when you remove the plugin."
+    "It can read and change your files, as you can. While the plugin's switch for administrator rights is on, it has them "
+    "too. It goes when you remove the plugin."
 )
 MAY = "It can read and change your files, as you can. It never gets administrator rights, and it goes when you remove the plugin."
 

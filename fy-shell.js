@@ -614,6 +614,8 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 			focusTab();
 		}
 	});
+	/* Above a plugin's own page: its switch "Administrator rights", see fy-home-rights.js. */
+	let strip = null;
 	const unwell = new Set(); // plugins whose page did not load when it was last opened
 	const show = t => {
 		if (currentTab !== key(t)) closeReport();
@@ -635,6 +637,12 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		paint();
 		const body = el("");
 		content.append(body);
+		if (strip) {
+			strip.stop();
+			strip.box.remove();
+		}
+		strip = owner && core.rightsStrip ? core.rightsStrip(owner, fit) : null;
+		if (strip) content.before(strip.box);
 		watch(body);
 		const source = owner || "_core",
 			generation = stamp(source);

@@ -12,7 +12,8 @@
 		const back = home => k.btn("c.back", home);
 		let problem = "developer_diagnostics",
 			status = {};
-		const report = () => k.btn(contexts.label, () => openReport({ code: problem, error: contexts.texts[problem] }));
+		const report = () =>
+			k.btn(privateApi.say(contexts.label), () => openReport({ code: problem, error: contexts.texts[problem] }));
 		const settle = (code, failed) => {
 			if (failed) problem = code;
 			else if (problem === code) problem = "developer_diagnostics";
@@ -26,13 +27,15 @@
 			const open = exposure.state === "exposed",
 				list = (exposure.addresses || []).slice(0, 16).join(", ");
 			const more = () =>
-				show(known[0], [
+				show(privateApi.say(known[0]), [
 					list && col("#fff", T("d.listening", { list })),
 					open && col(WARN, T("d.exposed")),
 					col(GREY, T("d.port_owner")),
 					back(home),
 				]);
-			return row(known[0], open ? T("d.exposed_sub") : T("d.port_sub"), more, { color: open ? BAD : GREY });
+			return row(privateApi.say(known[0]), open ? T("d.exposed_sub") : T("d.port_sub"), more, {
+				color: open ? BAD : GREY,
+			});
 		};
 		const home = message => {
 			show(T("d.title"), [

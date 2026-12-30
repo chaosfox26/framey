@@ -178,13 +178,14 @@ const __FY = (() => {
 			"fetch",
 			"catalog_install",
 			"catalog_import",
-			"admin_give",
-			"admin_take_back",
+			"admin_on",
+			"admin_off",
 			"decky_runtime_enable",
 			"decky_runtime_remove",
 		]);
 	const READ = new Set([
 		"resource",
+		"admin_state",
 		"catalog_sources",
 		"catalog_list",
 		"catalog_details",

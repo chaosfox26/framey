@@ -15,7 +15,6 @@ sys.path[:0] = [str(HERE.parent), str(HERE.parents[2]), str(HERE)]
 import fetch
 import made_up
 import place
-from decky_runtime.compat import decky_flags
 
 
 class Fetched(unittest.TestCase):
@@ -25,13 +24,7 @@ class Fetched(unittest.TestCase):
         self.room = Path(temporary.name)
         (self.room / "cache").mkdir()
         self.store = made_up.Store(self.room / "store")
-        for owner, name, value in (
-            (fetch, "download", self.store.download),
-            (decky_flags, "LIST", decky_flags.LIST),
-        ):
-            swapped = mock.patch.object(owner, name, value)
-            swapped.start()
-            self.addCleanup(swapped.stop)
+        self.enterContext(mock.patch.object(fetch, "download", self.store.download))
 
     def ask(self, plugin=made_up.ID):
         out = io.BytesIO()
@@ -54,15 +47,13 @@ class Fetched(unittest.TestCase):
         about = lines[-1]
         self.assertEqual(
             (about["version"], about["right"], about["package"]),
-            ("2.0.0", "network", made_up.sha(data)),
+            ("2.0.0", "backend", made_up.sha(data)),
         )
-        self.assertEqual(
-            [x["name"] for x in about["files"]], ["package.zip", "reviewed.json", "bin/join"]
-        )
-        self.assertEqual(rest, data + made_up.reviewed(data) + made_up.PROGRAM)
+        self.assertEqual([x["name"] for x in about["files"]], ["package.zip", "bin/join"])
+        self.assertEqual(rest, data + made_up.PROGRAM)
         self.assertEqual(
             [made_up.sha(data), made_up.sha(made_up.PROGRAM)],
-            [about["files"][0]["sha256"], about["files"][2]["sha256"]],
+            [about["files"][0]["sha256"], about["files"][1]["sha256"]],
         )
         self.assertIn({"done": len(data), "total": len(data)}, lines)
 
@@ -73,7 +64,7 @@ class Fetched(unittest.TestCase):
         about = lines[-1]
         self.assertEqual(
             [about[x] for x in ("version", "right", "package", "path")],
-            ["2.0.0", "network", made_up.commit("2.0.0"), "plugin"],
+            ["2.0.0", "backend", made_up.commit("2.0.0"), "plugin"],
         )
         self.assertEqual(rest, data)
         self.assertEqual(self.ask("another")[0], [{"error": "withdrawn"}])
@@ -92,13 +83,10 @@ class Fetched(unittest.TestCase):
 
     def test_it_says_why_it_brings_nothing(self):
         self.assertEqual(self.ask()[0], [{"error": "offline"}])
-        data = self.store.offer("1.0.0")
+        self.store.offer("1.0.0", right="")
         self.assertEqual(self.ask("decky-32")[0], [{"error": "withdrawn"}])
-        self.store.put(made_up.LIST, made_up.reviewed(b"another package"))
-        self.assertEqual(self.ask()[0], [{"error": "not_yet"}])
-        self.store.put(made_up.LIST, made_up.reviewed(data, right="everything"))
-        self.assertEqual(self.ask()[0], [{"error": "not_yet"}])
-        self.store.put(made_up.LIST, made_up.reviewed(data))
+        self.assertEqual(self.ask()[0][-1], {"error": "not_yet"}, "its package has no such flag")
+        data = self.store.offer("2.0.0")
         self.store.put(made_up.TOOL, b"#!/bin/sh\necho another program\n")
         self.assertEqual(self.ask()[0][-1], {"error": "fingerprint"})
         self.store.put(made_up.CDN + made_up.sha(data) + ".zip", b"another package")

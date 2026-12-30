@@ -36,8 +36,9 @@ Each plugin has a switch to turn it on or off. Pick a plugin to see its card, wh
 | More tools | Versions, order, hiding, freezing and repair. |
 | Go back a version | Undoes the last update. It takes the place of **More tools** while the older version is still kept. |
 | Messages in Steam | Turns off the messages this plugin shows while Framey is closed. The switch is here once the plugin has sent one, and always in **More tools** under **More options**. |
-| Take back rights | Only for a plugin with administrator rights. They are gone at once, its settings stay, and it does not run until you press **Give rights**. If it also has code of its own in Steam, look under **What it may do**. |
 | Remove | Takes it off. Its settings are kept unless you also choose **Delete its settings too**. A plugin can tidy up after itself only while it is on. If it had something to tidy up and could not, Framey says so. |
+
+**Administrator rights.** A few plugins can do more with them, for example Battery Limit, which pauses the charging. The switch for that is on the plugin's card and above its page. It is off at first, and the orange words beside it say what the plugin does with it: it can change the system. Some plugins from the Decky Store have the switch too, and with it on they can do everything on this headset. Turn it off, and that stops at once. The first time, Framey needs your password: open the newest Framey App on your computer once and press **Install / Update**. Then the switch goes on by itself, and you are not asked again.
 
 The same tools are always under **Settings > Advanced > Plugin tools**. Some words there:
 

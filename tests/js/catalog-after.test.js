@@ -294,11 +294,10 @@ t("the check is left out while an import is running", async () => {
 
 t("5: administrator rights are said before any question, whether a tag or the check tells", async () => {
 	const c = await decky({ tags: ["tool", "root"] });
-	assert.ok(!c.has("Show 1 hidden plugin"), "it waits for a part of Framey, so it is not hidden");
-	assert.match(c.find("Details: Palette helper").textContent, /Not yet/);
+	assert.ok(!/Not yet/.test(c.find("Details: Palette helper").textContent));
 	await c.click("Details: Palette helper");
 	assert.match(c.text(), /administrator rights/);
-	assert.ok(!c.has("Install"), "it would certainly be refused");
+	assert.ok(c.has("Install"), "installing gives none");
 	const checked = await decky(
 		{},
 		{
@@ -316,7 +315,7 @@ t("5: administrator rights are said before any question, whether a tag or the ch
 	assert.ok(!/administrator rights/.test(checked.text()));
 	await checked.look();
 	assert.match(checked.text(), /administrator rights/);
-	assert.ok(!checked.has("Install"));
+	assert.ok(checked.has("Install"));
 });
 
 t("6: the question names the plugin and where it comes from, and so do the details of a Decky plugin", async () => {

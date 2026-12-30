@@ -645,10 +645,10 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
                 await backend.call("migrate", ["migrate_settings", [missing]])
         self.assertEqual(file.read_text(), "keep")
 
-    async def test_bad_metadata_and_root_flags_are_rejected_before_execution(self):
+    async def test_bad_metadata_and_unknown_flags_are_rejected_before_execution(self):
         # Running before validating metadata would create the sentinel.
         for index, (version, flags) in enumerate(
-            [(2, ["root"]), (True, []), (-1, []), ("2", []), (2, "root"), (2, [1])]
+            [(2, ["teleport"]), (True, []), (-1, []), ("2", []), (2, "root"), (2, [1])]
         ):
             with self.subTest(version=version, flags=flags):
                 root = self.plugin(

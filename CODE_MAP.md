@@ -50,7 +50,7 @@ Steam's browser pages                       Your user account, one background se
 | `fy_session.py` | Looks after one Steam page: loads Framey into it, checks it is still there and passes on its requests. | `fy_access`, `fy_backends`, `fy_calls`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_iso`, `fy_jobs`, `fy_old_plugins`, `fy_plugins`, `fy_rescue`, `fy_startup`, `fy_steam_error`, `fy_surface`, `fy_way_in`, `fy_way_out` |
 | `fy_frontend.py` | Puts together the scripts that Framey loads into Steam's pages. | `fy_access`, `fy_calls`, `fy_config`, `fy_decky_runtime`, `fy_language`, `fy_old_plugins`, `fy_plugins`, `fy_session`, `fy_surface`, `fy_way_out` |
 | `fy_access.py` | Decides who may ask what, by the secret token each request carries. | `fy_backends`, `fy_cdp`, `fy_config`, `fy_decky_runtime`, `fy_files`, `fy_old_plugins`, `fy_platform`, `fy_plugins`, `fy_rooms` |
-| `fy_calls.py` | Sends each request to the file that answers it, and lets only one change run at a time. | `framey`, `fy_access`, `fy_admin`, `fy_admin_window`, `fy_backends`, `fy_browser`, `fy_catalog`, `fy_config`, `fy_decky_runtime`, `fy_dev`, `fy_diag`, `fy_doubt`, `fy_file_install`, `fy_files`, `fy_frontend`, `fy_guest`, `fy_home_ask`, `fy_inside`, `fy_install`, `fy_jobs`, `fy_language`, `fy_maint`, `fy_media`, `fy_net`, `fy_own`, `fy_panel`, `fy_pictures`, `fy_pkg`, `fy_place`, `fy_plugins`, `fy_remote`, `fy_reopen`, `fy_report`, `fy_rescue`, `fy_rooms`, `fy_setup`, `fy_startup`, `fy_state`, `fy_steam`, `fy_steam_messages`, `fy_steam_places`, `fy_store`, `fy_surface`, `fy_switches`, `fy_targets`, `fy_try_build`, `fy_update_news`, `fy_updates`, `fy_way_in` |
+| `fy_calls.py` | Sends each request to the file that answers it, and lets only one change run at a time. | `framey`, `fy_access`, `fy_admin_window`, `fy_backends`, `fy_browser`, `fy_catalog`, `fy_config`, `fy_decky_runtime`, `fy_dev`, `fy_diag`, `fy_doubt`, `fy_file_install`, `fy_files`, `fy_frontend`, `fy_guest`, `fy_home_ask`, `fy_inside`, `fy_install`, `fy_jobs`, `fy_language`, `fy_maint`, `fy_media`, `fy_net`, `fy_own`, `fy_panel`, `fy_pictures`, `fy_place`, `fy_plugins`, `fy_receipts`, `fy_remote`, `fy_reopen`, `fy_report`, `fy_rescue`, `fy_rooms`, `fy_setup`, `fy_startup`, `fy_state`, `fy_steam`, `fy_steam_messages`, `fy_steam_places`, `fy_store`, `fy_surface`, `fy_switches`, `fy_targets`, `fy_try_build`, `fy_update_news`, `fy_updates`, `fy_way_in` |
 | `fy_platform.py` | The one place that knows what Framey expects from Steam, SteamVR and SteamOS. | - |
 
 ## When something is broken
@@ -90,10 +90,12 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 | `fy_plugins.py` | Reads the plugins folder: each plugin's description, source, version and data folders. | `fy_old_plugins`, `fy_pkg`, `fy_store` |
 | `fy_old_plugins.py` | Plugins made for Framey 1.0: says which ones they are, and what 1.0 gave their page and their backend. | `fy_plugins`, `fy_surface` |
 | `fy_backends.py` | The front door to the workers for the rest of Framey: start, call, check and stop. | `fy_access`, `fy_admin`, `fy_calls`, `fy_config`, `fy_decky_runtime`, `fy_frontend`, `fy_pkg`, `fy_plugins`, `fy_rooms`, `fy_startup`, `fy_store`, `fy_supervisor`, `fy_surface` |
-| `fy_admin.py` | Framey's side of plugins with administrator rights. | `fy_admin_settings`, `fy_backends`, `fy_catalog_feed`, `fy_pkg`, `fy_receipts`, `fy_store`, `fy_update_base`, `fy_update_words` |
+| `fy_admin.py` | Framey's side of plugins with administrator rights: gives them, takes them back, and brings both sides in line at the start. | `fy_admin_entry`, `fy_admin_settings`, `fy_admin_wish`, `fy_backends`, `fy_catalog_feed`, `fy_catalog_format`, `fy_config`, `fy_pkg`, `fy_receipts`, `fy_store`, `fy_update_base`, `fy_update_words` |
+| `fy_admin_entry.py` | What an entry on Framey's list says about a plugin's part with administrator rights. | - |
+| `fy_admin_wish.py` | How the person left the switch "Administrator rights" of each plugin. | `fy_plugins`, `fy_store` |
 | `fy_admin_line.py` | Passes on what Framey and a helper with administrator rights say to each other. | `fy_admin_settings` |
 | `fy_admin_settings.py` | Carries a plugin's settings and files between Framey and a helper with administrator rights. | - |
-| `fy_admin_window.py` | What a person does with administrator rights in the window: waiting for the Framey App, taking rights back, giving them again. | `fy_admin`, `fy_catalog`, `fy_catalog_format`, `fy_pkg`, `fy_plugins`, `fy_store` |
+| `fy_admin_window.py` | The switch "Administrator rights" on a plugin's card, also while it waits for the Framey App. | `fy_admin`, `fy_admin_entry`, `fy_admin_wish`, `fy_catalog_format`, `fy_config`, `fy_plugins`, `fy_update_base`, `fy_update_words` |
 | `fy_supervisor.py` | Looks after all workers: starts and stops them, queues calls and notices crashes. | `fy_backend_events`, `fy_backend_farewell`, `fy_backend_places`, `fy_backend_process`, `fy_backend_record`, `fy_backend_requests`, `fy_backend_room`, `fy_backend_rules`, `fy_backend_start`, `fy_old_backends`, `fy_plugins`, `fy_proto`, `fy_store` |
 | `fy_backend_farewell.py` | Lets a plugin clean up after itself when it is uninstalled. | `fy_backend_rules` |
 | `fy_backend_start.py` | Brings one backend up, and first updates its saved settings when its version changed. | `fy_backend_rules`, `fy_config`, `fy_plugins`, `fy_store` |
@@ -138,17 +140,17 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 
 | File | Job | Uses |
 |---|---|---|
-| `fy_catalog.py` | Answers the Store page: the list, one plugin's details, and the start of an install. | `fy_admin`, `fy_admin_window`, `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_catalog_install`, `fy_catalog_job`, `fy_catalog_notes`, `fy_decky_runtime`, `fy_pkg`, `fy_plugins` |
+| `fy_catalog.py` | Answers the Store page: the list, one plugin's details, and the start of an install. | `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_catalog_install`, `fy_catalog_job`, `fy_catalog_notes`, `fy_decky_runtime`, `fy_pkg`, `fy_plugins` |
 | `fy_catalog_feed.py` | Downloads the Store's list, keeps the last good copy and waits when a server asks for it. | `fy_catalog_format`, `fy_config`, `fy_net`, `fy_pkg`, `fy_receipts`, `fy_store` |
-| `fy_catalog_format.py` | Reads a Store list and refuses anything in it that is not as it should be. | `fy_net`, `fy_pkg`, `fy_receipts` |
-| `fy_receipts.py` | Reads what stands beside an installed plugin about the Store it came from, and the rules for such a source. | `fy_store` |
+| `fy_catalog_format.py` | Reads a Store list and refuses anything in it that is not as it should be. | `fy_admin_entry`, `fy_net`, `fy_pkg`, `fy_receipts` |
+| `fy_receipts.py` | Reads what stands beside an installed plugin about the Store it came from, and the rules for such a source. | `fy_admin_entry`, `fy_store` |
 | `fy_catalog_compat.py` | Says in plain words whether a listed plugin suits this Framey and this headset. | `fy_pkg`, `fy_plugins` |
 | `fy_catalog_notes.py` | Tells which plugins somebody really tested on a Steam Frame, and what they found. | `fy_catalog_format`, `fy_pkg` |
 | `fy_catalog_install.py` | Installs one plugin from the Store, or puts everything back the way it was. | `fy_admin`, `fy_backends`, `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_config`, `fy_install`, `fy_pkg`, `fy_receipts`, `fy_store`, `fy_update_keep`, `fy_update_words` |
 | `fy_file_install.py` | Installs a plugin from a ZIP on the headset or behind a web link: says what is inside, and puts it in place. | `fy_catalog`, `fy_catalog_feed`, `fy_catalog_install`, `fy_files`, `fy_install`, `fy_link_file`, `fy_pkg`, `fy_plugins`, `fy_receipts`, `fy_update_base` |
 | `fy_link_file.py` | Fetches the ZIP behind a web link, and holds it while a person looks at what is inside. | `fy_catalog_format`, `fy_catalog_install`, `fy_net`, `fy_plugins` |
 | `fy_catalog_job.py` | Follows a running install: how far it is, and stopping it while that is still safe. | `fy_calls`, `fy_catalog_format`, `fy_pkg` |
-| `fy_install.py` | Puts plugin folders in place, swaps, restores and removes them, so that a power cut breaks nothing. | `fy_admin`, `fy_backends`, `fy_config`, `fy_devices`, `fy_home_ask`, `fy_net`, `fy_pictures`, `fy_pkg`, `fy_plugins`, `fy_rooms`, `fy_store` |
+| `fy_install.py` | Puts plugin folders in place, swaps, restores and removes them, so that a power cut breaks nothing. | `fy_admin`, `fy_admin_window`, `fy_backends`, `fy_config`, `fy_devices`, `fy_home_ask`, `fy_net`, `fy_pictures`, `fy_pkg`, `fy_plugins`, `fy_rooms`, `fy_store` |
 | `fy_pkg.py` | The rules for `plugin.json`, version numbers, ZIP files and helper programs. | - |
 | `fy_fetch.py` | Downloads one file, with a time limit for the whole of it. | `fy_net` |
 | `fy_github.py` | The questions Framey asks GitHub. | - |
@@ -209,7 +211,7 @@ These run inside Steam's browser pages. "Panel" scripts are joined into one and 
 | `fy-home-store.js` | The Store tab: finding a plugin, seeing whether it suits this headset, and adding it. | panel |
 | `fy-home-file.js` | Adding a plugin that is not in the Store, from a ZIP on the headset or from a web link: choosing it, seeing what is inside, and one press to install. | panel |
 | `fy-home-remote.js` | Remote access in the window: whether it is on, turning it on after a question, and the news when something else did. | panel |
-| `fy-home-rights.js` | Administrator rights of plugins in the window: the one warning, what waits for the Framey App, taking rights back and giving them again. | panel |
+| `fy-home-rights.js` | The switch "Administrator rights" with its orange warning: on the card, in the Store and above the plugin's own page. | panel |
 | `fy-news.js` | News about updates in the window. | panel |
 | `fy-home-settings.js` | The Settings tab: updates, Decky plugins, advanced pages and help. | panel |
 | `fy-language.js` | The page to choose the language of Framey's own words. Framey brings it into the window when it is opened. | loaded on its own |
@@ -284,17 +286,18 @@ Part of Framey, but a plugin like any other: Framey runs without it. Framey does
 
 ## Plugins with administrator rights
 
-Part of Framey, and nothing else needs it: without it, only such plugins do not run. The Framey App does not install it yet. It lies outside your home folder, belongs to the administrator, and keeps its own checked copy of each such plugin. Its limits were not attacked on purpose. `modules/administrator/tests/box.py` is the pretend headset that its tests run in; `ADMIN_BOX=1` switches them on.
+Part of Framey, and nothing else needs it: without it, such plugins run without their rights. The Framey App does not install it yet. It lies outside your home folder, belongs to the administrator, and keeps its own checked copy of each such plugin. A plugin with the switch on runs as administrator without a fence, as in Decky Loader. These parts were not attacked on purpose. `modules/administrator/tests/box.py` is the pretend headset that its tests run in; `ADMIN_BOX=1` switches them on.
 
 | File | Job | Uses |
 | --- | --- | --- |
 | `modules/administrator/asked.py` | What may be asked at the door: one line of JSON, and nothing in it names a file, an address or a command. | - |
-| `modules/administrator/door.py` | The administrator's part itself: answers one request at the door, then ends. | - |
-| `modules/administrator/fetch.py` | Fetches a plugin that needs administrator rights, in an account of its own without any right. | `fy_catalog`, `fy_catalog_format`, `fy_net`, `fy_pkg`, `fy_receipts` |
+| `modules/administrator/door.py` | The administrator's part itself: answers one request at the door, then ends. | `fy_admin_entry` |
+| `modules/administrator/fetch.py` | Fetches a plugin that needs administrator rights, in an account of its own without any right. | `fy_admin_entry`, `fy_catalog`, `fy_catalog_format`, `fy_net`, `fy_pkg`, `fy_receipts` |
 | `modules/administrator/launch.py` | Starts one plugin's helper from the checked package. | `fy_admin_settings`, `fy_pkg`, `fy_worker` |
 | `modules/administrator/place.py` | Puts the administrator's part into its folder and opens its door. | - |
+| `modules/administrator/service.py` | A plugin's own service of SteamOS: put in place, started, stopped and taken away as its maker wrote it. | `fy_admin_entry`, `fy_pkg` |
 | `modules/administrator/shelf.py` | The checked files of each plugin, as the administrator's part keeps them. | - |
-| `modules/administrator/units.py` | How SteamOS starts each part, and what a plugin's helper may do there: the text of the unit files. | - |
+| `modules/administrator/units.py` | How SteamOS starts each part and each plugin's helper: the text of the unit files. | - |
 
 ## Optional Decky support
 
@@ -321,8 +324,8 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/headers.py` | Tells from a file's first bytes which processor a program is made for. | - |
 | `decky_runtime/programs.py` | Decides which programs of a Decky package may run here, and brings the ones it lacks. | `decky_runtime/headers`, `decky_runtime/package`, `decky_runtime/scripts`, `fy_catalog`, `fy_net` |
 | `decky_runtime/stand_ins.py` | Gives a reviewed plugin's helper the folders of a Steam Deck. | - |
-| `decky_runtime/install.py` | Puts that new plugin in place and starts it, or leaves nothing behind. | `decky_runtime/importer`, `decky_runtime/package`, `decky_runtime/programs`, `decky_runtime/runtime`, `fy_backends`, `fy_catalog`, `fy_install`, `fy_store` |
-| `decky_runtime/update.py` | Changes an imported plugin to another version, or brings the old one back with its settings. | `decky_runtime/install`, `decky_runtime/package`, `decky_runtime/runtime`, `fy_backends`, `fy_catalog`, `fy_catalog_install`, `fy_install`, `fy_store`, `fy_update_keep`, `fy_update_words` |
+| `decky_runtime/install.py` | Puts that new plugin in place and starts it, or leaves nothing behind. | `decky_runtime/importer`, `decky_runtime/package`, `decky_runtime/programs`, `decky_runtime/runtime`, `fy_admin`, `fy_backends`, `fy_catalog`, `fy_install`, `fy_store` |
+| `decky_runtime/update.py` | Changes an imported plugin to another version, or brings the old one back with its settings. | `decky_runtime/install`, `decky_runtime/package`, `decky_runtime/runtime`, `fy_backends`, `fy_catalog`, `fy_catalog_install`, `fy_install`, `fy_pkg`, `fy_store`, `fy_update_keep`, `fy_update_words` |
 | `decky_runtime/code.py` | Short permits to load a plugin's script files, for plugins made of several. | `decky_runtime/http`, `fy_access`, `fy_media`, `fy_plugins` |
 | `decky_runtime/http.py` | A small server on the headset that hands those files to Steam's browser. | `fy_media` |
 | `decky_runtime/client.js` | The way in for the page half. | - |

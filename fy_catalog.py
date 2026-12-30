@@ -26,11 +26,9 @@ from fy_catalog_feed import (
     user_agent,
 )
 from fy_catalog_install import (
-    agree,
     install_package,
     installed_state,
     naming_full_storage,
-    with_rights,
     work_folder,
 )
 from fy_catalog_job import CheckDesk, JobDesk, current_job
@@ -409,13 +407,10 @@ class Catalog(CatalogFeed):
         decision = fy_catalog_compat.decide(entry, self.host)
         declared = bool(entry.get("platform"))
         state = installed_state(self.host, entry, decision)
-        if entry.get("administrator"):
-            if source == "custom":
+        if source == "custom":  # What Framey supports is said by Framey's own list alone.
+            if entry.get("administrator"):
                 state.update(eligible=False, reason=RIGHTS_FROM_OTHERS)
-            # An update that needs no more than this is not asked about again.
-            admin = with_rights(self.host)
-            has = admin.has(self.host, entry["id"]) if admin else ""
-            state["installed_right"] = has
+            entry = {k: v for k, v in entry.items() if k != "supported"}
         return {
             **entry,
             **state,
@@ -516,7 +511,6 @@ class Catalog(CatalogFeed):
             # Asked before the first wait: the person may remove the plugin at any time after it.
             update = bool(job.pid) and os.path.lexists(Path(self.host.PLUGINS) / job.pid)
             row = self._reviewed(await job.wait(self.details(arg)), arg["identity"])
-            await job.wait(agree(self.host, row.get("administrator", ""), arg))
             result = await install_package(self.host, row, job, update)
         return {**result, "job": job.number}
 
@@ -580,12 +574,7 @@ def jobs(host):
 def _method(name):
     async def invoke(host, arg):
         try:
-            reply = await getattr(_service(host), name)(arg)
-            if reply.get("code") == "administrator_missing" and hasattr(host, "use"):
-                part = host.use("fy_admin") and host.use("fy_admin_window")
-                method = "catalog_import" if name == "import_decky" else "catalog_install"
-                return part.wait_for_app(host, method, arg, reply) if part else reply
-            return reply
+            return await getattr(_service(host), name)(arg)
         except CatalogError as error:
             return {"error": error.message, "code": error.code}
         except Exception as error:

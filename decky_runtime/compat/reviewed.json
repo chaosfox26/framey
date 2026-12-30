@@ -5,7 +5,7 @@
       "name": "TunnelDeck",
       "version": "1.0.6",
       "reason": "An ordinary user may switch VPN connections on this headset. Only installing OpenVPN needs an administrator.",
-      "note": "It cannot install OpenVPN, even if its switch shows on. Use it for other kinds of VPN."
+      "note": "Installing OpenVPN needs administrator rights, even if its switch shows on. Nobody has tried it."
     },
     "4d892785ea5ebdc61e0584eb6c2a594344efd3ce657bbd1f000ba54971a080b6": {
       "name": "WiFi Locker",
@@ -24,6 +24,12 @@
       "version": "0.3.4",
       "reason": "The ordinary user of this headset may read keyboards. The headset itself has nothing that looks like one, so it takes only a keyboard that somebody connects.",
       "note": "It takes every key of a connected keyboard while Steam's keyboard is open. Its debug setting writes your keys into its log."
+    },
+    "02a08172c878e9fe92c090df07b271190cc3f7d2b2330d05eedb027122fc7b32": {
+      "name": "DeckyClocker",
+      "version": "1.0.0",
+      "reason": "It sets the clock with timedatectl, which needs administrator rights. The headset's own fan program measures its pauses with the same clock.",
+      "note": "If the clock jumps back, the headset's fan control can stop for that long. It can get hot then."
     }
   }
 }

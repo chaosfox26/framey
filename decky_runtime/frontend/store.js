@@ -189,7 +189,7 @@ function createFrameyDeckyStore(context) {
 							...(job ? progress(job) : []),
 						]
 					: []),
-			...copy("What it may do", item.installed !== true && scriptsOf(version).trim()),
+			...copy("What it may do", item.installed !== true && scriptsOf(item, version, view).trim()),
 			...copy("What you allowed", newer && stillAllowed(item)),
 			...report.versionInfo(version),
 			...copy(
@@ -206,7 +206,7 @@ function createFrameyDeckyStore(context) {
 			...copy("Inspection", !inspection.result && inspection.large, "ask"),
 			...copy("Inspection", inspection.stopped && STOPPED),
 			...copy("Inspection", inspection.error && ["Inspection failed.", inspection.error], "bad"),
-			...(inspection.result ? report.inspectionReport(inspection.result, expected(item, view)) : []),
+			...(inspection.result ? report.inspectionReport(inspection.result) : []),
 			...copy("Installation", version.inspectable !== false && !view.data.offline && object(why(item, view)).copy),
 			...copy("Installation", certain(item, view) && refusal(expected(item, view)), "warn"),
 			...copy("Inspection", view.data.offline && "Refresh this catalog before inspecting an archive.", "warn"),

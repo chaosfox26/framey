@@ -83,7 +83,7 @@ const ELSEWHERE = {
 	"the tile of a plugin": "picture",
 	"the dot on the tile, in home-news.test.js": "update_news",
 	"a plugin that asks for a device at home, in home-devices.test.js": "home_ask home_search home_look home_answer",
-	"administrator rights of plugins, in home-rights.test.js": "admin_cancel admin_give admin_take_back",
+	"administrator rights of plugins, in home-rights.test.js": "admin_off admin_on admin_state",
 	"the news about remote access, in home-remote.test.js": "remote_seen",
 	"a plugin's own code in Steam's windows, in home-question.test.js": "decky_scripts",
 	"a chosen file or a link, in home-file.test.js": "file_look file_install",

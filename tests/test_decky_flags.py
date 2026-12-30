@@ -1,4 +1,4 @@
-"""What a Decky plugin's flags mean here, and which plugins Framey's own list lets in.
+"""What a Decky plugin's flags mean here, the one that asks for administrator rights among them, and Framey's own notes.
 
 Every package and every list in this file is made up.
 """
@@ -6,6 +6,8 @@ Every package and every list in this file is made up.
 import hashlib
 import io
 import json
+import os
+import pwd
 import stat
 import sys
 import tempfile
@@ -105,8 +107,6 @@ class FlagTests(Packages):
     async def test_flags_that_ask_for_more_are_refused_in_both_places_with_a_reason(self):
         for index, (flags, words) in enumerate(
             (
-                (["root"], "administrator rights"),
-                (["debug", "root"], "administrator rights"),
                 (["_root", "teleport"], '"teleport"'),
                 (["Root"], '"Root"'),
                 ("root", "damaged"),
@@ -146,47 +146,89 @@ class FlagTests(Packages):
         await backend.start()
 
 
-class ReviewedListTests(Packages):
-    async def test_a_listed_package_is_let_in_with_its_note_and_starts(self):
+class RightsTests(Packages):
+    async def test_a_plugin_with_the_flag_root_comes_in_and_runs_without_the_rights(self):
+        for index, flags in enumerate((["root"], ["debug", "root"])):
+            data, sha = self.package(flags)
+            report = importer.inspect_package(data, sha)
+            self.assertEqual((report["eligible"], report["note"]), (True, ""))
+            folder = self.bring_in(data, sha, "asks-%d" % index)
+            manifest = json.loads((folder / "plugin.json").read_text())
+            self.assertEqual(manifest["decky_compat"]["administrator"], "backend")
+            backend = self.backend(folder)
+            await backend.start()
+            self.assertIs(await backend.call("ping", []), True)
+            await backend.stop()
+
+    def test_only_exactly_this_flag_of_a_plugin_with_a_helper_asks_for_them(self):
+        for flags in ([], ["_root"], ["debug"]):
+            data, sha = self.package(flags)
+            self.assertEqual(importer.inspect_package(data, sha)["administrator"], "", flags)
+        self.assertEqual(decky_flags.right("root"), "")
+
+    async def test_as_administrator_it_is_told_about_the_person_as_decky_loader_tells_it(self):
+        """Made up here: the account is our own, and only the home folder says that it is the administrator's."""
+        code = """
+import os, decky, helpers
+from settings import SettingsManager
+class Plugin:
+    async def told(self):
+        named = {x: getattr(decky, x) for x in ("HOME", "USER", "DECKY_USER", "DECKY_USER_HOME", "DECKY_PLUGIN_SETTINGS_DIR")}
+        assert all(os.environ[x] == value for x, value in named.items())
+        return {**named, "user": helpers.get_user(), "id": helpers.get_user_id(), "kept": SettingsManager("mine").path}
+"""
+        folder, state = self.bring_in(*self.package(["root"], {"main.py": code})), self.base / "its"
+        person = pwd.getpwuid(os.getuid())
+        backend = decky_backend.DeckyBackend(
+            folder / "vendor/decky",
+            state / "config",
+            state / "data",
+            state / "logs",
+            flag_rules=decky_flags,
+            account=person.pw_name,
+        )
+        self.addAsyncCleanup(backend.stop)
+        with patch.dict(os.environ, {"HOME": "/made-up-root"}):
+            await backend.start()
+            told = await backend.call("told", [])
+            await backend.stop()
+        wanted = {
+            "HOME": "/made-up-root",
+            "USER": "root",
+            "DECKY_USER": person.pw_name,
+            "DECKY_USER_HOME": person.pw_dir,
+            "DECKY_PLUGIN_SETTINGS_DIR": str(state / "config"),
+            "user": person.pw_name,
+            "id": person.pw_uid,
+            "kept": str(state / "config/mine.json"),
+        }
+        self.assertEqual(told, wanted)
+
+
+class NotesTests(Packages):
+    async def test_a_noted_package_brings_its_note_and_starts(self):
         data, sha = self.package(["root"])
         self.review(sha)
         report = importer.inspect_package(data, sha)
-        self.assertTrue(report["eligible"], report["reasons"])
         self.assertEqual(report["note"], "Runs without administrator rights.")
         folder = self.bring_in(data, sha)
         manifest = json.loads((folder / "plugin.json").read_text())
         self.assertEqual(manifest["decky_compat"]["note"], report["note"])
         await self.backend(folder).start()
 
-    async def test_one_changed_byte_is_another_package(self):
+    def test_a_missing_or_broken_list_has_no_notes_and_refuses_nobody(self):
         data, sha = self.package(["root"])
-        self.review(sha)
-        other, fingerprint = self.package(["root"], {"main.py": HELPER + "#"})
-        self.assertIn("administrator rights", self.refused(other, fingerprint))
-        folder = self.bring_in(data, sha)
-        record = json.loads((folder / "decky-provenance.json").read_text())
-        for value in ({**record, "sha256": fingerprint}, {}, [], {"sha256": [sha]}):
-            (folder / "decky-provenance.json").write_text(json.dumps(value))
-            with self.assertRaisesRegex(ValueError, "administrator rights"):
-                await self.backend(folder).start()
-        (folder / "decky-provenance.json").write_text("{")
-        with self.assertRaisesRegex(ValueError, "administrator rights"):
-            await self.backend(folder).start()
-        (folder / "decky-provenance.json").unlink()
-        with self.assertRaisesRegex(ValueError, "administrator rights"):
-            await self.backend(folder).start()
-
-    def test_a_missing_or_broken_list_refuses_root_and_nothing_else(self):
-        data, sha = self.package(["root"])
-        for text in (None, "", "{", "[]", '{"schema":1}', '{"schema":2,"packages":{}}', "\0" * 9):
+        entry = {"schema": 1, "packages": {sha: {"note": 7}}}
+        texts = (None, "", "{", "[]", '{"schema":1}', '{"schema":2,"packages":{}}', "\0" * 9)
+        for text in (*texts, json.dumps(entry), json.dumps({"schema": 1, "packages": {sha: None}})):
             with self.subTest(text=text):
                 self.list.unlink(missing_ok=True)
                 if text is not None:
                     self.list.write_text(text)
-                self.assertIn("administrator rights", self.refused(data, sha))
-                self.assertTrue(decky_flags.decide(["debug"], sha)["allowed"])
+                self.assertEqual(decky_flags.notes(), {})
+                self.assertTrue(importer.inspect_package(data, sha)["eligible"])
 
-    def test_a_listed_package_still_may_not_ask_for_something_unknown(self):
+    def test_a_noted_package_still_may_not_ask_for_something_unknown(self):
         data, sha = self.package(["root", "teleport"])
         self.review(sha)
         self.assertIn('"teleport"', self.refused(data, sha))
@@ -213,18 +255,6 @@ class RunnableTests(Packages):
         self.assertEqual(self.mode(folder, "assets/on.sh"), 0o755)
         for name in ("assets/off.sh", "main.py", "plugin.json"):
             self.assertEqual(self.mode(folder, name) & 0o111, 0, name)
-
-    def test_a_broken_entry_refuses_that_package_only(self):
-        data, sha = self.package(["root"], self.SCRIPTS)
-        good, fingerprint = self.package(["root"])
-        entry = {"name": "Example", "version": "1.0.0", "reason": "Made up.", "note": "Fine."}
-        for broken in ({**entry, "note": 7}, {**entry, "note": ""}, {}, [], None):
-            with self.subTest(broken=broken):
-                self.list.write_text(
-                    json.dumps({"schema": 1, "packages": {sha: broken, fingerprint: entry}})
-                )
-                self.refused(data, sha)
-                self.assertTrue(importer.inspect_package(good, fingerprint)["eligible"])
 
     def test_a_link_is_never_made_runnable(self):
         data, sha = self.package(
@@ -273,16 +303,17 @@ class OwnListTests(unittest.TestCase):
                 ("WiFi Locker", "1.0.2"),
                 ("Quick Launch", "1.2.1"),
                 ("Better Keyboard", "0.3.4"),
+                ("DeckyClocker", "1.0.0"),
             },
         )
         for sha, entry in packages.items():
             with self.subTest(name=entry["name"]):
                 self.assertTrue(entry["reason"])
                 answer = decky_flags.decide(["root"], sha)
-                self.assertEqual(answer["code"], "reviewed", answer["note"])
+                self.assertEqual(answer["code"], "administrator", answer["note"])
                 self.assertEqual(answer["note"], entry["note"])
                 # That it runs without rights is said by the Store (catalog-decky-known.test.js).
-                self.assertNotIn("administrator", answer["note"])
+                self.assertTrue(answer["note"])
 
 
 if __name__ == "__main__":

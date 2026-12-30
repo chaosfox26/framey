@@ -20,12 +20,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(ROOT / "tests/fixtures/j")]
 import fy_admin
 import fy_admin_settings
+import fy_admin_wish
 import fy_backends
 from fy_catalog import CatalogError
 from over_kept import Case
-from test_fy_decky_import_flow import ImportCase
+from test_fy_decky_import_flow import ImportCase, original_package
 
-MARKED = {"id": "decky-31", "decky_compat": {"administrator": "network", "sha256": "a" * 64}}
+MARKED = {"id": "decky-31", "decky_compat": {"administrator": "backend", "sha256": "a" * 64}}
 
 
 class Door(unittest.IsolatedAsyncioTestCase):
@@ -61,7 +62,7 @@ class Door(unittest.IsolatedAsyncioTestCase):
         await fy_admin.fetch(self.host, "decky-31", "a" * 64, lambda *x: far.append(x))
         self.assertEqual(far, [(1, 2), (2, 2)])
         with self.assertRaisesRegex(
-            CatalogError, "only to the newest version.*Nothing was changed"
+            CatalogError, "Only its newest version.*Nothing was changed"
         ):
             await fy_admin.fetch(self.host, "decky-31", "b" * 64)
 
@@ -76,8 +77,8 @@ class Door(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(CatalogError, words):
                 await fy_admin.ask("use", id="decky-31")
 
-    def has(self, meta):
-        """What Framey has of the plugin now, in a made-up home."""
+    def has(self, meta, right="backend", on=True):
+        """What Framey has of the plugin now, in a made-up home; what the part gave it, and the person's switch."""
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (home / "plugins" / "decky-31").mkdir(parents=True)
         note = home / "plugins" / "decky-31" / "plugin.json"
@@ -86,19 +87,26 @@ class Door(unittest.IsolatedAsyncioTestCase):
             log=lambda *_: None, HOME=home, PLUGINS=home / "plugins", ROOT=home, VERSION="1.1"
         )
         self.host.CONF = home / "settings.json"
+        self.host.ok_id, self.host.settings = lambda _: True, lambda: {"disabled": self.off}
+        self.off = []
+        fy_admin_wish.turn(self.host, "decky-31", on)
+        self.enterContext(mock.patch.object(fy_admin, "KEPT", str(home / "part") + "/"))
+        if right:
+            (home / "part/decky-31").mkdir(parents=True)
+            (home / "part/decky-31/now.json").write_text(json.dumps({"right": right}))
         self.host.reload = mock.AsyncMock()
 
     async def test_when_frameys_half_fails_the_other_goes_back(self):
         self.has(MARKED)
         with self.assertRaises(ZeroDivisionError):
-            async with fy_admin.swap(self.host, "decky-31", "network"):
+            async with fy_admin.swap(self.host, "decky-31", "backend"):
                 raise ZeroDivisionError
-        self.assertEqual(self.asked, ["use", "undo"])
+        self.assertEqual(self.asked, ["rest", "use", "undo"])
         self.host.reload.assert_awaited_once_with("decky-31")
         self.asked.clear()
-        async with fy_admin.swap(self.host, "decky-31", "network"):
+        async with fy_admin.swap(self.host, "decky-31", "backend"):
             pass
-        self.assertEqual(self.asked, ["use", "keep"])
+        self.assertEqual(self.asked, ["rest", "use", "keep"])
 
     def helper(self):
         """A made-up helper with one setting, behind a door of its own."""
@@ -126,12 +134,48 @@ class Door(unittest.IsolatedAsyncioTestCase):
             pass
         ours = Path(fy_admin._folders(self.host, "decky-31")["config"])
         self.assertEqual((ours / "kept").read_text(), "with the right")
-        self.assertEqual(self.asked, ["remove", "forget"])
+        self.assertEqual(self.asked, ["rest", "remove", "forget"])
         self.asked.clear()
-        self.has({"id": "decky-31"})
-        async with fy_admin.swap(self.host, "decky-31", ""):
-            pass
-        self.assertEqual(self.asked, [])
+        self.has(MARKED, right="")
+        for new in ("", "backend"):
+            async with fy_admin.swap(self.host, "decky-31", new):
+                pass
+        self.assertEqual(self.asked, [], "an update gives nothing that is off")
+
+    async def test_a_service_of_its_own_changes_along_and_keeps_its_settings_where_they_are(self):
+        service = {"service": "root/clock.service", "does": {"en": "It sets the clock."}}
+        self.has(MARKED, right="service")
+        self.assertTrue(fy_admin.moves_along(self.host, "decky-31", service))
+        self.assertFalse(fy_admin.moves_along(self.host, "decky-31", "backend"))
+        async with fy_admin.swap(self.host, "decky-31", service):
+            self.assertEqual(self.asked, ["use"])
+        self.assertEqual(self.asked, ["use", "keep"])
+        self.asked.clear()
+        await fy_admin.follow_switch(self.host, "decky-31", False)
+        await fy_admin.follow_switch(self.host, "decky-31", True)
+        await fy_admin.take_back(self.host, "decky-31")
+        self.assertEqual(self.asked, ["rest", "wake", "remove"])
+        self.host.reload.assert_not_awaited()
+
+    async def test_an_off_without_room_for_the_settings_is_said_and_they_stay(self):
+        self.has(MARKED, on=False)
+        self.helper()
+        little = mock.Mock(free=0)
+        with mock.patch.object(fy_admin_settings.shutil, "disk_usage", return_value=little):
+            behind = await fy_admin.take_back(self.host, "decky-31")
+        self.assertRegex(behind, "stayed behind: there is not enough free space")
+        self.assertEqual(self.asked, ["rest", "remove"], "the right goes, and they are not deleted")
+
+    async def test_a_plugin_removed_with_its_settings_kept_hands_them_back_first(self):
+        self.has(MARKED)
+        self.helper()
+        self.assertEqual(await fy_admin.leaves(self.host, "decky-31", False), "")
+        ours = Path(fy_admin._folders(self.host, "decky-31")["config"])
+        self.assertEqual((ours / "kept").read_text(), "with the right")
+        self.assertEqual(self.asked, ["rest", "remove", "forget"])
+        self.asked.clear()
+        self.assertEqual(await fy_admin.leaves(self.host, "decky-31", True), "")
+        self.assertEqual(self.asked, ["remove", "forget"])
 
     async def test_settings_that_did_not_come_over_are_never_deleted(self):
         self.enterContext(mock.patch.object(fy_admin, "HELPERS", "/no such folder/"))
@@ -146,6 +190,7 @@ class Door(unittest.IsolatedAsyncioTestCase):
         async with fy_admin.swap(self.host, "decky-31", ""):
             pass
         self.assertNotIn("forget", self.asked)
+        self.has(MARKED, right="")
         with mock.patch.object(fy_admin, "DOOR", "/no such door"):
             async with fy_admin.swap(self.host, "decky-31", ""):
                 pass  # The part is gone. The plugin needs it no more.
@@ -176,9 +221,7 @@ class Door(unittest.IsolatedAsyncioTestCase):
             (MARKED, {"now": ours, "undo": other}, ["keep"]),
             (MARKED, {"now": other, "undo": ours, "before": ours}, ["undo"]),
             (MARKED, {"now": other, "before": ours}, ["restore"]),
-            ({"id": "decky-31"}, {"now": ours}, ["remove"]),
-            # A power cut while it gained the right: what the helper has of its settings goes too.
-            ({"id": "decky-31"}, {"now": ours, "undo": {"package": None}}, ["undo"]),
+            ({"id": "decky-31"}, {"now": ours}, ["rest", "list", "remove"]),  # It wants none any more.
             (None, {"now": ours}, []),  # Its folder is there and cannot be read now.
         ):
             self.has(meta)
@@ -186,6 +229,20 @@ class Door(unittest.IsolatedAsyncioTestCase):
             self.kept = {"decky-31": theirs}
             await fy_admin.settle(self.host)
             self.assertEqual(self.asked, ["list", *step], theirs)
+        self.has(MARKED, on=False)  # The person turned it off, and the part did not answer then.
+        self.asked.clear()
+        await fy_admin.settle(self.host)
+        self.assertEqual(self.asked[-1], "remove")
+        fy_admin_wish._file(self.host).write_text("{")
+        self.asked.clear()
+        await fy_admin.settle(self.host)
+        self.assertEqual(self.asked, ["list"], "nobody can tell what the person wanted")
+        self.has(MARKED, right="service")
+        self.off = ["decky-31"]
+        self.kept = {"decky-31": {"now": ours, "rests": False}}
+        self.asked.clear()
+        await fy_admin.settle(self.host)
+        self.assertEqual(self.asked, ["list", "rest"], "a plugin that is off has nothing running")
         self.has(None)
         self.asked.clear()
         self.kept = {"decky-99": {"now": ours}}
@@ -219,7 +276,7 @@ class Door(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.asked, ["list"], "once is enough")
 
     async def noted(self, now=MARKED):
-        """The part was busy at "Take back rights", so the plugin runs on with its right and its settings there."""
+        """The part was busy when the switch was turned off, so the plugin runs on with its right and its settings there."""
         self.has(now)
         self.addCleanup(fy_admin._coming.clear)
         self.answers["remove"] = [{"error": "busy"}]
@@ -305,50 +362,66 @@ class Start(Case):
 
 
 class Missing(ImportCase):
-    """Framey goes on without that part, and says what to do."""
+    """Framey goes on without that part."""
 
-    async def bring(self, use):
-        self.host.use = use
-        rights = {self.hashes["1.0.0"]: "network"}
-        with mock.patch("decky_runtime.compat.decky_flags.rights", lambda: rights):
-            said = [
-                await self.invoke({**await self.selection(), **more})
-                for more in ({}, {"administrator": "network"})
-            ]
-        self.assertEqual(
-            (self.downloads, self.destination().exists()), ([], False), "nothing happens"
-        )
-        return [(x["code"], x["error"]) for x in said]
+    async def test_an_install_needs_no_part_and_gives_no_rights(self):
+        self.host.use = lambda name: fy_admin if name == "fy_admin" else None
+        self.now_in_store(original_package(flags=["root"]))
+        with (
+            mock.patch.object(fy_admin, "DOOR", str(self.root / "no door")),
+            mock.patch.object(fy_admin, "KEPT", str(self.root / "nothing") + "/"),
+        ):
+            said = await self.invoke(await self.selection())
+        self.assertIn("ok", said)
+        kept = json.loads((self.destination() / ".catalog.json").read_text())
+        self.assertEqual(kept["administrator"], "backend", "the flag in the package says it")
+        self.assertEqual(fy_admin.asks(self.host, "decky-31"), "backend")
 
-    async def test_without_its_yes_or_without_the_part_nothing_is_fetched(self):
-        with mock.patch.object(fy_admin, "DOOR", str(self.root / "no door")):
-            first, second = await self.bring(lambda name: fy_admin if name == "fy_admin" else None)
-        self.assertEqual(first[0], "administrator_first")
-        self.assertEqual(second[0], "administrator_missing")
-        self.assertRegex(second[1], "Open the newest Framey App")
-        self.assertEqual((await self.bring(lambda name: None))[1][0], "administrator_missing")
+    async def test_a_plugin_that_cannot_start_without_the_right_stays_installed(self):
+        """Its switch is on its card. Taken away again, nobody could ever turn it on."""
+        self.host.use = lambda name: fy_admin if name == "fy_admin" else None
 
-    def test_a_plugin_that_needs_the_right_never_starts_without_it(self):
+        async def fails(pid):
+            return "PermissionError: made up"
+
+        self.host.backend_check = fails
+        with mock.patch.object(fy_admin, "KEPT", str(self.root / "nothing") + "/"):
+            self.now_in_store(original_package(flags=["root"]))
+            self.assertIn("ok", await self.invoke(await self.selection()))
+            self.assertTrue(self.destination().exists())
+            shutil.rmtree(self.destination())
+            self.now_in_store(original_package())
+            said = await self.invoke(await self.selection())
+        self.assertEqual(said["code"], "load_failed")
+        self.assertFalse(self.destination().exists())
+
+    def test_a_plugin_starts_as_every_other_one_until_it_has_the_right(self):
         host = SimpleNamespace(
             ROOT=ROOT,
             HOME=self.root,
             PLUGINS=self.root,
             ok_id=lambda _: True,
-            decky_managed=lambda _: True,
+            decky_managed=lambda _: False,
             manifest=lambda _: MARKED,
         )
         host.use = lambda name: fy_admin
-        with self.assertRaisesRegex(OSError, "needs administrator rights and does not have them"):
+        self.enterContext(mock.patch.object(fy_admin, "HELPERS", str(self.root) + "/"))
+        self.enterContext(mock.patch.object(fy_admin, "KEPT", str(self.root / "kept") + "/"))
+        self.assertEqual(fy_backends.backend_before(host, "decky-31"), ())
+        (self.root / "kept/decky-31").mkdir(parents=True)
+        now = self.root / "kept/decky-31/now.json"
+        now.write_text('{"right": "service"}')
+        self.assertEqual(fy_backends.backend_before(host, "decky-31"), ())
+        now.write_text('{"right": "backend"}')
+        with self.assertRaisesRegex(OSError, "Restart the headset"):
             fy_backends.backend_before(host, "decky-31")
         (self.root / "decky-31").touch()
-        self.enterContext(mock.patch.object(fy_admin, "HELPERS", str(self.root) + "/"))
         self.assertEqual(
             fy_backends.backend_before(host, "decky-31")[-4:-2],
             (str(ROOT / "fy_admin_line.py"), "decky-31"),
         )
         host.use = lambda name: None
-        with self.assertRaisesRegex(OSError, "Open the Framey App"):
-            fy_backends.backend_before(host, "decky-31")
+        self.assertEqual(fy_backends.backend_before(host, "decky-31"), ())
 
     def test_saying_goodbye_to_a_part_that_is_not_there_is_no_mistake(self):
         words = [sys.executable, "-I", "-B", str(ROOT / "fy_admin.py"), "leave"]

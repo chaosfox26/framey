@@ -11,6 +11,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE), str(HERE / "fixtures" / "j")]
+import fy_admin
 import fy_receipts
 import fy_unfinished_install
 import fy_update_news
@@ -63,9 +64,9 @@ class Update(flow.ImportCase):
         )
         self.host.clock += 10**6
 
-    def publish(self, version):
+    def publish(self, version, flags=None):
         """The store gets a newer one."""
-        data = flow.original_package(version)
+        data = flow.original_package(version, flags)
         sha = flow.hashlib.sha256(data).hexdigest()
         self.feed[0]["versions"].insert(0, {"name": version, "hash": sha})
         self.archives[flow.decky.CDN + sha + ".zip"] = data
@@ -361,15 +362,36 @@ class Update(flow.ImportCase):
         self.assertFalse(power.out, "every place for a cut was tried")
         self.assertGreater(min(found.get("2.0.0", 0), found.get("3.0.0", 0)), 3, found)
 
+    async def test_without_its_administrator_rights_it_goes_back_only_to_a_version_that_ran(self):
+        """One that cannot start without them stays, because the switch for them is on its card."""
+        nobody = mock.patch.object(fy_admin, "KEPT", str(self.root / "nothing") + "/")
+        with nobody:
+            await self.begin()
+            self.publish("3.0.0", ["root"])
+            self.breaks("3.0.0")
+            said = await self.change("3.0.0")
+            self.assertEqual(said.get("code"), "load_failed", "the first version that asks for them")
+            self.assertEqual(self.version(), "1.0.0")
+            self.host.on_reload = None
+            self.host.health = ""
+            self.assertTrue((await self.change("3.0.0")).get("updated"))
+            self.publish("4.0.0", ["root"])
+            self.breaks("4.0.0")
+            self.assertEqual((await self.change("4.0.0"))["code"], "load_failed", "both ask")
+            self.assertEqual(self.version(), "3.0.0")
+            self.host.health = "it did not run before either"
+            self.assertEqual((await self.change("4.0.0")).get("ok"), "decky-31")
+            self.assertEqual(self.version(), "4.0.0")
+
     async def test_a_version_that_framey_refuses_changes_nothing(self):
         await self.begin()
-        data = flow.original_package("2.0.0", flags=["root"])
+        data = flow.original_package("2.0.0", flags=["teleport"])
         sha = flow.hashlib.sha256(data).hexdigest()
         self.feed[0]["versions"][0]["hash"] = sha
         self.archives[flow.decky.CDN + sha + ".zip"] = data
         self.look_again()
         result = await self.change("2.0.0")
-        self.assertIn("administrator", result["error"])
+        self.assertIn("teleport", result["error"])
         self.assertEqual((self.version(), self.host.reloads, self.hidden()), ("1.0.0", [], []))
 
     async def test_what_is_not_frameys_to_change_is_refused_before_a_download(self):

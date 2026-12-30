@@ -19,6 +19,8 @@ KNOWN = {
     "keep": ("id",),
     "restore": ("id",),
     "remove": ("id",),
+    "rest": ("id",),
+    "wake": ("id",),
     "forget": ("id",),
     "log": ("id",),
     "leave": (),

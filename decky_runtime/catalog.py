@@ -14,7 +14,7 @@ from pathlib import Path
 import fy_net
 import fy_pkg
 import fy_store
-from fy_catalog_install import agree, moved_along, with_rights
+from fy_catalog_install import fetch_along, moved_along
 from fy_catalog import (
     ACCESS_RETRY_MAX,
     CACHE_MAX,
@@ -199,10 +199,10 @@ def inspect_archive(data, expected_hash, platform="linux-aarch64"):
         raise CatalogError("bad_hash", "Choose a version with a valid catalog checksum")
     with package.opened(data) as file:
         size = package.verify(file, expected_hash)
-        return _inspect(file, size, platform, decky_flags.rights().get(expected_hash, ""))
+        return _inspect(file, size, platform)
 
 
-def _inspect(file, size, platform, right=""):
+def _inspect(file, size, platform):
     try:
         with zipfile.ZipFile(file) as archive:
             files = package_entries(archive)
@@ -258,7 +258,7 @@ def _inspect(file, size, platform, right=""):
                 about,
                 {name: info.file_size for name, info in files.items()},
                 lambda name: _fingerprint(archive, files[name], file),
-                right,
+                decky_flags.right(flags),
             )
             dependencies = about.get("dependencies", {})
             if not isinstance(dependencies, dict) or len(dependencies) > 128:
@@ -297,7 +297,7 @@ def _inspect(file, size, platform, right=""):
                 )
             if "root" in flags:
                 reasons.append(
-                    "Requests administrator access through Decky; it needs a Steam Frame helper before it can be used here."
+                    "It asks for administrator rights. Its card has a switch for them, off at first."
                 )
             if "amdgpu" in assumptions:
                 reasons.append(
@@ -475,10 +475,7 @@ class DeckyCatalog(CatalogFeed):
         managed = bool(receipt) and same_plugin(receipt, source, record["name"])
         version = receipt.get("version") if managed else ""
         maker = str(receipt.get("author") or "") if managed else ""
-        admin = with_rights(self.host) if managed else None
         return {
-            # A version that needs no more than this is not asked about again.
-            "installed_right": admin.has(self.host, record["id"]) if admin else "",
             "installed": linked or (dest / "plugin.json").is_file(),
             "linked": linked,
             "catalog_managed": managed,
@@ -779,15 +776,19 @@ class CatalogService(DeckyCatalog):
         self._check()
         return value
 
-    async def _programs(self, file, digest, arg, job, folder):
-        """Bring the programs that the package lacks: {path: file} and their fingerprints, mostly none."""
+    async def _look_inside(self, file, digest, arg, job, folder):
+        """Bring the programs that the package lacks: {path: file} and their fingerprints, mostly none.
+
+        And, last, the right that the package asks for, or "".
+        """
         try:
             seen = await finish(asyncio.to_thread(inspect_archive, file, digest))
         except CatalogError as error:
             if error.code == "read_failed":
                 raise
-            return {}, []  # The import itself reads the package again, and says what is wrong.
+            return {}, [], ""  # The import itself reads the package again, and says what is wrong.
         needs, shown = seen["programs"]["needs"], arg.get("programs")
+        right = decky_flags.right(seen["flags"]) if seen["has_backend"] else ""
         # The yes names each program that the person was shown. It counts for no other one.
         if any(need["sha256"] not in (shown if type(shown) is list else ()) for need in needs):
             error = CatalogError("programs_first", PROGRAMS_FIRST)
@@ -800,14 +801,11 @@ class CatalogService(DeckyCatalog):
                 programs.fetch(self._archive, needs, folder, room, job.measure), DOWNLOAD_TIMEOUT
             )
         )
-        return brought, [need["sha256"] for need in needs]
+        return brought, [need["sha256"] for need in needs], right
 
     async def _import(self, source, record, chosen, arg, job, folder):
         from .install import install_import
         from .update import install_update
-
-        right = decky_flags.rights().get(chosen["hash"], "")
-        await job.wait(agree(self.host, right, arg))
 
         with naming_full_storage():
             file = await job.wait(
@@ -815,7 +813,7 @@ class CatalogService(DeckyCatalog):
                     self._download_version(source, chosen, folder, job.measure), DOWNLOAD_TIMEOUT
                 )
             )
-            brought, agreed = await self._programs(file, chosen["hash"], arg, job, folder)
+            brought, agreed, right = await self._look_inside(file, chosen["hash"], arg, job, folder)
         receipt = {
             "v": 1,
             "id": record["id"],
@@ -833,13 +831,10 @@ class CatalogService(DeckyCatalog):
             "runtime_verified": False,
             # The yes to these programs counts for the next version as well, as long as it needs no other one.
             **({"programs": agreed} if agreed else {}),
-            # So does the yes to this one right.
             **({"administrator": right} if right else {}),
         }
         put = install_update if arg.get("update") is True else install_import
-        if right:
-            admin = with_rights(self.host)
-            await job.wait(admin.fetch(self.host, record["id"], chosen["hash"], job.measure))
+        await fetch_along(self.host, record["id"], right, chosen["hash"], job)
         async with job.changing(), moved_along(self.host, record["id"], right):
             return await finish(put(self.host, file, receipt, self._check, job, brought))
 

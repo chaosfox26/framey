@@ -354,9 +354,9 @@ const fs=require('fs');const {chromium}=require('@playwright/test');
             self.tool.import_plugin(raw, sha, self.root / 'refused', 'decky-example')
         self.assertFalse((self.root / 'refused').exists())
 
-    def test_root_pc_programs_and_a_damaged_list_of_programs_are_refused(self):
+    def test_unknown_flags_pc_programs_and_a_damaged_list_of_programs_are_refused(self):
         variants = [
-            ({'plugin.json': b'{"name":"Root","flags":["root"]}'}, {}),
+            ({'plugin.json': b'{"name":"Example","flags":["teleport"]}'}, {}),
             ({}, {'example/bin/helper': b'\x7fELF\x02\x01' + b'\x00' * 12 + b'\x3e\x00' + b'\x00' * 44}),
             ({'package.json': b'{"version":"1.0.0","remote_binary":{"name":"helper"}}'}, {}),
         ]

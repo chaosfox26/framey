@@ -15,6 +15,7 @@ import math
 import re
 import urllib.parse
 
+import fy_admin_entry
 import fy_net
 import fy_pkg
 from fy_receipts import COMMIT, CatalogError, clean_text, package_path, repository_url
@@ -44,6 +45,8 @@ ENTRY_KEYS = frozenset(
         "framey",
         "source",
         "artifact",
+        "administrator",
+        "supported",
         "must_know",
     )
 )
@@ -185,7 +188,12 @@ def _entry(raw):
         k: raw[k] for k in ("id", "name", "version", "platform", "api", "framey") if k in raw
     }
     if "administrator" in raw:
-        manifest["backend"] = {"administrator": raw["administrator"] or "unknown"}
+        try:
+            fy_admin_entry.check(raw["administrator"])
+        except ValueError as error:
+            raise CatalogError("bad_catalog", "About administrator rights: %s" % error) from None
+    if raw.get("supported", True) is not True:
+        raise CatalogError("bad_catalog", "Support by Framey is said with true or not at all")
     if isinstance(raw.get("framey"), dict) and set(raw["framey"]) - {"min", "max"}:
         raise CatalogError("bad_catalog", "Framey compatibility has unknown fields")
     checked = fy_pkg.normalize_manifest(manifest)
@@ -207,7 +215,7 @@ def _entry(raw):
     }
     if out["homepage"]:
         out["homepage"] = validate_source_url(out["homepage"])
-    for key in ("platform", "api", "framey", "administrator"):
+    for key in ("platform", "api", "framey", "administrator", "supported"):
         if key in raw:
             out[key] = raw[key]
     if "artifact" in raw:

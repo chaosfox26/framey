@@ -234,7 +234,7 @@ test("the second half of a double press on the list does not install", async () 
 	assert.equal(c.sent("catalog_import").length, 0);
 });
 
-test("the update of a plugin that will do less says so on its card", async () => {
+test("the update of a plugin that asks for administrator rights says so on its card", async () => {
 	const c = await decky({
 		item: example({
 			tags: ["root"],
@@ -245,5 +245,6 @@ test("the update of a plugin that will do less says so on its card", async () =>
 		}),
 	});
 	await c.click("Details: Example");
-	assert.match(c.text(), /The new version: .*administrator rights/i);
+	assert.match(c.text(), /It has a switch for administrator rights, off at first/);
+	assert.ok(c.has("Update"));
 });

@@ -54,7 +54,7 @@ FIRST = ".aside-first"  # The released Framey App deletes .bak and .new at any t
 MANIFEST = (
     "framey.py", "inject.js", "bar.js", "icon.svg",
     "core-files.txt", "fy_core_layout.py", "fy_names.py", "fy_startup.py", "fy_give_back.py", "fy_setup.py", "fy_way_in.py", "fy_way_out.py", "fy_rescue.py", "fy-rescue.js", "fy_doubt.py", "fy_steam_error.py",
-    "fy_cdp.py", "fy_session.py", "fy_surface.py", "fy_frontend.py", "fy_access.py", "fy_admin.py", "fy_admin_window.py", "fy_admin_line.py", "fy_admin_settings.py", "fy_calls.py",
+    "fy_cdp.py", "fy_session.py", "fy_surface.py", "fy_frontend.py", "fy_access.py", "fy_admin.py", "fy_admin_entry.py", "fy_admin_wish.py", "fy_admin_window.py", "fy_admin_line.py", "fy_admin_settings.py", "fy_calls.py",
     "fy_config.py", "fy_state.py", "fy_plugins.py", "fy_old_plugins.py", "fy_old_backends.py", "fy_old_worker.py", "fy_install.py", "fy_jobs.py", "fy_store.py", "fy_files.py",
     "fy_backend_events.py", "fy_backend_farewell.py", "fy_backend_kin.py", "fy_backend_memory.py", "fy_backend_places.py", "fy_backend_process.py", "fy_backend_programs.py", "fy_backend_record.py", "fy_backend_requests.py", "fy_backend_room.py",
     "fy_backend_rules.py", "fy_backend_start.py",

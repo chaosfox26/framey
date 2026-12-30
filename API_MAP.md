@@ -199,9 +199,9 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `loader_done` | Keeps this version of Framey: deletes the older copy. | `framey` | Framey |
 | `loader_roll` | Goes back to the Framey you had before, or to 1.0.1 when asked for `first`. | `framey` | Framey |
 | `loader_update` | Updates or repairs Framey itself. | `framey` | Framey |
-| `admin_cancel` | Forgets the plugin that waits for the Framey App. | `fy_admin_window` | Framey |
-| `admin_give` | Gives an installed plugin its administrator right again, after a yes that names it. | `fy_admin_window` | Framey |
-| `admin_take_back` | Takes the administrator right of a plugin away. Its settings stay. | `fy_admin_window` | Framey |
+| `admin_off` | Turns a plugin's administrator rights off, and stops its part at once. Its settings stay. | `fy_admin_window` | Framey |
+| `admin_on` | Turns a plugin's administrator rights on. Without the App's part the switch stays on and waits. | `fy_admin_window` | Framey |
+| `admin_state` | What the switch of one plugin shows. | `fy_admin_window` | Framey |
 | `open_url` | Opens a web page in Steam, else in an installed browser. | `fy_browser` | plugins |
 | `add` | Installs a plugin from the headset's own `store` folder. | `fy_calls` | Framey |
 | `asset` | Does nothing now. Kept for older pages. | `fy_calls` | Framey |

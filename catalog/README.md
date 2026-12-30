@@ -57,6 +57,11 @@ Framey reads lists that are newer than itself:
   or `artifact` leaves the entry out. For no limit, leave the field out.
 - **A new field that protects people** is named in the entry's `must_know`, for example
   `"must_know": ["withdrawn"]`. A Framey that does not know that field leaves the entry out.
+- **`administrator`** says what a plugin wants with administrator rights, and where that part lies
+  in its package: see [the page for makers](../docs/plugins.md#administrator-rights). It is always
+  named in `must_know`.
+- **`"supported": true`** shows "Supported by Framey" on the card. Only for a plugin that Framey's
+  own tests run, and that we mend our side for when it breaks.
 - **A field named in `must_know` has to be in the entry.** So `"must_know": ["artifact"]`
   says: never take this one without its checksum, also when the name is misspelt.
 - **For something the whole list needs,** use a new `schema` number: that stops every install.

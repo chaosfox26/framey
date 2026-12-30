@@ -26,7 +26,7 @@ python3 tools/framey_plugin.py validate FOLDER
 | **Programs** | Each one it starts is needed. Each one it brings has its source and runs on ARM64 |
 | **Code from elsewhere** | None is fetched later, except as a [helper program](plugins.md#companions) |
 | **Files** | It stays in its own folders, or says why not |
-| **Administrator rights** | Read twice. It needs them, for one thing that you can name, and the card says for what |
+| **Administrator rights** | Read twice. It needs them, for one thing that you can name, and the sentence in its entry says for what. Without them it still runs, and turning the switch off undoes what it did |
 | **Running it** | Not first in your own Steam, and with made-up data. It opens, does what it says, and survives being turned off, on and restarted |
 | **Turned off** | Nothing of it goes on running |
 | **Memory** | It stays small beside others, see [Sharing memory](plugins.md#sharing-memory) |

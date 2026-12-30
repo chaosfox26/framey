@@ -125,16 +125,6 @@ class RightsTwins(Twins):
         self.assertEqual(await backend.call("look", [str(folder)]), ["one", "two"])
         await backend.stop()
 
-    def test_one_changed_byte_is_refused(self):
-        for code in (LISTS_APPS, RUNS_COMMANDS, READS_KEYBOARDS):
-            data, sha = self.package(["root"], {"main.py": code})
-            self.review(sha)
-            self.bring_in(data, sha, "listed-%d" % len(code))
-            self.assertIn(
-                "administrator rights",
-                self.refused(*self.package(["root"], {"main.py": code + "#"})),
-            )
-
 
 # A helper under Framey's own limits, which moves a folder as such plugins do: copy, then delete.
 MOVES_DATA = """

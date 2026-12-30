@@ -6,7 +6,7 @@ export default defineConfig({
 	testMatch: "**/*.spec.mjs",
 	forbidOnly: true,
 	timeout: 20000,
-	workers: 1,
+	workers: process.env.CI ? 3 : 1, // GitHub's computers have four cores and stop the job after ten minutes.
 	retries: 0,
 	reporter: "list",
 	outputDir: "test-results/browser",

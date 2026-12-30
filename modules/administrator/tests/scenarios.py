@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import socket
+import shutil
 import subprocess
 import sys
 import time
@@ -19,6 +20,7 @@ import made_up
 FRAMEY = Path("/opt/framey")
 MODULE = FRAMEY / "modules/administrator"
 HOME = Path("/var/lib/framey-admin")
+LARGE = Path("/home/.steamos/offload/var/lib")
 UNITS = Path("/etc/systemd/system")
 STORE = Path("/var/made-up-store")
 NOWHERE = (
@@ -63,7 +65,7 @@ def say(door, asked, end="go"):
     return [json.loads(x) for x in done.stdout.splitlines()]
 
 
-def offer(version, right="network", **more):
+def offer(version, right="backend", **more):
     made_up.Store(STORE).offer(version, right, **more)
     made_up.Store(STORE).offer_own(version, right)
 
@@ -111,7 +113,11 @@ def placed():
     if "was not put in place: " not in wrong.stderr.splitlines()[-1]:
         raise AssertionError(wrong.stderr)
     # The internet is a folder, and the box has no journal.
-    for file in (HOME / "part/fetch.py", HOME / "part/units.py", *UNITS.glob("framey-admin*@.service")):
+    for file in (
+        HOME / "part/fetch.py",
+        HOME / "part/units.py",
+        *UNITS.glob("framey-admin*@.service"),
+    ):
         file.write_text(boxed(file.read_text()))
     do("systemctl", "daemon-reload")
 
@@ -143,8 +149,14 @@ def the_part_renews_itself():
     helper.close()
     store.offer_framey("0.9", files)
     same(ask(do="look"), {"ok": True, "renewed": False}, "never an older one")
-    renewed = {"Framey's part for": "The newer part for", "Helper of the": "The newer helper of the"}
-    renewed |= {"Fetches a Framey plugin": "The newer fetcher", "MaxConnections=4": "MaxConnections=5"}
+    renewed = {
+        "Framey's part for": "The newer part for",
+        "Helper of the": "The newer helper of the",
+    }
+    renewed |= {
+        "Fetches a Framey plugin": "The newer fetcher",
+        "MaxConnections=4": "MaxConnections=5",
+    }
     text = files["modules/administrator/units.py"].decode()
     for old, new in renewed.items():
         if old not in text:
@@ -169,9 +181,15 @@ def the_part_renews_itself():
         store.offer_framey("99.%d" % number, {**files, "modules/administrator/door.py": broken})
         same(ask(do="look"), {"error": "failed"})
         same(ask(do="look"), {"ok": True, "renewed": False}, "it is not fetched again at once")
-        same(ask(do="version"), {"ok": True, "version": 1, "framey": "98.0"}, "the one before is back")
+        same(
+            ask(do="version"),
+            {"ok": True, "version": 1, "framey": "98.0"},
+            "the one before is back",
+        )
         same(written(), now, "with its own service files")
-    store.offer_framey("99.9", {"modules/administrator/place.py": files["modules/administrator/place.py"]})
+    store.offer_framey(
+        "99.9", {"modules/administrator/place.py": files["modules/administrator/place.py"]}
+    )
     same(ask(do="look"), {"error": "failed"}, "half a package")
     same(len(list(HOME.glob("part-*"))), 1, "nothing is left of what did not work")
     # As a power cut leaves it: the note that an exchange began, and service files that are not written yet.
@@ -205,24 +223,171 @@ def running():
     ).stdout.split("\n")[:-1]
 
 
-def the_whole_way_through_framey():
+CHARGER = Path("/sys/class/power_supply/pm8550b-charger")
+GAUGE = Path("/sys/class/power_supply/max1720x_bat_7-36")
+SETTINGS = Path(os.environ["HOME"]) / ".config/frame-battery/limit.json"
+LIMITER = Path("/var/lib/frame-battery/limiter.py")
+TOLD = Path("/run/frame-battery/status.json")
+
+
+def charger(level=82):
+    """A made-up charger that is plugged in, a battery, and the level at which this person wants the pause."""
+    for folder, files in (
+        (CHARGER, {"online": 1, "charging_pause": 0, "status": "Charging"}),
+        (GAUGE, {"capacity": level, "status": "Charging"}),
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, value in files.items():
+            (folder / name).write_text("%s\n" % value)
+    Path("/var/log").mkdir(exist_ok=True)
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps({"enabled": True, "pause": 80, "resume": 70}))
+
+
+def pauses():
+    return (CHARGER / "charging_pause").read_text().strip() == "1"
+
+
+def limiters():
+    """How many of them run."""
+    found = do("pgrep", "-f", "frame-battery/limiter.py").stdout.split()
+    return len(found)
+
+
+def unit_state(what):
+    return do("systemctl", what, "frame-battery.service").stdout.strip()
+
+
+def battery_on(**more):
+    made_up.offer_battery(made_up.Store(STORE), **more)
+    said = say("/run/framey-admin.sock", {"do": "fetch", "id": made_up.BATTERY})[-1]
+    same("error" in said, False, said)
+    return ask(do="use", id=made_up.BATTERY)
+
+
+def battery_limit_as_its_maker_wrote_it():
     placed()
+    charger()
+    same(battery_on(), {"ok": True, "version": "0.3.4"})
+    same(ask(do="keep", id=made_up.BATTERY), {"ok": True})
+    soon(pauses, "it pauses the charging at the chosen level")
+    soon(TOLD.exists, "its page can read how it is")
+    original = made_up.BATTERY_FILES / "root/limiter.py"
+    same(LIMITER.read_bytes(), original.read_bytes(), "unchanged")
+    text = (UNITS / "frame-battery.service").read_text()
+    wanted = (made_up.BATTERY_FILES / "root/frame-battery.service").read_text()
+    same(text, wanted.replace("@CONFIG@", str(SETTINGS)), "its own unit file")
+    same((limiters(), unit_state("is-enabled")), (1, "enabled"))
+    names = "MemoryMax,NoNewPrivileges,ProtectHome"
+    shown = do("systemctl", "show", "frame-battery.service", "-p", names).stdout
+    wanted = "MemoryMax=41943040 NoNewPrivileges=yes ProtectHome=read-only"
+    same(set(shown.split()), set(wanted.split()), "the limits of its maker")
+
+    # Its maker's own uninstaller takes the same service away. The part says so, and "use" brings it back.
+    same(ask(do="list")["plugins"][made_up.BATTERY]["there"], True)
+    do("systemctl", "disable", "--now", "frame-battery.service")
+    (UNITS / "frame-battery.service").unlink()
+    LIMITER.unlink()
+    do("systemctl", "daemon-reload")
+    same((pauses(), ask(do="list")["plugins"][made_up.BATTERY]["there"]), (False, False))
+    same(ask(do="use", id=made_up.BATTERY), {"ok": True, "version": "0.3.4"})
+    soon(pauses, "it pauses again")
+    same((limiters(), unit_state("is-enabled")), (1, "enabled"))
+
+    # The plugin is turned off, and on again.
+    same(ask(do="rest", id=made_up.BATTERY), {"ok": True})
+    same((pauses(), limiters(), TOLD.exists()), (False, 0, False), "off gives the charging back")
+    same(unit_state("is-enabled"), "disabled")
+    same(ask(do="list")["plugins"][made_up.BATTERY]["rests"], True)
+    same(ask(do="wake", id=made_up.BATTERY), {"ok": True})
+    soon(pauses, "it pauses again")
+
+    # An update, and one that does not start.
+    same(battery_on(version="0.3.5"), {"ok": True, "version": "0.3.5"})
+    same(ask(do="keep", id=made_up.BATTERY), {"ok": True})
+    soon(pauses, "it pauses after the update")
+    same(limiters(), 1)
+    broken = b"import sys\nsys.exit(3)\n"
+    same(battery_on(version="0.3.6", limiter=broken), {"error": "not_started"})
+    same(ask(do="undo", id=made_up.BATTERY), {"ok": True, "version": "0.3.5"})
+    soon(pauses, "the version from before runs again")
+    same((limiters(), LIMITER.read_bytes()), (1, original.read_bytes()))
+
+    # The switch goes off.
+    same(ask(do="remove", id=made_up.BATTERY), {"ok": True})
+    same((pauses(), limiters(), TOLD.exists()), (False, 0, False))
+    same((UNITS / "frame-battery.service").exists(), False)
+    same(LIMITER.parent.exists(), False, "nothing of it stays where it ran")
+    same(SETTINGS.exists(), True, "the person's settings stay")
+
+
+def its_own_installer_was_first():
+    """What the maker's install.sh leaves behind, written out here because that script is never run."""
+    placed()
+    charger()
+    LIMITER.parent.mkdir()
+    LIMITER.write_bytes((made_up.BATTERY_FILES / "root/limiter.py").read_bytes())
+    unit = (made_up.BATTERY_FILES / "root/frame-battery.service").read_text()
+    (UNITS / "frame-battery.service").write_text(unit.replace("@CONFIG@", str(SETTINGS)))
+    do("systemctl", "daemon-reload")
+    do("systemctl", "enable", "--now", "frame-battery.service")
+    soon(pauses, "the one of its own installer runs")
+    same(battery_on(), {"ok": True, "version": "0.3.4"})
+    same(ask(do="keep", id=made_up.BATTERY), {"ok": True})
+    soon(pauses, "ours runs")
+    same(limiters(), 1, "never twice")
+
+
+def battery_limit_after_a_restart():
+    charger()  # The box forgets the home folder, and its charger is a file that does not notice the restart.
+    soon(pauses, "it starts with the headset")
+    same(limiters(), 1)
+    goodbye = str(MODULE.parents[1] / "fy_admin.py")
+    who = ("setpriv", "--reuid=steamos", "--regid=steamos", "--clear-groups")
+    done = do(*who, sys.executable, "-I", "-B", goodbye, "leave")
+    same((done.returncode, done.stderr), (0, ""))
+    same((pauses(), limiters(), LIMITER.parent.exists()), (False, 0, False), "Framey is gone")
+    same(sorted(map(str, UNITS.rglob("*battery*"))), [])
+
+
+def battery_limit_through_framey():
+    charger()
+    the_whole_way_through_framey("Battery")
+
+
+def bad_days():
+    the_whole_way_through_framey("BadDays")
+    return [x for x in Path("/out/framey").read_text().splitlines() if "MEASURED" in x]
+
+
+def the_whole_way_through_framey(which="Way"):
+    placed()
+    # The home folder of the box, which is empty and gone at the end.
+    home = Path(os.environ["HOME"])
+    for place in (home, *home.rglob("*")):
+        shutil.chown(place, "steamos", "steamos")
     offer("0.0.1")
     who = ("setpriv", "--reuid=steamos", "--regid=steamos", "--clear-groups")
     STORE.chmod(0o777)
     with open("/out/framey", "w") as out:
         run = subprocess.Popen(
-            [*who, sys.executable, "-B", str(MODULE / "tests/as_framey.py")], stdout=out, stderr=out
+            [*who, sys.executable, "-B", str(MODULE / "tests/as_framey.py"), which],
+            stdout=out,
+            stderr=out,
         )
         while run.poll() is None:
             if (STORE / "next").exists():
-                offer(*json.loads((STORE / "next").read_text()))
+                asked = json.loads((STORE / "next").read_text())
+                if asked[0] == made_up.BATTERY:
+                    made_up.offer_battery(made_up.Store(STORE))
+                else:
+                    offer(*asked)
                 (STORE / "next").unlink()
             time.sleep(0.05)
     same(run.returncode, 0, Path("/out/framey").read_text()[-6000:])
 
 
-def the_limits_are_the_ones_steamos_uses():
+def it_runs_as_administrator_and_is_told_what_decky_loader_tells():
     placed()
     same(ask(do="version")["version"], 1)
     installed()
@@ -230,22 +395,35 @@ def the_limits_are_the_ones_steamos_uses():
     helper = Helper()
     about = helper.call("about", os.environ["HOME"])
     number = about.pop("pid")
-    if not 61184 <= about.pop("account") <= 65519:
-        raise AssertionError("not an account of its own")
+    ours = dict(x.split(":", 1) for x in Path("/proc/self/status").read_text().splitlines())
     wanted = {
         "version": "1.0.0",
-        "right": "0000000000001000",
+        "account": 0,
+        "right": ours["CapEff"].strip(),  # Every right that the administrator of this box has.
         "kept": None,
-        "etc": False,
-        "package": False,
-        "person": False,
+        "etc": True,
+        "package": True,
+        "person": True,
     }
     same(about, wanted)
+    home, own = os.environ["HOME"], str(LARGE / "framey-admin/%s" / made_up.ID)
+    wanted = {
+        "HOME": "/root",
+        "USER": "root",
+        "DECKY_USER": "steamos",
+        "DECKY_USER_HOME": home,
+        "DECKY_PLUGIN_SETTINGS_DIR": own % "kept" + "/config",
+        "DECKY_PLUGIN_RUNTIME_DIR": own % "kept" + "/data",
+        "DECKY_PLUGIN_LOG_DIR": own % "kept" + "/logs",
+        "DECKY_PLUGIN_DIR": own % "cache" + "/plugin/vendor/decky",
+        "user": "steamos",
+    }
+    same(helper.call("told"), wanted, "as Decky Loader tells such a plugin")
+    helper.call("write", home + "/made-up", "for the person")
+    same(Path(home, "made-up").stat().st_uid, 0, "it writes as the administrator")
     same(helper.call("join", "made-up"), "joined made-up")
-    names = "ProtectSystem,ProtectHome,NoNewPrivileges,MemoryMax,TasksMax,DynamicUser"
-    shown = do("systemctl", "show", running()[0].split()[0], "-p", names).stdout
-    wanted = "ProtectSystem=strict ProtectHome=yes NoNewPrivileges=yes MemoryMax=104857600 TasksMax=64 DynamicUser=yes"
-    same(set(shown.split()), set(wanted.split()), "the settings SteamOS really uses")
+    shown = do("systemctl", "show", running()[0].split()[0], "-p", "MemoryMax,DynamicUser").stdout
+    same(set(shown.split()), {"MemoryMax=1073741824", "DynamicUser=no"})
     helper.close()
     soon(
         lambda: not os.path.exists("/proc/%d" % number) and not running(),
@@ -286,7 +464,7 @@ def failures_change_nothing():
     installed()
     offer("2.0.0", program=b"#!/bin/sh\necho another\n")
     same(ask(do="fetch", id=made_up.ID), {"error": "fingerprint"})
-    offer("2.0.0", right="everything")
+    offer("2.0.0", right="")
     same(ask(do="fetch", id=made_up.ID), {"error": "not_yet"})
     same(ask(do="use", id=made_up.ID), {"ok": True, "version": "1.0.0"})
     same(ask(do="fetch", id="decky-32"), {"error": "withdrawn"})
@@ -310,6 +488,12 @@ def after_a_restart():
     helper.close()
 
 
+def without_a_large_disk():
+    """A SteamOS without that folder: all of it stays in /var, and works and goes the same way."""
+    same(LARGE.exists(), False)
+    remove_and_leave()
+
+
 def remove_and_leave():
     before = set(map(str, UNITS.rglob("*")))
     placed()
@@ -323,6 +507,9 @@ def remove_and_leave():
     installed()
     helper = Helper()
     same(seen(helper)[1], "made-up settings", "settings stay after Remove")
+    small = sum(x.stat().st_size for x in Path("/var/cache").rglob("*") if x.is_file())
+    same(small, 0, "nothing in the small /var/cache")
+    same((HOME / "room").is_symlink(), LARGE.exists(), "the large things are on the large disk")
     goodbye = str(MODULE.parents[1] / "fy_admin.py")
     who = ("setpriv", "--reuid=steamos", "--regid=steamos", "--clear-groups")
     done = do(*who, sys.executable, "-I", "-B", goodbye, "leave")
@@ -331,9 +518,10 @@ def remove_and_leave():
         {x for x in map(str, UNITS.rglob("*")) if not x.endswith("sockets.target.wants")} - before,
         set(),
     )
+    soon(lambda: not running(), "the part itself ends after its answer")
     left = [
         str(x)
-        for place in ("/var/lib", "/var/cache", "/run")
+        for place in ("/var/lib", "/var/cache", "/run", "/var/tmp", "/home/.steamos")
         for x in Path(place).rglob("*framey*")
     ]
     same(

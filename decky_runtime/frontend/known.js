@@ -3,14 +3,15 @@
  * named here by the start of its hash. NOTHING HERE WAS RUN IN THE HEADSET, so no card may call it a test. Any other
  * package of the same plugin is simply not checked. "tried" is one that was not expected to work, but that opened, closed,
  * opened again and turned off in a sealed room that day, with a stand-in for Steam: its line says what was missing. "ok" should work today; digits and D are what Framey still lacks for it (see STEPS);
- * a letter is a plugin for something the Frame does not have (see ELSEWHERE), with 1 when the package check refuses it.
+ * a letter is a plugin for something the Frame does not have (see ELSEWHERE), with 1 when the package check refuses it,
+ * and 4 when it asks for administrator rights.
  * When Framey learns a step, add its digit to FRAMEY_DECKY_BUILT, and the cards follow.
  * Where those words are not exact, a line has its own, after "|", the most important first, and "later" means not ready
  * yet. Such a line changes only by hand.
  */
-const FRAMEY_DECKY_BUILT = "";
+const FRAMEY_DECKY_BUILT = "49";
 const FRAMEY_DECKY_STEPS = {
-	9: "Needs administrator rights to do its job",
+	9: "Needs administrator rights to do its job", // Its switch gives them.
 	0: "Needs a program this headset does not have",
 	8: "Its program is made for PC chips",
 	D: "Its helper seems to change Steam's pages, and Framey cannot ask you about that yet",
@@ -20,13 +21,13 @@ const FRAMEY_DECKY_STEPS = {
 	2: "May use controls Framey does not have",
 	3: "Expects a Steam Deck's folders or tools",
 	1: "Framey's package check still refuses it",
-	4: "Needs administrator rights. That is coming",
+	4: "Asks for administrator rights", // The flag "root".
 };
 /* The steps without which the importer refuses the package. Without the others it is imported, but will hardly work. */
-const FRAMEY_DECKY_REFUSED = "14D";
+const FRAMEY_DECKY_REFUSED = "1D";
 /* Framey learns to ask about these, so the list shows such a plugin with its "Not yet". Refused otherwise, made for
    something the Frame does not have, or with a program for PC chips (8), it is left out of the list at first (out). */
-const FRAMEY_DECKY_ASKABLE = "4D";
+const FRAMEY_DECKY_ASKABLE = "D";
 /* Flags that ask for nothing. The importer decides (HARMLESS in decky_flags.py); a test compares the two. */
 const FRAMEY_DECKY_HARMLESS = ["debug", "_debug", "_root", "global-dfl"];
 const FRAMEY_DECKY_ELSEWHERE = {
@@ -59,7 +60,7 @@ f7ad2a0103c8 25 Junk-Store
 bd54a23b0b8e 267 HLTB for Deck
 cbbea485a2cf 2567 TabMaster
 7e077b933c23 1258 Wine Cellar
-344fce82cfb4 2456 AutoFlatpaks
+344fce82cfb4 12456 AutoFlatpaks
 6dfe1f821b0c 257 CheatDeck
 d06db1056c38 125678 MagicPods
 1192864fddc5 257D Web Browser
@@ -77,16 +78,16 @@ e43ad27e0ecb 2567 MoonDeck
 91c388d3c1b5 tried Battery Tracker | Reads a Steam Deck's battery file, which this headset does not have
 00a45dd919ab 56 Discord Status
 2cc576a7f607 ok Volume Boost
-709746bfe2a7 tried Quick Launch | Needs Steam to add its shortcuts | Asks for administrator rights. Framey runs it without them
+709746bfe2a7 tried Quick Launch | Needs Steam to add its shortcuts | Works without administrator rights, too
 71dc21ce5f9f later MangoPeel | Waits for Steam's own performance settings, which Framey cannot give it yet
 96f8400be987 l1 HueSync
-9e1794477fe3 ok TunnelDeck | Asks for administrator rights. Framey runs it without them | A change to IPv6 may only take effect at the next connection
+9e1794477fe3 ok TunnelDeck | Works without administrator rights, too | A change to IPv6 may only take effect at the next connection
 f7f79c3f5d12 5 Reshadeck
 e0115148305c 67 Picture in Picture
 246b89fd653c ok MusicControl
 d7aaf6481a24 2567 Brightness Bar
 b311d967ddf1 256 Decky Cloud Save
-69f4707c2a05 2489 Memory Deck
+69f4707c2a05 12489 Memory Deck
 647111578aa7 tried RadiYo! | Part of it stops when Framey's window closes
 baed8ba21589 ok BT Wake Control
 5f7decb4de48 tried KDE Connect | Needs a program this headset does not have: KDE Connect itself
@@ -99,17 +100,17 @@ ae9cf06bb59a 135 LetMeReShade
 20ceb9aa5327 56 AutoSuspend
 7bd8765ca576 ok Decky Terminal
 3f56a3f56034 ok Music Control
-335285d75df6 49 Decky Sunshine
+335285d75df6 later Decky Sunshine | Nobody knows yet whether it can send this headset's picture. It might show the room around you | Needs administrator rights to do its job
 7dc2ecdcd05a 128 DeckyFileServer
-321426191c12 g1 steamdeck-input-disabler
+321426191c12 g4 steamdeck-input-disabler
 27e47379c280 128 Syncthing
 d6cbedcd6443 2356 DeckSP
-8e065d37b5c9 later Better Keyboard | Changes Steam's own keyboard | Asks for administrator rights. Framey runs it without them
+8e065d37b5c9 later Better Keyboard | Changes Steam's own keyboard | Works without administrator rights, too
 8b1ee429aece ok Speed Test
 06411711b271 tried Tailscale Control | Needs the Tailscale program, which this headset does not have | The setup code for a phone cannot be shown
 ab7f6618b264 56 Shotty
 e7b98a7ca881 tried Decky Proton Launch | Its actions on a controller's second and cancel buttons do nothing yet
-4d892785ea5e ok WiFi Locker | Asks for administrator rights. Framey runs it without them | Cannot lock a network with an accent or a quotation mark in its name
+4d892785ea5e ok WiFi Locker | Works without administrator rights, too | Cannot lock a network with an accent or a quotation mark in its name
 9c12b21fd02d 3567 Non-Steam Badges
 49309a02fa02 tried Decky-Lookup | Cannot see yet which game is running
 b566280ad38f 567 Deck Shelves
@@ -132,34 +133,34 @@ d0eba28f4b09 25678 Game Sync
 248294b5d6b9 tried SuggestMe | Is not told yet when a game starts or ends
 5e61f20d53e2 56 ScreenSaver
 e271ccb55eb2 1268 Decky Localsend
-fb573890f5f8 2489 Reroll
+fb573890f5f8 12489 Reroll
 e37d613ffab3 18 Decky-SpoofDPI
 2d431a89826e tried DeckySpy | Is not told yet when the headset wakes up
 da33cbc0ffdb 49 Decky DoT DNS
 04c853f6e0e2 t1 TS3 QuickAccess
 193fb3aa0446 1 DeckyParty File Manager
 ef8c72794318 34 Games Prefix Manager
-4cacfcf96b11 1489 Decky Zerotier
+4cacfcf96b11 489 Decky Zerotier
 a7659c79b741 1489 Muon
-d2638cd2943e 149 XIVOmega
-d283bd9a5c35 348 Decky Clipboard
+d2638cd2943e 489 XIVOmega
+d283bd9a5c35 1348 Decky Clipboard
 33fb674993c9 tried Desktop Apps | Needs Steam to add its shortcuts
 4aefdfb0ef25 56 Pause Games
 d2099f902289 18 Decky-Clipper
 4be32fd39ce4 tried DeckPass | Needs the program KeePassXC
-c4f9760724bf d1 Docky
+c4f9760724bf d4 Docky
 21c8fb587496 o MagicBlack
 187871a13986 137 Quick User Switcher
 a9c36e78927f 2567 Activity
 4b3546170e5f ok Mixer
-2b96cc96ad37 1489 Decky Clash
-2b97b769a49a 1489 ShadowDeck
-a13202785b57 d1 Output Manager
+2b96cc96ad37 489 Decky Clash
+2b97b769a49a 489 ShadowDeck
+a13202785b57 d4 Output Manager
 fae2aa350e6f tried Audio Output Switcher | Cannot see the headset's sound outputs yet | Part of it stops when Framey's window closes
 6e4cca8931d8 67 Deckamine
 4df068dc0b47 tried MuteOnSleep | Cannot see the headset going to sleep, so nothing would be muted | Its switch would show on all the same
 1f0a62bf005c 49 SSH Switch
-7c01464c55d8 457 VARTA
+7c01464c55d8 457D VARTA
 0198bdc752ff 49 IPv6 Enabler Plugin
 02a08172c878 49 DeckyClocker
 6c4783ad7696 18 Pixel Buddy
@@ -172,16 +173,19 @@ fae2aa350e6f tried Audio Output Switcher | Cannot see the headset's sound output
 			return [hash, { needs, own }];
 		}),
 );
-/* What a person must know about a package that asks for administrator rights: Framey's own list says it for exactly this
-   package (compat/reviewed.json). "" for every other one. */
+/* What a person must know about exactly this package, from Framey's own notes (compat/reviewed.json). "" for every other one. */
 function frameyDeckyNote(hash) {
 	const notes = typeof FRAMEY_DECKY_NOTES === "undefined" ? null : FRAMEY_DECKY_NOTES;
 	return (notes && Object.hasOwn(notes, hash) && notes[hash]) || "";
 }
-/* The administrator right that Framey gives exactly this package after a yes, or "". */
-function frameyDeckyRight(hash) {
-	const rights = typeof FRAMEY_DECKY_RIGHTS === "undefined" ? null : FRAMEY_DECKY_RIGHTS;
-	return (rights && Object.hasOwn(rights, hash) && rights[hash]) || "";
+/* Whether this package asks for administrator rights, or undefined for one that nobody has read. */
+function frameyDeckyAsks(hash) {
+	const known = FRAMEY_DECKY_KNOWN.get(
+		String(hash || "")
+			.slice(0, 12)
+			.toLowerCase(),
+	);
+	return known && (/[49]/.test(known.needs) || known.own.some(line => line.includes("administrator rights")));
 }
 /*
  * Nothing for a package nobody has read. Otherwise what to expect ("should", "tried", "later", "held" or "never"), every
@@ -215,18 +219,15 @@ function frameyDeckyExpected(hash, name) {
 	if (needs === "tried")
 		return { status: needs, reasons: own, basis: "Nobody has tried it in the headset yet", refused: false };
 	if (own.length) return { status: needs === "ok" ? "should" : needs, reasons: own, refused: false };
-	/* 8 stands first: nobody should wait for the rights and then find that the program cannot run. */
 	const order = "84109D76523",
-		built = FRAMEY_DECKY_BUILT + (frameyDeckyRight(hash) ? "49" : ""),
-		missing = [...order].filter(step => needs.includes(step) && !built.includes(step)),
+		missing = [...order].filter(step => needs.includes(step) && !FRAMEY_DECKY_BUILT.includes(step)),
 		refuses = missing.filter(step => FRAMEY_DECKY_REFUSED.includes(step)),
 		refused = refuses.length > 0,
 		elsewhere = needs !== "ok" && FRAMEY_DECKY_ELSEWHERE[needs[0]];
 	if (elsewhere) return { status: "never", reasons: [elsewhere], refused, out: true };
 	return {
 		status: missing.length ? "later" : "should",
-		/* 4 and 9 say the same to a person. */
-		reasons: missing.filter(step => step !== "9" || !missing.includes("4")).map(step => FRAMEY_DECKY_STEPS[step]),
+		reasons: missing.map(step => FRAMEY_DECKY_STEPS[step]),
 		refused,
 		out: missing.includes("8") || refuses.some(step => !FRAMEY_DECKY_ASKABLE.includes(step)),
 	};

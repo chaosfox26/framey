@@ -163,22 +163,38 @@ class _LentParts:
         return None
 
 
-def _worker_user_id():
-    uid = os.getuid()
-    if uid == 0 or uid != os.geteuid():
-        raise RuntimeError("Framey identity helpers require an unprivileged normal worker")
-    return uid
+class _Person:
+    """Whose headset it is. Decky tells a plugin about this account also while the plugin runs as administrator.
 
+    account: its name, given only by the part that starts a plugin as administrator. Without one it is the account
+    that this program runs as.
+    """
 
-def _worker_user():
-    return pwd.getpwuid(_worker_user_id()).pw_name
+    def __init__(self, account=""):
+        self.account = account
 
+    def entry(self):
+        if self.account:
+            return pwd.getpwnam(self.account)
+        uid = os.getuid()
+        if uid == 0 or uid != os.geteuid():
+            raise RuntimeError("Framey identity helpers require an unprivileged normal worker")
+        return pwd.getpwuid(uid)
 
-def _user_name():
-    try:
-        return _worker_user()
-    except (KeyError, RuntimeError):  # No account name must not stop a plugin starting.
-        return os.environ.get("USER", "")
+    def user_id(self):
+        return self.entry().pw_uid
+
+    def name(self):
+        return self.entry().pw_name
+
+    def name_or_nothing(self):
+        try:
+            return self.name()
+        except (KeyError, RuntimeError):  # No account name must not stop a plugin starting.
+            return os.environ.get("USER", "")
+
+    def home(self):
+        return Path(self.entry().pw_dir) if self.account else Path.home()
 
 
 def _worker_ssl_context():
@@ -199,10 +215,11 @@ def _worker_ssl_context():
     return context
 
 
-def _helpers_module():
-    module = types.ModuleType("helpers", "Framey compatibility helpers for normal worker identity")
-    module.get_user = _worker_user
-    module.get_user_id = _worker_user_id
+def _helpers_module(person=None):
+    person = person or _Person()
+    module = types.ModuleType("helpers", "Framey compatibility helpers for the person's account")
+    module.get_user = person.name
+    module.get_user_id = person.user_id
     module.get_ssl_context = _worker_ssl_context
     return module
 
@@ -239,6 +256,7 @@ class DeckyBackend:
         patch_registry=None,
         flag_rules=None,
         program_started=None,
+        account="",
     ):
         # Constructors never import or execute the package.
         self.root = Path(root).resolve()
@@ -261,7 +279,8 @@ class DeckyBackend:
             for owned in (self._patch_registry, self._flag_rules)
         ):
             raise TypeError("Framey-owned patch registry and flag rules modules are required")
-        self._home = Path.home()
+        self._person = _Person(account)
+        self._home = self.person_home = self._person.home()
         self._plugin = None
         self._main_task = None
         self._main_again = False  # It ran out of memory: the next call starts it once more.
@@ -283,14 +302,6 @@ class DeckyBackend:
         except (IndexError, OSError, ValueError):
             return {}
         return record if isinstance(record, dict) else {}
-
-    def _fingerprint(self):
-        """The package this plugin came from, as the import wrote it down, else "".
-
-        The files are not read again here: that one changed byte makes another package is
-        checked at the import only. No right to run a file is given out on this answer.
-        """
-        return self._record().get("sha256", "")
 
     def _prepare_programs(self, logger):
         """What programs.json asks for the programs that Framey fetched for this plugin."""
@@ -331,12 +342,7 @@ class DeckyBackend:
             raise ValueError("Invalid Decky package metadata") from error
         if not isinstance(manifest, dict) or not isinstance(package, dict):
             raise ValueError("Decky package metadata must be objects")
-        flags = manifest.get("flags", [])
-        # The record can be large, and only this one flag depends on it.
-        listed = isinstance(flags, list) and "root" in flags
-        decision = self._flag_rules.decide(
-            flags, self._fingerprint() if listed else "", manifest.get("name")
-        )
+        decision = self._flag_rules.decide(manifest.get("flags", []), name=manifest.get("name"))
         if not decision["allowed"]:
             raise ValueError(decision["note"])
         api_version = manifest.get("api_version", 0)
@@ -438,7 +444,7 @@ class DeckyBackend:
                 self.config, (self.config, self.data, self.logs), self._home
             )
         if not bundled_helpers:
-            sys.modules["helpers"] = _helpers_module()
+            sys.modules["helpers"] = _helpers_module(self._person)
         # Last of all, so a part the plugin brings, wherever it keeps it, is always taken first.
         sys.meta_path.append(_LentParts)
         module = types.ModuleType(
@@ -458,10 +464,11 @@ class DeckyBackend:
             "DECKY_PLUGIN_VERSION": metadata["version"],
             "DECKY_PLUGIN_AUTHOR": metadata["author"],
             "DECKY_HOME": str(self.decky_home),
-            "DECKY_USER_HOME": str(Path.home()),
-            "DECKY_USER": _user_name(),
+            "DECKY_USER_HOME": str(self._home),
+            "DECKY_USER": self._person.name_or_nothing(),
+            # These two are the administrator's own while it runs as one.
             "HOME": str(Path.home()),
-            "USER": _user_name(),
+            "USER": "root" if self._person.account else self._person.name_or_nothing(),
             "DECKY_VERSION": "Framey compatibility (Decky Loader is not installed)",
         }
         for name, value in constants.items():

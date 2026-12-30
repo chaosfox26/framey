@@ -1,9 +1,9 @@
 """Fetches a plugin that needs administrator rights, in an account of its own without any right.
 
 It gets one line, {"id": "decky-99"} or {"newer_than": "1.1"} for the part itself, and says on its output how far it is, then what it brings, and then the
-files themselves, one after the other. Which package may have which right is in Framey's own lists on main: the
-Store's list for plugins made for Framey, and for Decky's a list of packages, of which only the newest in their
-store counts. The door checks each fingerprint again.
+files themselves, one after the other. What a plugin asks for stands in the Store: in Framey's own list on main for
+plugins made for Framey, and for Decky's in the package itself, of which only the newest in their store counts. The
+door checks each fingerprint again.
 """
 
 import asyncio
@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fy_admin_entry
 import fy_net
 import fy_pkg
 import place
@@ -30,7 +31,6 @@ MAIN = "https://api.github.com/repos/chaosfox26/framey/commits/main"
 FRAMEY = "https://raw.githubusercontent.com/chaosfox26/framey/%s/framey.py"
 PACKAGE = "https://github.com/chaosfox26/framey/archive/%s.zip"
 STORE = "https://raw.githubusercontent.com/chaosfox26/framey/main/catalog/index.json"
-LIST = "https://raw.githubusercontent.com/chaosfox26/framey/main/decky_runtime/compat/reviewed.json"
 HEADERS = {"User-Agent": "Framey"}
 CODES = {
     "storage_full": "full",
@@ -78,19 +78,13 @@ async def small(url, folder, most):
 
 
 async def chosen(plugin, folder):
-    """The newest package of the plugin, and the right that Framey's list gives exactly this package."""
+    """The newest package of the plugin in Decky's store."""
     store = feed.SOURCES["decky_stable"]["url"]
     rows = feed.parse_decky(await small(store, folder, feed.FEED_MAX))["plugins"]
     row = next((x for x in rows if x["id"] == plugin and x["versions"]), None)
     if row is None:
         raise Refused("withdrawn")
-    decky_flags.LIST = folder / "reviewed.json"
-    decky_flags.LIST.write_bytes(await small(LIST, folder, decky_flags.LIST_MAX))
-    version = row["versions"][0]
-    right = decky_flags.rights().get(version["hash"])
-    if not right:
-        raise Refused("not_yet")
-    return version, right
+    return row["versions"][0]
 
 
 async def made_for_framey(plugin, folder):
@@ -109,7 +103,13 @@ async def made_for_framey(plugin, folder):
     wanted = row.get("artifact")
     if wanted and wanted["sha256"] != print_of(archive):
         raise Refused("fingerprint")
-    named = {"right": row["administrator"], "package": source["commit"], "path": source["path"]}
+    asks = row["administrator"]
+    named = {
+        "right": fy_admin_entry.right(asks),
+        "package": source["commit"],
+        "path": source["path"],
+        **({"service": asks} if isinstance(asks, dict) else {}),
+    }
     return described({"version": row["version"], **named}, [("package.zip", archive)])
 
 
@@ -140,17 +140,18 @@ async def bring(plugin, folder):
     """What the door keeps, and the files in their order."""
     if not plugin.startswith("decky-"):
         return await made_for_framey(plugin, folder)
-    version, right = await chosen(plugin, folder)
+    version = await chosen(plugin, folder)
     archive = folder / "package.zip"
     await download(version["artifact"], archive, far)
     seen = catalog.inspect_archive(archive, version["hash"])
-    if seen["programs"]["why"]:
+    right = decky_flags.right(seen["flags"])
+    if not right or not seen["has_backend"] or seen["programs"]["why"]:
         raise Refused("not_yet")
     room = package.Budget()
     room.add(seen["unpacked_bytes"])
     needs = seen["programs"]["needs"]
     brought = await programs.fetch(download, needs, folder, room, far)
-    files = [("package.zip", archive), ("reviewed.json", decky_flags.LIST), *brought.items()]
+    files = [("package.zip", archive), *brought.items()]
     named = {"version": version["name"], "right": right, "package": version["hash"]}
     return described(named, files)
 
@@ -194,11 +195,7 @@ def answer(asked, cache):
 
 
 if __name__ == "__main__":
-    cache = Path(os.environ["CACHE_DIRECTORY"])
-    for left in cache.iterdir():  # From a run that was ended.
-        shutil.rmtree(left, ignore_errors=True)
-    os.environ["HOME"] = str(cache)
     try:
-        answer(json.loads(sys.stdin.readline()), cache)
+        answer(json.loads(sys.stdin.readline()), tempfile.gettempdir())
     except BrokenPipeError:
         os._exit(0)  # Whoever asked has hung up.

@@ -61,12 +61,12 @@ class Page(unittest.TestCase):
         for command in re.findall(r"framey_plugin\.py (\w+)", GUIDE + REVIEW):
             self.assertIn(command, ("validate", "pack"))
 
-    def test_install_anyway_is_promised_only_when_framey_has_it(self):
-        """The part for administrator rights is being built elsewhere. A release may not promise it without having it."""
+    def test_the_switch_for_rights_is_promised_only_when_framey_has_it(self):
+        """A release may not promise it without having it."""
         if not releasing((ROOT / "README.md").read_text(encoding="utf-8"), os.environ):
             self.skipTest("in development, as README.md says")
         window = "".join(p.read_text(encoding="utf-8") for p in ROOT.glob("fy-*.js"))
-        self.assertTrue("Install anyway" in window or "Install anyway" not in GUIDE)
+        self.assertTrue("rights.title" in window or "a switch on it" not in GUIDE)
 
 
 class Form(unittest.TestCase):

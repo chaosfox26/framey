@@ -31,6 +31,8 @@ class Exchange(unittest.TestCase):
         self.home, self.system = Path(folder.name) / "home", Path(folder.name) / "system"
         self.source = Path(folder.name) / "file"
         self.system.mkdir()
+        self.large = Path(folder.name) / "large"  # SteamOS's folder on the large disk. Not there at first.
+        self.enterContext(mock.patch.object(units, "LARGE", self.large))
         self.systemd = Systemd(self.system)
         self.put("1.0")
 
@@ -58,6 +60,24 @@ class Exchange(unittest.TestCase):
 
     def folders(self):
         return len(list(self.home.glob("part-*")))
+
+    def test_large_things_go_to_the_large_disk_where_steamos_has_a_folder_for_them(self):
+        self.assertFalse((self.home / "room").is_symlink(), "without that folder all stays together")
+        self.home = self.home.with_name("framey-admin")
+        self.large.mkdir()
+        self.put("1.0")
+        there = self.large / "framey-admin"
+        for name in ("plugins", "kept"):
+            (self.home / "room" / name).mkdir()
+            self.assertTrue((there / name).is_dir())
+        self.put("2.0")
+        self.assertTrue((there / "plugins").is_dir(), "a newer part leaves everything as it is")
+        (self.home / "room").unlink()
+        self.put("3.0")
+        left = [x.name for x in there.iterdir()]
+        self.assertEqual(left, ["kept"], "set up anew, no plugin has rights, but its settings are there")
+        place.away(self.home)
+        self.assertEqual((self.home.exists(), list(self.large.iterdir())), (False, []))
 
     def test_the_new_one_stands_in_place_of_the_old_one(self):
         self.put("2.0")
@@ -134,7 +154,9 @@ class Exchange(unittest.TestCase):
                 return step
 
             names = ("os.replace", "os.sync", "shutil.copyfile", "shutil.rmtree")
-            patches = [mock.patch(x, cut(eval(x, {"os": place.os, "shutil": place.shutil}))) for x in names]
+            patches = [
+                mock.patch(x, cut(eval(x, {"os": place.os, "shutil": place.shutil}))) for x in names
+            ]
             try:
                 for one in patches:
                     one.start()
@@ -151,7 +173,13 @@ class Exchange(unittest.TestCase):
             self.assertIn(now, (("1.0", "1.0"), ("2.0", "2.0")), "step %d" % steps)
             for text in self.written():
                 self.assertIn(text, ("1.0", "2.0"), "no half written file")
-            with mock.patch.object(place, "write_units", lambda *_: self.systemd.put(dict.fromkeys(("framey-admin.socket", "framey-admin@.service"), now[0]))):
+            with mock.patch.object(
+                place,
+                "write_units",
+                lambda *_: self.systemd.put(
+                    dict.fromkeys(("framey-admin.socket", "framey-admin@.service"), now[0])
+                ),
+            ):
                 place.finish(self.home, self.systemd)
             self.assertEqual((self.now(), self.written()), (now, {now[0]}), "step %d" % steps)
             self.assertFalse(place.unfinished(self.home))

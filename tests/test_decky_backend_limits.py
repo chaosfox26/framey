@@ -168,7 +168,7 @@ class ImportedBackends(ImportedCase):
     async def test_a_debug_flag_changes_nothing_but_any_other_is_refused(self):
         self.install("debug", flags=["debug"])
         self.assertTrue(await self.call("debug", "ping"))
-        for flags in (["root"], ["debug", "root"], ["debug", 1], "debug"):
+        for flags in (["teleport"], ["root", "teleport"], ["debug", 1], "debug"):
             with self.subTest(flags=flags), self.assertRaises(ValueError):
                 self.install("refused", flags=flags)
             self.assertFalse((self.root / "refused").exists())
