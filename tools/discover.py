@@ -17,6 +17,7 @@ KINDS = {
 }
 NOT_RUN = {
     "tests/js/catalog-fixture-driver.test.js": "a helper for six other files, not a test",
+    "modules/administrator/tests/as_framey.py": "what scenarios.py runs as Framey, not a test",
 }
 CODE = re.compile(r"\.(?:py|js|mjs|cjs|ts)$")
 NAMED_LIKE_A_TEST = re.compile(r"(?:^|[._-])(?:tests?|specs?)(?:[._-]|$)", re.I)

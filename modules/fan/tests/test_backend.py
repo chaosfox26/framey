@@ -534,11 +534,13 @@ class SameRules(unittest.TestCase):
     def test_every_reason_is_known_everywhere_and_has_words(self):
         source = (ROOT / 'fan-apply.py').read_text()
         written = re.search(r'^REASONS = (\(.*?\))', source, re.M | re.S)
-        words = re.search(r'^const WHY = \{(.*?)^\};', (ROOT / 'main.js').read_text(), re.M | re.S)
+        words = re.findall(r'^\t"why\.(\w+)":', (ROOT / 'main.js').read_text(), re.M)
+        german = [key[4:] for key in json.loads((ROOT / 'locales/de.json').read_text()) if re.fullmatch(r'why\.\w+', key)]
         self.assertIsNotNone(written)
-        self.assertIsNotNone(words)
         self.assertEqual(load().REASONS, ast.literal_eval(written[1]))
-        self.assertEqual(set(re.findall(r'^\t(\w+):', words[1], re.M)), set(load().REASONS))
+        everywhere = {*load().REASONS, 'do'}  # why.do: what happens next, when a reason has no such sentence of its own.
+        self.assertEqual(set(words), everywhere)
+        self.assertEqual(set(german), everywhere)
 
     def test_every_preset_is_allowed(self):
         backend = load()

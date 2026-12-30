@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+MODULE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(MODULE), str(MODULE.parents[1])]  # In the part, Framey's own files lie beside its programs.
 import asked
 import door
 import shelf

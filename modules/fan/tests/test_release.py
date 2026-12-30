@@ -73,7 +73,8 @@ class Release(unittest.TestCase):
             self.assertIn('frame-fan/' + name, names)
         self.assertFalse([n for n in names if 'framey.py' in n or 'modules' in n])
         unpacked = self.base / 'unpacked'
-        self.run_ok('tar', '-xzf', str(package), '-C', str(self.base), '--one-top-level=' + str(unpacked))
+        unpacked.mkdir()
+        self.run_ok('tar', '-xzf', str(package), '-C', str(unpacked))
         marker = self.base / 'marker'
         marker.write_text('0.9.0\n')
         shown = self.run_ok('python3', '-I', '-c', helper_program('VERPY'), str(unpacked / 'frame-fan/plugin.json'), str(marker))

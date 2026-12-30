@@ -41,6 +41,8 @@ MOST = {
 }
 # These repeat within 2% or so. The other numbers vary too much to fail on 10%.
 WORSE = 1.1
+# A number this small changes with one short job in the half minute, so it also has to grow by this much.
+AT_LEAST = {"rest_processor_percent": 0.1}
 STEADY = ("rest_memory_bytes", "rest_processor_percent", "each_plugin_memory_bytes")
 SERVICE = """
 import asyncio, json, os, signal, sys, time
@@ -174,7 +176,7 @@ def too_heavy(now, before):
     worse = {
         name: "more than 10%% worse than before (%s)" % show(name, before[name])
         for name in STEADY
-        if now[name] > before[name] * WORSE
+        if now[name] > max(before[name] * WORSE, before[name] + AT_LEAST.get(name, 0))
     }
     over = {
         name: "over the limit of %s" % show(name, most)

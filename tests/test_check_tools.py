@@ -262,7 +262,9 @@ class PythonGuard(Temporary):
         self.assertIn("test_c.py does not load alone", said[1])
         self.assertIn("test_d.py does not load alone: it holds no tests", said[2])
         self.assertEqual(said[3:], ["1 of 4 Python test files load alone"])
-        self.assertEqual(self.run_command(sys.executable, "-I", "tests/loads.py", files[0]).returncode, 0)
+        self.assertEqual(
+            self.run_command(sys.executable, "-I", "tests/loads.py", files[0]).returncode, 0
+        )
 
 
 class Runner(Temporary):
@@ -648,8 +650,15 @@ class Weight(Temporary):
 
     def test_ten_percent_is_the_most_a_change_may_add(self):
         self.assertEqual(self.heavy(rest_memory_bytes=26e6, rest_processor_percent=0.076), [])
-        for name in ("rest_memory_bytes", "rest_processor_percent"):
-            self.assertEqual(self.heavy(**{name: self.LIGHT[name] * 1.11}), [name])
+        self.assertEqual(
+            self.heavy(rest_memory_bytes=self.LIGHT["rest_memory_bytes"] * 1.11),
+            ["rest_memory_bytes"],
+        )
+
+    def test_one_short_job_in_the_half_minute_is_not_a_heavier_framey(self):
+        """0.1 of a percent of 30 seconds is 30 milliseconds of work."""
+        self.assertEqual(self.heavy(rest_processor_percent=0.16), [])
+        self.assertEqual(self.heavy(rest_processor_percent=0.18), ["rest_processor_percent"])
 
     def test_plugins_are_compared_by_what_each_running_one_adds(self):
         """24 MB at rest and 18 MB for each of the two plugins that run in LIGHT."""
