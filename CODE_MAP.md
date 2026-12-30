@@ -41,7 +41,7 @@ Steam's browser pages                       Your user account, one background se
 | `fy_give_back.py` | Keeps Framey small: it takes little memory at once, and what nobody uses any more goes back to Linux. | - |
 | `fy_setup.py` | Unusual setups: plugins kept in another folder, and how much is written to the logs. | `fy_config` |
 | `fy_config.py` | What you chose in the settings, and the files that only you can change. | `fy_access`, `fy_iso`, `fy_state` |
-| `fy_switches.py` | The two switches a person may turn in the window: developer mode, and starting without plugins. | `fy_calls`, `fy_dev` |
+| `fy_switches.py` | The two switches a person may turn in the window: developer mode, and starting without plugins. | `fy_calls`, `fy_dev`, `fy_surface` |
 | `fy_state.py` | Reads, checks, saves and repairs `settings.json`. | `fy_plugins` |
 | `fy_cdp.py` | The link to Steam's pages: lists them, opens one, and checks that the port belongs to this user. | - |
 | `fy_session.py` | Looks after one Steam page: loads Framey into it, checks it is still there and passes on its requests. | `fy_access`, `fy_backends`, `fy_calls`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_iso`, `fy_jobs`, `fy_old_plugins`, `fy_plugins`, `fy_rescue`, `fy_startup`, `fy_steam_error`, `fy_surface`, `fy_way_in`, `fy_way_out` |

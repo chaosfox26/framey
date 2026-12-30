@@ -42,7 +42,7 @@ const service = async t => {
 };
 
 /* From the first screen to the question about the older copy. What the window asks about Framey reaches the service. */
-const toQuestion = async (t, offer = "v9.0.0") => {
+const toQuestion = async (t, offer = "v9.0.0", button = "Update Framey") => {
 	const ask = await service(t);
 	await ask("fixture_offer", offer);
 	const real = ["loader", "loader_check", "loader_update", "loader_done", "loader_roll"];
@@ -68,7 +68,7 @@ const toQuestion = async (t, offer = "v9.0.0") => {
 	await quiet();
 	await press("Settings");
 	await press("Check for updates");
-	await press("Update Framey");
+	await press(button);
 	assert.equal(env.sent("loader_update").length, 0, "it asks first");
 	assert.deepEqual(await versions(), BEFORE, "asking costs nothing");
 	return { env, ask, press, versions };
@@ -106,8 +106,8 @@ test("a download that is cut off says so and leaves both versions", async t => {
 });
 
 test("Cancel at the service's own question about an older version leaves both versions", async t => {
-	const w = await toQuestion(t, "v0.0.1");
-	await w.press("Update");
+	const w = await toQuestion(t, "v0.0.1", "Use the older one");
+	await w.press("Use older");
 	assert.match(w.env.said(), /Going back to v0\.0\.1/);
 	await w.press("Cancel");
 	await stillTheWayBack(w);

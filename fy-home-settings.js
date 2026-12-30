@@ -6,6 +6,7 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
 	const { BESIDE, PER_PAGE, UNCHANGED, add, call, failure, list, node, obj, plain, text } = core.homeKit;
+	const T = key => framey.i18n.t("core", key);
 	const UNREAD = "Could not read your settings";
 	/* So many letters fit beside a long button and an arrow. */
 	const SHORT = 28;
@@ -16,6 +17,7 @@
 	core.homePages = core.homePages || {};
 	core.homePages.settings = ui => {
 		const {
+			about,
 			act,
 			alive,
 			card,
@@ -103,6 +105,11 @@
 				),
 				"Your settings were not saved",
 			);
+		/* An older version is no update: it is there for whoever wants it, and does not ask to be pressed. */
+		const offer = (loader, brief, run) =>
+			loader.downgrade
+				? act(T(brief ? "ease.use_older" : "ease.use_the_older_one"), run)
+				: act(brief ? "Update" : "Update Framey", run, "fyh-go");
 		/* The one button for Framey's own updates. It checks, then turns into the update. */
 		const updateBar = (result, message, tone, redraw, arrow = false) => {
 			const loader = obj(obj(result).loader),
@@ -141,7 +148,7 @@
 			};
 			const bar = foot(
 				ready
-					? act(brief ? "Update" : "Update Framey", () => upgrade(loader, () => redraw(result), redraw), "fyh-go")
+					? offer(loader, brief, () => upgrade(loader, () => redraw(result), redraw))
 					: act(brief ? "Check again" : "Check for updates", check),
 				note,
 			);
@@ -310,12 +317,14 @@
 						node("fyh-about"),
 						node(
 							"fyh-long",
-							"Framey keeps one older version to go back to. After this update, that is the Framey you use now, and the older one kept today goes. If Framey " +
+							"Framey keeps one older version to go back to. After this" +
+								(loader.downgrade ? "" : " update") +
+								", that is the Framey you use now, and the older one kept today goes. If Framey " +
 								text(loader.latest, 40) +
 								" cannot be installed, nothing changes.",
 						),
 					),
-					foot(act("Cancel", back), act("Update", run, "fyh-go")),
+					foot(act("Cancel", back), offer(loader, true, run)),
 				],
 				back,
 			);
@@ -326,7 +335,7 @@
 				"Updates",
 				{ name: "Framey " + text(loader.latest, 40), icon: "down" },
 				0,
-				"Updating",
+				loader.downgrade ? "Changing…" : "Updating",
 				back,
 			);
 			return call("loader_update", { confirm: sure, candidate }).then(reply => {
@@ -357,7 +366,8 @@
 						null,
 						"loader_update_failed",
 					);
-				redraw(null, reply.current ? "You have the latest version" : "Updated. Framey is restarting.");
+				const done = loader.downgrade ? T("ease.older_in_place") : "Updated. Framey is restarting.";
+				redraw(null, reply.current ? "You have the latest version" : done);
 			});
 		};
 		const deckyNow = () => {
@@ -482,8 +492,10 @@
 					["good", "Framey starts, and no plugin runs"],
 					["good", "Then remove the one in the way"],
 					["good", "Nothing is deleted"],
+					["ask", T("ease.window_closes")],
 				],
 				doing: "Framey is starting again…",
+				after: T("ease.window_closes"),
 			},
 			"Developer mode": {
 				method: "dev_mode",
@@ -523,8 +535,12 @@
 			);
 		};
 		const turn = (name, on) => {
-			const { method, doing } = SWITCHES[name];
-			const { at: here } = working("Advanced", { name, icon: "sliders" }, 0, doing, () => advanced());
+			const { method, doing, after } = SWITCHES[name];
+			const item = { name, icon: "sliders" },
+				back = () => advanced();
+			const here = after
+				? show([top(back, "Advanced"), about(item, 0, doing, "soft", node("fyh-text fyh-soft", after)), foot()], back)
+				: working("Advanced", item, 0, doing, back).at;
 			return call(method, on).then(reply => {
 				if (reply.error) {
 					const wrong = failure(reply);

@@ -295,4 +295,10 @@
 	window.FYObs = observer;
 	mountButton();
 	observer.observe(document.body, { childList: true, subtree: true });
+	// Left here by the Framey before this one: why it started again (leave_word in fy_switches.py).
+	try {
+		const after = sessionStorage.fyAfter;
+		delete sessionStorage.fyAfter;
+		if (after) bar.say(after);
+	} catch (error) {}
 })();

@@ -142,6 +142,16 @@ test("starting without plugins says that Framey starts again", async t => {
 	assert.match(env.said(), /Framey is starting again…/);
 });
 
+test("starting without plugins says that the window closes, and how to open it again", async t => {
+	const env = await advanced(t, { start_plain: { ok: true, on: true, restart: true } });
+	const how = /This window closes\. Framey's button opens it again/;
+	await env.press(/^Start without plugins,/);
+	assert.match(env.said(), how, "before");
+	await byHand(env, "Turn on");
+	assert.match(env.said(), how, "and while it happens");
+	assert.doesNotMatch(env.said(), /You can close Framey/);
+});
+
 test("a switch that could not be saved says why", async t => {
 	const env = await advanced(t, { dev_mode: { error: "This could not be saved." } });
 	await byHand(env, "Developer mode", "switch");

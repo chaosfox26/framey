@@ -4,6 +4,9 @@ Each is a file in ~/.config/framey, which people may also make by hand. What som
 such a file is never lost: turned off, the file is only put aside as NAME.off.
 """
 
+import asyncio
+import json
+
 NOT_SAVED = "This could not be saved. The folder ~/.config/framey may be full or not yours."
 TWO = "Both {0} and {0}.off in ~/.config/framey have something in them. Keep one of the two."
 
@@ -64,10 +67,29 @@ async def dev_mode(host, on):
     return reply
 
 
+# Framey's window is closed after a restart, so the button says what it was for. The words wait in Steam's page, which
+# lives on while Framey is away, and the next bar.js says them once.
+AFTER = {
+    True: "No plugin runs now. Press here to open Framey.",
+    False: "Your plugins run again. Press here to open Framey.",
+}
+
+
+async def leave_word(host, words):
+    try:
+        # Not long: a page that hangs may be the very reason for the switch.
+        await asyncio.wait_for(host.send("bar", "sessionStorage.fyAfter=" + json.dumps(words)), 2)
+    except Exception as e:
+        host.log("the button will not say why Framey started again:", str(e) or type(e).__name__)
+
+
 async def start_plain(host, on):
     """Plugins are loaded, or not, when Framey starts. So a change starts Framey again."""
     changed, reply = switch(host, "safe", on)
-    return {**reply, "restart": True} if changed else reply
+    if not changed:
+        return reply
+    await leave_word(host, AFTER[on])
+    return {**reply, "restart": True}
 
 
 METHODS = {"dev_mode": dev_mode, "start_plain": start_plain}

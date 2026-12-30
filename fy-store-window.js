@@ -4,6 +4,7 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.storeView || core.storeWindow) return;
 	const { text } = core.storeView;
+	const T = (key, vars) => framey.i18n.t("core", key, vars);
 	const ROWS = 4;
 	const LINE = 30;
 	const RING = ["#4f79ea", "#7565dd", "#9b52cc", "#bb41b0"];
@@ -18,6 +19,7 @@
 		update: "M20 7a8 8 0 1 0 0 10M20 3v5h-5",
 		list: "M5 6h14M5 12h14M5 18h9",
 		sliders: "M5 4v16M12 4v16M19 4v16M2 8h6m1 8h6m1-8h6",
+		search: "M4 10.500a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0M15.500 15.500 20 20",
 		flag: "M6 21V4h12l-3 4 3 4H6",
 	};
 
@@ -71,6 +73,9 @@ ${S} .fys-go,${ringed("fys-go")}{background:#4168d8!important}
 ${ringed("fys-go")}{border-color:#fff!important}
 .fys-said{flex:1;min-width:0;max-height:52px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 ${S} .fys-count{padding:0 10px;color:#a9a9bd;white-space:nowrap}
+.fys-full{gap:4px}
+${S} .fys-full .fys-act{padding:0 10px}
+${S} .fys-full .fys-count{padding:0 4px}
 .fys-pages{margin-left:auto;flex:none;display:flex;align-items:center;color:#a9a9bd;white-space:nowrap}
 .fys-about{flex:1;min-height:0;padding:10px 14px 0;overflow:hidden}
 .fys-head{display:flex;align-items:center;gap:20px}
@@ -270,6 +275,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			return add(node("fys-pages"), before, middle, after);
 		};
 		const foot = (...kids) => add(node("fys-foot"), ...kids);
+		const full = (...kids) => add(node("fys-foot fys-full"), ...kids);
 
 		const controls = () =>
 			[...box.querySelectorAll(".fys-b,.fys-field")].filter(
@@ -568,7 +574,14 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				iconButton("sliders", "Filters", () => push(filters)),
 				iconButton("more", "Catalog details", () => push(catalogMenu)),
 			);
-			const find = act("Search", search);
+			/* Beside the count of hidden ones and the page number there is no room for the word. */
+			const both = data.hidden > 0 && data.rows.length > 0;
+			const find = both ? iconButton("search", "Search", search) : act("Search", search);
+			const seeAll =
+				data.hidden > 0 &&
+				act(T("ease.show_hidden", { count: data.hidden }), () => data.showAll(true), {
+					short: T(data.rows.length ? "ease.hidden" : "ease.show_them", { count: data.hidden }),
+				});
 			if (data.loading) return [heading, bar(), status("fys-none", "Loading " + page.noun + "…"), foot(find)];
 			if (data.sourceError || data.saving)
 				return [
@@ -593,11 +606,13 @@ ${S} .fys-field:focus{border-color:#5585ff}
 						"fys-none",
 						data.waiting
 							? "Press Search to find " + page.noun + "."
-							: data.filtered
-								? "Nothing matches. Try another search or reset the filters."
-								: "Nothing is available. Refresh to look again.",
+							: data.hidden
+								? T(data.filtered ? "ease.only_hidden_match" : "ease.only_hidden", { count: data.hidden })
+								: data.filtered
+									? "Nothing matches. Try another search or reset the filters."
+									: "Nothing is available. Refresh to look again.",
 					),
-					foot(find, data.filtered ? act("Reset filters", data.reset) : act("Refresh", data.refresh)),
+					foot(find, seeAll || (data.filtered ? act("Reset filters", data.reset) : act("Refresh", data.refresh))),
 				];
 			const old = data.offline || !!text(data.facts.fetch_error, 600),
 				said = !old && text(data.facts.notice, 600),
@@ -638,8 +653,9 @@ ${S} .fys-field:focus{border-color:#5585ff}
 						}),
 					...shown,
 				),
-				foot(
+				(both ? full : foot)(
 					find,
+					seeAll,
 					pager(
 						Math.floor(start / size),
 						count,

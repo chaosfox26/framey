@@ -109,10 +109,21 @@ function createFrameyDeckyStore(context) {
 	};
 	const onDetails = (item, view) => view.at === "details" && view.selected === item;
 
+	/* A row that was read again names its package and no versions. What a check found out still holds for that package. */
+	const checkedBefore = (item, view) => {
+		const start = view.data.identity(item) + "\n",
+			end = "\n" + text(item.hash),
+			found = [...inspections].find(([key]) => end.length > 1 && key.startsWith(start) && key.endsWith(end));
+		return found && found[1];
+	};
 	/* What an inspected package says about its programs. Nothing here means it was ever run. */
 	const evidence = (item, view) => {
 		const version = latest(item);
-		const known = onDetails(item, view) ? inspection : version && inspections.get(inspectionKey(item, version, view));
+		const known = onDetails(item, view)
+			? inspection
+			: version
+				? inspections.get(inspectionKey(item, version, view))
+				: checkedBefore(item, view);
 		const result = known && known.result;
 		if (!result) return { result: null };
 		const programs = [result, ...(Array.isArray(result.native_binaries) ? result.native_binaries : [])].map(
@@ -134,13 +145,16 @@ function createFrameyDeckyStore(context) {
 		return version ? frameyDeckyNote(version.hash) : "";
 	};
 	const NOT_YET = "Framey cannot import such plugins yet";
+	const ASKABLE = [...FRAMEY_DECKY_ASKABLE].map(step => FRAMEY_DECKY_STEPS[step]);
 	const JUDGED = "Judged by reading it. Nobody has run it here";
 	/* What reading the newest package told, or the chosen one on the details page. */
 	const expected = (item, view) => {
 		const version = onDetails(item, view) ? chosen(item) || latest(item) : latest(item);
 		const known = frameyDeckyExpected(version ? version.hash : item.hash, item.name),
 			rights = !known && refused(item, view);
-		return rights ? { status: "later", reasons: [rights], basis: NOT_YET, refused: true } : known;
+		return rights
+			? { status: "later", reasons: [rights], basis: NOT_YET, refused: true, out: !ASKABLE.includes(rights) }
+			: known;
 	};
 	/* What the importer refuses in a package nobody has read. The store's tag counts only until it was checked. */
 	const refused = (item, view) => {
@@ -165,6 +179,7 @@ function createFrameyDeckyStore(context) {
 	const certain = (item, view) => canImport() && object(expected(item, view)).refused === true;
 	const EXPECT = {
 		should: { tone: "good", label: "Should work on this headset", short: "Should work" },
+		tried: { tone: "ask", label: "Opened in our test room", short: "Opened once" },
 		later: { tone: "ask", label: "Not ready for Framey yet", short: "Not yet" },
 		held: { tone: "ask", label: "Not offered yet", short: "Not yet" },
 		never: { tone: "bad", label: "Won't work on this headset", short: "Won't work" },
@@ -377,6 +392,7 @@ function createFrameyDeckyStore(context) {
 					should:
 						"It should work, but nobody has run it on a Steam Frame." +
 						(known.reasons.length ? " " + known.reasons[0] + "." : ""),
+					tried: "It opened in our test room. " + known.reasons[0] + ". " + known.basis + ".",
 					later: known.basis
 						? known.reasons[0] + ". " + known.basis + "."
 						: "It will probably not work yet" + (note ? "." : ": " + known.reasons[0] + "."),
@@ -695,7 +711,7 @@ function createFrameyDeckyStore(context) {
 							label: "Experimental import",
 							button: "Manage " + item.name,
 							short: "Manage",
-							run: view.guard(() => view.manage()),
+							run: view.guard(() => view.manage(item.id)),
 							primary: true,
 						},
 						changeable(item) &&
@@ -718,7 +734,7 @@ function createFrameyDeckyStore(context) {
 								short: "Import",
 								run: view.guard(() => reviewImport(item, version, view)),
 								/* What will probably not work is not the thing to press first. */
-								primary: !["later", "held", "never"].includes(object(expected(item, view)).status),
+								primary: !["tried", "later", "held", "never"].includes(object(expected(item, view)).status),
 								disabled: importBlocked(item, version, view),
 							},
 							...cancelPiece("Experimental import", "Cancel import", job, view),
@@ -787,6 +803,24 @@ function createFrameyDeckyStore(context) {
 				store.fyDeckyCatalogSource = source;
 			}),
 		accept: () => true,
+		/* Left out until the person asks for everything: what the Frame cannot do, and what Framey cannot bring in at all.
+		   Whatever waits for Framey is listed with its reason. A test in the headset counts more than what was read. */
+		hides: (item, view) =>
+			canImport() && item.installed !== true && !tested(item).label && object(expected(item, view)).out === true,
+		/* What works stands first, then what may, and last what will not. */
+		rank(item, view) {
+			const test = tested(item);
+			if (test.label) return { Tested: 0, Partly: 1 }[test.short] ?? 7;
+			if (!canImport()) return 0;
+			if (evidence(item, view).wrongChip) return 6;
+			const known = expected(item, view);
+			return known ? { should: 2, tried: 3, later: 5, held: 5, never: 7 }[known.status] : 4;
+		},
+		showsAll: storage(store => store.fyDeckyShows) === "all",
+		rememberAll: all =>
+			storage(store => {
+				store.fyDeckyShows = all ? "all" : "";
+			}),
 		/* After a change, which version is here is read again. */
 		get readsAgain() {
 			return changed;

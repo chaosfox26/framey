@@ -30,8 +30,9 @@ const files = [
 ];
 /* Packages with a note that has to be read before the import. */
 const NOTED = JSON.parse(readFileSync(resolve(root, "decky_runtime/compat/reviewed.json"), "utf8")).packages;
+/* This page has no storage of its own. Without fixtureSorted the Decky Store shows every plugin. */
 const script =
-	"(function(__fyt){" +
+	"(function(__fyt){const sessionStorage={fyDeckyShows:window.fixtureSorted?'':'all'};" +
 	files.map(file => readFileSync(resolve(root, file), "utf8")).join("\n") +
 	`
  const core = __FY._k(__fyt);
@@ -126,15 +127,23 @@ const open = async (page, dimensions, decky, extra, sources) => {
 				if (c.method === "catalog_sources") r = sources || { source: { id: "stable" } };
 				if (c.method === "catalog_list")
 					r = {
-						rows: Array.from({ length: 50 }, (_, index) => ({
-							...entry,
-							id: (!index && extra && extra.id) || "module-" + index,
-							name: index ? "Catalog module " + index : entry.name,
-						})),
+						/* As the service does it: the rows from offset on, as many as were asked for. */
+						rows: Array.from({ length: Math.min(c.arg.limit, 512 - c.arg.offset) }, (_, place) => {
+							const index = c.arg.offset + place;
+							return {
+								...entry,
+								id: (!index && extra && extra.id) || "module-" + index,
+								name: index ? "Catalog module " + index : entry.name,
+							};
+						}),
 						total: 512,
 						origin: "downloaded",
 						...window.fixtureListExtra,
 					};
+				if (c.method === "catalog_list" && window.fixtureRows) {
+					const some = window.fixtureRows.map(row => ({ ...entry, ...row }));
+					r = { rows: some.slice(c.arg.offset, c.arg.offset + c.arg.limit), total: some.length, origin: "downloaded" };
+				}
 				if (c.method === "catalog_details") r = { entry: { ...entry, id: c.arg.id }, origin: "downloaded" };
 				if (c.method === "catalog_details" && c.arg.measure) r.download = { bytes: 99_900_000, free: 123.4e9 };
 				if (c.method === "catalog_assess") return;
@@ -524,7 +533,7 @@ for (const [name, decky, extra, sources, words, question, later = words] of [
 			await expect(box.locator(".fys-about [role=status]")).toContainText("the disk is full");
 			await expect(box.locator(".fys-card")).toContainText(later);
 			await expect(box.locator(".fys-line").last()).toContainText(
-				/^Nobody has recorded a test in VR$|Nobody has run it here$/,
+				/^Nobody has recorded a test in VR$|Nobody has run it here$|^Nobody has tried it in the headset yet$/,
 			);
 			await fitsIn(page);
 		}
@@ -641,3 +650,69 @@ test("a running check says how far it is, is found again, can be stopped, and al
 	).toEqual([{ job: 1, action: "check" }]);
 	expect(errors).toEqual([]);
 });
+
+/* Real names, because the words on a card belong to them. Everything else about these entries is made up. */
+const READ = [
+	...readFileSync(resolve(root, "decky_runtime/frontend/known.js"), "utf8").matchAll(
+		/^([0-9a-f]{12}) \S+ ([^|\n]+?)(?: \||$)/gm,
+	),
+]
+	.map(([, hash, name]) => ({
+		id: "decky-" + hash,
+		name,
+		maker: "Example Maker",
+		description: "A made-up description of this plugin.",
+		hash: hash.padEnd(64, "0"),
+		versions: [{ name: "1", identity: "v-" + hash, hash: hash.padEnd(64, "0") }],
+	}))
+	.sort((a, b) => a.name.localeCompare(b.name));
+for (const dimensions of [
+	{ width: 536, height: 561 },
+	{ width: 488, height: 493 },
+])
+	test(`the Decky Store starts with what may work here, ${dimensions.width} × ${dimensions.height}`, async ({
+		page,
+	}) => {
+		await page.addInitScript(rows => Object.assign(window, { fixtureRows: rows, fixtureSorted: true }), READ);
+		/* Many that nobody has read, so that the page number is long too. */
+		await page.addInitScript(() => {
+			const rest = Array.from({ length: 80 }, (_, i) => ({ id: "decky-new-" + i, name: "Made-up plugin " + i }));
+			window.fixtureRows = [...window.fixtureRows, ...rest];
+		});
+		const errors = await open(page, dimensions, true, {});
+		const box = page.locator("#catalog-fixture"),
+			rows = box.locator("[data-catalog-result]");
+		const shot = name =>
+			process.env.FRAMEY_SHOTS
+				? page.screenshot({ path: resolve(process.env.FRAMEY_SHOTS, `${name}-${dimensions.width}.png`) })
+				: null;
+		await expect(rows).toHaveCount(4);
+		await shot("4-decky-store");
+		await fitsIn(page);
+		for (const row of await rows.all()) await expect(row).not.toContainText(/Not yet|Won't work|Unlikely/);
+		const more = box.getByRole("button", { name: /^Show \d+ hidden plugins$/ });
+		await expect(more).toHaveText(/^\d+ hidden$/);
+		expect(await more.evaluate(e => e.scrollWidth <= e.clientWidth), "all of its words are there").toBe(true);
+		for (let turned = 0; turned < 10; turned++) await box.getByLabel("Next page", { exact: true }).click();
+		await expect(box).toContainText(/11 of \d\d/);
+		await fitsIn(page);
+		await box.getByLabel("Filters", { exact: true }).click();
+		await shot("4-decky-store-filters");
+		await fitsIn(page);
+		await box.getByLabel("Show", { exact: true }).click();
+		await shot("4-decky-store-show");
+		await fitsIn(page);
+		await box.getByLabel("Back", { exact: true }).click();
+		await box.getByLabel("Back", { exact: true }).click();
+		await box.getByLabel("Search", { exact: true }).click();
+		await box.locator("input").fill("Fantastic");
+		await page.evaluate(() => (window.fixtureRows = window.fixtureRows.filter(row => row.name === "Fantastic")));
+		await box.getByLabel("Search", { exact: true }).click();
+		await expect(box).toContainText("1 plugin matches, but Framey does not expect it to work here.");
+		await shot("4-decky-store-search");
+		await fitsIn(page);
+		await box.getByLabel("Show 1 hidden plugin", { exact: true }).click();
+		await expect(rows).toHaveCount(1);
+		await fitsIn(page);
+		expect(errors).toEqual([]);
+	});

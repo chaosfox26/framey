@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { byPerson, makeDom } = require("./harness");
 
 const PAGES = [
+	"fy-strings-en.js",
 	"fy-pictures.js",
 	"fy-fit.js",
 	"fy-home-kit.js",

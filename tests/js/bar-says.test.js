@@ -214,3 +214,22 @@ test("on a full bar the reason is still shown, inside the bar", () => {
     assert.ok(inside(env.label()), JSON.stringify(env.label()));
   } finally { env.close(); }
 });
+
+test("what a restart was for is said once, by the next button in the same page", () => {
+  const env = boot();
+  try {
+    assert.equal(env.button.textContent, "Framey", "nothing to say");
+    env.window.sessionStorage.fyAfter = WHY;
+    env.bar.dispose();
+    env.load("bar.js");
+    const { button } = env.window.FYBar;
+    assert.equal(button.textContent, WHY);
+    assert.equal(button.getAttribute("aria-label"), WHY);
+    env.window.FYBar.dispose();
+    env.load("bar.js");
+    assert.equal(env.window.FYBar.button.textContent, "Framey", "not a second time");
+  } finally {
+    env.window.FYBar.dispose();
+    env.window.close();
+  }
+});

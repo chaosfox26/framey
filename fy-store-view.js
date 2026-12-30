@@ -14,6 +14,7 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.storeData || !core.storeJob || core.storeView) return;
 	const { text, object } = core.storeData;
+	const T = (key, vars) => framey.i18n.t("core", key, vars);
 	const REPORT = "Report to Framey";
 	const CUSTOM =
 		"A catalog is a list of plugins that anyone can make. Framey does not check what is on it. A plugin can do anything you can do on this headset, so only use the address of someone you trust.";
@@ -105,7 +106,11 @@
 			reportError = "",
 			draw = null;
 		const alive = () => !dead && active === handle && box.isConnected && (!env.alive || env.alive());
+		/* Only Framey's own window has a place for it. The page says which entries it does not expect to work. */
+		const windowed = env.singleWindow && env.singleWindow() && core.storeWindow;
 		const data = core.storeData.create({
+			hides: windowed && page.hides && (item => page.hides(item, view)),
+			rank: page.rank && (item => page.rank(item, view)),
 			page,
 			call: env.call,
 			alive,
@@ -255,10 +260,20 @@
 					data.sources.map(source => [source.id, source.label, about(source.id)]),
 				),
 				choice("Sort", "sort", [
-					["name", "Name"],
+					["name", data.sorts ? T("ease.best_first") : "Name"],
 					["updated", "Recently updated"],
 					["relevance", "Relevance"],
 				]),
+				data.sorts && {
+					label: "Filters",
+					choice: T("ease.show"),
+					options: [
+						["some", T("ease.what_may_work"), T("ease.what_is_hidden")],
+						["all", T("ease.all_plugins")],
+					],
+					value: data.everything ? "all" : "some",
+					pick: value => alive() && data.showAll(value === "all"),
+				},
 				...(data.form.source === "custom"
 					? [
 							{
@@ -286,7 +301,7 @@
 							reportPiece("Filters", null, failed.message, failed.code),
 						]
 					: []),
-			];
+			].filter(Boolean);
 		};
 		const sourcePieces = item => {
 			const from = object(item.source),
@@ -467,7 +482,7 @@
 			},
 		};
 		active = handle;
-		const screens = (env.singleWindow && env.singleWindow() && core.storeWindow) || core.storePanel;
+		const screens = windowed || core.storePanel;
 		if (!screens) throw new Error("The Store's screens are missing. Update or repair Framey.");
 		draw = screens.create(view, env);
 		core.storeJob.show(seat);

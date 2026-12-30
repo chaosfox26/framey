@@ -64,6 +64,39 @@ test("checking from this page stays on it", async t => {
 	assert.match(env.said(), /Framey v1\.2\.0-rc\.1 is ready/);
 });
 
+test("a finished version that is older than this one is not offered as an update", async t => {
+	const older = { state: "update", latest: "v1.0.1", downgrade: true };
+	const env = await page(t, false, { loader_check: { loader: older } });
+	await env.press("Check for updates");
+	assert.match(env.said(), /Framey v1\.0\.1 is older than yours/);
+	assert.ok(!env.find("Update") && !env.find("Update Framey"), "going back is no update");
+	const back = env.find("Use the older one") || env.find("Use older");
+	assert.ok(back, "the way back to the finished version stays: " + env.said());
+	assert.doesNotMatch(back.className, /fyh-go/, "and does not ask to be pressed");
+	await env.press("Back");
+	assert.ok(!env.find("Update") && !env.find("Update Framey"));
+});
+
+test("going back to an older Framey never calls itself an update", async t => {
+	const older = { state: "update", latest: "v1.0.1", downgrade: true, candidate: { tag: "v1.0.1", commit: "abc" } };
+	const env = await page(t, false, {
+		loader_check: { loader: older },
+		loader: { kept: true },
+		loader_update: null,
+	});
+	await env.press("Check for updates");
+	const press = () => env.press(env.find("Use the older one") ? "Use the older one" : "Use older");
+	await press();
+	assert.match(env.said(), /Framey keeps one older version to go back to\. After this, that is the Framey you use now/);
+	await press();
+	assert.match(env.said(), /Changing/);
+	assert.doesNotMatch(env.said(), /Updating/);
+	env.answer(env.sent("loader_update").at(-1), { ok: true });
+	await settle();
+	assert.match(env.said(), /The older version is in place\. Framey is restarting\./);
+	assert.doesNotMatch(env.said(), /Updated/);
+});
+
 test("the way to Test versions is still there after a long message", async t => {
 	const env = await page(t, true, {
 		loader_check: { loader: { state: "error", msg: "No release was found on GitHub." } },

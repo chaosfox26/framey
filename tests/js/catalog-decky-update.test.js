@@ -43,10 +43,12 @@ const show = async (extra = {}, replies = {}, trusted, layout) => {
 	const c = boot(true, answers, {}, trusted, layout);
 	c.w.FRAMEY_DECKY_HELD = {};
 	c.w.FY_RUNTIME.decky_compat = { profile: 1, import: true };
+	const places = [];
+	c.w.__S.K.openHome = place => places.push({ ...place });
 	await c.open();
 	const list = c.text();
 	await c.click("Details: Example");
-	return { c, sent, item, list };
+	return { c, sent, item, list, places };
 };
 
 t("a newer version is offered in the list and updates in place", async () => {
@@ -63,6 +65,12 @@ t("a newer version is offered in the list and updates in place", async () => {
 	assert.equal(sent[0].version_identity, "version-3.0");
 	assert.match(c.text(), /Update complete\./);
 	assert.ok(!c.has("Review update"), "it has the newest one now");
+});
+
+t("Manage opens the page of this plugin, not the start of the list", async () => {
+	const { c, places } = await show({ installed_version: "3.0", update_available: false });
+	await c.click("Manage Example");
+	assert.deepEqual(places, [{ tab: "plugins", plugin: "first" }]);
 });
 
 t("an update says what stays allowed, on the page and under Read details", async () => {

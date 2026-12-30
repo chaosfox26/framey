@@ -451,5 +451,23 @@
 		"d.diag_failed": "Diagnostics failed: {error}",
 		"d.review": "Known private values are hidden. Read it before you share it.",
 		"d.copy": "Copy",
+
+		"ease.use_the_older_one": "Use the older one",
+		"ease.use_older": "Use older",
+		"ease.older_in_place": "The older version is in place. Framey is restarting.",
+		"ease.window_closes": "This window closes. Framey's button opens it again",
+		"ease.hidden": "{count} hidden",
+		"ease.show_hidden_one": "Show {count} hidden plugin",
+		"ease.show_hidden_other": "Show {count} hidden plugins",
+		"ease.show_them": "Show them",
+		"ease.only_hidden_one": "{count} plugin is hidden, because Framey does not expect it to work here.",
+		"ease.only_hidden_other": "{count} plugins are hidden, because Framey does not expect them to work here.",
+		"ease.only_hidden_match_one": "{count} plugin matches, but Framey does not expect it to work here.",
+		"ease.only_hidden_match_other": "{count} plugins match, but Framey does not expect them to work here.",
+		"ease.show": "Show",
+		"ease.what_may_work": "What fits this headset",
+		"ease.what_is_hidden": "Without what the headset or Framey cannot do",
+		"ease.best_first": "What works first, then by name",
+		"ease.all_plugins": "All plugins",
 	});
 })();

@@ -4,6 +4,9 @@
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || core.storeData) return;
 	const LIMIT = 50;
+	/* While a list is sorted out here, all of it is read: so many rows in one answer, and so many answers at most. */
+	const MOST = 100,
+		ANSWERS = 20;
 	/* Signs that turn the writing direction around can make a name look like another one, so they are left out. */
 	const TURNING = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 	const text = (value, max = 600) => (typeof value === "string" ? value.replace(TURNING, "").slice(0, max) : "");
@@ -30,9 +33,11 @@
 	 * page: which catalogs may be shown and how to remember the choice (see fy-catalog.js).
 	 * changed(fresh): something to draw again; fresh means a new list, so start at its top.
 	 * changed(false, true): only the choice of catalog changed, while the person is typing.
+	 * hides(item): leave this entry out while the person has not asked for everything. The service cannot tell which.
+	 * rank(item): the lowest number stands first, unless another order was chosen. It comes with hides.
 	 * Every reply is dropped when a newer request, a new screen or a closed page has overtaken it.
 	 */
-	const create = ({ page, call: send, alive, changed }) => {
+	const create = ({ page, call: send, alive, changed, hides, rank }) => {
 		const form = { query: "", category: "all", source: page.source, sort: "name" };
 		let sources = page.sources,
 			draft = "",
@@ -44,7 +49,9 @@
 			loading = false,
 			error = null,
 			saving = false,
-			sourceError = null;
+			sourceError = null,
+			everything = !hides || page.showsAll === true,
+			hidden = 0;
 		let turn = 0,
 			sourceTurn = 0,
 			sourceKnown = false,
@@ -86,9 +93,27 @@
 			loading = false;
 		};
 
+		/* Every row of the list, with what the first answer says about it: only that one may have asked the server. */
+		const readAll = async (arg, current) => {
+			const all = [];
+			let first = null;
+			for (let answers = 0; answers < ANSWERS; answers++) {
+				const refresh = arg.refresh && !first;
+				const reply = await call("catalog_list", { ...arg, offset: all.length, limit: MOST, refresh });
+				if (reply.error || !current()) return reply;
+				first = first || reply;
+				const some = Array.isArray(reply.rows) ? reply.rows.slice(0, MOST) : [];
+				all.push(...some);
+				if (!some.length || !(all.length < reply.total)) break;
+			}
+			return { ...first, rows: all };
+		};
 		/* The range on screen changes only when its rows arrive, so it always describes what is shown. */
 		const load = (request = {}) => {
-			const { refresh = false, offset: wanted = 0, trail: steps = [], keep = false, quiet = false } = request;
+			const sorting = !!hides;
+			const { refresh = false, keep = false, quiet = false } = request;
+			const wanted = (!sorting && request.offset) || 0,
+				steps = (!sorting && request.trail) || [];
 			asked = { offset: wanted, trail: steps, keep };
 			if (!sourceKnown) {
 				loading = true;
@@ -101,16 +126,25 @@
 			error = null;
 			if (!quiet) changed(!keep);
 			const arg = Object.assign({}, form, sourceArgs(), { offset: wanted, limit: LIMIT, refresh: !!refresh });
-			return call("catalog_list", arg).then(
+			const current = () => alive() && at === turn;
+			return (sorting ? readAll(arg, current) : call("catalog_list", arg)).then(
 				reply => {
-					if (!alive() || at !== turn) return;
+					if (!current()) return;
 					loading = false;
 					if (quiet && reply.error) return;
 					facts = Object.assign({}, facts, reply);
 					if (reply.error) error = failure(reply);
 					else {
-						const incoming = (Array.isArray(reply.rows) ? reply.rows : []).slice(0, LIMIT).map(entry).filter(Boolean);
-						rows = [...new Map(incoming.map(item => [identity(item), item])).values()];
+						const listed = Array.isArray(reply.rows) ? reply.rows : [],
+							incoming = (sorting ? listed : listed.slice(0, LIMIT)).map(entry).filter(Boolean),
+							found = [...new Map(incoming.map(item => [identity(item), item])).values()];
+						rows = everything ? found : found.filter(item => !hides(item));
+						if (sorting && rank && form.sort === "name") {
+							const places = new Map(rows.map(item => [item, rank(item)]));
+							rows.sort((a, b) => places.get(a) - places.get(b));
+						}
+						hidden = found.length - rows.length;
+						if (sorting) facts.total = rows.length;
 						offset = wanted;
 						trail = steps;
 					}
@@ -190,7 +224,7 @@
 			sourceKnown = true;
 			rows = [];
 			facts = {};
-			offset = 0;
+			offset = hidden = 0;
 			loading = saving = false;
 			error = sourceError = null;
 			if (page.remember) {
@@ -218,6 +252,11 @@
 		const filter = (key, value) => {
 			form[key] = value;
 			return key === "source" ? saveSource() : load();
+		};
+		const showAll = all => {
+			everything = all;
+			if (page.rememberAll) page.rememberAll(all);
+			return load();
 		};
 		const editURL = value => {
 			url = value.slice(0, 2000);
@@ -289,6 +328,16 @@
 			get total() {
 				return total();
 			},
+			/* Whether a part of the list may be left out, and how many entries are left out now. */
+			get sorts() {
+				return !!hides;
+			},
+			get everything() {
+				return everything;
+			},
+			get hidden() {
+				return hidden;
+			},
 			get loading() {
 				return loading;
 			},
@@ -339,6 +388,7 @@
 			submit,
 			reset,
 			filter,
+			showAll,
 			editURL,
 			saveSource,
 			next,

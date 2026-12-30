@@ -116,7 +116,7 @@ export default [
 			"no-unused-vars": [
 				"error",
 				{
-					varsIgnorePattern: "^(FRAMEY_DECKY_HARMLESS|frameyDecky(Expected|Note))$",
+					varsIgnorePattern: "^(FRAMEY_DECKY_(HARMLESS|ASKABLE)|frameyDecky(Expected|Note))$",
 					args: "none",
 					caughtErrors: "none",
 				},
@@ -130,6 +130,7 @@ export default [
 			globals: {
 				FRAMEY_DECKY_BUILT: "readonly",
 				FRAMEY_DECKY_HARMLESS: "readonly",
+				FRAMEY_DECKY_ASKABLE: "readonly",
 				FRAMEY_DECKY_STEPS: "readonly",
 				frameyDeckyExpected: "readonly",
 				frameyDeckyNote: "readonly",

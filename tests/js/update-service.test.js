@@ -153,12 +153,12 @@ const fromHome = async (t, offer) => {
 	const w = await open(t, "#home", offer);
 	await w.press("Settings");
 	await w.press("Check for updates");
-	await w.press("Update Framey");
+	await w.press(w.control("Use the older one") ? "Use the older one" : "Update Framey");
 	return w;
 };
 /* Presses on until the update has started, whatever is asked first. */
 const goOn = async w => {
-	for (const label of ["Update", "Continue"]) if (!w.sent("loader_update").length && w.control(label)) await w.press(label);
+	for (const label of ["Update", "Use older", "Continue"]) if (!w.sent("loader_update").length && w.control(label)) await w.press(label);
 };
 
 test("from the first screen too, a failed update leaves both versions", async t => {

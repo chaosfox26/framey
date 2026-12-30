@@ -6,7 +6,7 @@ const path = require("node:path");
 const { ROOT } = require("./harness");
 const { boot, entry, run } = require("./catalog-window-fixture.cjs");
 const source = fs.readFileSync(path.join(ROOT, "decky_runtime/frontend/known.js"), "utf8");
-const table = [...source.matchAll(/^([0-9a-f]{12}) ([0-9]+D?|ok|later|[a-z]1?) ([^|\n]+?)(?: \| (.+))?$/gm)].map(
+const table = [...source.matchAll(/^([0-9a-f]{12}) ([0-9]+D?|ok|tried|later|[a-z]1?) ([^|\n]+?)(?: \| (.+))?$/gm)].map(
 	([, hash, needs, name, own]) => ({ hash, needs, name, own: own ? own.split(" | ") : [] }),
 );
 const tests = [];
@@ -38,6 +38,7 @@ const show = async (known, extra = {}, replies = {}, held = HELD, list = {}) => 
 	else c.w.FRAMEY_DECKY_HELD = held;
 	c.w.FRAMEY_DECKY_NOTES = NOTES;
 	c.w.FY_RUNTIME.decky_compat = { profile: 1, import: true };
+	c.w.sessionStorage.fyDeckyShows = "all"; /* Which ones the list leaves out at first: catalog-decky-filter.test.js. */
 	await c.open();
 	const row = c.text();
 	await c.click("Details: " + known.name);
@@ -50,7 +51,7 @@ t("the table has all 121 plugins once, and 15 that should work", () => {
 	assert.equal(table.filter(each => each.needs === "ok").length, 15);
 	assert.equal(table.filter(each => /^[a-z]1?$/.test(each.needs)).length, 11);
 	for (const each of table)
-		if (each.needs === "later") assert.ok(each.own.length, each.name + " says why in its own words");
+		if (/^(later|tried)$/.test(each.needs)) assert.ok(each.own.length, each.name + " says why in its own words");
 });
 
 t("a plugin that should work says so, and that nobody has run it", async () => {
@@ -73,6 +74,22 @@ t("a plugin Framey is not ready for says what is missing, in full in its details
 	await c.click("Read: Compatibility");
 	for (const why of [/package check/, /May use controls Framey does not have/, /about your games/, /Steam's own pages/])
 		assert.match(c.text(), why);
+});
+
+t("the 21 that opened in the trial of 28 December say just that, and never that they work", async () => {
+	const tried = table.filter(each => each.needs === "tried");
+	assert.equal(tried.length, 21);
+	for (const each of tried) {
+		assert.ok(!/\bworks (here|on)\b|tested/i.test(each.own.join(" ")), each.name);
+		const { c, row, text } = await show(each);
+		assert.match(row, /Opened once/, each.name);
+		assert.match(text, /Opened in our test room/, each.name);
+		assert.ok(text.includes(each.own[0]), each.name + " says what was missing");
+		assert.match(text, /Nobody has tried it in the headset yet/, each.name);
+		assert.ok(!/Judged by reading|Works on\b|Should work/.test(text), each.name);
+		assert.ok(c.has("Review experimental import"), each.name);
+		assert.equal(c.filled(), 0, each.name + ": it is there, but not pushed");
+	}
 });
 
 t("a plugin for other hardware says which", async () => {
@@ -130,7 +147,7 @@ for (const name of ["MuraDeck", "Quick User Switcher", "AutoFlatpaks"])
 		}
 		const alone = await show(known, {}, {}, MISSING);
 		assert.ok(!alone.c.has("Review experimental import"), "without the importer's list");
-		assert.match(alone.text, /package check still refuses it|Asks for administrator rights/);
+		assert.match(alone.text, /package check still refuses it|Needs administrator rights/);
 	});
 
 t("without a usable list of what is held back, a package nobody has read is not offered, and the page says why", async () => {
@@ -157,7 +174,7 @@ t("controls that Framey may have learned since are not called missing", async ()
 		const { c } = await show(named(name));
 		assert.ok(!/Uses controls Framey does not have/.test(await everything(c)), name);
 	}
-	assert.match((await show(named("Storage Cleaner"))).text, /May use controls Framey does not have/);
+	assert.match((await show(named("Notebook"))).text, /May use controls Framey does not have/);
 	const { text } = await show(named("MangoPeel"));
 	assert.match(text, /Not ready for Framey yet/);
 	assert.match(text, /Waits for Steam's own performance settings, which Framey cannot give it yet/);
@@ -171,13 +188,13 @@ t("three that can be imported but cannot do their job yet say so and why, before
 	]) {
 		const known = named(name);
 		const { c, row, text } = await show(known, {}, checked(known, { flags: ["_root"] }));
-		assert.match(row, /Not yet/, name);
-		assert.match(text, /Not ready for Framey yet/, name);
+		assert.match(row, name === "Audio Loader" ? /Not yet/ : /Opened once/, name);
+		assert.match(text, name === "Audio Loader" ? /Not ready for Framey yet/ : /Opened in our test room/, name);
 		assert.match(text, why, name);
 		assert.ok(c.has("Review experimental import"), name);
 		assert.equal(c.filled(), 0, name);
 		await c.click("Review experimental import");
-		assert.match(c.text(), /probably not work yet/, name);
+		assert.match(c.text(), name === "Audio Loader" ? /probably not work yet/ : /Nobody has tried it in the headset yet/, name);
 		assert.match(c.text(), why, name);
 	}
 });
@@ -235,7 +252,7 @@ t("whoever has the plugin reads the note on its page in the Store too, and anoth
 t("the packages this page calls fine without administrator rights are those of Framey's own list", () => {
 	const here = table.filter(each => each.own.some(line => /runs it without them/.test(line)));
 	assert.deepEqual(here.map(each => each.name).sort(), ["Better Keyboard", "Quick Launch", "TunnelDeck", "WiFi Locker"]);
-	assert.ok(here.every(each => ["ok", "later"].includes(each.needs)));
+	assert.ok(here.every(each => ["ok", "later", "tried"].includes(each.needs)));
 	/* The list arrives when round1/decky-easy is joined; until then there is nothing to compare with. */
 	if (!fs.existsSync(reviewedFile)) return;
 	const listed = Object.keys(JSON.parse(fs.readFileSync(reviewedFile, "utf8")).packages);

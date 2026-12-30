@@ -490,7 +490,7 @@ const twice = async (page, name, part) => {
 for (const [name, method] of [
 	[/^Remove/, "uninstall"],
 	[/^Go back a version/, "rollback"],
-	["Update Framey", "loader_update"],
+	["Use the older one", "loader_update"],
 ])
 	test("a double press does not answer the question it opens: " + method, async ({ page }) => {
 		await open(page);

@@ -1,5 +1,6 @@
 """The switches for developer mode and for starting without plugins, and the files behind them."""
 
+import asyncio
 import pathlib
 import sys
 import unittest
@@ -86,6 +87,30 @@ class SwitchTests(SwitchCase):
         reply = await self.loader.core("start_plain", False)
         self.assertEqual(reply, {"ok": True, "on": False, "restart": True})
         self.assertFalse(self.fy.safe())
+
+    async def test_the_button_says_what_happened_once_framey_is_back(self):
+        bar, task = await H.attach(self.loader, "bar")
+        self.addCleanup(task.cancel)
+        for on, words in ((True, "No plugin runs now."), (False, "Your plugins run again.")):
+            before = len(bar.exprs())
+            self.fy.RESTART_AT = None
+            await self.loader.core("start_plain", on)
+            told = [x for x in bar.exprs()[before:] if words in x and "sessionStorage" in x]
+            self.assertEqual(len(told), 1, "left in Steam's page, which outlives the restart")
+        self.assertIn("sessionStorage.fyAfter", self.fy.bar_code()[0][0], "and the next bar.js says it")
+
+    async def test_a_lost_bar_does_not_stop_the_switch(self):
+        with mock.patch.object(self.fy, "send", side_effect=ConnectionError("gone")):
+            reply = await self.loader.core("start_plain", True)
+        self.assertEqual(reply, {"ok": True, "on": True, "restart": True})
+
+    async def test_a_page_that_hangs_does_not_hold_the_switch_up(self):
+        async def never(*args):
+            await asyncio.Event().wait()
+
+        with mock.patch.object(self.fy, "send", never):
+            reply = await asyncio.wait_for(self.loader.core("start_plain", True), 10)
+        self.assertTrue(reply["restart"])
 
     async def test_no_restart_when_nothing_changes(self):
         self.assertEqual(await self.loader.core("start_plain", False), {"ok": True, "on": False})

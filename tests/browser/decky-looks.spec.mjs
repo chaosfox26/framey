@@ -138,3 +138,13 @@ for (const size of SIZES) {
 		expect(page.problems).toEqual([]);
 	});
 }
+
+test("a page that is longer than the window has a scroll bar in the window's own colours", async ({ page }) => {
+	const inside = await start(page, SIZES[1], `h("div",{style:{height:"2000px"}},"Long")`);
+	await inside.getByText("Long").waitFor();
+	const [html, body] = await inside
+		.locator("html")
+		.evaluate(e => [e, e.ownerDocument.querySelector("main")].map(x => getComputedStyle(x).scrollbarColor));
+	expect(html).toBe("rgb(115, 139, 158) rgb(14, 20, 27)");
+	expect(body, "parts inside that scroll by themselves follow").toBe(html);
+});
