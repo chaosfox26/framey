@@ -229,6 +229,7 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `decky_code_issue` | A short permit to load a converted plugin's script files. | `fy_decky_runtime` | plugins |
 | `decky_code_revoke` | Ends such a permit. | `fy_decky_runtime` | plugins |
 | `decky_code_touch` | Keeps such a permit alive. | `fy_decky_runtime` | plugins |
+| `decky_room` | For a converted plugin that runs inside Steam: draw its panel at the marked place in Framey's window, or say why there is none. | `fy_decky_runtime` | plugins |
 | `decky_runtime_enable` | Turns Decky support on or off, and downloads it the first time. | `fy_decky_runtime` | Framey |
 | `decky_runtime_frontend` | The page half of Decky support. | `fy_decky_runtime` | Framey, plugins |
 | `decky_runtime_remove` | Removes the Decky support download. | `fy_decky_runtime` | Framey |

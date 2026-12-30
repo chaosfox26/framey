@@ -7,6 +7,8 @@ import urllib.parse
 
 # The card may have been drawn by a Framey that has been repaired and started again since.
 NO_CARD = "(c=>c&&c.remove())(document.getElementById('framey-rescue'));delete window.FYRescueLater"
+# The same, but "Later" goes on for the same words until the page loads again.
+CLOSE = NO_CARD.split(";")[0]
 EVENTS_AT_ONCE = 30  # Ten times a second
 EVENT = "function(p,n,y,d){return this.event(p,n,y,d)}"
 
@@ -16,15 +18,44 @@ def events_ready(host):
         host.FLUSH = host.loop().call_later(0.1, host.flush)
 
 
+def inside_steam(host, only_hearing=False):
+    """The Decky plugins that run inside Steam. Empty when Decky is missing or broken: Framey's window
+    opens all the same."""
+    decky = host.MODS.get("fy_decky_runtime")
+    try:
+        return list(decky.hearing(host) if only_hearing else decky.in_steam(host)) if decky else []
+    except Exception as e:
+        host.log("Decky does not say what runs inside Steam:", type(e).__name__)
+        return []
+
+
 def flush(host):
     host.FLUSH = None
-    if not ui_sender(host) or not host.supervisor:
+    if not host.supervisor:
         return
-    evs = host.supervisor.events.take(EVENTS_AT_ONCE)
+    events = host.supervisor.events
+    # Plugins inside Steam hear their own events there, also while Framey's window is closed. For one whose room is not
+    # open yet they wait: the window has nobody who listens for them.
+    inside = inside_steam(host)
+    hearing = inside_steam(host, only_hearing=True) if inside else []
+    for e in events.take(EVENTS_AT_ONCE, hearing):
+        try:
+            host.MODS["fy_decky_runtime"].tell(host, e["plugin"], e["name"], e["payload"])
+        except Exception as error:
+            host.log("an event did not reach a plugin inside Steam:", type(error).__name__)
+    window = ui_sender(host)
+    evs = events.take(EVENTS_AT_ONCE, but=inside) if window else []
     if evs:
         host.spawn(emit_all(host, evs, event_context(host, evs)))
-    if host.supervisor.events.pending():
+    if events.pending(hearing) or window and events.pending(but=inside):
         events_ready(host)
+
+
+def tell_page(host, pid, name):
+    """Framey's own word to one plugin's page, if the window is open."""
+    sender = ui_sender(host)
+    if sender:
+        host.spawn(call_core(sender, host.EVENT, [pid, name, None, 0]))
 
 
 def attached(host, target):
@@ -56,13 +87,14 @@ async def show_card(host, text):
         await host.notify_page("_core", "notice", notice)
 
 
-async def draw_card(host, **said):
+async def draw_card(host, later_lasts=False, **said):
     """Steam's main page always has the card. Framey's own window has it too while it is open.
+    later_lasts: if there is nothing to say now, somebody who said "Later" is still not asked again.
     False without a card, also because its own file is lost."""
-    script = NO_CARD
+    script = none = CLOSE if later_lasts else NO_CARD
     try:
         card = host.use("fy_rescue") if host.CARD or host.DOUBT else None
-        script = card.draw(host, **said) if card else NO_CARD
+        script = card.draw(host, **said) if card else none
     except Exception as e:  # The card's own file may be the lost one. The window still opens.
         host.log("repair card:", str(e) or type(e).__name__)
     for name in {"main", ui_name(host)}:
@@ -70,7 +102,7 @@ async def draw_card(host, **said):
             await send(host, name, script)
         except Exception as e:
             host.log("repair card:", str(e) or type(e).__name__)
-    return script is not NO_CARD
+    return script is not none
 
 
 async def call_core(f, fn, args):
@@ -347,6 +379,9 @@ async def panel(host, on):
     way_out = host.use("fy_way_out") if on else None
     if way_out:
         way_out.tell(host)
+    steam_error = host.use("fy_steam_error") if on else None
+    if steam_error:
+        host.spawn(steam_error.say_removed(host))
     if on and host.pref("autocheck") is True and host.upd():
         host.spawn(host.upd().on_panel_open())
 

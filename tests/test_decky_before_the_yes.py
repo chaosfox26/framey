@@ -10,7 +10,7 @@ from unittest import mock
 
 import test_decky_question as asking
 from decky_runtime import install, runtime
-from decky_runtime.steam import home
+from decky_runtime.steam import home, words
 
 BACKEND = "import pathlib\npathlib.Path(__file__).with_name('RAN').write_text('x')\n\nasync def startup(ctx):\n    pass\n"
 HARMLESS = "run()"
@@ -66,9 +66,11 @@ class BeforeTheYes(Waiting):
         self.assertEqual(made, [])
         row = await self.row()
         self.assertEqual((row["enabled"], row["decky_runtime_available"]), (False, True))
+        self.assertEqual(row["question"], words.WAITING["new"], "and its card says why")
         self.assertEqual(await self.yes(), {"ok": True})
         self.assertTrue(self.loads())
         self.assertEqual((await self.row())["enabled"], True)
+        self.assertNotIn("question", await self.row())
         await self.next_start()
         self.assertTrue(self.loads(), "and the yes is kept")
 
@@ -79,6 +81,18 @@ class BeforeTheYes(Waiting):
         await runtime.before_install(self.fy.host, "clock", folder)
         runtime._ROOMS.pop(self.fy.host, None)
         self.assertFalse(self.loads())
+
+    async def test_changed_code_waits_again_and_says_that_it_asks_for_more(self):
+        folder = self.decky()
+        await self.yes()
+        (folder / "vendor/decky/dist/index.js").write_text("SteamClient.Apps.x(); SteamClient.User.y()")
+        row = await self.row()
+        self.assertEqual((row["enabled"], row["question"]), (False, words.WAITING["more"]))
+
+    async def test_a_plugin_the_person_turned_off_has_no_question(self):
+        self.decky()
+        await self.fy.core("disable", "clock")
+        self.assertNotIn("question", await self.row())
 
     async def test_an_install_starts_nothing_and_leaves_no_switch_behind(self):
         folder = self.decky()

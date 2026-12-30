@@ -19,7 +19,19 @@ WHY = {
     "Turn them on one at a time.",
     "kept failing": "{name} kept failing in Steam's pages, so Framey took its changes there away. The rest of it still works.",
 }
+# In Framey's window, in the place of a plugin's panel.
+PANEL = {
+    "shown": "",
+    "": "This plugin is starting inside Steam.",
+    "no panel": "This plugin has no page of its own. It works inside Steam.",
+    "no place": "Steam could not draw this page here. Close Framey and open it again.",
+    "off": "This plugin does not run inside Steam right now.",
+}
 LEFT = "Restart the headset to clear what it may have left."
+WAITING = {
+    "new": "It works inside Steam, so Framey asks you first. Nothing of it runs until you answer.",
+    "more": "Its new version asks for more of Steam than you said yes to. It is off until you answer.",
+}
 STEAM = {
     "restart": "Steam needs a restart to recover.",
     "silent": "Steam does not answer. Framey has stopped nothing.",

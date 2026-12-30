@@ -224,6 +224,10 @@ class Targets:
         start = getattr(self.host, "plugins_start", None)
         return not (pids and start and self.host.attached(target)) or start(pids)
 
+    def scripts_in(self, target):
+        """The plugins that have a script in this page. Styles cannot make Steam fail."""
+        return {k[0] for k in self.items if k[1] == target and k[2] == "js"}
+
     def reconcile_expr(self, target):
         names = self.names()
         if target not in names:

@@ -260,14 +260,19 @@ const createFrameyDeckyBridge = function ({
 			return { success: false, result: error.upload ? error.message : tooLarge };
 		}
 	};
-	const dispose = () => {
+	/* Whoever waits for an answer waits for ever: hearing of it would run the plugin's code. */
+	const forget = () => {
 		// Whoever still waits is sent now: a page may save many things as it closes, and it has no later moment.
 		for (const go of queue.splice(0)) go();
 		stopTimer();
 		for (const entries of subscriptions.values()) for (const off of entries.values()) safely(off);
 		subscriptions.clear();
-		for (const item of pending) item.reject(new Error("Framey Decky host disposed"));
 		pending.clear();
+	};
+	const dispose = () => {
+		const waiting = [...pending];
+		forget();
+		for (const item of waiting) item.reject(new Error("Framey Decky host disposed"));
 	};
 	return Object.freeze({
 		call,
@@ -278,6 +283,7 @@ const createFrameyDeckyBridge = function ({
 		legacyFetchNoCors,
 		askFiles: question => inTurn(() => reach("framey_files", { files: question })), // decky_files.py answers.
 		askStreams: () => inTurn(() => reach("framey_streams", { streams: true })), // decky_streams.py answers.
+		forget,
 		dispose,
 	});
 };

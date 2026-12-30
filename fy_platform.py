@@ -65,6 +65,7 @@ PAGE_NAMES = {
     "WINDOW_PAGES": "m_history",
     "MESSAGE_STORE": "NotificationStore",
     "SHOW_MESSAGE": "ProcessNotification",
+    "ERROR_BOX": "ErrorBoundary",
 }
 # Steam's numbers for a general message: in its own list of kinds, and in the one its servers use.
 MESSAGE_KIND, MESSAGE_TYPE = 31, 10

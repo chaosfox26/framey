@@ -154,6 +154,8 @@ class Watched(RoomsCase):
         await self.on("calm", CALM)
         await self.on("other", CALM)
         for changes in (True, False):
+            told = []
+            self.rooms._news = lambda pid: told.append((pid, pid in self.rooms.hearing()))
             await self.ask("setTimeout(() => location.reload(), 50); 1")
             self.broke.append(time.time())
             await asyncio.sleep(1)
@@ -161,6 +163,9 @@ class Watched(RoomsCase):
             await asyncio.sleep(0.5)
             state = await self.ask("__frameyRooms.state().rooms")
             self.assertEqual([it["changes"] for it in state], [changes, changes])
+            self.assertLessEqual(
+                {("calm", True), ("other", True)}, {*told}, "their events waited meanwhile"
+            )
         self.assertIn("twice", self.rooms.state()["steam"])
         self.assertTrue(
             json.loads(self.file.read_text())["changes_off"],

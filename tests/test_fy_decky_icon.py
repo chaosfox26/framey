@@ -33,6 +33,9 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
             waits=lambda host, meta: False,
             forget_yes=lambda host, pid: None,
             look_again=self.look_again,
+            leave=self.look_again,
+            follow=self.look_again,
+            in_steam=lambda host: [],
             status=lambda host: {"enabled": True},
             invalidate=lambda host, pid=None: None,
         )
@@ -41,7 +44,7 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
         self.picture = png(152, 152)
 
     async def look_again(self, host, pid=None):
-        """Nothing waits for an answer here."""
+        """Nothing waits for an answer here, and nothing runs inside Steam."""
 
     def decky(self, pid, package=ONE, **manifest):
         return self.loader.plugin(pid, {"decky_compat": {"profile": 1, "sha256": package}, **manifest})

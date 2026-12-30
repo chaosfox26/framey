@@ -1,7 +1,9 @@
 /* Stands between one plugin and Steam's drawing library, so that a failing part of the plugin vanishes alone, and
  * everything the plugin gave away can be cut in one step.
  *
- * lend(fn)  -> a function of Framey's that calls the plugin's. After cut() it does nothing and holds nothing.
+ * lend(fn, kind, pass) -> a function of Framey's that calls the plugin's. After cut() it does nothing and holds
+ *              nothing. pass.in(x): what the plugin gets to see of a thing that Steam calls it with; pass.out(x): what
+ *              Steam gets of its answer.
  * library() -> the plugin's own React, page part and JSX: every part and handler it makes goes through here.
  * cut()     -> empties all of them. Nothing of the plugin is called any more, whoever still holds it.
  * unmount() -> takes down what the plugin drew itself; its effects may tidy up.
@@ -15,6 +17,8 @@ const frameyLentFunction = (cell, kind) =>
 		if (!cell.held) return undefined;
 		const { failed, tidying } = cell.owner;
 		try {
+			const { pass } = cell;
+			if (pass) return pass.out(cell.held.apply(this, args.map(pass.in)));
 			const back = cell.held.apply(this, args);
 			return kind === "ref" ? tidying(back) : back;
 		} catch (error) {
@@ -36,8 +40,8 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 		guarded = new WeakMap(),
 		roots = new Set(),
 		buried = [];
-	const cellOf = held => {
-		const cell = { held, owner };
+	const cellOf = (held, pass = null) => {
+		const cell = { held, owner, pass };
 		if (cells.length >= sweepAt) {
 			cells = cells.filter(ref => ref.deref());
 			sweepAt = Math.max(256, cells.length * 2);
@@ -46,14 +50,13 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 		return cell;
 	};
 
-	function lend(fn, kind = "call") {
+	function lend(fn, kind = "call", pass) {
 		if (typeof fn !== "function") return fn;
 		if (over) return frameyNothing;
 		if (!isOwn(fn)) return fn;
-		if (lent.has(fn)) return lent.get(fn);
-		const cell = cellOf(fn);
-		const given = frameyLentFunction(cell, kind);
-		lent.set(fn, given);
+		if (!pass && lent.has(fn)) return lent.get(fn);
+		const given = frameyLentFunction(cellOf(fn, pass), kind);
+		if (!pass) lent.set(fn, given);
 		return given;
 	}
 
@@ -93,6 +96,8 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 			};
 	}
 
+	/* A part that waits for something, such as an async one, would hold up the drawing of Steam's whole page. */
+	const Waiting = React.Suspense ?? React.Fragment;
 	class Guard extends React.Component {
 		state = { off: false };
 		static getDerivedStateFromError() {
@@ -102,11 +107,20 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 			failed("part", error);
 		}
 		render() {
-			return this.state.off ? null : this.props.children;
+			return this.state.off ? null : React.createElement(Waiting, { fallback: null }, this.props.children);
 		}
 	}
 	const guard = inside => React.createElement(Guard, null, inside);
-	const owner = { failed, tidying, draw: (type, props) => guard(React.createElement(type, props)) };
+	/* React would ask an async part again and again: each time it makes a new promise. */
+	const isAsync = type => Object.prototype.toString.call(type) === "[object AsyncFunction]";
+	const Never = () => {
+		throw new TypeError("A part of a page cannot be async");
+	};
+	const owner = {
+		failed,
+		tidying,
+		draw: (type, props) => guard(React.createElement(isAsync(type) ? Never : type, props)),
+	};
 
 	/* memo, forwardRef and lazy parts are objects. Those the plugin made are known by what they hold. */
 	const made = new WeakSet();
@@ -214,7 +228,7 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 			over = true;
 			for (const ref of cells) {
 				const cell = ref.deref();
-				if (cell) cell.held = cell.owner = null;
+				if (cell) cell.held = cell.owner = cell.pass = null;
 			}
 			cells = [];
 		},

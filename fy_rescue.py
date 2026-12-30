@@ -22,8 +22,10 @@ BUTTONS = {
     "loader_first": ("loader_roll", "first"),
     "start_plain": ("start_plain", True),
 }
+# These answer an error of Steam's. fy_steam_error knows which plugin it named; the page never says it.
+ABOUT_STEAM = {"steam_again", "suspect_off", "suspect_remove"}
 # Only a Framey that runs has plugins to do without. The card can turn them off, never on.
-WHILE_RUNNING = {"start_plain"}
+WHILE_RUNNING = {"start_plain", *ABOUT_STEAM}
 
 
 def source(host):
@@ -64,8 +66,9 @@ def trusted_input(host):
     return mode if mode in ("off", "require") else "auto"
 
 
-def show(host, text, token, plain=False, doubt=False):
-    """plain: offer to start without plugins. doubt: nothing is damaged, a plugin may be in the way."""
+def show(host, text, token, plain=False, doubt=False, steam=None):
+    """plain: offer to start without plugins. doubt: nothing is damaged, a plugin may be in the way.
+    steam: what fy_steam_error adds when Steam shows an error of its own."""
     first = host.first()
     card = {
         "problem": text,
@@ -75,6 +78,7 @@ def show(host, text, token, plain=False, doubt=False):
         "trusted": trusted_input(host),
         "plain": plain,
         "doubt": doubt,
+        **({"steam": steam} if steam else {}),
     }
     # The page may read the mark, which says whether a card is the same one. It does not give the token away.
     mark = hashlib.sha256(json.dumps(card, sort_keys=True).encode()).hexdigest()[:16]
@@ -94,7 +98,9 @@ def draw(host, status=None):
     host.CARD_TOKEN = host.CARD_TOKEN or os.urandom(16).hex()
     doubt = host.use("fy_doubt")
     plain = bool(doubt and doubt.could_help(host))
-    return show(host, host.CARD or host.DOUBT, host.CARD_TOKEN, plain, not host.CARD)
+    part = host.use("fy_steam_error") if not host.CARD else None
+    steam = part.card(host) if part else None
+    return show(host, host.CARD or host.DOUBT, host.CARD_TOKEN, plain, not host.CARD, steam)
 
 
 def steam_owned_by_us(address):
@@ -179,7 +185,7 @@ def allowed(call, token, running=False):
     ours = (
         isinstance(key, str) and bool(token) and hmac.compare_digest(key.encode(), token.encode())
     )
-    known = method in BUTTONS and (running or method not in WHILE_RUNNING)
+    known = method in {*BUTTONS, *ABOUT_STEAM} and (running or method not in WHILE_RUNNING)
     return method if ours and known else None
 
 
@@ -199,6 +205,13 @@ async def act(host, button):
     return await getattr(host, method)(arg)
 
 
+async def ask_framey(host, method):
+    if method not in ABOUT_STEAM:
+        return await host.core(*BUTTONS[method])
+    part = None if host.CARD else host.use("fy_steam_error")
+    return await part.act(host, method) if part else {"said": ""}
+
+
 async def answer(host, call):
     """A button was pressed while Framey runs. Other work is waited for, not reported as busy."""
     shown = host.CARD or host.DOUBT  # The key ends with its card.
@@ -208,13 +221,13 @@ async def answer(host, call):
     host.NOTED.add("repairing")
     try:
         end = host.mono() + PATIENCE
-        while (reply := await host.core(*BUTTONS[method])) == host.BUSY and host.mono() < end:
+        while (reply := await ask_framey(host, method)) == host.BUSY and host.mono() < end:
             await asyncio.sleep(0.5)
         if reply.get("restart"):
             await host.before_restart()
             host.restart()
-        else:
-            await host.draw_card(status=outcome(reply))
+        elif said := reply.get("said", outcome(reply)):
+            await host.draw_card(status=said)
     except Exception as e:
         host.RESTART_AT = None  # Framey goes on, so other presses may change things again.
         host.log("repair card:", str(e) or type(e).__name__)

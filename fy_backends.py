@@ -188,6 +188,7 @@ async def decky_runtime_start(host):
         except Exception as e:
             host.log("decky plugin", pid, "failed:", e)
             host.mark(pid, "load", e)
+    await service.follow(host)
 
 
 def load_backends(host, only=None):
@@ -219,6 +220,9 @@ async def drop(host, only, done=()):
 
 
 async def reload(host, only=None, reason="reload"):
+    decky = host.use("fy_decky_runtime")
+    if decky:
+        await decky.leave(host, only)
     if reason in ("disable", "uninstall") and only:
         host.drop_tok(only)
         return await begin_again(host, only, reason)
@@ -269,3 +273,5 @@ async def begin_again(host, only, reason):
         await asyncio.gather(*(host.supervisor.renew(k, reason, partial(again, k)) for k in slow))
     await drop(host, only, ids)
     load_backends(host, only)
+    if decky:
+        await decky.follow(host, only)

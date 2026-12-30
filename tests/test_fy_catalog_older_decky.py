@@ -25,7 +25,8 @@ NAME = "older_decky_runtime"
 
 
 def older_package(folder):
-    git = ["git", "-C", str(ROOT), "archive", COMMIT, "decky_runtime"]
+    # Named as a tree of its own, because .gitattributes leaves the folder out of a whole archive.
+    git = ["git", "-C", str(ROOT), "archive", "--prefix=decky_runtime/", COMMIT + ":decky_runtime"]
     try:
         packed = subprocess.run(git, capture_output=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError):

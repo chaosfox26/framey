@@ -13,7 +13,12 @@
 /pyrightconfig.json export-ignore
 /requirements-dev.txt export-ignore
 /tests export-ignore
+/modules/*/tests export-ignore
 /tsconfig.checks.json export-ignore
+
+# Decky support is a package of its own: tools/pack_decky_runtime.py builds it from this
+# folder, and Framey gets it from a release. An installed Framey never reads this folder.
+/decky_runtime export-ignore
 
 # Of the tools, only the ones for plugin makers are included.
 /tools/* export-ignore

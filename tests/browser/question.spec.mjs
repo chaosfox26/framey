@@ -11,6 +11,13 @@ const LEFT = execFileSync(
 	["-B", "-c", "from decky_runtime.steam import words; print(words.LEFT, end='')"],
 	{ cwd: root, encoding: "utf8" },
 );
+const WAITING = JSON.parse(
+	execFileSync(
+		process.env.FRAMEY_PYTHON || "python3",
+		["-B", "-c", "import json; from decky_runtime.steam import words; print(json.dumps(words.WAITING))"],
+		{ cwd: root, encoding: "utf8" },
+	),
+);
 const question = (name, uses, helper) =>
 	JSON.parse(
 		execFileSync(
@@ -99,4 +106,23 @@ test("the card of a plugin that is off says what clears Steam of its changes", a
 	expect(await line.evaluate(e => e.scrollHeight - e.clientHeight)).toBe(0);
 	await fits(page);
 	await shot(page, "left");
+});
+
+test("a plugin that waits for an answer says why in the list and on its own screen", async ({ page }) => {
+	await open(page);
+	await build(page);
+	const all = await backend.call("list");
+	for (const [kind, why] of Object.entries(WAITING)) {
+		instead.list = () => all.map(x => (x.id === "clock" ? { ...x, enabled: false, question: why } : x));
+		await page.evaluate(() => window.Framey.open("#home"));
+		await expect(page.getByText("Off until you answer", { exact: true })).toBeVisible();
+		await page.getByRole("button", { name: /^Night Clock/ }).click();
+		const line = page.getByText(why, { exact: true });
+		await expect(line).toBeVisible();
+		expect(await line.evaluate(e => e.scrollHeight - e.clientHeight)).toBe(0);
+		await expect(page.getByRole("button", { name: "See the question" })).toBeVisible();
+		await fits(page);
+		await shot(page, "waiting-" + kind);
+		await press(page, "Back"); // Asked for its home again, Framey stays on the screen that is shown.
+	}
 });

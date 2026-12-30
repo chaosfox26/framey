@@ -143,9 +143,17 @@ async def settled(operation):
 
 
 async def _disable_settled(host, *, remove):
-    state = _get(host)
-    preparation = state.begin_disable(remove=remove)  # Fence before the first await.
-    return await settled(state.disable(remove=remove, preparation=preparation))
+    state, inside = _get(host), in_steam(host)
+    # Fence before the first await. Only what runs inside Steam goes before that: it may still save something, and after
+    # the fence its helper answers nobody.
+    preparation = None if inside else state.begin_disable(remove=remove)
+
+    async def work():
+        if inside:
+            await leave(host)
+        return await state.disable(remove=remove, preparation=preparation)
+
+    return await settled(work())
 
 
 async def remove(host):
@@ -234,6 +242,59 @@ async def look_again(host, pid=None):
             await look(host, pid)
         except Exception as problem:
             host.log("decky plugins could not be looked at:", type(problem).__name__)
+
+
+async def _asked(host, name, *what, other=None):
+    """What the loaded Decky part says to this, or `other` if there is none, or an older one."""
+    handle = handle_of(host)
+    ask = getattr(handle.entry, name, None) if handle else None
+    return await ask(host, *what) if ask else other
+
+
+async def leave(host, pid=None):
+    """Before the helper of this plugin, or of all, ends: what runs inside Steam goes first, and may still save."""
+    try:
+        await _asked(host, "leave", pid)
+    except Exception as problem:
+        host.log("Decky plugins inside Steam did not leave:", type(problem).__name__)
+
+
+async def follow(host, pid=None):
+    """After this plugin, or all, were loaded anew or taken away."""
+    try:
+        await _asked(host, "follow", pid)
+    except Exception as problem:
+        host.log("Decky plugins inside Steam did not start:", type(problem).__name__)
+
+
+def in_steam(host):
+    """The plugins that run inside Steam, or will as soon as their rooms are open."""
+    ask = getattr(getattr(handle_of(host), "entry", None), "in_steam", None)
+    return ask(host) if ask else []
+
+
+def hearing(host):
+    """Those of in_steam() that can be told something now."""
+    return handle_of(host).entry.hearing(host)
+
+
+def tell(host, pid, name, payload):
+    """An event of a helper, for a plugin that runs inside Steam."""
+    handle_of(host).entry.tell(host, pid, name, payload)
+
+
+async def _room(host, arg=None):
+    """From the page of a plugin that may run inside Steam. The gate has put the plugin's own id in."""
+    arg = arg if isinstance(arg, dict) else {}
+    return await _asked(host, "panel", arg.get("pid"), arg.get("place"), other={"room": False})
+
+
+def why_waiting(host, meta):
+    """Why a plugin that waits is off, in words for the list of plugins."""
+    try:
+        return handle_of(host).entry.why_waiting(host, meta["id"])
+    except Exception:
+        return "Framey has a question about it first."
 
 
 async def question(host, meta, answer=None):
@@ -360,4 +421,5 @@ METHODS = dict(
     decky_code_issue=_issue,
     decky_code_touch=_touch,
     decky_code_revoke=_revoke,
+    decky_room=_room,
 )

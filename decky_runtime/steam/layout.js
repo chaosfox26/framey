@@ -5,7 +5,9 @@
  * needs(feature)   -> { answer, missing }: the worst answer of all parts the feature needs
  * whenLoaded(part) -> the same as find, once Steam has had the chance to load it
  * place()          -> the address of the page Steam shows, or null; onTurn(fn) tells each new one
- * recheck()        -> forget what was found */
+ * recheck()        -> forget what was found; forget(part) only that one
+ * makerOf(list)    -> the part of Steam that makes its list of pages, as React has it
+ * learn(drawn)     -> reads names of Steam's styles from what it has just drawn; styles has those known so far */
 const createFrameyLayout = function ({ window, table, importFile = url => import(url), wait }) {
 	const FOUND = "found",
 		LATER = "not loaded yet",
@@ -129,13 +131,35 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 		return true;
 	}
 	/* Other things in Steam have a path too, such as folders. The router is the list that knows this page. */
+	const makers = new WeakMap();
 	function routes(part) {
 		const lists = new Set();
 		const whole = walk(at => {
 			const inside = at.memoizedProps?.children;
-			if (Array.isArray(inside) && inside.some(it => it?.props?.path === part.path)) lists.add(inside);
+			if (!Array.isArray(inside) || lists.has(inside) || !inside.some(it => it?.props?.path === part.path)) return;
+			lists.add(inside);
+			let maker = at.return;
+			while (maker && typeof maker.type !== "function") maker = maker.return;
+			makers.set(inside, maker);
 		});
 		return whole ? [...lists] : null;
+	}
+
+	/* Steam's files no longer hold the names of these styles, only the styles. So a box is known by what is in it. */
+	const styles = {};
+	const has = (thing, names) => !!thing && names.every(name => thing[name] !== undefined);
+	const oneName = it => (typeof it?.props?.className === "string" ? it.props.className.split(" ")[0] : undefined);
+	function learn(drawn) {
+		const sign = table.drawn?.["game page"];
+		if (!sign || styles.InnerContainer || drawn === null || typeof drawn !== "object") return;
+		const isBody = it => has(it?.props, sign.child) && has(it.props.children?.props, sign.inside);
+		const box = frameyFindParts.inDrawing(
+			drawn,
+			it => Array.isArray(it.props?.children) && oneName(it) && it.props.children.some(isBody),
+		);
+		if (!box) return;
+		styles.InnerContainer = oneName(box);
+		styles.Header = oneName(box.props.children.find(it => it?.props?.overview));
 	}
 
 	/* ---------- which page is open ---------- */
@@ -256,6 +280,14 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 		whenLoaded,
 		place,
 		onTurn,
+		isAt(pattern) {
+			const at = place();
+			return at !== null && matches(pattern, at);
+		},
+		makerOf: list => makers.get(list) ?? null,
+		forget: name => void kept.delete(name),
+		learn,
+		styles,
 		recheck() {
 			kept.clear();
 			files = null;

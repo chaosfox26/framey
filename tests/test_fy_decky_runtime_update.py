@@ -170,6 +170,51 @@ class RuntimeUpdate(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state["requested_enabled"])
         self.assertEqual(self.host.calls.count("entry-start"), 1)
 
+    async def test_what_runs_inside_steam_goes_while_it_can_still_save(self):
+        """Its helper answers nobody any more once Decky support is off, or another version takes over."""
+        entry = ENTRY + (
+            "def in_steam(host): return host.inside\n"
+            "async def leave(host, pid=None):\n"
+            "    host.calls.append('left while on' if host.on() else 'left too late')\n"
+            "    host.inside = []\n"
+            "    await host.pause()\n"
+        )
+        self.host.on = lambda: runtime.status(self.host)["enabled"]
+        self.host.pause = lambda: asyncio.sleep(0)
+        self.publish("0.1.0", entry=entry)
+        for name, work, last in (
+            ("off", lambda: runtime.set_enabled(self.host, False), "entry-stop"),
+            ("update", lambda: self.ask("install"), "core-start"),
+            ("remove", lambda: runtime.remove(self.host), "entry-stop"),
+        ):
+            with self.subTest(name):
+                await runtime.set_enabled(self.host, True)
+                self.host.inside = ["clock"]
+                self.host.calls.clear()
+                if name == "update":
+                    self.publish("0.2.0", entry=entry)
+                await work()
+                self.assertEqual(self.host.calls[:3], ["left while on", "core-stop", "entry-stop"])
+                self.assertEqual(self.host.calls[-1], last)
+        # Switched off while they leave for an update: off is the last word.
+        self.publish("0.2.0", entry=entry)
+        await runtime.set_enabled(self.host, True)
+        self.publish("0.3.0", entry=entry)
+        self.host.inside, offs = ["clock"], []
+
+        async def pause():
+            if not offs:
+                offs.append(asyncio.create_task(runtime.set_enabled(self.host, False)))
+                await asyncio.sleep(0.05)
+
+        self.host.pause = pause
+        await self.ask("install")
+        await offs[0]
+        state = runtime.status(self.host)
+        self.assertEqual((state["enabled"], state["requested_enabled"]), (False, False))
+        await runtime.set_enabled(self.host, True)
+        self.assertTrue(runtime.status(self.host)["enabled"])
+
     async def test_an_unwritable_state_file_stops_the_update_and_closes_the_old_runtime(self):
         await runtime.set_enabled(self.host, True)
         self.publish("0.2.0")

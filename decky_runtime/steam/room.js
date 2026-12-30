@@ -1,23 +1,39 @@
 /* One plugin's room: a hidden frame in Steam's page with the plugin's own copy of the browser's world. It is given
- * Steam's drawing library behind guards (room-guards.js), and everything it leaves in Steam can be taken out.
+ * Steam's drawing library behind guards (room-guards.js), a view of Steam's data (steam-data.js) and Framey itself
+ * (room-api.js), and everything it leaves in Steam through them can be taken out. The world of a Decky plugin comes
+ * from the same decky-host.js as in Framey's window.
  *
- * start(url)        -> loads the plugin's file and calls it. Rejects when that fails; then close it.
+ * start(plugin)     -> loads the plugin's file and calls it. Rejects when that fails; then close it.
  * show(spot), hide()-> draws its panel in an element, also of another window, and takes it away
+ * hear(text)        -> an answer or an event from Framey's service
  * lend(fn)          -> the plugin's function, safe to give to Steam
  * whenClosing(stage, fn) -> for the modules that change Steam for it: "undo", "redraw", "listeners" or "line"
  * close()           -> the six stages of a removal, in order. Always ends, always takes the frame out.
  * drop(), settle()  -> the same for a plugin that froze, without running any of its code. drop() does all that
  *                      matters at once, because Steam's page is halted then; settle() takes down what the plugin
  *                      drew, and redraws, when it goes on. */
-const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, absent = () => {}, goodbye = 2000 }) {
+const createFrameyRoom = function ({
+	window: steam,
+	id,
+	parts,
+	shared,
+	failed,
+	noted = () => {},
+	door,
+	send,
+	pages,
+	goodbye = 2000,
+}) {
 	/* Kinds of thing that plugins test with instanceof. Steam's own are of another window, and count as well. */
 	const KINDS = ["Map", "Set", "Array", "Object", "Promise", "Error", "Date", "Element", "HTMLElement"];
 	const { document } = steam;
 	const hooks = { undo: [], redraw: [], listeners: [], line: [] };
 	let frame = document.createElement("iframe"),
 		win = null,
-		plugin = null,
-		panel = null,
+		host = null,
+		line = null,
+		spotted = null,
+		around = null,
 		closing = null,
 		state = "opening";
 	const done = new Set();
@@ -49,7 +65,7 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 		const from = steam.Object.getPrototypeOf(fn);
 		return typeof from === "function" && from !== steam.Function.prototype && !!fn.prototype && madeHere(fn);
 	};
-	const guards = createFrameyGuards({ parts, isOwn, failed: fail, absent });
+	const guards = createFrameyGuards({ parts, isOwn, failed: fail, absent: name => noted("absent", name) });
 
 	/* ---------- the plugin's world ---------- */
 
@@ -62,9 +78,8 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 		own.load = room.frameyLoad;
 		delete room.frameyLoad;
 		first.remove();
+		delete room[door]; // The browser puts it into every window.
 
-		room.addEventListener("error", event => fail("timer", event.error));
-		room.addEventListener("unhandledrejection", event => fail("timer", event.reason));
 		const isKind = room.Function.prototype[Symbol.hasInstance];
 		for (const kind of KINDS) {
 			const mine = room[kind],
@@ -83,41 +98,79 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 					shared.set(name, value, id);
 				},
 			});
-		const library = guards.library();
-		/* A request that waits without going on would hold all of Steam, and not even a halt helps then. */
-		const { open } = room.XMLHttpRequest.prototype;
-		room.XMLHttpRequest.prototype.open = function (...how) {
-			if (how.length > 2 && !how[2])
-				throw new room.DOMException("Framey allows no request that Steam has to wait for.", "InvalidAccessError");
-			return open.apply(this, how);
-		};
-		Object.assign(room, { SP_REACT: library.react, SP_REACTDOM: library.page, SP_JSX: library.jsx });
+		const data = createFrameySteamData({
+			window: steam,
+			room,
+			lend: guards.lend,
+			note: (kind, name) => (kind === "goodbye" ? fail(kind) : noted(kind, name)),
+		});
+		hooks.listeners.push(data.release);
+		for (const [name, get] of Object.entries(data.names))
+			Object.defineProperty(room, name, {
+				configurable: true,
+				get,
+				set(value) {
+					Object.defineProperty(room, name, { value, writable: true, configurable: true });
+				},
+			});
+		own.steam = data.names.SteamClient;
 	})(win);
+
+	function whenClosing(stage, fn) {
+		if (state === "closing" || state === "closed") throw new Error("closed");
+		hooks[stage].push(fn);
+	}
 
 	/* ---------- the plugin ---------- */
 
-	async function start(url) {
-		const file = await own.load(url);
+	const notice = createFrameyDeckyNotice({ again: "Turn this plugin off and on again." });
+	/* What decky-host.js draws with here: Steam's own library, behind the guards. */
+	const drawing = () => {
+		const { react: React, page: ReactDOM, jsx: JSX } = guards.library();
+		return { React, ReactDOM, JSX, dispose() {} };
+	};
+	async function start({ url, key = "", name = id, format = "esm", assets, ...more }) {
+		line = createFrameyRoomApi({ id, key, world: win, send });
+		host = createFrameyDeckyHost(line.api, {
+			...more,
+			name,
+			world: { window: win, load: own.load },
+			steamClient: own.steam(),
+			nativeRoutes: true,
+			pages: pages && createFrameyRoomPages({ ...pages, id, noted, whenClosing }),
+			createViewRuntime: drawing,
+			createNavigation: createFrameyDeckyNavigation,
+			createMenus: createFrameyDeckyMenus,
+			createSidebar: createFrameyDeckySidebar,
+			assets: assets && createFrameyDeckyAssets(name, assets),
+			onFault: error => fail("timer", error),
+			onStatus: notice.onStatus,
+			onBackend: notice.onBackend,
+		});
+		await host.load(url, format);
 		if (state !== "opening") throw new Error("closed");
-		const made = typeof file.default === "function" ? file.default() : file.default;
-		if (!made || typeof made !== "object") throw new Error("not a plugin");
-		plugin = made;
 		state = "open";
 	}
 	function hide() {
-		const old = panel;
-		panel = null;
-		old?.root.unmount();
-		old?.box.remove();
+		if (!spotted) return;
+		line.show(false);
+		host.hide();
+		notice.close();
+		spotted.remove();
+		around.removeEventListener("pagehide", hide);
+		spotted = around = null;
 	}
 	function show(spot) {
-		if (state !== "open" || !plugin.content) return false;
+		if (state !== "open") return false;
 		hide();
-		const box = spot.ownerDocument.createElement("div");
-		spot.append(box);
-		panel = { box, root: guards.createRoot(box) };
-		panel.root.render(plugin.content);
-		return true;
+		spotted = spot.ownerDocument.createElement("div");
+		spotted.style.cssText = "height:100%";
+		spot.append(spotted);
+		around = spot.ownerDocument.defaultView;
+		around.addEventListener("pagehide", hide);
+		if (host.show(notice.open(spotted))) line.show(true);
+		else hide();
+		return !!spotted;
 	}
 
 	/* ---------- the way out ---------- */
@@ -131,14 +184,10 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 			}
 	};
 	async function sayGoodbye() {
-		const field = panel?.box.ownerDocument.activeElement;
-		if (field && panel.box.contains(field)) field.blur();
-		const leave = plugin?.onDismount;
-		if (typeof leave !== "function") return;
 		let timer;
 		const late = new Promise(end => (timer = steam.setTimeout(end, goodbye)));
 		try {
-			await Promise.race([leave.call(plugin), late]);
+			await Promise.race([host?.goodbye(), late]);
 		} finally {
 			steam.clearTimeout(timer);
 		}
@@ -158,8 +207,10 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 			"unmount",
 			() => {
 				hide();
+				host?.dispose();
 				guards.unmount();
 				run("line");
+				line?.close();
 			},
 		],
 		["remove", takeOut],
@@ -167,7 +218,7 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 	function takeOut() {
 		shared.release(id);
 		frame?.remove();
-		frame = win = own = plugin = null;
+		frame = win = own = host = line = null;
 		state = "closed";
 	}
 	function close() {
@@ -194,7 +245,9 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 			guards.forget,
 			guards.cut,
 			() => run("listeners"),
+			() => host?.forget(),
 			() => run("line"),
+			() => line?.close(),
 			takeOut,
 		])
 			try {
@@ -207,6 +260,7 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 	return Object.freeze({
 		id,
 		start,
+		hear: text => line?.hear(text),
 		show,
 		hide,
 		lend: guards.lend,
@@ -214,19 +268,18 @@ const createFrameyRoom = function ({ window: steam, id, parts, shared, failed, a
 		drop,
 		settle() {
 			guards.bury();
-			panel?.box.remove();
-			panel = null;
+			spotted?.remove();
+			around?.removeEventListener("pagehide", hide);
+			spotted = around = null;
 			run("redraw");
 		},
 		/* Only the plugin's changes to Steam's pages. The rest of it stays. */
 		undo() {
 			run("undo");
-			run("redraw");
+			/* Not at once: the last failure may have come while Steam was drawing. */
+			steam.queueMicrotask(() => run("redraw"));
 		},
-		whenClosing(stage, fn) {
-			if (state === "closing" || state === "closed") throw new Error("closed");
-			hooks[stage].push(fn);
-		},
+		whenClosing,
 		window: () => win,
 		state: () => state,
 		held: guards.held,

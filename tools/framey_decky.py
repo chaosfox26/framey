@@ -6,6 +6,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+INCOMPLETE = """This copy of Framey does not contain Decky support, which this tool needs.
+The ZIP that GitHub makes of the source leaves it out. Get a whole copy with "git clone",
+as in docs/developer-quickstart.md, and run the tool there. Nothing was changed."""
 
 
 def _implementation():
@@ -15,6 +18,8 @@ def _implementation():
 
 
 if __name__ == "__main__":
+    if not (ROOT / "decky_runtime").is_dir():
+        sys.exit(INCOMPLETE)
     # Use normal module discovery from this source distribution; no process-wide
     # path insertion or optional runtime download is performed by the CLI shim.
     raise SystemExit(

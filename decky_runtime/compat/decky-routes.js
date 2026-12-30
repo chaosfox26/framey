@@ -3,7 +3,7 @@
 const createFrameyDeckyRoutes = function ({
 	name,
 	enabled,
-	realm,
+	page,
 	view,
 	active,
 	isDisposed,
@@ -128,7 +128,7 @@ const createFrameyDeckyRoutes = function ({
 	const showNativeRoute = () => {
 		const current = routeHistory.at(-1);
 		if (!current) return closeNativeRoutes();
-		const doc = realm().document;
+		const doc = page();
 		if (!routeModal) {
 			const dialog = doc.createElement("dialog"),
 				header = doc.createElement("header"),
@@ -198,6 +198,7 @@ const createFrameyDeckyRoutes = function ({
 		active();
 		if (routeTransition) return unsupported("nativeRoutes.transition");
 		const current = matchRoute(parseRoute(path));
+		if (!page()) return unsupported("nativeRoutes.closedPage");
 		if (routeHistory.length >= 64) return unsupported("nativeRoutes.historyLimit");
 		if (routeHistory.at(-1)?.pathname === current.pathname && routeHistory.at(-1)?.search === current.search) return;
 		routeHistory.push(current);

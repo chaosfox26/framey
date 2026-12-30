@@ -100,6 +100,8 @@ python3 tools/framey_decky.py inspect plugin.zip --sha256 HASH
 python3 tools/framey_decky.py import plugin.zip --sha256 HASH --id my-plugin --output my-plugin
 ```
 
+Get that copy [with Git](developer-quickstart.md#1-copy-the-example). The ZIP that GitHub offers leaves Decky support out, and the tool then says so.
+
 `inspect` never runs the plugin. `import` writes a Framey plugin into a new folder. The same refusals apply. Copy that folder to `~/framey/plugins/` as in the [quickstart](developer-quickstart.md#3-put-it-on-the-headset). It needs Decky support turned on.
 
 ## Port your own plugin

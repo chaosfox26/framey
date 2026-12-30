@@ -150,7 +150,8 @@ class ModuleServer:
         self.server = candidate
         self.port = candidate.sockets[0].getsockname()[1]
 
-    def issue_bytes(self, owner, files, manifest, ttl=120):
+    def issue_bytes(self, owner, files, manifest, ttl=120, file_max=MAX_FILE_BYTES, stays=False):
+        """`stays`: until it is revoked, for an owner in this process that surely does so."""
         if self.closed:
             raise ModuleError("closed")
         if not isinstance(owner, str) or not OWNER.fullmatch(owner):
@@ -166,7 +167,7 @@ class ModuleServer:
             if type(value) is not bytes:
                 raise ModuleError("bytes")
             total += len(value)
-            if len(value) > MAX_FILE_BYTES or total > MAX_PACKAGE_BYTES:
+            if len(value) > file_max or total > MAX_PACKAGE_BYTES:
                 raise ModuleError("bounds")
             if hashlib.sha256(value).hexdigest() != digest:
                 raise ModuleError("hash")
@@ -184,7 +185,7 @@ class ModuleServer:
             "files": MappingProxyType(verified),
             "hashes": MappingProxyType(dict(manifest)),
             "size": total,
-            "expires": self.clock() + ttl,
+            "expires": math.inf if stays else self.clock() + ttl,
             "served": {},
         }
         self._arm()
@@ -212,9 +213,10 @@ class ModuleServer:
         if self.expiry:
             self.expiry.cancel()
             self.expiry = None
-        if self.packages:
+        first = min((p["expires"] for p in self.packages.values()), default=math.inf)
+        if first < math.inf:
             self.expiry = asyncio.get_running_loop().call_later(
-                max(0, min(p["expires"] for p in self.packages.values()) - self.clock()), self._tick
+                max(0, first - self.clock()), self._tick
             )
 
     def _tick(self):

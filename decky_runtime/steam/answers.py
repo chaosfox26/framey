@@ -95,6 +95,10 @@ class Answers:
         kept = self._plugins.get(pid)
         return kept is None or code not in (kept.get("code"), kept.get("next"))
 
+    def said_yes(self, pid):
+        """Was there a yes, perhaps to an older version? Then one that waits asks for more than that."""
+        return bool(self._plugins.get(pid, {}).get("uses"))
+
     def carry_over(self, pid, code, found):
         """An update in place, from this code to what was `found` in its files. The yes counts for both if the new one
         asks for no more: until the files have changed places the old one is still there, and it may come back. What

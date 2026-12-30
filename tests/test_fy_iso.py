@@ -16,6 +16,12 @@ import jharness as H
 PROBES = ("typeof window.fyCall", "typeof window.Framey", "typeof window.FYBar")
 
 
+def without_looks(calls):
+    """What went to the page, without the question of fy_steam_error.py. That comes first and only reads yes or no, so
+    it may run in the page's own world, before Framey has one of its own. test_fy_steam_error.py holds it."""
+    return [(m, p) for m, p in calls if "ErrorBoundary" not in p.get("expression", "")]
+
+
 def is_probe(p):
     return p.get("returnByValue") is True
 
@@ -69,7 +75,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         return [e for e in c.evals if e.startswith("(function(__fyt){window.FY_ICON_URL")]
 
     def main_world(self, page):
-        return [p["expression"] for p in page.evaluates() if "contextId" not in p]
+        return [p["expression"] for _, p in without_looks(page.calls) if "expression" in p and "contextId" not in p]
 
     def lines(self, loader):
         return [x for x in loader.errors.getvalue().splitlines() if "isolation" in x]
@@ -78,10 +84,11 @@ class Base(unittest.IsolatedAsyncioTestCase):
 class DefaultTests(Base):
     async def test_the_default_sends_exactly_the_old_calls(self):
         loader, page = await self.boot(isolation=None)
-        self.assertEqual(page.methods()[:3], ["Runtime.addBinding", "Runtime.evaluate", "Runtime.evaluate"])
-        self.assertEqual(page.calls[0][1], {"name": "fyCall"})
-        self.assertEqual(page.calls[1][1], {"expression": loader.fy.WIPE})
-        self.assertEqual(page.calls[2][1], {"expression": "typeof window.Framey", "returnByValue": True})
+        calls = without_looks(page.calls)
+        self.assertEqual([m for m, _ in calls[:3]], ["Runtime.addBinding", "Runtime.evaluate", "Runtime.evaluate"])
+        self.assertEqual(calls[0][1], {"name": "fyCall"})
+        self.assertEqual(calls[1][1], {"expression": loader.fy.WIPE})
+        self.assertEqual(calls[2][1], {"expression": "typeof window.Framey", "returnByValue": True})
         banned = {"Page.enable", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.enable", "Runtime.removeBinding", "Runtime.disable", "Page.disable"}
         self.assertEqual(banned & set(page.methods()), set())
         for p in page.evaluates():
@@ -99,7 +106,7 @@ class DefaultTests(Base):
     async def test_explicit_false_and_garbage_are_the_same_as_the_default(self):
         for v in (False, "maybe", 7):
             loader, page = await self.boot(isolation=v)
-            self.assertEqual(page.methods()[0], "Runtime.addBinding", v)
+            self.assertEqual(without_looks(page.calls)[0][0], "Runtime.addBinding", v)
             self.assertEqual(page.worlds(), [])
             self.assertTrue(all("contextId" not in p for p in page.evaluates()))
 
@@ -127,7 +134,7 @@ class IsolatedTests(Base):
         c = {m: p for m, p in page.calls if m in ("Page.createIsolatedWorld", "Runtime.addBinding")}
         self.assertEqual(c["Page.createIsolatedWorld"], {"frameId": "F1", "worldName": "framey"})
         self.assertEqual(c["Runtime.addBinding"], {"name": "fyCall", "executionContextName": "framey"})
-        self.assertEqual(page.methods()[:6], ["Runtime.enable", "Page.enable", "Runtime.evaluate", "Page.getFrameTree", "Runtime.addBinding", "Runtime.evaluate"])
+        self.assertEqual([m for m, _ in without_looks(page.calls)][:6], ["Runtime.enable", "Page.enable", "Runtime.evaluate", "Page.getFrameTree", "Runtime.addBinding", "Runtime.evaluate"])
         self.assertEqual(page.methods().count("Runtime.addBinding"), 1)
         self.assertEqual(self.lines(loader), [])
 

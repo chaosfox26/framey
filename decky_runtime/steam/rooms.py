@@ -15,18 +15,18 @@ from pathlib import Path
 import fy_cdp
 import fy_platform
 
-from . import health, whose, words
+from . import health, page_code, served, whose, words
 from . import ready as switch
 from .answers import Answers
+from .calls import Calls
 from .home import PAGES
 from .line import Closed, Line
 
-HERE = Path(__file__).parent
-PARTS = ("layout.js", "room-guards.js", "room.js", "room-host.js")
 INSTALL = 20  # Seconds: an old host may need four to leave.
 OPEN = 30
 GOODBYE = 4  # A plugin has two of them.
 STEP_BACK = 1
+SHOW = 5
 QUICKLY = {"halt": 0.5, "step": 0.4, "look": 1.2}  # When Framey ends, five seconds must do for all.
 BACK = (2, 4, 8, 16, 30)  # Seconds between looks while Steam's page is away.
 FAILED = (Closed, OSError, ValueError, LookupError, asyncio.TimeoutError)
@@ -38,19 +38,31 @@ class Plugin:
     name: str
     uses: tuple  # In words, for example "Your games"
     helper: bool  # Has it a program of its own, which can open files?
-    address: object  # An async function that gives the address of its file, new for each opening
+    # An async function that gives what room-host.js needs to open it, at least the "url" of its file. None: served.py
+    opening: object = None
     code: str = ""  # The mark of its code, which a yes belongs to: see shown.py
 
 
 class Rooms:
-    def __init__(self, host, path=None, *, ready=None, times=None, page=fy_platform.shared_page):
+    def __init__(
+        self,
+        host,
+        path=None,
+        *,
+        news=lambda pid: None,
+        ready=None,
+        times=None,
+        page=fy_platform.shared_page,
+    ):
         self.host = host
         self.answers = Answers(path or Path(host.CONF).parent / "decky-rooms.json", host.log)
-        self.service = json.dumps(os.urandom(8).hex())
+        self.service, self.door = os.urandom(8).hex(), "frameyDoor" + os.urandom(8).hex()
+        self.calls = Calls(host, self._say)
         self.ready = switch.READY if ready is None else ready
         self.times, self._page = times or health.Times(), page
         self.steam = None  # A key of words.STEAM, when Steam itself needs something
-        self._wanted, self._stops, self._open = {}, {}, set()
+        self._news = news  # Called when a plugin's panel can be shown now, or no longer
+        self._wanted, self._stops, self._open, self._whys = {}, {}, set(), {}
         self._line = self._watcher = self._watching = self._returning = None
         self._lock, self._closing, self._hurt = asyncio.Lock(), False, 0
 
@@ -60,7 +72,9 @@ class Rooms:
         """{"on": True}, or {"on": False} with "ask" (the question) or "why" (the reason, in words)."""
         refused = self._refused(plugin, person)
         if refused:
+            self._whys[plugin.id] = refused.get("why", "")
             return refused
+        self._whys.pop(plugin.id, None)
         if person:
             self.answers.turned_on(plugin.id)
         async with self._lock:
@@ -74,8 +88,10 @@ class Rooms:
                 code = "restart"  # The page is still watched, but it cannot recover.
             said = self._no(code) if code else await self._enter(plugin)
             if not said["on"]:
+                self._whys[plugin.id] = said["why"]
                 self._wanted.pop(plugin.id, None)
                 await self._leave_if_empty()
+            self._news(plugin.id)
             return said
 
     def agree(self, plugin):
@@ -93,6 +109,29 @@ class Rooms:
             return question
         self.agree(plugin)
         return None
+
+    def on(self):
+        return list(self._wanted)
+
+    def hearing(self):
+        """Whose room is open. While one opens, its plugin has not said yet what it listens for."""
+        return [pid for pid in self._wanted if pid in self._open and pid not in self._stops]
+
+    async def show(self, pid, place):
+        """Draw its panel into the element of Framey's window that has this mark. "" for none: take it away. Returns ""
+        or why nothing is seen, in words."""
+        said = "" if self._wanted.get(pid) else "off"
+        if self._line and pid in self._open:
+            code = "%s?.place(%s, %s)" % (health.HOST, json.dumps(pid), json.dumps(place))
+            with contextlib.suppress(*FAILED):
+                said = await self._line.run(code, SHOW)
+        if said != "off" and said in words.PANEL:
+            return words.PANEL[said]
+        return (
+            self._whys.get(pid)
+            or self.why_off(Plugin(pid, "This plugin", (), False))
+            or words.PANEL["off"]
+        )
 
     async def turn_off(self, pid):
         self._wanted.pop(pid, None)
@@ -206,7 +245,10 @@ class Rooms:
             if self.answers.in_page is None:
                 # Before it is true, so that a crash in between is not missed.
                 self.answers.set_in_page(time.time())
-            said = await line.run(await asyncio.to_thread(self._host_code), INSTALL)
+            line.told = self.calls.hear
+            await line.ask("Runtime.addBinding", {"name": self.door})
+            script = await asyncio.to_thread(page_code.install, self.service, self.door)
+            said = await line.run(script, INSTALL)
         except LookupError:
             return "no page"
         except FAILED:
@@ -225,7 +267,7 @@ class Rooms:
         self.steam = None
         self._watcher = health.Watcher(
             line,
-            self.service,
+            json.dumps(self.service),
             self._told,
             empty=lambda: not self._wanted,
             times=self.times,
@@ -246,18 +288,27 @@ class Rooms:
         except Exception:
             return None
 
-    def _host_code(self):
-        code = "\n".join((HERE / name).read_text(encoding="utf-8") for name in PARTS)
-        table = (HERE / "layout-table.json").read_text(encoding="utf-8")
-        return "(() => {\n%s\nreturn installFrameyRooms(%s, %s);\n})()" % (
-            code,
-            self.service,
-            table,
-        )
+    def _say(self, pid, text):
+        """Put a message for one room on the line, without waiting for a page that may be busy or halted."""
+
+        async def send(line):
+            with contextlib.suppress(*FAILED):
+                await line.start(
+                    "%s?.hear(%s, %s)" % (health.HOST, json.dumps(pid), json.dumps(text))
+                )
+
+        if self._line and pid in self._open:
+            asyncio.ensure_future(send(self._line))
+
+    def tell(self, pid, name, payload):
+        """An event of a plugin's helper. False: it has no room."""
+        self.calls.tell(pid, name, payload)
+        return pid in self._open
 
     async def _hang_up(self):
         line, self._line, self._watcher = self._line, None, None
-        self._open.clear()
+        for pid in list(self._open):
+            self._closed(pid)
         if line:
             await line.close()
 
@@ -307,8 +358,11 @@ class Rooms:
         )  # Or it would not count a break with only rooms open.
         try:
             more = {
+                **await (
+                    plugin.opening() if plugin.opening else served.opening(self.host, plugin.id)
+                ),
                 "id": plugin.id,
-                "url": await plugin.address(),
+                "key": self.calls.open(plugin.id),
                 "changes": self.answers.may_change_pages(plugin.id),
             }
             if more["changes"] and PAGES in plugin.uses:
@@ -326,12 +380,13 @@ class Rooms:
             stopped.cancel()
             del self._stops[plugin.id]
         if said and said["ok"] and plugin.id in self._wanted and not self._closing:
+            served.end(self.host, plugin.id, all_read=True)
             return {"on": True}
         # Turned off meanwhile, or it waits for something that never comes. Not when Framey ends or the watcher took it
         # out: then all of it is gone already, or goes now.
         if plugin.id in self._open and self._line and not self._closing:
             await self._shut(plugin.id)
-        self._open.discard(plugin.id)
+        self._closed(plugin.id)
         off = self.answers.why_off(plugin.id)
         if off:
             return self._no(off, plugin)
@@ -346,7 +401,14 @@ class Rooms:
         except FAILED:
             if self._watcher:  # It finds out whose code is stuck, and ends it.
                 self._watcher.soon()
+        self._closed(pid)
+
+    def _closed(self, pid):
+        if pid in self._open:
+            self._news(pid)
         self._open.discard(pid)
+        self.calls.close(pid)
+        served.end(self.host, pid)
 
     # ---------- what the watcher says ----------
 
@@ -358,7 +420,7 @@ class Rooms:
             self.answers.turned_off(gone, "froze" if what == "stopped" else "stuck")
             for it in gone:
                 self._wanted.pop(it, None)
-                self._open.discard(it)
+                self._closed(it)
                 if it in self._stops:
                     self._stops[it].set()
             # A freeze that was ended is a break of the page too. It also ends the count's watch over this page, so
@@ -441,6 +503,7 @@ class Rooms:
                 said = await self._enter(plugin)
                 if not said["on"] and self._line:
                     self._wanted.pop(plugin.id, None)
+                self._news(plugin.id)
         async with self._lock:
             await self._leave_if_empty()
         return True

@@ -157,6 +157,7 @@ fy_startup.py
 fy_state.py
 fy_steam.py
 fy_steam_data.py
+fy_steam_error.py
 fy_steam_messages.py
 fy_steam_page.py
 fy_steam_places.py

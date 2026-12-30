@@ -1,10 +1,12 @@
 "use strict";
 // What a person reads above an imported plugin's page, with a stand-in for the page itself.
 const { test } = require("node:test");
+globalThis.FRAMEY_DECKY_ROOMS = false; // Put before it by runtime.py.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { JSDOM } = require(path.join(process.env.FRAMEY_JSDOM || "", "node_modules/jsdom"));
 const { createFrameyDeckyProvider } = require("../../decky_runtime/client.js");
+const { createFrameyDeckyNotice } = require("../../decky_runtime/compat/decky-notice.js");
 
 test("above a plugin that works stands nothing; it says when it starts, was refused, or something is missing", async t => {
 	let shown;
@@ -18,6 +20,7 @@ test("above a plugin that works stands nothing; it says when it starts, was refu
 		"DeckyHost",
 	])
 		globalThis["createFramey" + name] = () => {};
+	globalThis.createFrameyDeckyNotice = createFrameyDeckyNotice;
 	globalThis.createFrameyDeckyHost = (api, options) => {
 		shown = options;
 		return { load: async () => options.onStatus({ panel: "mounted", unsupported: [] }), status() {}, dispose() {} };
@@ -61,6 +64,7 @@ const opened = async (t, answer, icon) => {
 	const asked = [];
 	for (const name of ["ViewRuntime", "DeckyNavigation", "DeckyMenus", "DeckySidebar"])
 		globalThis["createFramey" + name] = () => {};
+	globalThis.createFrameyDeckyNotice = createFrameyDeckyNotice;
 	let drawn = 0;
 	globalThis.createFrameyDeckyHost = () => ({
 		load: async () => {},
@@ -123,6 +127,7 @@ test("a page that breaks after it opened says so, and Framey hears once why", as
 	const heard = [];
 	for (const name of ["ViewRuntime", "DeckyNavigation", "DeckyMenus", "DeckySidebar"])
 		globalThis["createFramey" + name] = () => {};
+	globalThis.createFrameyDeckyNotice = createFrameyDeckyNotice;
 	globalThis.createFrameyDeckyHost = (api, options) => {
 		shown = options;
 		return { load: async () => options.onStatus({ panel: "mounted", unsupported: [] }), status() {}, dispose() {} };

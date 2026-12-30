@@ -22,6 +22,7 @@ SCOPED = frozenset(
         "decky_code_touch",
         "decky_code_revoke",
         "decky_icon",
+        "decky_room",
     )
 )
 

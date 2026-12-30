@@ -143,7 +143,7 @@
 				version: x.version,
 				off: !x.enabled,
 			};
-			if (!x.enabled) return { ...item, sub: "Off" };
+			if (!x.enabled) return { ...item, sub: x.question ? "Off until you answer" : "Off" };
 			if (x.pending) return { ...item, sub: "Update needs finishing", tone: "ask" };
 			if (x.fail) return { ...item, sub: "Stopped working", tone: "bad" };
 			if (sure.status === "bad")
@@ -374,9 +374,9 @@
 				failed = failedOn(item.name, error => again(error, "bad"), again, x);
 			const sure = fit(x, true);
 			const go = (method, arg, done, missed) => wait(call(method, arg), () => again(done), failed, missed);
-			const turn = (on, kind) =>
+			const turn = (on, kind, label) =>
 				act(
-					on ? "Turn on" : "Turn off",
+					label || (on ? "Turn on" : "Turn off"),
 					() =>
 						power(
 							x,
@@ -435,7 +435,7 @@
 			} else if (unfit) {
 				main = x.enabled ? turn(false, "fyh-go") : drop();
 				second = x.enabled && drop();
-			} else if (!x.enabled) main = turn(true, "fyh-go");
+			} else if (!x.enabled) main = turn(true, "fyh-go", x.question && "See the question");
 			else if (x.paused) main = act("Safe mode settings", () => framey.open("#settings:preferences"), "fyh-go");
 			else if (x.fail)
 				main = act("Try again", () => go("reload_one", x.id, "Restarted", item.name + " did not restart"), "fyh-go");
@@ -476,6 +476,7 @@
 						x.waiting && !word && !noted && node("fyh-text", "Press Start to load it."),
 						x.left && !word && node("fyh-text fyh-soft", text(x.left, 120)),
 						concealed && node("fyh-text", "It is hidden from the launcher, as you chose."),
+						x.question && !message && node("fyh-text fyh-why", text(x.question, 300)),
 						x.fail && node("fyh-text fyh-soft", "Try again, or send a report."),
 					),
 					foot(

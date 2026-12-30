@@ -8,7 +8,6 @@ import dataclasses
 import json
 import os
 import signal
-import socket
 import sys
 import time
 import unittest
@@ -201,9 +200,13 @@ class NothingOutlivesItsRoom(Attacked):
             self.assertEqual(self.rooms.may_have_left(pid), "", "it is on")
             await self.rooms.turn_off(pid)
             said[pid] = self.rooms.may_have_left(pid)
-        self.assertEqual(said, {"pages": "Restart the headset to clear what it may have left.", "games": ""})
+        self.assertEqual(
+            said, {"pages": "Restart the headset to clear what it may have left.", "games": ""}
+        )
         await self.rooms.close()
-        self.assertEqual(self.framey().may_have_left("pages"), said["pages"], "also for the next Framey")
+        self.assertEqual(
+            self.framey().may_have_left("pages"), said["pages"], "also for the next Framey"
+        )
         with mock.patch.object(answers, "_this_start", lambda: "another"):
             self.assertEqual(self.framey().may_have_left("pages"), "", "the headset was restarted")
 
@@ -212,7 +215,10 @@ class NothingOutlivesItsRoom(Attacked):
         await self.rooms.turn_off("calm")
         self.assertIsNotNone(self.rooms._line)
         await self.until(lambda: self.rooms._line is None, 10)
-        self.assertEqual(await self.ask("[!!window.__frameyRooms, document.querySelectorAll('iframe').length]"), [False, 0])
+        self.assertEqual(
+            await self.ask("[!!window.__frameyRooms, document.querySelectorAll('iframe').length]"),
+            [False, 0],
+        )
         self.assertIsNone(self.rooms.answers.in_page)
 
     async def test_turned_on_again_while_it_still_watches(self):
@@ -376,21 +382,14 @@ class Moments(Attacked):
         self.assertIsNone(json.loads(self.file.read_text())["in_page"])
 
     async def test_a_request_that_would_hold_steam_is_refused(self):
-        deaf = socket.socket()
-        self.addCleanup(deaf.close)
-        deaf.bind(("127.0.0.1", 0))
-        deaf.listen(5)
-        address = "http://127.0.0.1:%d/" % deaf.getsockname()[1]
-        await self.on(
+        said = await self.on(
             "sync",
             HEAD
-            + "steam.sent = []; for (const how of [[false], [0], [undefined], [true], []]) {"
-            + " const it = new XMLHttpRequest(); try { it.open('GET', '%s', ...how); steam.sent.push('open'); it.abort(); }"
-            % address
-            + " catch (error) { steam.sent.push(error.name); } }"
+            + "steam.sent = []; try { new XMLHttpRequest(); steam.sent.push('made'); } catch { steam.sent.push('refused'); }"
             + IDLE,
         )
-        self.assertEqual(await self.alive("steam.sent"), ["InvalidAccessError"] * 3 + ["open"] * 2)
+        self.assertEqual(said, {"on": True})
+        self.assertEqual(await self.alive("steam.sent"), ["refused"])
 
     async def test_again_at_once_after_a_freeze(self):
         await self.on("calm", CALM)

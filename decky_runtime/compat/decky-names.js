@@ -6,7 +6,7 @@ const frameyDeckySteamWords = [
 	["Settings_Bluetooth_NotConnected", "Not connected"],
 	["Settings_Bluetooth_Devices", "Devices"],
 ];
-const createFrameyDeckyNames = function ({ missing, realm }) {
+const createFrameyDeckyNames = function ({ missing, page, realm }) {
 	/* A list of values as Steam has it: names to numbers, and numbers back to names. */
 	const values = (name, list) => {
 		const both = Object.assign(Object.create(null), list);
@@ -77,7 +77,7 @@ const createFrameyDeckyNames = function ({ missing, realm }) {
 			missing("modules.findModule");
 			return undefined;
 		},
-		findSP: () => realm,
+		findSP: () => page()?.defaultView ?? realm,
 	};
 };
 if (typeof module === "object" && module && module.exports)

@@ -2,8 +2,9 @@
  *
  * It answers to `window.__frameyRooms`, whose `service` is the number of the Framey that made it. A host with
  * another number belongs to a Framey that is gone: it is always removed, never taken over.
- * installFrameyRooms(service, table) -> { answer, missing }; "found" means that rooms may open. */
-const installFrameyRooms = async function (service, table, { window: steam = window, ...given } = {}) {
+ * installFrameyRooms(service, table, { door }) -> { answer, missing }; "found" means that rooms may open. `door` is the
+ * name of the function by which the browser takes messages for Framey (calls.py). It is taken off the page at once. */
+const installFrameyRooms = async function (service, table, { window: steam = window, door, ...given } = {}) {
 	const NAME = "__frameyRooms",
 		MARK = "data-framey-room",
 		FAILURES = 3, // of a plugin's parts, within
@@ -14,10 +15,16 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 	/* Names by which plugins find each other. Each lives as long as the plugin that set it. */
 	const SHARED = ["MicroSDeck", "AUDIOLOADER_MENUMUSIC", "__DECK_SHELVES_API__"];
 	const { document } = steam;
+	const send = steam[door] ?? (() => {});
+	delete steam[door];
+	const some = names => [...names].slice(0, 5);
 	const pause = ms => new Promise(end => steam.setTimeout(end, ms));
 
 	const old = steam[NAME];
-	if (old?.service === service) return { answer: "found", missing: [] };
+	if (old?.service === service) {
+		for (const room of document.querySelectorAll("[" + MARK + "]")) delete room.contentWindow?.[door];
+		return { answer: "found", missing: [] };
+	}
 	if (old) {
 		try {
 			await Promise.race([old.close(), pause(OLD)]);
@@ -40,6 +47,19 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 	};
 	const { React } = parts;
 
+	const patches = createFrameyPatchList({
+		React,
+		failed: id => failed(id, "call"),
+		drawn: layout.learn,
+	});
+	const pages = createFrameyPageChanges({
+		window: steam,
+		React,
+		layout,
+		patches,
+		failed: id => failed(id, "call"),
+		noted: (id, kind, name) => notes.get(id)?.[kind].add(name),
+	});
 	const rooms = new Map(),
 		notes = new Map(),
 		names = new Map();
@@ -83,10 +103,17 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 		const now = steam.performance.now();
 		note.recent = note.recent.filter(at => now - at < WITHIN);
 		note.recent.push(now);
-		if (note.recent.length < FAILURES || !note.changes) return;
-		note.changes = false;
-		note.why = "kept failing";
-		rooms.get(id)?.undo();
+		if (note.recent.length < FAILURES || !note.changes || note.stopping) return;
+		/* Not in the middle of a drawing: React draws a piece that failed a second time, and reports it to Steam as an
+		 * error of its own when that suddenly works. */
+		note.stopping = true;
+		next(() => {
+			if (notes.get(id) !== note) return;
+			note.changes = false;
+			note.why = "kept failing";
+			turn++;
+			rooms.get(id)?.undo();
+		});
 	}
 	const shared = {
 		names: SHARED,
@@ -99,22 +126,33 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 
 	/* ---------- rooms ---------- */
 
-	async function open({ id, url, changes = true }) {
+	async function open({ id, changes = true, ...plugin }) {
 		if (gone) throw new Error("closed");
 		if (rooms.has(id)) await close(id);
-		notes.set(id, { failures: {}, recent: [], changes, why: "", absent: new Set() });
+		notes.set(id, {
+			failures: {},
+			recent: [],
+			changes,
+			why: "",
+			absent: new Set(),
+			refused: new Set(),
+			missing: new Set(),
+		});
 		const room = createFrameyRoom({
 			window: steam,
 			id,
 			parts,
 			shared,
 			failed: kind => failed(id, kind),
-			absent: name => notes.get(id)?.absent.add(name),
+			noted: (kind, name) => notes.get(id)?.[kind].add(name),
+			door,
+			send,
+			pages: { patches, pages, styles: layout.styles, allowed: () => notes.get(id)?.changes === true },
 		});
 		rooms.set(id, room);
 		turn++;
 		try {
-			await room.start(url);
+			await room.start(plugin);
 			return { ok: true };
 		} catch {
 			const { absent } = notes.get(id) || {};
@@ -156,6 +194,21 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 		drop,
 		show: (id, spot) => rooms.get(id)?.show(spot) ?? false,
 		hide: id => rooms.get(id)?.hide(),
+		/* Its panel into the element with this mark, in Framey's own window or in Steam's main one, which can hold
+		 * Framey too. The service made the mark's words harmless. */
+		async place(id, mark) {
+			const room = rooms.get(id);
+			room?.hide();
+			if (!mark) return "shown";
+			if (room?.state() !== "open") return "";
+			const main = (await layout.find("main-window")).value?.BrowserWindow;
+			for (const place of [steam.__frameyPanelHost?.popup, main]) {
+				const spot = place && !place.closed && place.document.querySelector("[data-framey-place='" + mark + "']");
+				if (spot) return room.show(spot) ? "shown" : "no panel";
+			}
+			return "no place";
+		},
+		hear: (id, text) => rooms.get(id)?.hear(text),
 		/* The sign of life: one number. A new one means that state() has news. It comes with the page's next piece
 		 * of work, so a page that is stuck cannot give it, not even while it is halted. */
 		pulse() {
@@ -165,8 +218,17 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 		state: () => ({
 			turn,
 			rooms: [...rooms].map(([id, room]) => {
-				const { failures, changes, why, absent } = notes.get(id);
-				return { id, state: room.state(), failures: { ...failures }, changes, why, absent: [...absent].slice(0, 5) };
+				const { failures, changes, why, ...asked } = notes.get(id);
+				return {
+					id,
+					state: room.state(),
+					failures: { ...failures },
+					changes,
+					why,
+					absent: some(asked.absent), // Parts of React that it asked for and Steam lacks,
+					missing: some(asked.missing), // calls of Steam's program that are no longer there,
+					refused: some(asked.refused), // and what it wanted to change.
+				};
 			}),
 		}),
 		raise() {
@@ -182,6 +244,7 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 		if (tidied) return;
 		tidied = true;
 		steam.clearTimeout(alone);
+		pages.dispose();
 		layout.dispose();
 		try {
 			counter.unmount();

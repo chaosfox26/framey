@@ -56,8 +56,8 @@ for _mod, _names in (
     ("fy_steam_messages", "steam_notify"),
     (
         "fy_decky_runtime",
-        "decky_code_issue decky_code_touch decky_code_revoke decky_runtime_frontend "
-        "decky_runtime_status decky_runtime_enable decky_runtime_remove decky_runtime_update",
+        "decky_code_issue decky_code_touch decky_code_revoke decky_room "
+        "decky_runtime_frontend decky_runtime_status decky_runtime_enable decky_runtime_remove decky_runtime_update",
     ),
     ("fy_panel", "panel_status panel_mode panel_launch"),
     ("fy_maint", "maint_get maint_refresh maint_prefs"),
@@ -386,6 +386,9 @@ async def list_plugins(host, _):
         row = {**m, "enabled": m["id"] not in off}
         if host.decky_managed(m):
             waits = host.waits(m)  # For the person's yes. Until then it is off.
+            if waits and row["enabled"]:
+                # Off by itself, not by the person. So the window says why.
+                row["question"] = host.use("fy_decky_runtime").why_waiting(host, m)
             row["enabled"] = row["enabled"] and not waits
             allowed = waits or host.runtime_allows(m)
             row["decky_runtime_available"] = allowed
@@ -472,6 +475,9 @@ async def plugin_log(host, arg):
 async def switch(host, method, pid):
     if not host.ok_id(pid) or (method == "disable" and not host.manifest(host.PLUGINS / pid)):
         return {"error": "unknown plugin"}
+    decky = host.use("fy_decky_runtime") if method == "disable" else None
+    if decky:
+        await decky.leave(host, pid)  # While it is still on, so that it can save something.
     s = host.settings()
     off = set(s["disabled"])
     off.discard(pid) if method == "enable" else off.add(pid)

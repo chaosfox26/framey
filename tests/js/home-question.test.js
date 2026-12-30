@@ -132,3 +132,18 @@ test("turning off never asks", async t => {
 	assert.ok(!env.find("Yes, turn it on"));
 	assert.ok(env.calls.some(x => x.method === "disable" && x.arg === "clock"));
 });
+
+test("a plugin that waits for an answer says why, and the answer is in the same place", async t => {
+	const why = "It works inside Steam, so Framey asks first.";
+	const list = [plugin("clock", "Night Clock"), plugin("lamp", "Desk Lamp", { enabled: false, question: why })];
+	const env = await open(t, { enable: asking, list });
+	assert.ok(env.said().includes("Off until you answer"));
+	await env.press(/^Desk Lamp/);
+	assert.ok(env.said().includes(why));
+	assert.ok(!env.find("Turn on"));
+	await env.press("See the question");
+	assert.ok(env.find("Yes, turn it on"));
+	await env.press("Not now");
+	assert.ok(env.find("See the question"));
+	assert.deepEqual(asked(env), ["lamp"]);
+});

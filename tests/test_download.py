@@ -4,6 +4,7 @@ The updater of version 1.0.2, taken from this repository's history, gets the rea
 download and must install it. Version 1.0.1 cannot update itself: the Framey App
 replaces it. Its code for unpacking plugins has the same limit, so that is asked too.
 The Framey App 1.0.1 has rules of its own, which are repeated here from its source.
+Decky support is not in the download: it is a package of its own, with its own updates.
 """
 
 import ast
@@ -12,6 +13,8 @@ import io
 import json
 import os
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -25,9 +28,11 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests/fixtures/j")]
 import download
 import jharness as H
 from module_cases import NEW, in_a_new_process, offer_update
+import pack_decky_runtime
 
 VERSION_1_0_1 = "bf80954c906f15862f7074f9813e12361438d651"
 VERSION_1_0_2 = "142bd52d49c18cbd3723397f1b30b16de3e3ad8d"
+TESTS_OF_A_MODULE = re.compile("modules/[^/]+/tests(/|$)")
 APP_1_0_1_DEPTH, APP_1_0_1_BYTES = 8, 20_000_000
 START = """
 import asyncio, os, pathlib, signal, sys
@@ -151,6 +156,46 @@ def answer_of_1_0_1(source, home, data):
     return asyncio.run(names["install_zip"](data))
 
 
+def decky_package(folder, version):
+    """Decky support as it is released: its metadata, and its zip with the address of that."""
+    source = folder / version / "decky_runtime"
+    shutil.copytree(ROOT / "decky_runtime", source, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(ROOT / "LICENSE", source.parent)
+    about = json.loads((source / "runtime-version.json").read_text())
+    (source / "runtime-version.json").write_text(json.dumps({**about, "version": version}))
+    output = folder / version / "output"
+    release = pack_decky_runtime.build_runtime(source, output, tag="v" + version)
+    package = (output / ("decky-runtime-%s.zip" % version)).read_bytes()
+    return json.dumps(release).encode(), release["archive"]["url"], package
+
+
+async def use_decky_support(framey, packages):
+    """Turn Decky support on in this Framey, update it and go back. Say what is there each time."""
+    H.REPO = framey
+    loader = H.Loader()
+    seen = []
+
+    def publish(package):
+        about, address, data = package
+        rules = loader.fy.use("fy_decky_rules")
+        loader.net.routes.update({rules.METADATA_URL: about, address: data})
+
+    async def step(method, arg):
+        state = await loader.core(method, arg)
+        page = await loader.core("decky_runtime_frontend", {})
+        seen.append([state["enabled"], state["version"], state["error"], bool(page.get("source"))])
+
+    try:
+        publish(packages[0])
+        await step("decky_runtime_enable", {"enabled": True})
+        publish(packages[1])
+        await step("decky_runtime_update", {"action": "install"})
+        await step("decky_runtime_update", {"action": "back"})
+        return {"seen": seen, "in Framey": (loader.root / "decky_runtime").exists()}
+    finally:
+        await loader.close()
+
+
 def entries_of_tar(package):
     """Every file and folder, the one around everything included."""
     with tarfile.open(fileobj=io.BytesIO(package)) as archive:
@@ -160,7 +205,7 @@ def entries_of_tar(package):
 
 
 class Download(unittest.TestCase):
-    WHOLE = ("catalog", "decky_runtime", "examples", "modules", "types", ":(glob)docs/*.md")
+    WHOLE = ("catalog", "examples", "modules", "types", ":(glob)docs/*.md")
 
     @classmethod
     def setUpClass(cls):
@@ -172,12 +217,25 @@ class Download(unittest.TestCase):
         wanted |= {"LICENSE", "README.md", "jsconfig.json", "core-files.txt"}
         wanted |= {"tools/framey_plugin.py", "tools/framey_decky.py", "compat/decky-source.js"}
         listed = download.git(ROOT, "ls-files", "-co", "--exclude-standard", *self.WHOLE).decode()
-        wanted |= {name for name in listed.splitlines() if (ROOT / name).is_file()}
+        listed = [name for name in listed.splitlines() if not TESTS_OF_A_MODULE.match(name)]
+        wanted |= {name for name in listed if (ROOT / name).is_file()}
         self.assertEqual(sorted(wanted - self.names), [])
 
     def test_it_leaves_out_what_only_developers_use(self):
         for name in ("tests/", ".github/", "package.json", "tools/check.py", "tools/maps.py"):
             self.assertNotIn(name, self.names)
+
+    def test_it_leaves_out_decky_support_which_is_a_package_of_its_own(self):
+        self.assertEqual([name for name in self.names if name.startswith("decky_runtime")], [])
+
+    def test_it_leaves_out_the_tests_of_modules_and_nothing_in_it_needs_them(self):
+        self.assertEqual([name for name in self.names if TESTS_OF_A_MODULE.match(name)], [])
+        for name in sorted(self.names):
+            if name.endswith((".py", ".js", ".sh", ".service", ".socket", "plugin.json")):
+                asks = r"modules/[^/\s]+/tests\b"
+                if name.startswith("modules/"):  # Inside a module, its own folder has a short name.
+                    asks += r"""|\btests/|["']tests["']"""
+                self.assertNotRegex((ROOT / name).read_text(), asks, name)
 
     def test_there_is_room_to_spare_below_the_limit(self):
         """Folders count too, and so does the one around everything."""
@@ -223,6 +281,30 @@ class Download(unittest.TestCase):
         self.assertLessEqual(max(len(i.filename.rstrip("/").split("/")) for i in infos), 8)
         self.assertLess(sum(i.file_size for i in infos), 20_000_000)
         self.assertFalse([i.filename for i in infos if i.external_attr >> 28 == 0o12])
+
+
+class DeckySupport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = pathlib.Path(folder.name).resolve()
+        with zipfile.ZipFile(io.BytesIO(download.zip_of(ROOT, "framey"))) as archive:
+            archive.extractall(cls.folder)
+        cls.framey = cls.folder / "framey"
+
+    def test_framey_from_the_download_installs_updates_and_takes_back_decky_support(self):
+        packages = [decky_package(self.folder, version) for version in ("0.1.0", "0.2.0")]
+        result = in_a_new_process(lambda: asyncio.run(use_decky_support(self.framey, packages)))
+        wanted = [[True, version, None, True] for version in ("0.1.0", "0.2.0", "0.1.0")]
+        self.assertEqual(result, {"seen": wanted, "in Framey": False})
+
+    def test_the_converter_in_the_download_says_what_it_needs(self):
+        command = [sys.executable, "-I", "-B", self.framey / "tools/framey_decky.py", "inspect"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("git clone", result.stderr)
+        self.assertEqual(result.returncode, 1)
 
 
 class PublishedVersions(unittest.TestCase):

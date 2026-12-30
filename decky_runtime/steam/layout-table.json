@@ -53,6 +53,13 @@
 			"when": "window"
 		}
 	},
+	"drawn": {
+		"game page": {
+			"what": "the box on a game's page that plugins put their parts into: one of its children has these properties, and in it a part with those",
+			"child": ["navRef", "childFocusDisabled"],
+			"inside": ["overview", "details"]
+		}
+	},
 	"features": {
 		"rooms": ["react", "jsx", "page-part", "drawing"],
 		"games": ["client", "games"],

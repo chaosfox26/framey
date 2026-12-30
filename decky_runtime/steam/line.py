@@ -24,6 +24,7 @@ class Line:
         self._ws, self._close_writer = ws, close_writer
         self._number, self._asked, self._halt = 0, {}, None
         self._frames, self._scripts = {}, {}
+        self.told = None  # Called with each message that a room puts on the line
         self.sees = False  # Can it halt the page and see whose code runs?
         self.closed = False
         self.halted = None  # The running scripts, while the page is halted
@@ -133,7 +134,10 @@ class Line:
         about = said.get("params") or {}
         if said.get("method") == "Inspector.targetCrashed":
             raise Closed("crashed")
-        if said.get("method") == "Debugger.scriptParsed":
+        if said.get("method") == "Runtime.bindingCalled":
+            if self.told:
+                self.told(about.get("payload"))
+        elif said.get("method") == "Debugger.scriptParsed":
             self._note(about)
         elif said.get("method") == "Debugger.resumed":
             self.halted = None

@@ -60,6 +60,22 @@ class SlowStartTests(WayInCase):
         self.assertFalse(reply.get("error"), reply)
         self.assertEqual((self.fy.UI_SURFACE, self.fy.PANEL), ("panel", True))
 
+    async def test_a_broken_decky_keeps_no_event_from_the_window(self):
+        def broken(*_):
+            raise RuntimeError("made up")
+
+        decky = self.fy.MODS["fy_decky_runtime"]
+        surface = self.fy.use("fy_surface")
+        self.assertTrue(await H.settle(lambda: self.fy.supervisor, 2))
+        self.assertEqual(surface.inside_steam(self.fy.host), [], "one that cannot say it at all")
+        decky.in_steam = broken
+        self.assertEqual(surface.inside_steam(self.fy.host), [])
+        decky.in_steam = decky.hearing = lambda host: ["sample"]
+        decky.tell = broken
+        self.fy.supervisor.events.put("sample", "made-up", 1, 0)
+        surface.flush(self.fy.host)
+        self.assertFalse(self.fy.supervisor.events.pending(["sample"]))
+
     async def test_plugin_programs_run_while_decky_is_still_starting(self):
         self.assertTrue(await H.settle(lambda: self.fy.supervisor, 2))
         self.assertIn("sample", self.fy.supervisor.status())

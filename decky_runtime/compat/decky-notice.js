@@ -1,0 +1,64 @@
+/* The line above a plugin's page. A plugin that works needs no words. Otherwise: that its helper is starting, that a
+ * part is missing, or that its page broke. `opened` and `broke(why)` hear once that the page opened, or broke. */
+const createFrameyDeckyNotice = function ({
+	current = () => true,
+	again = "Leave it and open it again.",
+	opened = () => {},
+	broke = () => {},
+}) {
+	const WAITING = {
+		starting: "This plugin is starting. That can take a few seconds.",
+		waiting: "Waiting for this plugin to answer.",
+		ready: "",
+	};
+	let line = null,
+		about = "",
+		waiting = "",
+		wasOpen = false,
+		isBroken = false;
+	const say = () => {
+		if (!line || !current()) return;
+		line.textContent = isBroken ? about : waiting || about; // After a break nobody takes the waiting words back.
+		line.style.display = line.textContent ? "" : "none";
+	};
+	return Object.freeze({
+		/* Puts the line into this element. Returns the place for the page itself. */
+		open(container) {
+			const surface = container.ownerDocument.createElement("div");
+			line = container.ownerDocument.createElement("div");
+			container.style.cssText += ";display:flex;flex-direction:column;min-height:0;gap:8px";
+			line.style.cssText = "font:14px sans-serif;color:#a9a9bd;flex:none";
+			surface.style.cssText = "flex:1;min-height:0";
+			container.replaceChildren(line, surface);
+			say();
+			return surface;
+		},
+		close() {
+			line = null;
+		},
+		onStatus(state) {
+			if (state.panel === "mounted" && !wasOpen) {
+				wasOpen = true;
+				if (current()) opened();
+			}
+			/* The list of plugins and Framey's log say it too, with the reason. */
+			if (state.panel === "failed" && !isBroken) {
+				isBroken = true;
+				if (current()) broke(state.failure || "Its page could not be drawn");
+			}
+			const unavailable = state.unsupported.some(name => name !== "layout.overflow"),
+				overflow = state.unsupported.includes("layout.overflow");
+			if (isBroken) about = wasOpen ? "This page stopped working. " + again : "This page did not open.";
+			else
+				about = [unavailable && "Part of this plugin may not work in Framey.", overflow && "Scroll to see everything."]
+					.filter(Boolean)
+					.join(" ");
+			say();
+		},
+		onBackend(state, why) {
+			waiting = WAITING[state] ?? why;
+			say();
+		},
+	});
+};
+if (typeof module === "object" && module && module.exports) module.exports = { createFrameyDeckyNotice };

@@ -97,6 +97,22 @@ test("a healthy start removes the card", () => {
 	assert.strictEqual(p.card(), null, "a healthy start removes it");
 	assert.strictEqual(p.window.FYRescueLater, undefined);
 });
+test("Later lasts when an error of Steam's goes and comes back, until something else is wrong", () => {
+	const surface = fs.readFileSync(path.join(__dirname, "../../fy_surface.py"), "utf8");
+	const remove = surface.match(/^NO_CARD = "(.*)"$/m)[1];
+	assert.match(surface, /^CLOSE = NO_CARD\.split\(";"\)\[0\]/m);
+	const p = page();
+	const error = { ...BROKEN, doubt: true, problem: "Only Clock.", steam: { title: "T", name: "Clock", done: "", over: false } };
+	p.run(error);
+	p.press("Later");
+	p.window.eval(remove.split(";")[0]);
+	p.run(error);
+	assert.strictEqual(p.card(), null, "somebody has said Later to this");
+	p.run({ ...error, problem: "Only Lamp.", mark: "other" });
+	assert(p.card());
+	p.window.eval(remove.split(";")[0]);
+	assert.strictEqual(p.card(), null);
+});
 test("text is never read as HTML", () => {
 	const p = page();
 	p.run({ ...BROKEN, problem: "<img src=x>" });
@@ -309,4 +325,80 @@ test("the card needs nothing of Framey's window", () => {
 	p.run(BROKEN);
 	p.press("Repair Framey");
 	assert.strictEqual(p.calls[0].method, "loader_update");
+});
+
+const STEAM = {
+	...DOUBT,
+	previous: false,
+	problem: "A plugin may be the cause. Only Clock puts something into this part of Steam.",
+	steam: { title: "Steam ran into an error", name: "Clock", done: "", over: false },
+};
+const steam = (more, options = {}) => ({ ...STEAM, ...options, steam: { ...STEAM.steam, ...more } });
+const names = p => p.buttons().map(b => b.textContent);
+const REMOVE = ["Remove", "Cancel"]; // Made at once, shown only after the question.
+
+test("an error of Steam's names the plugin, and says nothing about a repair of Framey", () => {
+	const p = page();
+	p.run(STEAM);
+	assert.strictEqual(p.card().getAttribute("aria-label"), "Steam ran into an error");
+	assert.deepStrictEqual(names(p), ["Turn off Clock", "Try again", "Remove it", PLAIN, "Later", ...REMOVE]);
+	assert.deepStrictEqual(filled(p), ["Turn off Clock"]);
+	assert(!/repair|damaged|download/i.test(p.card().textContent), p.card().textContent);
+	p.press("Turn off Clock");
+	p.press("Try again");
+	assert.deepStrictEqual(
+		p.calls.map(c => [c.gen, c.method, c.arg, c.t]),
+		[
+			["rescue", "suspect_off", null, "made-up"],
+			["rescue", "steam_again", null, "made-up"],
+		],
+	);
+});
+test("removing asks first", () => {
+	const p = page();
+	p.run(STEAM);
+	const [first, second] = [p.button("Remove it"), p.button("Remove")];
+	real(p.window, first);
+	assert.deepStrictEqual(p.calls, []);
+	assert(p.card().textContent.includes("Remove Clock? Its settings are kept."));
+	assert.strictEqual(first.parentNode.style.display, "none");
+	p.press("Cancel");
+	assert.strictEqual(second.parentNode.style.display, "none");
+	real(p.window, first);
+	real(p.window, second);
+	assert.deepStrictEqual(
+		p.calls.map(c => c.method),
+		["suspect_remove"],
+	);
+});
+test("without a name, starting without plugins is the filled button, and nothing can be removed", () => {
+	const p = page();
+	p.run(steam({ name: "" }));
+	assert.deepStrictEqual(names(p), [PLAIN, "Try again", "Later"]);
+	assert.deepStrictEqual(filled(p), [PLAIN]);
+});
+test("after turning it off the card offers what is left to do", () => {
+	const p = page();
+	p.run(steam({ done: "off" }));
+	assert.deepStrictEqual(names(p), [PLAIN, "Try again", "Remove it", "Later", ...REMOVE]);
+	p.run(steam({ done: "off", over: true }, { mark: "second" }));
+	assert.deepStrictEqual(names(p), ["Done", "Remove it", ...REMOVE]);
+	assert.deepStrictEqual(filled(p), ["Done"]);
+	p.run(steam({ done: "removed", over: true }, { mark: "third" }));
+	assert.deepStrictEqual(names(p), ["Done"]);
+	p.press("Done");
+	assert.strictEqual(p.card(), null);
+});
+test("a script in the page cannot press any of them, not even before a person's first press", () => {
+	const p = page("auto");
+	p.run(STEAM);
+	for (const b of p.buttons().filter(b => !["Later", "Cancel"].includes(b.textContent))) b.click();
+	assert.deepStrictEqual(p.calls, []);
+	assert(p.card().textContent.includes("Nothing was started. If you did press the button, press it once more."));
+});
+test("a plugin's name is never read as HTML", () => {
+	const p = page();
+	p.run(steam({ name: "<img src=x>" }));
+	assert.strictEqual(p.card().querySelector("img"), null);
+	assert(p.button("Turn off <img src=x>"));
 });

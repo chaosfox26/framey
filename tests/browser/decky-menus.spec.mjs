@@ -27,7 +27,7 @@ async function prepare(page) {
 		const R = window.view.React,
 			h = R.createElement;
 		window.menus = window.makeMenus({
-			document,
+			page: () => document,
 			React: R,
 			ReactDOM: window.view.ReactDOM,
 			onUnsupported: name => window.missing.push(name),

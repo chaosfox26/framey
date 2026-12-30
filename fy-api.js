@@ -545,7 +545,13 @@
 				if (compatibilityClient && compatibilityGeneration === provider.generation) return compatibilityClient;
 				if (compatibilityClient) compatibilityDispose();
 				const generation = provider.generation;
-				const allowed = new Set(["decky_code_issue", "decky_code_touch", "decky_code_revoke", "decky_icon"]);
+				const allowed = new Set([
+					"decky_code_issue",
+					"decky_code_touch",
+					"decky_code_revoke",
+					"decky_icon",
+					"decky_room",
+				]);
 				const request = (method, arg) =>
 					allowed.has(method) ? rpc(method, { ...(arg || {}), pid: key }) : NativePromise.reject(compatibilityError());
 				const client = provider.attach({
@@ -554,8 +560,10 @@
 					alive: () => alive() && manager.current(generation),
 					current: () => manager.current(generation),
 					request,
+					rooms: true,
 					cleanupRequest(method, arg) {
-						if (method === "decky_code_revoke") io.post(method, { ...(arg || {}), pid: key });
+						if (method === "decky_code_revoke" || method === "decky_room")
+							io.post(method, { ...(arg || {}), pid: key });
 					},
 					/* A page that breaks after it opened: `render` has long succeeded, so nobody else would hear of it. */
 					broke(why) {

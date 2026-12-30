@@ -14,9 +14,9 @@ import steam_standin as standin  # noqa: E402
 import rooms_case as watched  # noqa: E402
 
 ROUNDS = int(os.environ.get("FRAMEY_ROUNDS", 50))
-MB = 1 << 20
 # Leaves everything behind that a careless plugin leaves: a timer, a listener on its window, a lent function that Steam
-# keeps, a part in Steam's page and 100 kB of its own.
+# keeps, a part in Steam's page and 100 kB of its own. It has also looked at every game, listens to Steam, which keeps
+# the listener, and waits for an answer that never comes.
 CARELESS = (
     watched.HEAD
     + """
@@ -25,43 +25,27 @@ setInterval(() => mine.length, 1000);
 addEventListener('message', () => mine.length);
 const lent = parent.__frameyRooms.room(%s).lend(() => mine.length);
 (steam.kept ||= []).push(lent);
+appStore.allApps.filter(game => game.tags.length > mine.length);
+SteamClient.Apps.RegisterForNews(() => mine.length);
+appStore.GetNever().then(() => mine.length);
 function Panel() { const [n] = R.useState(mine.length); return h('button', { onClick: () => mine.pop() }, 'n' + n); }
 export default () => ({ content: h(Panel) });
 """
 )
 
 
+LIBRARY = """(() => {
+    const never = new Promise(() => {});
+    appStore.allApps = Array.from({ length: 2000 }, (_, n) => ({ appid: n, tags: [n] }));
+    appStore.GetNever = () => never;
+    SteamClient.Apps.RegisterForNews = fn => { (steam.kept ||= []).push(fn); return { unregister() {} }; };
+})()"""
+
+
 @unittest.skipIf(standin.missing(), "NOT RUN: " + standin.missing())
 class Memory(watched.RoomsCase):
-    async def measured(self):
-        """Steam's page after everything that can go has gone: MB of objects, frames, documents."""
-        host = self.steam.host()
-        page = next(
-            p
-            for p in await host.tabs()
-            if self.steam.is_page(p) and p["title"] == "SharedJSContext"
-        )
-        ws = await host.WS.open(page["webSocketDebuggerUrl"])
-        said = {}
-        try:
-            for number, method in enumerate(
-                (
-                    "HeapProfiler.collectGarbage",
-                    "HeapProfiler.collectGarbage",
-                    "Runtime.getHeapUsage",
-                    "Memory.getDOMCounters",
-                )
-            ):
-                await ws.send({"id": number, "method": method})
-                while (reply := json.loads(await ws.recv())).get("id") != number:
-                    pass
-                said.update(reply["result"])
-        finally:
-            ws.abort()
-        frames = await self.ask("document.querySelectorAll('iframe').length")
-        return said["usedSize"] / MB, frames, said["documents"]
-
     async def test_twenty_plugins_on_and_off_fifty_times(self):
+        await self.ask(LIBRARY)
         await self.on("stays", watched.CALM)
         names = ["plugin-%d" % n for n in range(20)]
         rounds = {}

@@ -601,6 +601,37 @@ async def _dispatch(host, arg, operation):
     return result
 
 
+async def for_room(host, pid, text=None):
+    """The address of this plugin's code for its room in Steam's page: `text`, or its own files if it has several. The
+    rooms' service asks, not a page, and it takes the address back with end_room(). Raises CodeError or ModuleError."""
+    state = _state(host)
+    if state.closed:
+        raise CodeError("service_closed")
+    if text is None:
+        plan = await asyncio.to_thread(_plan, *_manifest(host, pid))
+        files, hashes = await asyncio.to_thread(_read_graph, plan, True), plan.files
+    else:
+        files = {"dist/index.js": text.encode("utf-8", "surrogatepass")}
+        hashes = {path: hashlib.sha256(data).hexdigest() for path, data in files.items()}
+    await state.server.start()
+    given = state.server.issue_bytes(
+        "room-" + pid, files, hashes, stays=True, file_max=fy_code_http.MAX_PACKAGE_BYTES
+    )
+    return given["root"] + "dist/index.js"
+
+
+def end_room(host, pid, all_read=False):
+    """`all_read`: the room is open now. Then only a plugin of several files still needs them, for a later part."""
+    state, owner = _STATES.get(host), "room-" + pid
+    if state is None:
+        return
+    if all_read and any(
+        it["owner"] == owner and len(it["files"]) > 1 for it in state.server.packages.values()
+    ):
+        return
+    state.server.revoke_owner(owner)
+
+
 async def decky_code_issue(host, arg=None):
     return await _dispatch(host, arg, "issue")
 

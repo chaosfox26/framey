@@ -19,7 +19,7 @@ LENT = {
             "EVENT show_card draw_card attached send send_main call_core panel_overlay_url ui_name ui_sender "
             "capture_panel_state launcher_width start_surface_watches "
             "switch_panel_surface panel_session_lost ui_panel_visibility "
-            "panel_route_allowed ui_panel_route panel refresh sync_watches events_ready "
+            "panel_route_allowed ui_panel_route panel refresh sync_watches events_ready tell_page "
             "flush event_context emit_all notify_page progress badge_n push_badge"
         ),
         "fy_session": (
@@ -100,6 +100,7 @@ REQUIRED = {
         "ended",
         "starting",
         "breaks",
+        "whom",
         "tell",
         "on_icon",
     ),
@@ -140,7 +141,8 @@ REQUIRED = {
     "fy_maint": ("background", "check_all"),
     "fy_targets": ("target_add", "target_remove", "get"),
     "fy_dev": ("get", "shutdown"),
-    "fy_doubt": ("could_help", "pressed"),
+    "fy_doubt": ("could_help", "pressed", "about_steam"),
+    "fy_steam_error": ("look", "loaded_again", "card", "act", "say_removed"),
     "fy_home_net": ("Home", "Unknown", "NoWay", "of_a_home"),
     "fy_home_search": ("search",),
     "fy_devices": ("of", "Refused", "place_ok"),

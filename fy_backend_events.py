@@ -18,10 +18,14 @@ class EventHub:
         self._queues, self._dropped, self._rate, self._bytes = {}, {}, {}, {}
         self._seq = itertools.count()
         self._size = 0
+        self._told = False  # Somebody was told that events wait, and has not looked since.
 
-    def pending(self):
-        """How many events are waiting to be delivered."""
-        return self._size
+    def _of(self, only, but):
+        return [p for p in self._queues if (only is None or p in only) and p not in but]
+
+    def pending(self, only=None, but=()):
+        """How many events are waiting to be delivered, of all plugins or `only` of these, and of none in `but`."""
+        return sum(len(self._queues[p]) for p in self._of(only, but))
 
     def put(self, pid, name, payload, dropped=0):
         if not isinstance(dropped, int) or isinstance(dropped, bool) or dropped < 0:
@@ -48,19 +52,21 @@ class EventHub:
             self._size -= 1
             self._dropped[pid] = self._dropped.get(pid, 0) + 1
         self._bytes[pid] = held
-        was_empty = self._size == 0
         kept = text if len(text) > LONG else payload
         queue.append((next(self._seq), name, kept, len(text)))
         self._size += 1
-        if was_empty:
+        if not self._told:
+            self._told = True
             self.notify()
         return True
 
-    def take(self, limit=10):
-        out = []
-        while len(out) < limit and self._size:
+    def take(self, limit=10, only=None, but=()):
+        """The oldest ones first, of the same plugins as in pending()."""
+        out, self._told = [], False
+        while len(out) < limit and self.pending(only, but):
             pid = min(
-                (p for p, q in self._queues.items() if q), key=lambda p: self._queues[p][0][0]
+                (p for p in self._of(only, but) if self._queues[p]),
+                key=lambda p: self._queues[p][0][0],
             )
             _, name, payload, size = self._queues[pid].popleft()
             if size > LONG:
@@ -79,7 +85,13 @@ class EventHub:
             )
         return out
 
-    def clear(self, pid=None):
+    def clear(self, pid=None, keep=()):
+        """Of one plugin, or of all but those to `keep`."""
+        self._told = False
+        if pid is None and keep:
+            for it in {*self._queues, *self._dropped, *self._rate} - {*keep}:
+                self.clear(it)
+            return
         if pid is None:
             self._queues.clear()
             self._dropped.clear()

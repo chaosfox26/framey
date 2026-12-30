@@ -7,25 +7,14 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import steam_standin as standin  # noqa: E402
+from decky_runtime.steam import page_code  # noqa: E402
 
-STEAM = Path(__file__).resolve().parents[1] / "decky_runtime/steam"
-CODE = "\n".join(
-    (STEAM / name).read_text(encoding="utf-8")
-    for name in ("layout.js", "room-guards.js", "room.js", "room-host.js")
-)
-TABLE = (STEAM / "layout-table.json").read_text(encoding="utf-8")
 WAIT = "await new Promise(done => setTimeout(done, %d));"
 
 
-def install(service, more="{}"):
-    return "(() => { %s\nreturn installFrameyRooms(%s, %s, %s); })()" % (
-        CODE,
-        json.dumps(service),
-        TABLE,
-        more,
-    )
+install = page_code.install
 
 
 def plugin(body, head=""):
@@ -65,7 +54,8 @@ class Rooms(unittest.TestCase):
         )
 
     def js(self, body, limit=10):
-        return self.steam.ask("(async () => { %s })()" % body, limit)
+        drawn = "const drawn = spot => spot.querySelector('iframe').contentDocument.querySelector('main');"
+        return self.steam.ask("(async () => { %s %s })()" % (drawn, body), limit)
 
     def note(self, name):
         return next(r for r in self.steam.ask("__frameyRooms.state()")["rooms"] if r["id"] == name)
@@ -82,9 +72,9 @@ class Rooms(unittest.TestCase):
         text = self.js(
             "window.spot = document.body.appendChild(document.createElement('div')); __frameyRooms.show('panel', spot);"
             + WAIT % 200
-            + "spot.querySelector('button').click();"
+            + "drawn(spot).querySelector('button').click();"
             + WAIT % 200
-            + "return spot.textContent;"
+            + "return drawn(spot).textContent;"
         )
         self.assertEqual(text, "pressed 1")
         self.assertTrue(
@@ -305,7 +295,7 @@ class Rooms(unittest.TestCase):
             for (const stage of ['undo', 'redraw', 'listeners', 'line']) room.whenClosing(stage, () => { steam.said.push(stage); lent(); throw new Error(stage); });
             const spot = document.body.appendChild(document.createElement('div')); __frameyRooms.show('order', spot);"""
             + WAIT % 200
-            + """spot.querySelector('input').focus();
+            + """drawn(spot).querySelector('input').focus();
             await __frameyRooms.close('order'); lent(); spot.remove(); return [steam.said, document.querySelectorAll('iframe').length, room.state(), room.held()];"""
         )
         self.assertEqual(

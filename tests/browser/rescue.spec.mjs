@@ -129,3 +129,70 @@ for (const width of [800, 540])
 			expect(await card.evaluate(look)).toEqual([]);
 			await shot("first-question");
 		});
+
+/* An error of Steam's own. The longest name, in the smallest window that Framey is made for and in Steam's own. */
+const LONG = "Wide Words About Weather And World Maps!";
+const ABOUT = {
+	...CARD,
+	previous: false,
+	doubt: true,
+	plain: true,
+	problem: `A plugin may be the cause. Framey cannot tell which one. Only ${LONG} has changed lately.`,
+	steam: { title: "Steam ran into an error", name: LONG, done: "", over: false },
+};
+for (const [width, height] of [
+	[582, 460],
+	[1281, 720],
+])
+	test(`the card about an error of Steam's fits ${width} x ${height}, also while it asks`, async ({ page }) => {
+		await open(page, "require");
+		await page.setViewportSize({ width, height });
+		await page.evaluate(source + "(" + JSON.stringify({ ...ABOUT, mark: "second" }) + ")");
+		const fits = async (name, count) => {
+			const card = await page.locator("#framey-rescue").boundingBox();
+			expect(card.x >= 0 && card.y >= 0 && card.x + card.width <= width && card.y + card.height <= height, name).toBe(
+				true,
+			);
+			const shown = page.locator("#framey-rescue button:visible");
+			expect(await shown.count()).toBe(count);
+			for (const each of await shown.all()) {
+				const box = await each.boundingBox();
+				expect(box.height).toBeGreaterThanOrEqual(48);
+				expect(box.x >= card.x && box.x + box.width <= card.x + card.width, await each.textContent()).toBe(true);
+				expect(await each.evaluate(e => e.scrollWidth <= e.clientWidth), "its words are not cut off").toBe(true);
+			}
+			if (process.env.FRAMEY_SHOTS)
+				await page.screenshot({ path: `${process.env.FRAMEY_SHOTS}/steam-error-${width}-${name}.png` });
+		};
+		await fits("first", 5);
+		await page.getByRole("button", { name: "Remove it" }).click();
+		await expect(page.getByRole("status")).toContainText("Its settings are kept.");
+		await fits("question", 2);
+		expect(calls).toEqual([]);
+		await page.getByRole("button", { name: "Remove", exact: true }).click();
+		await expect.poll(() => calls.map(c => c.method)).toEqual(["suspect_remove"]);
+	});
+
+test("the card that names nobody fits 582 x 460 with three long names", async ({ page }) => {
+	await open(page, "require");
+	await page.setViewportSize({ width: 582, height: 460 });
+	const problem = `A plugin may be the cause. Framey cannot tell which one: ${LONG}, ${LONG}, ${LONG} and 12 more.`;
+	const steam = { ...ABOUT.steam, name: "" };
+	await page.evaluate(source + "(" + JSON.stringify({ ...ABOUT, problem, steam, mark: "second" }) + ")");
+	const card = await page.locator("#framey-rescue").boundingBox();
+	expect(card.y >= 0 && card.y + card.height <= 460).toBe(true);
+	await expect(page.locator("#framey-rescue button:visible")).toHaveText([
+		"Start without plugins",
+		"Try again",
+		"Later",
+	]);
+});
+
+test("only a person's press counts on the card about an error of Steam's", async ({ page }) => {
+	await open(page, "auto");
+	await page.evaluate(source + "(" + JSON.stringify({ ...ABOUT, trusted: "auto", mark: "second" }) + ")");
+	await page.getByRole("button", { name: /^Turn off/ }).evaluate(e => e.click());
+	expect(calls).toEqual([]);
+	await page.getByRole("button", { name: /^Turn off/ }).click();
+	await expect.poll(() => calls.map(c => c.method)).toEqual(["suspect_off"]);
+});

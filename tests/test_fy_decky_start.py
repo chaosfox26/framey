@@ -21,6 +21,9 @@ class DeckyStartTests(unittest.IsolatedAsyncioTestCase):
             allowed=lambda host, meta: True,
             waits=lambda host, meta: False,
             look_again=self.look_again,
+            leave=self.look_again,
+            follow=self.look_again,
+            in_steam=lambda host: [],
             status=lambda host: {"enabled": True},
             invalidate=lambda host, pid=None: None,
         )
@@ -35,7 +38,7 @@ class DeckyStartTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.fy.LIVE.clear)
 
     async def look_again(self, host, pid=None):
-        """Nothing waits for an answer here."""
+        """Nothing waits for an answer here, and nothing runs inside Steam."""
 
     def decky(self, pid, main="1"):
         self.loader.plugin(pid, {"decky_compat": {"profile": 1}}, main=main)

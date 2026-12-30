@@ -135,6 +135,17 @@ def needs_streams(source, report, profile):
     return address + "data/" in source or any(address + path in source for path in left_out)
 
 
+def descriptor(main):
+    """What main_source() wrote into a plugin's main.js about the plugin. ValueError if it is not such a file."""
+    _, found, rest = main.partition("frameyApi.compat.mount(container, ")
+    if not found:
+        raise ValueError("not one of Framey's")
+    value = json.JSONDecoder().raw_decode(rest)[0]
+    if not isinstance(value, dict) or value.get("v") != 1:
+        raise ValueError("not one of Framey's")
+    return value
+
+
 def main_source(files, report, assets, streams=False):
     source = files["dist/index.js"].decode("utf-8")
     descriptor = {

@@ -16,7 +16,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import steam_standin as standin  # noqa: E402
 from decky_runtime import runtime  # noqa: E402
 from decky_runtime.steam import answers, health, line, ready, rooms, words  # noqa: E402
 
@@ -396,7 +397,7 @@ class Refusals(unittest.IsolatedAsyncioTestCase):
             self.dialled += 1
             return []
 
-        host = types.SimpleNamespace(
+        host = standin.Host(
             CONF=Path(folder.name) / "framey.json",
             safe=lambda: False,
             MODS={},
@@ -484,7 +485,9 @@ class TheWayIn(unittest.IsolatedAsyncioTestCase):
         done = await asyncio.create_subprocess_exec(
             sys.executable, "-B", "-c", code, cwd=ROOT, stdout=asyncio.subprocess.PIPE
         )
-        self.assertEqual((await done.communicate())[0].decode().strip(), "['decky_runtime.steam.ready']")
+        self.assertEqual(
+            (await done.communicate())[0].decode().strip(), "['decky_runtime.steam.ready']"
+        )
 
     async def test_the_end_of_decky_support_closes_the_rooms_and_goes_on_if_that_fails(self):
         mine = runtime.rooms(self.host)

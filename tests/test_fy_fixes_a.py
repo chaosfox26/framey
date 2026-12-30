@@ -172,7 +172,7 @@ class AuthorizationTests(Base):
 
         def spy(name, result=None):
             async def run(*a, **k):
-                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "steam_open", "steam_notify", "decky_icon", "home_state", "decky_code_issue", "decky_code_touch", "decky_code_revoke") else a[0] if name == "fetch" else a[1])
+                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "steam_open", "steam_notify", "decky_icon", "home_state", "decky_code_issue", "decky_code_touch", "decky_code_revoke", "decky_room") else a[0] if name == "fetch" else a[1])
                 return result
 
             return run
@@ -190,6 +190,7 @@ class AuthorizationTests(Base):
             ("steam_read", {"operation": "focus"}, mock.patch.dict(steam.METHODS, {"steam_read": spy("steam_read", {"ok": False, "available": False, "code": "target_unavailable"})})),
             ("steam_open", {"place": "library"}, mock.patch.dict(places.METHODS, {"steam_open": spy("steam_open", {"requested": True})})),
             ("steam_notify", {"title": "hello"}, mock.patch.dict(messages.METHODS, {"steam_notify": spy("steam_notify", {"requested": True})})),
+            ("decky_room", {"place": ""}, mock.patch.dict(manager.METHODS, {"decky_room": spy("decky_room", {"room": False})})),
             ("decky_icon", {}, mock.patch.dict(pictures.METHODS, {"decky_icon": spy("decky_icon", {"wanted": False})})),
             ("home_state", {"key": "lamp"}, mock.patch.dict(home.METHODS, {"home_state": spy("home_state", {"state": "missing"})})),
             ("decky_code_issue", {}, mock.patch.object(code, "decky_code_issue", spy("decky_code_issue", {"error": "unavailable", "code": "code_unavailable"}))),

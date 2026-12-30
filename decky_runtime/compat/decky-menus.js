@@ -4,11 +4,15 @@
  */
 const createFrameyDeckyMenus = function (options) {
 	"use strict";
-	const { document, React: R, ReactDOM, onUnsupported, onError, onChange } = options || {};
-	if (!document?.body || typeof R?.createElement !== "function" || typeof ReactDOM?.createRoot !== "function")
-		throw new TypeError("Framey menus require a document and the independent view runtime");
-	const realm = document.defaultView,
-		h = R.createElement,
+	/* page(): the document the plugin is drawn in now, or null while none is open. */
+	const { page, React: R, ReactDOM, onUnsupported, onError, onChange } = options || {};
+	if (
+		typeof page !== "function" ||
+		typeof R?.createElement !== "function" ||
+		typeof ReactDOM?.createRoot !== "function"
+	)
+		throw new TypeError("Framey menus require a page and the independent view runtime");
+	const h = R.createElement,
 		Context = R.createContext(null),
 		GroupOff = R.createContext(false),
 		unavailable = new Set();
@@ -64,9 +68,9 @@ const createFrameyDeckyMenus = function (options) {
 		if (element.ref != null) unsupported("element");
 	}
 	function anchorNode(parent) {
-		if (parent == null || parent === realm) return null;
+		if (parent == null || parent === page().defaultView) return null;
 		if (
-			parent.ownerDocument !== document ||
+			parent.ownerDocument !== page() ||
 			parent.nodeType !== 1 ||
 			!parent.isConnected ||
 			typeof parent.getBoundingClientRect !== "function"
@@ -181,8 +185,8 @@ const createFrameyDeckyMenus = function (options) {
 			props.children,
 		);
 	}
-	function installStyle() {
-		if (style) return;
+	function installStyle(document) {
+		if (style?.ownerDocument === document) return;
 		style = document.createElement("style");
 		style.setAttribute("data-framey-menu-style", "");
 		style.textContent = `
@@ -203,6 +207,7 @@ const createFrameyDeckyMenus = function (options) {
 	}
 	function position(record) {
 		if (!record.open) return;
+		const realm = record.container.ownerDocument.defaultView;
 		const width = realm.innerWidth,
 			height = realm.innerHeight,
 			margin = 8;
@@ -232,7 +237,9 @@ const createFrameyDeckyMenus = function (options) {
 			return;
 		}
 		if (record.anchor) anchorNode(record.anchor);
-		installStyle();
+		const document = page(),
+			realm = document.defaultView;
+		installStyle(document);
 		const container = document.createElement("div");
 		container.setAttribute("data-framey-menu-root", "");
 		container.style.left = "8px";
@@ -330,12 +337,13 @@ const createFrameyDeckyMenus = function (options) {
 	}
 	function showContextMenu(element, parent, creationOptions = {}) {
 		active();
+		if (!page()) unsupported("closedPage");
 		validate(element);
 		if (!creationOptions || typeof creationOptions !== "object" || Array.isArray(creationOptions))
 			unsupported("options");
 		for (const key of Object.keys(creationOptions)) unsupported("options." + key);
 		const anchor = anchorNode(parent),
-			returnFocus = anchor || document.activeElement,
+			returnFocus = anchor || page().activeElement,
 			owner = returnFocus?.closest?.("dialog") || null;
 		if (owner && !owner.open) unsupported("anchor.closedDialog");
 		close(current, false);

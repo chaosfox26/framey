@@ -35,6 +35,8 @@ function fixture(t) {
 		createFrameyDeckyNavigation() {},
 		createFrameyDeckyMenus() {},
 		createFrameyDeckySidebar() {},
+		FRAMEY_DECKY_ROOMS: false,
+		createFrameyDeckyNotice: require(path.join(ROOT, "decky_runtime/compat/decky-notice.js")).createFrameyDeckyNotice,
 		createFrameyDeckyModules() {},
 		createFrameyDeckyAssets: (name, map) => ({ name, map }),
 		createFrameyDeckyStore: c => ({ generation: c.generation }),

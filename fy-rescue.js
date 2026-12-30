@@ -46,7 +46,8 @@
 	card.id = ID;
 	card.dataset.mark = typeof fyCall === "function" ? options.mark : "";
 	card.setAttribute("role", "alertdialog");
-	const title = options.doubt ? "Framey does not react?" : "Framey needs a repair";
+	const steam = options.steam; // An error of Steam's own, and perhaps the plugin that is named for it.
+	const title = steam ? steam.title : options.doubt ? "Framey does not react?" : "Framey needs a repair";
 	card.setAttribute("aria-label", title);
 	card.style.cssText =
 		"position:fixed;left:50%;bottom:min(96px,8vh);transform:translateX(-50%);z-index:2147483647;width:520px;max-width:92vw;box-sizing:border-box;padding:24px;border-radius:22px;background:#0e0e1c;border:1px solid #39405c;" +
@@ -92,18 +93,53 @@
 			);
 			status.textContent = text;
 		});
-	/* Only a person may do this one, so a press made by a script never counts, not even before the first real one. */
-	const plain = css =>
+	/* Only a person may do these, so a press made by a script never counts, not even before the first real one. */
+	const byHand = (row, name, css, method, arg, text) =>
 		offer(
-			buttons,
-			"Start without plugins",
+			row,
+			name,
 			css,
-			"start_plain",
-			"true",
-			"Framey starts again, without plugins.",
+			method,
+			arg,
+			text,
 			event => options.trusted === "off" || event.isTrusted === true,
 			"press it once more.",
 		);
+	const plain = css =>
+		byHand(buttons, "Start without plugins", css, "start_plain", "true", "Framey starts again, without plugins.");
+	/* A question has buttons of its own, made now and only shown later: a press must not make new ones with functions
+	   that another script may have replaced since. */
+	const ask = words => {
+		buttons.style.display = words ? "none" : "";
+		question.style.display = words ? "" : "none";
+		status.textContent = words;
+	};
+	const cancel = () => add(question, "button", "Cancel", QUIET).addEventListener("click", () => ask(""));
+	const later = (name, css) =>
+		add(buttons, "button", name, css).addEventListener("click", () => {
+			window.FYRescueLater = options.problem;
+			card.remove();
+		});
+	const show = () => void (document.body || document.documentElement).appendChild(card);
+	if (steam) {
+		const named = steam.name && !steam.done;
+		if (steam.over) later("Done", FILLED);
+		else {
+			if (named) byHand(buttons, "Turn off " + steam.name, FILLED, "suspect_off", "null", "Turning it off.");
+			else if (options.plain) plain(FILLED);
+			byHand(buttons, "Try again", QUIET, "steam_again", "null", "Trying again.");
+		}
+		if (steam.name && steam.done !== "removed") {
+			/* The name is in the question. On this button too, a long one would make the card too tall for a small window. */
+			const remove = () => ask("Remove " + steam.name + "? Its settings are kept.");
+			add(buttons, "button", "Remove it", QUIET).addEventListener("click", remove);
+			byHand(question, "Remove", QUIET, "suspect_remove", "null", "Removing it.");
+			cancel();
+		}
+		if (named && options.plain) plain(QUIET);
+		if (!steam.over) later("Later", QUIET);
+		return show();
+	}
 	if (options.doubt && options.plain) plain(FILLED);
 	const GOING = "Going back. Framey restarts by itself when it is done.";
 	offer(
@@ -116,25 +152,15 @@
 	);
 	if (options.previous && !options.doubt) offer(buttons, "Use previous version", QUIET, "loader_roll", "null", GOING);
 	else if (options.first && !options.doubt) {
-		/* Its question has buttons of its own, made now and only shown later: a press must not make new ones with
-		   functions that another script may have replaced since. */
-		const ask = words => {
-			buttons.style.display = words ? "none" : "";
-			question.style.display = words ? "" : "none";
-			status.textContent = words;
-		};
 		const WORDS =
 			"In Framey " +
 			options.first +
 			" your plugins and settings stay. It has no safe mode: plugins kept off that way run again. Plugins for the new Framey do not work there, nor does the page of the new Fan Control: the fan keeps the profile it has. Only the Framey App brings the new Framey back.";
 		add(buttons, "button", "Use Framey " + options.first, QUIET).addEventListener("click", () => ask(WORDS));
 		offer(question, "Go back", QUIET, "loader_first", "null", GOING);
-		add(question, "button", "Cancel", QUIET).addEventListener("click", () => ask(""));
+		cancel();
 	}
 	if (options.plain && !options.doubt) plain(QUIET);
-	add(buttons, "button", "Later", QUIET).addEventListener("click", () => {
-		window.FYRescueLater = options.problem;
-		card.remove();
-	});
-	(document.body || document.documentElement).appendChild(card);
+	later("Later", QUIET);
+	show();
 });

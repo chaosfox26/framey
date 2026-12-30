@@ -74,6 +74,10 @@ async def _switch(state, record):
     before = state.data["installed"], state.data["previous"]
     wanted = state.data["enabled"]
     if wanted:
+        ticket = state.data["generation"]
+        # Before the fence, while plugins inside Steam can still save.
+        await fy_decky_runtime.leave(state.host())
+        state.check(ticket)  # Perhaps it was switched off meanwhile.
         state.phase = "enabling"
         try:
             try:

@@ -3,9 +3,9 @@
  * pointed at shows a small button, which lists its actions by name. Escape is the B button, the
  * arrow keys are the direction pad, and focus is focus. */
 const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, listensTo, onError }) {
-	const doc = realm.document,
-		h = R.createElement,
+	const h = R.createElement,
 		SIZE = 48; // What Framey asks of every target for the pointer.
+	let doc = null; // The page that is open now.
 	/* Steam's number for each button, the handlers that wait for it, and its name when the plugin gives none. */
 	const BUTTONS = [
 		{ number: 3, handlers: ["onSecondaryButton"], words: "onSecondaryActionDescription", name: "X button" },
@@ -263,9 +263,13 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 			openActions(nearest.node, nearest.node === target ? more : nearest.node);
 		});
 	};
-	start();
-
 	return Object.freeze({
+		/* The plugin is drawn in this page from now on. */
+		open(page) {
+			doc = page;
+			more = target = null;
+			start();
+		},
 		/* Whether this handler for a controller is called here. A button that nobody names cannot be offered. */
 		hears: (name, p) =>
 			name === "onButtonDown"

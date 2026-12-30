@@ -48,11 +48,6 @@ const createFrameyDeckyProvider = function () {
 			"not_owned",
 			"bad_response",
 		]);
-		const WAITING = {
-			starting: "This plugin is starting. That can take a few seconds.",
-			waiting: "Waiting for this plugin to answer.",
-			ready: "",
-		};
 		const codeError = code => Object.assign(new Error(code), { code });
 		const codeFailure = error => codeError(error && CODE_FAILURES.has(error.code) ? error.code : "code_unavailable");
 		const codeSnapshot = lease => Object.freeze({ root: lease.root, entry: lease.entry, token: lease.token, ttl: 600 });
@@ -267,22 +262,20 @@ const createFrameyDeckyProvider = function () {
 			const epoch = ++mountEpoch;
 			host?.dispose();
 			host = null;
-			const document = container.ownerDocument;
-			const notice = document.createElement("div"),
-				surface = document.createElement("div");
-			container.style.cssText += ";display:flex;flex-direction:column;min-height:0;gap:8px";
-			notice.style.cssText = "font:14px sans-serif;color:#a9a9bd;flex:none;display:none";
-			surface.style.cssText = "flex:1;min-height:0";
-			container.replaceChildren(notice, surface);
-			let about = "",
-				waiting = "",
-				opened = false,
-				broken = false;
-			const say = () => {
-				if (!alive() || epoch !== mountEpoch) return;
-				notice.textContent = broken ? about : waiting || about; // After a break nobody takes the waiting words back.
-				notice.style.display = notice.textContent ? "" : "none"; // A plugin that works needs no words.
-			};
+			if (FRAMEY_DECKY_ROOMS && context.rooms === true) {
+				const inSteam = createFrameyDeckyPlace(context, container);
+				host = inSteam;
+				if (await inSteam.open()) return Object.freeze({ status: inSteam.status, dispose: inSteam.dispose });
+				inSteam.dispose();
+				if (!alive() || epoch !== mountEpoch) throw disposed();
+				host = null;
+			}
+			const notice = createFrameyDeckyNotice({
+					current: () => alive() && epoch === mountEpoch,
+					opened: () => context.opened?.(),
+					broke: why => context.broke?.(why), // A Framey from before has neither.
+				}),
+				surface = notice.open(container);
 			const owned = createFrameyDeckyHost(api, {
 				name: descriptor.name,
 				apiVersion: descriptor.apiVersion,
@@ -299,36 +292,8 @@ const createFrameyDeckyProvider = function () {
 				...(descriptor.assets && Object.keys(descriptor.assets).length
 					? { assets: createFrameyDeckyAssets(descriptor.name, descriptor.assets) }
 					: {}),
-				onStatus(state) {
-					const mine = alive() && epoch === mountEpoch;
-					if (state.panel === "mounted" && !opened) {
-						opened = true;
-						if (mine) context.opened?.();
-					}
-					/* The list of plugins and Framey's log say it too, with the reason. A Framey from before has no `broke`. */
-					if (state.panel === "failed" && !broken) {
-						broken = true;
-						if (mine) context.broke?.(state.failure || "Its page could not be drawn");
-					}
-					const unavailable = state.unsupported.some(name => name !== "layout.overflow"),
-						overflow = state.unsupported.includes("layout.overflow");
-					about =
-						broken && opened
-							? "This page stopped working. Leave it and open it again."
-							: broken
-								? "This page did not open."
-								: [
-										unavailable && "Part of this plugin may not work in Framey.",
-										overflow && "Scroll to see everything.",
-									]
-										.filter(Boolean)
-										.join(" ");
-					say();
-				},
-				onBackend(state, why) {
-					waiting = WAITING[state] ?? why;
-					say();
-				},
+				onStatus: notice.onStatus,
+				onBackend: notice.onBackend,
 			});
 			host = owned;
 			try {

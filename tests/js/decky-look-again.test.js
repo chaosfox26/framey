@@ -6,6 +6,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { JSDOM } = require(path.join(process.env.FRAMEY_JSDOM || "", "node_modules/jsdom"));
 const { createFrameyDeckyProvider } = require("../../decky_runtime/client.js");
+const { createFrameyDeckyNotice } = require("../../decky_runtime/compat/decky-notice.js");
+globalThis.FRAMEY_DECKY_ROOMS = false; // Put before it by runtime.py.
 const { packages } = require("../../decky_runtime/compat/reviewed.json");
 const { RENDERERS, openPlugin, panel } = require("./decky-renderers.cjs");
 
@@ -17,6 +19,7 @@ async function given(t) {
 	let options;
 	for (const name of ["ViewRuntime", "DeckyNavigation", "DeckyMenus", "DeckySidebar"])
 		globalThis["createFramey" + name] = () => {};
+	globalThis.createFrameyDeckyNotice = createFrameyDeckyNotice;
 	globalThis.createFrameyDeckyHost = (api, all) => {
 		options = all;
 		return { load: async () => {}, status() {}, dispose() {} };

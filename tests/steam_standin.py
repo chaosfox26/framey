@@ -148,6 +148,12 @@ def _server(files, foreign):
     return server
 
 
+class Host(types.SimpleNamespace):
+    """Like Framey's own host: each one is itself, and may be the key of a list that forgets it."""
+
+    __hash__ = object.__hash__
+
+
 class StandIn:
     def __init__(self, shape="usual", port=0):
         self.files, self.plugins, self.wanted_port = pages(shape), {}, port
@@ -213,7 +219,7 @@ class StandIn:
 
     def host(self, **more):
         """The parts of Framey's host that a line to Steam's page needs, on this browser's port."""
-        host = types.SimpleNamespace(
+        host = Host(
             CDP=("127.0.0.1", self.port), log=lambda *words: None, cdp_owner_ok=lambda: True, **more
         )
         host.WS = type("WS", (fy_cdp.WS,), {"host": host})

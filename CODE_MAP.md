@@ -44,7 +44,7 @@ Steam's browser pages                       Your user account, one background se
 | `fy_switches.py` | The two switches a person may turn in the window: developer mode, and starting without plugins. | `fy_calls`, `fy_dev` |
 | `fy_state.py` | Reads, checks, saves and repairs `settings.json`. | `fy_plugins` |
 | `fy_cdp.py` | The link to Steam's pages: lists them, opens one, and checks that the port belongs to this user. | - |
-| `fy_session.py` | Looks after one Steam page: loads Framey into it, checks it is still there and passes on its requests. | `fy_access`, `fy_backends`, `fy_calls`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_iso`, `fy_jobs`, `fy_old_plugins`, `fy_plugins`, `fy_rescue`, `fy_startup`, `fy_surface`, `fy_way_in`, `fy_way_out` |
+| `fy_session.py` | Looks after one Steam page: loads Framey into it, checks it is still there and passes on its requests. | `fy_access`, `fy_backends`, `fy_calls`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_iso`, `fy_jobs`, `fy_old_plugins`, `fy_plugins`, `fy_rescue`, `fy_startup`, `fy_steam_error`, `fy_surface`, `fy_way_in`, `fy_way_out` |
 | `fy_frontend.py` | Puts together the scripts that Framey loads into Steam's pages. | `fy_access`, `fy_calls`, `fy_config`, `fy_decky_runtime`, `fy_old_plugins`, `fy_plugins`, `fy_session`, `fy_surface`, `fy_way_out` |
 | `fy_access.py` | Decides who may ask what, by the secret token each request carries. | `fy_backends`, `fy_cdp`, `fy_config`, `fy_decky_runtime`, `fy_files`, `fy_old_plugins`, `fy_platform`, `fy_plugins` |
 | `fy_calls.py` | Sends each request to the file that answers it, and lets only one change run at a time. | `framey`, `fy_access`, `fy_backends`, `fy_browser`, `fy_catalog`, `fy_config`, `fy_decky_runtime`, `fy_dev`, `fy_diag`, `fy_doubt`, `fy_file_install`, `fy_files`, `fy_frontend`, `fy_guest`, `fy_home_ask`, `fy_inside`, `fy_install`, `fy_jobs`, `fy_maint`, `fy_media`, `fy_net`, `fy_own`, `fy_panel`, `fy_pictures`, `fy_place`, `fy_plugins`, `fy_report`, `fy_rescue`, `fy_setup`, `fy_state`, `fy_steam`, `fy_steam_messages`, `fy_steam_places`, `fy_store`, `fy_surface`, `fy_switches`, `fy_targets`, `fy_try_build`, `fy_update_news`, `fy_updates`, `fy_way_in` |
@@ -54,11 +54,12 @@ Steam's browser pages                       Your user account, one background se
 
 | File | Job | Uses |
 |---|---|---|
-| `fy_rescue.py` | The repair card: says in Steam why Framey's window cannot open, and offers a way back. | `fy_calls`, `fy_doubt`, `fy_surface` |
+| `fy_rescue.py` | The repair card: says in Steam why Framey's window cannot open, and offers a way back. | `fy_calls`, `fy_doubt`, `fy_steam_error`, `fy_surface` |
 | `fy_doubt.py` | Notices that somebody presses Framey's icon again and again, and offers to start without plugins. | `fy_access`, `fy_calls`, `fy_config`, `fy_plugins`, `fy_surface`, `fy_switches` |
 | `fy-rescue.js` | Draws that card. | loaded on its own |
 | `fy_way_in.py` | Keeps one visible way to open Framey when a part of Steam it used is gone. | `fy_panel`, `fy_platform`, `fy_surface` |
 | `fy_way_out.py` | Notices that Steam's page breaks again and again once plugins run, and starts without them. | `fy_config`, `fy_platform`, `fy_plugins`, `fy_store`, `fy_surface`, `fy_switches` |
+| `fy_steam_error.py` | Notices that Steam shows an error of its own while plugins have code in that page, and offers a way out. | `fy_access`, `fy_calls`, `fy_config`, `fy_doubt`, `fy_platform`, `fy_plugins`, `fy_store`, `fy_surface`, `fy_way_out` |
 | `fy_unfinished_install.py` | Finishes at the next start what a power cut left half done. | `fy_surface` |
 | `fy_app_lock.py` | The lock that the Framey App holds while it changes files here, so the two never do it at once. Framey works without this part, but then deletes no older copy. | - |
 | `fy_from_first.py` | The released Framey 1.0.1, for people who want back what they had before the new Framey. | - |
@@ -71,7 +72,7 @@ Steam's browser pages                       Your user account, one background se
 |---|---|---|
 | `fy_panel.py` | Decides where Framey's window goes and moves it. | `fy_config`, `fy_overlay`, `fy_overlay_browser`, `fy_overlay_helper`, `fy_panel_trouble`, `fy_platform` |
 | `fy_panel_trouble.py` | Decides when to stop trying the separate window and open inside Steam instead, and says why. | `fy_platform` |
-| `fy_surface.py` | Knows which window shows Framey now, and sends it messages. | `fy_access`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_guest`, `fy_plugins`, `fy_rescue`, `fy_session`, `fy_unfinished_install`, `fy_way_out` |
+| `fy_surface.py` | Knows which window shows Framey now, and sends it messages. | `fy_access`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_guest`, `fy_plugins`, `fy_rescue`, `fy_session`, `fy_steam_error`, `fy_unfinished_install`, `fy_way_out` |
 | `fy_overlay.py` | The SteamVR calls for Framey's own window. | `fy_platform` |
 | `fy_overlay_helper.py` | Runs those calls in a small process of its own, so a SteamVR crash cannot take Framey down. | `fy_overlay` |
 | `fy_overlay_browser.py` | Opens, shows, hides and closes the browser page behind that window. | `fy_cdp`, `fy_platform` |
@@ -274,7 +275,7 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `fy_decky_rules.py` | Says whether the files, records and saved state of Decky support are sound. | - |
 | `fy_decky_update.py` | Moves it to a newer version, or back to the one before. | `fy_decky_rules`, `fy_decky_runtime`, `fy_pkg` |
 | `decky_runtime/__init__.py` | Marks the folder as a package. Starts nothing. | - |
-| `decky_runtime/runtime.py` | The one way in to everything below. | `decky_runtime/catalog`, `decky_runtime/code`, `decky_runtime/compat`, `decky_runtime/renewal`, `decky_runtime/stand_ins`, `decky_runtime/steam`, `decky_runtime/steam.rooms`, `fy_access`, `fy_catalog`, `fy_decky_runtime`, `fy_plugins` |
+| `decky_runtime/runtime.py` | The one way in to everything below. | `decky_runtime/catalog`, `decky_runtime/code`, `decky_runtime/compat`, `decky_runtime/renewal`, `decky_runtime/stand_ins`, `decky_runtime/steam`, `decky_runtime/steam.rooms`, `fy_access`, `fy_catalog`, `fy_decky_runtime`, `fy_plugins`, `fy_surface` |
 | `decky_runtime/catalog.py` | Answers the Decky Store page: the list, looking inside a package, and starting an import. | `decky_runtime/compat`, `decky_runtime/feed`, `decky_runtime/install`, `decky_runtime/package`, `decky_runtime/runtime`, `decky_runtime/scripts`, `decky_runtime/update`, `fy_catalog`, `fy_net`, `fy_pkg`, `fy_store` |
 | `decky_runtime/feed.py` | Reads Decky's public list of plugins and checks it. | `fy_catalog` |
 | `decky_runtime/importer.py` | Turns a Decky package into a Framey plugin, keeping the original files. | `decky_runtime/catalog`, `decky_runtime/compat`, `decky_runtime/package`, `decky_runtime/scripts`, `decky_runtime/wrapper`, `fy_catalog`, `fy_pkg` |
@@ -301,7 +302,10 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/compat/decky_log.py` | Decky's logger, written to the plugin's Framey log. | - |
 | `decky_runtime/compat/decky_patches.py` | One fix for one exact version of one plugin. | - |
 | `decky_runtime/compat/decky-host.js` | Runs one Decky plugin's page and joins the parts below. | - |
-| `decky_runtime/compat/decky-frame.js` | The separate frame that page lives in, and cleaning up after it. | - |
+| `decky_runtime/compat/decky-frame.js` | The separate frame that page is drawn in, and its size. | - |
+| `decky_runtime/compat/decky-place.js` | The place in Framey's window for the panel of a plugin that runs inside Steam. | - |
+| `decky_runtime/compat/decky-notice.js` | The line above that page: that its helper is starting, that a part is missing, or that the page broke. Empty when all is well. | - |
+| `decky_runtime/compat/decky-world.js` | Ends what a plugin leaves running in its window: timers, listeners, observers, object addresses. | - |
 | `decky_runtime/compat/framey-view.js` | A small drawing engine that works like React. | - |
 | `decky_runtime/compat/decky-controls.js` | Framey's own versions of the buttons and fields that Decky plugins use. | - |
 | `decky_runtime/compat/decky-buttons.js` | Offers by name what a controller's X, Y, Menu and B buttons would do on a plugin's page. | - |
@@ -324,7 +328,7 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/compat/decky-assets.js` | Pictures packed in a plugin. | - |
 | `decky_runtime/steam/layout.js` | Knows Steam's present layout: finds the parts named in `layout-table.json` and tells renamed, doubled, missing and late ones apart. Only looks. | - |
 | `decky_runtime/steam/home.py` | Chooses where a Decky plugin runs: in a room inside Steam's page, or in Framey's window as before. | `steam/shown` |
-| `decky_runtime/steam/rooms.py` | The front door of plugins inside Steam's page: turns one on and off, asks first, brings them back after a restart, closes them all. | `fy_cdp`, `fy_config`, `fy_platform`, `steam/answers`, `steam/health`, `steam/home`, `steam/line`, `steam/ready`, `steam/whose`, `steam/words` |
+| `decky_runtime/steam/rooms.py` | The front door of plugins inside Steam's page: turns one on and off, asks first, brings them back after a restart, closes them all. | `fy_cdp`, `fy_config`, `fy_platform`, `steam/answers`, `steam/calls`, `steam/health`, `steam/home`, `steam/line`, `steam/page_code`, `steam/ready`, `steam/served`, `steam/whose`, `steam/words` |
 | `decky_runtime/steam/shown.py` | Which code is this? A yes counts for the code that was shown, not for the name it stands under. | - |
 | `decky_runtime/steam/ready.py` | The one switch: may plugins work inside Steam at all? Off for now. | - |
 | `decky_runtime/steam/health.py` | The watcher: notices a freeze of Steam's page and ends it. Stays five minutes after one. | `steam/line`, `steam/whose` |
@@ -333,10 +337,21 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/steam/answers.py` | Keeps on disk what a person said yes to and what went wrong. | `fy_store` |
 | `decky_runtime/steam/words.py` | Every sentence a person reads about plugins inside Steam, the first question included. | `steam/home` |
 | `decky_runtime/steam/room-host.js` | Keeps the rooms in Steam's page; removes the host of an older Framey. | - |
+| `decky_runtime/steam/page_code.py` | The script Framey puts into Steam's page with the first room: which files, in which order. | - |
+| `decky_runtime/steam/in_step.py` | Opens and closes rooms as plugins are turned on, off or loaded anew, and has panels shown in Framey's window. | `fy_access`, `fy_plugins`, `steam/rooms`, `steam/shown` |
+| `decky_runtime/steam/room-api.js` | Framey, as one room can reach it: helper, events, downloads, links, messages. | - |
+| `decky_runtime/steam/careful.js` | Draws what plugins changed on a page of Steam. A mistake of theirs stays in there: it finds whose it was and draws the piece without that plugin. | - |
+| `decky_runtime/steam/patch-list.js` | Changes functions of Steam for plugins, and undoes that for one plugin at a time. | - |
+| `decky_runtime/steam/page-changes.js` | One change in Steam's list of pages for a game's page, with all plugins behind it. | - |
+| `decky_runtime/steam/room-pages.js` | Both of these for one plugin, under the names it knows from Decky. Gone with its room. | - |
+| `decky_runtime/steam/find-parts.js` | Searches what Steam or a plugin has drawn, within limits. | - |
+| `decky_runtime/steam/calls.py` | The other end: answers rooms through the same gate as Framey's window, and passes events on. | `fy_access`, `fy_backends`, `fy_calls` |
+| `decky_runtime/steam/served.py` | Serves the code of a plugin to its room, and renews that while the room is open. | `fy_backends`, `fy_plugins`, `steam/code`, `steam/wrapper` |
 | `decky_runtime/steam/room.js` | One plugin's room: its hidden frame, its things, and the six stages of its removal. | - |
 | `decky_runtime/steam/room-guards.js` | A failing part vanishes alone; everything a plugin gave to Steam can be cut in one step. | - |
 | `decky_runtime/compat/decky-streams.js` | Tells a plugin's page where its large files are, before the page opens. | - |
 | `decky_runtime/compat/decky_streams.py` | Hands those files, and files from the internet, to the page piece by piece, inside the plugin's own helper. | - |
+| `decky_runtime/steam/steam-data.js` | A view of Steam's data for one room: reads at every depth, refuses changes in words, ends its listeners. | - |
 | `compat/decky-source.js` | A helper for makers who move their Decky plugin to Framey by hand. | - |
 
 ## Examples
@@ -396,6 +411,7 @@ Only the owner writes it. Everyone else asks the owner. The map check fails if a
 | Drawn icons of Decky plugins | `fy_pictures.py` | `~/.local/state/framey/.decky-icons` |
 | Answers from GitHub about projects | `fy_maint.py` | `~/.config/framey/maint.json` |
 | How often Steam's page broke lately, and which plugins ran well before | `fy_way_out.py` | `~/.config/framey/steam-page.json` |
+| Which plugins the card in Steam removed, until Framey's window has said it | `fy_steam_error.py` | `~/.config/framey/removed-by-card.json` |
 | Whether Decky support is on, and which copy | `fy_decky_manager.py` | `~/.config/framey/decky-runtime.json` |
 | Saved Decky listing | `decky_runtime/catalog.py` | `~/.config/framey/decky-catalog.json` |
 | A plugin's log | `fy_store.py` | `~/.local/state/framey/<id>/plugin.log` |

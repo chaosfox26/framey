@@ -38,18 +38,40 @@ function Switch({ children }) {
 	return React.Children.toArray(children).find(x => matching(now.pathname, x.props.path)) ?? null;
 }
 const Route = ({ children }) => children;
-/* Steam's list for a game page. A plugin may put its own part between "Play" and "Notes". */
-function GamePage() {
-	const [, again] = React.useReducer(n => n + 1, 0);
+/* A game's page, in the layers that Steam's has: the list of pages, a part that looks the game up and calls renderFunc,
+ * a part that remembers what it drew, and in it the box with the header and the body. A plugin may put its own part
+ * between "Play" and "Notes". `steam.begun` counts how often the body began from nothing. With `steam.slow` the game is
+ * looked up for that many ms first, and with `steam.keeps` the list of pages is not made anew at each turn. */
+const Head = () => e("b", null, "Play ");
+const Focus = ({ className, children }) => e("div", { className, style: { display: "inline" } }, children);
+function Body() {
+	React.useEffect(() => { steam.begun = (steam.begun || 0) + 1; }, []);
+	return e("i", null, " Notes");
+}
+const Details = React.memo(function ({ overview, details }) {
+	return e("article", null, e("div", { className: "Box-x Wide-x" },
+		e(Head, { overview, className: "Head-x" }), steam.draw(),
+		e(Focus, { navRef: {}, className: "Body-x", childFocusDisabled: false, children: e(Body, { overview, details }) })));
+});
+const Launching = React.createContext(null);
+const drawGame = (overview, details) => e(Launching.Provider, { value: 1, children: e(Details, { overview, details }) });
+function GamePage({ renderFunc }) {
+	const [, again] = React.useReducer(n => n + 1, 0), [due, soon] = React.useState(!steam.slow);
+	React.useEffect(() => { if (!due) setTimeout(() => soon(true), steam.slow); }, []);
 	React.useEffect(() => { steam.redraw = again; if (shape !== "late never") setTimeout(() => { window.gameDetails = { open() {} }; }, 400); }, []);
-	return e("article", null, e("b", null, "Play "), steam.draw(), e("i", null, " Notes"));
+	const id = Number(React.useContext(Place).pathname.split("/")[3]);
+	return !due ? "loading" : renderFunc(games.find(g => g.appid === id) ?? games[0], { made: "up" });
 }
 const game = shape === "renamed route" ? "/library/title/:appid" : GAME;
-const Routes = () => e(Switch, null, e(Route, { path: "/library/home" }, "home"), e(Route, { path: game }, e(GamePage)), e(Route, { path: "/settings" }, "settings"));
+const Routes = () => {
+	const made = e(Switch, null, e(Route, { path: "/library/home" }, "home"), e(Route, { path: game }, e(GamePage, { renderFunc: drawGame })), e(Route, { path: "/settings" }, "settings"));
+	steam.lists?.push(made.props.children); // Also those that React throws away again.
+	return made;
+};
 function Main() {
 	const [now, set] = React.useState(way.location);
 	React.useEffect(() => way.listen(set), []);
-	return e(SteamGuard, null, e(Place.Provider, { value: now }, e(Routes), shape === "two routers" ? e("aside", null, e(Routes)) : null));
+	return e(SteamGuard, null, e(Place.Provider, { value: now }, steam.keeps ? (steam.kept ||= e(Routes)) : e(Routes), shape === "two routers" ? e("aside", null, e(Routes)) : null));
 }
 
 function start() {
@@ -68,6 +90,7 @@ function start() {
 steam.heard = [];
 addEventListener("error", x => steam.heard.push(String(x.message)));
 addEventListener("unhandledrejection", () => steam.heard.push("promise"));
+steam.changed = () => steam.lists.filter(list => list.some(it => it.props.path === game && it.props.children.props.renderFunc !== drawGame)).length;
 Object.assign(steam, { way, start, React, listeners: () => ears.size });
 window.steam = steam;
 if (shape !== "slow start") start();

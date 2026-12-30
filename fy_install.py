@@ -652,6 +652,9 @@ async def uninstall(host, arg):
                 spare(host, host.PLUGINS / (name + pid))
     except OSError as e:
         return {"error": str(e)}
+    decky = host.use("fy_decky_runtime")
+    if decky:
+        await decky.leave(host, pid)
     # Plugins from the time of 1.0 had no clean-up, whatever their functions are called.
     old = host.for_1_0(host.manifest(p))
     said, cleans_up = {}, not old and await asyncio.to_thread(_cleans_up, p)

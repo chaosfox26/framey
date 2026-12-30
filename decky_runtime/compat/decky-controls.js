@@ -358,6 +358,7 @@ const createFrameyDeckyControls = function ({
 			missing("router.useParams");
 			return {};
 		},
+		...options.pages?.parts, // Inside Steam: what changes Steam's own pages.
 	};
 	const asTheyAre = [
 		menus?.Menu,

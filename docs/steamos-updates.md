@@ -71,6 +71,7 @@ A press on the button ends in an open Framey, or in a short sentence at the butt
 | Framey opens inside Steam while an app is in front | It is open, but the app may hide it | "Framey is in Steam's main window, which your game may hide." |
 | Steam's app list is gone | Everything except plugins that read app details | The plugin gets an error code |
 | The link opener is gone | Everything except links | A message at the link |
+| Steam draws its error box in another way | Everything. Framey only no longer notices that error, or says "Press Refresh in Steam" instead of pressing it | Nothing |
 | Steam no longer takes messages | Everything except messages from plugins while Framey is closed | The plugin gets the code `messages_gone` |
 | Steam no longer opens its own addresses | Everything except plugins that open a place in Steam | The plugin gets the code `place_gone` and a sentence to show |
 | Steam's bottom bar has a new name | After 60 seconds Framey opens once inside Steam (`fy_way_in.py`) | "Framey's button is missing", and why |
@@ -125,6 +126,7 @@ Status, 28 December 2026: the names were checked against SteamOS 0.5.12 and Stea
 | `window.SteamUIStore.WindowStore` | `VRGamepadUIMainWindowInstance` or `GamepadUIMainWindowInstance`, and in it `m_history` | Seeing whether the place opened. Without it Framey says it does not know |
 | `window.NotificationStore` | `ProcessNotification`, with Steam's numbers for a general message (`MESSAGE_KIND` 31 and `MESSAGE_TYPE` 10). `tools/check_steam.py` finds the names, not the numbers | Messages from plugins while Framey is closed |
 | App records | `appid` and four `*_compat_category` numbers | Plugin app reads |
+| Steam's error box | The class `ErrorBoundary`, and in the box one link that is drawn with `cursor: pointer` ("Refresh" or "(x) Dismiss") | The card that names a plugin when Steam shows an error (`fy_steam_error.py`) |
 
 ### SteamVR and SteamOS
 

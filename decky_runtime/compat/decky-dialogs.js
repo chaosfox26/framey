@@ -3,6 +3,7 @@
 const createFrameyDeckyDialogs = function ({
 	name,
 	realm,
+	page,
 	view,
 	active,
 	isDisposed,
@@ -51,7 +52,7 @@ const createFrameyDeckyDialogs = function ({
 		record.closed = true;
 		const index = dialogs.indexOf(record);
 		if (index !== -1) dialogs.splice(index, 1);
-		realm().document.title = dialogs.at(-1)?.title ?? dialogBaseTitle;
+		record.dialog.ownerDocument.title = dialogs.at(-1)?.title ?? dialogBaseTitle;
 		try {
 			safely(() => closeMenus(record.dialog));
 			safely(() => record.root?.unmount());
@@ -167,8 +168,9 @@ const createFrameyDeckyDialogs = function ({
 	}
 	function showModal(element, parent, props = {}) {
 		active();
-		const doc = realm().document;
-		let owned = parent == null || parent === realm() || parent === doc;
+		const doc = page();
+		if (!doc) return unsupported("dialogs.closedPage");
+		let owned = [realm(), doc.defaultView, doc, undefined, null].includes(parent);
 		try {
 			owned ||= parent?.ownerDocument === doc;
 		} catch {

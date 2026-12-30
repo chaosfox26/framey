@@ -19,6 +19,11 @@ WIPE_BAR = (
 WIPES = {"main": WIPE, "bar": WIPE_BAR, "panel": WIPE}
 
 
+def clear_events(host):
+    """This window is new and missed nothing. Plugins that run inside Steam go on, so theirs stay."""
+    host.supervisor.events.clear(keep=host.use("fy_surface").inside_steam(host))
+
+
 def cleanup_request(host, req):
     arg = req.get("arg")
     if req.get("plugin") != "_core" or req.get("id") != 0 or not isinstance(arg, dict):
@@ -52,6 +57,15 @@ def way_out(host, name, event, *args):
     """Tell the part that counts how often Steam's main page breaks."""
     part = host.use("fy_way_out") if name == "main" else None
     return getattr(part, event)(host, *args) if part else None
+
+
+def steam_error(host, name, again=False):
+    """Let the part that notices an error of Steam's own look at this page, or know that it loaded again."""
+    part = host.use("fy_steam_error") if name in host.WIPES and name != "panel" else None
+    if part and again:
+        part.loaded_again(host, name)
+    elif part:
+        host.spawn(part.look(host, name))
 
 
 async def _surface_session(host, name, tab, code, probe_expr, marker=None):
@@ -226,7 +240,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 for expression, pid in code():
                     await send("Runtime.evaluate", _pid=pid, expression=expression)
         if ui and host.supervisor:
-            host.supervisor.events.clear()
+            clear_events(host)
         await ping()
 
     async def fallback(why):
@@ -252,7 +266,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
             await send("Runtime.evaluate", expression=host.WIPES[name], _main=True)
             await send("Runtime.evaluate", expression=host.WIPES[name])
             if ui and host.supervisor:
-                host.supervisor.events.clear()
+                clear_events(host)
             await ping()
         elif mode is True or iso and iso.held:
             if mode is True:
@@ -372,7 +386,16 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
             params["contextId"] = iso.ctx
         return await rpc("Runtime.evaluate", **params)
 
+    async def look(expression):
+        """Ask the page itself something small. Only fy_session's own question checks that it is still the same page."""
+        if host.LIVE.get(name) is not send:
+            raise ConnectionError("Framey surface changed")
+        world = {"contextId": iso.ctx} if iso and iso.on else {}
+        reply = await rpc("Runtime.evaluate", expression=expression, returnByValue=True, **world)
+        return (reply.get("result") or {}).get("value")
+
     send.target_id = tab.get("id")
+    send.look = look
     send.query = query
     send.coming = coming
     send.evaluate = evaluate
@@ -473,6 +496,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 return
             try:
                 await ping()
+                steam_error(host, name)
             except Exception as e:
                 host.log(name, "probe failed:", str(e) or type(e).__name__)
 
@@ -482,6 +506,10 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
             # Before Framey clears the page, or the answer would always be no.
             ask = host.use("fy_way_out").SAME
             same = await send("Runtime.evaluate", _main=True, expression=ask, returnByValue=True)
+        steam_error(host, name)
+        await asyncio.sleep(
+            0
+        )  # So that it looks before anything of Framey's or a plugin's goes in.
         mode = owns_surface and host.isolation()
         mod = mode and host.use("fy_iso")
         iso = mod.Iso(rpc, host.log) if mod else None
@@ -542,6 +570,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 elif send.core if ui else ours:
                     ours = False
                     way_out(host, name, "ended", "reloaded")
+                    steam_error(host, name, again=True)
                 if name == "bar" and empty > 2 and host.CARD is None:
                     await host.show_card(NO_BAR)
                 elif name == "bar" and not empty and host.CARD == NO_BAR:

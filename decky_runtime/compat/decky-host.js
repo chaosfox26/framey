@@ -30,7 +30,14 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	const unavailable = new Set(),
 		errors = [],
 		resources = new Set();
+	/* The plugin runs in `realm`, and its panel is drawn in `page`: mostly one and the same frame. With `options.world`
+	 * ({ window, load(url) }) it runs in that window for as long as it is on, and show() and hide() open and close the
+	 * page beside it. load() then takes the address of its file instead of its text. */
 	let realm,
+		page = null,
+		frame = null,
+		streamRoot = "",
+		buttons = null,
 		view,
 		root,
 		titleRoot,
@@ -127,6 +134,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 					.replace(/[a-f0-9]{64}/gi, "[module graph token]")
 			: name;
 	const recordError = error => {
+		options.onFault?.(error);
 		if (errors.length < 50) errors.push(errorMessage(error));
 		publish();
 	};
@@ -236,7 +244,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	};
 	const openContextMenu = (element, anchor, creationOptions) => {
 		active();
-		const focus = anchor?.ownerDocument === realm.document ? anchor : realm.document.activeElement;
+		const focus = anchor?.ownerDocument === page ? anchor : page?.activeElement;
 		const owner = focus?.closest?.("dialog") || null;
 		const epoch = menuUnsupportedEpoch;
 		try {
@@ -251,6 +259,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	};
 	const isDisposed = () => disposed,
 		liveRealm = () => realm,
+		livePage = () => page,
 		liveView = () => view;
 	const bridge = createFrameyDeckyBridge({
 		api,
@@ -280,6 +289,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	const surface = {
 		name: options.name,
 		realm: liveRealm,
+		page: livePage,
 		view: liveView,
 		active,
 		isDisposed,
@@ -297,8 +307,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		finishDialogsOwnedBy: modal => dialogs.finishOwnedBy(modal),
 	});
 	dialogs = createFrameyDeckyDialogs({ ...surface, routes });
-	const frame = createFrameyDeckyFrame({
-		title: options.name + " compatibility panel",
+	const world = createFrameyDeckyWorld({
 		resources,
 		isDisposed,
 		safely,
@@ -306,21 +315,32 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		recordError,
 		unsupported,
 		fetchNoCors,
-		onLayout(next) {
-			if (JSON.stringify(next) === JSON.stringify(layout)) return;
-			layout = next;
-			if (next.overflow) unavailable.add("layout.overflow");
-			else unavailable.delete("layout.overflow");
-			publish();
-		},
 	});
+	function openPage(container, graphRoot = "") {
+		frame = createFrameyDeckyFrame({
+			title: options.name + " compatibility panel",
+			onLayout(next) {
+				if (JSON.stringify(next) === JSON.stringify(layout)) return;
+				layout = next;
+				if (next.overflow) unavailable.add("layout.overflow");
+				else unavailable.delete("layout.overflow");
+				publish();
+			},
+		});
+		const opened = frame.open(container, graphRoot, streamRoot);
+		page = opened.document;
+		return opened;
+	}
 	/* Whether the person can see the plugin's page: Framey's window may be closed around it. */
 	const shown = {
 		now: () => api.visible !== false,
 		listen: fn => own(api.onVisible?.(() => safely(fn)) || (() => {})),
 	};
 	let parts = {};
-	const routerHook = provider("routerHook", options.router || (nativeRoutesEnabled ? routes.router : undefined));
+	const routerHook = provider(
+		"routerHook",
+		options.router || (nativeRoutesEnabled ? { ...routes.router, ...options.pages?.router } : undefined),
+	);
 	const modern = {
 		_version: options.apiVersion ?? 2,
 		call,
@@ -368,8 +388,16 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			...(nativeRoutesEnabled ? routes.navigation : {}),
 			...(navigationAdapter ? { NavigateToExternalWeb: url => navigationAdapter.navigateToExternalWeb(url) } : {}),
 		};
-		const needs = { React: view.React, missing, realm, shown },
+		const needs = { React: view.React, missing, realm, page: livePage, shown },
 			boxes = dialogs.components();
+		buttons = createFrameyDeckyButtons({
+			React: view.React,
+			realm,
+			menus: menuAdapter,
+			openMenu: openContextMenu,
+			listensTo: view.listensTo,
+			onError: recordError,
+		});
 		parts = {
 			...createFrameyDeckyNames(needs),
 			...createFrameyDeckyTabs(needs),
@@ -391,15 +419,30 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			dialogs: boxes,
 			routes: nativeRoutesEnabled ? routes : null,
 			parts,
-			buttons: createFrameyDeckyButtons({
-				React: view.React,
-				realm,
-				menus: menuAdapter,
-				openMenu: openContextMenu,
-				listensTo: view.listensTo,
-				onError: recordError,
-			}),
+			buttons,
 		});
+	}
+	/* Tells the plugin that it goes. What it answers may be waited for. */
+	function sayGoodbye() {
+		safely(() => {
+			if (page?.hasFocus?.()) page.activeElement?.blur?.(); // Many plugins save a field when it is left.
+		});
+		if (!plugin || dismounted) return undefined;
+		dismounted = true;
+		return plugin.onDismount?.();
+	}
+	/* Everything that is drawn in the open page. The plugin goes on. */
+	function closePanel() {
+		menuOwner = null;
+		dialogs.closeAll();
+		safely(routes.close);
+		safely(() => titleRoot?.unmount());
+		safely(() => root?.unmount());
+		root = titleRoot = null;
+	}
+	function closePage() {
+		frame?.remove();
+		page = frame = null;
 	}
 	function cleanupHost(nextPanel) {
 		if (disposed) return;
@@ -408,21 +451,10 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		graphWaits.clear();
 		if (typeof modulesAdapter?.dispose === "function") safely(() => modulesAdapter.dispose());
 		closing = true; // What the plugin still saves right now, here or while React cleans up, is sent.
-		safely(() => {
-			const doc = realm?.document;
-			if (doc?.hasFocus?.()) doc.activeElement?.blur?.(); // Many plugins save a field when it is left.
-		});
-		if (plugin && !dismounted) {
-			dismounted = true;
-			safely(() => plugin.onDismount?.());
-		}
+		safely(sayGoodbye);
 		if (typeof menuAdapter?.dispose === "function") safely(() => menuAdapter.dispose());
-		menuOwner = null;
-		dialogs.closeAll();
-		safely(routes.close);
+		closePanel();
 		routes.clear();
-		safely(() => titleRoot?.unmount());
-		safely(() => root?.unmount());
 		closing = false;
 		safely(() => view?.dispose());
 		bridge.dispose();
@@ -431,7 +463,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		navigationReady = false;
 		if (typeof navigationAdapter?.dispose === "function") safely(() => navigationAdapter.dispose());
 		safely(() => options.assets?.dispose());
-		frame.remove();
+		closePage();
 		if (typeof unregister === "function") safely(unregister);
 		panel = nextPanel;
 		publish();
@@ -445,12 +477,123 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		if (errors.length < 50) errors.push(ended);
 		cleanupHost("failed");
 	}
+	/* Everything the plugin finds in its window, before any of its code runs. */
+	function furnish(language) {
+		world.instrument(realm);
+		if (options.createNavigation) {
+			navigationAdapter = options.createNavigation(api, {
+				onUnsupported: capability => {
+					if (!disposed) missing(capability);
+				},
+				onDiagnostic: diagnostic => {
+					if (
+						disposed ||
+						!["window.open", "Navigation.NavigateToExternalWeb"].includes(diagnostic?.capability) ||
+						!["bad_url", "disposed", "unavailable", "unsupported_shape", "request_failed"].includes(diagnostic?.code)
+					)
+						return;
+					navigationDiagnostic = { capability: diagnostic.capability, code: diagnostic.code };
+					recordError(diagnostic.capability + ": " + diagnostic.code);
+					if (navigationReady && panel === "mounted" && typeof api.notify === "function") {
+						try {
+							Promise.resolve(
+								api.notify({
+									title: "Link unavailable",
+									body: "Link could not be opened. This action is unavailable here.",
+								}),
+							).catch(() => {});
+						} catch {}
+					}
+				},
+			});
+			if (
+				!navigationAdapter ||
+				typeof navigationAdapter.install !== "function" ||
+				typeof navigationAdapter.dispose !== "function" ||
+				typeof navigationAdapter.navigateToExternalWeb !== "function"
+			)
+				throw new TypeError("Native navigation adapter methods are required");
+			navigationAdapter.install(realm);
+			navigationReady = true;
+		}
+		options.assets?.install(realm);
+		view = options.createViewRuntime(realm.document, { onError: failRuntime, onCaughtError: recordError });
+		active();
+		if (options.createMenus) {
+			menuAdapter = options.createMenus({
+				page: livePage,
+				React: view.React,
+				ReactDOM: view.ReactDOM,
+				onUnsupported: capability => {
+					menuUnsupportedEpoch++;
+					if (!disposed) missing(capability);
+				},
+				onError: error => {
+					if (!disposed) recordError(error);
+				},
+				onChange: () => {
+					if (!disposed) publish();
+				},
+			});
+			if (
+				!menuAdapter ||
+				["Menu", "MenuItem", "showContextMenu", "closeAll", "status", "dispose"].some(
+					key => typeof menuAdapter[key] !== "function",
+				)
+			)
+				throw new TypeError("Owned menu adapter methods are required");
+		}
+		if (options.createSidebar) {
+			sidebarAdapter = options.createSidebar({
+				React: view.React,
+				onUnsupported: capability => {
+					if (!disposed) missing(capability);
+				},
+				onError: error => {
+					if (!disposed) recordError(error);
+				},
+			});
+			if (
+				!sidebarAdapter ||
+				typeof sidebarAdapter.SidebarNavigation !== "function" ||
+				typeof sidebarAdapter.status !== "function"
+			)
+				throw new TypeError("Owned sidebar component and status are required");
+		}
+		routes.start();
+		// Translate the browser/document locale data contract; no Steam hook is claimed.
+		realm.LocalizationManager = {
+			m_rgLocalesToUse: [language || realm.navigator.language || "en"],
+			m_mapTokens: new Map(),
+			m_mapFallbackTokens: new Map(frameyDeckySteamWords),
+		};
+		realm.SP_REACT = new Proxy(view.React, {
+			get(target, key, receiver) {
+				if (typeof key === "string" && key !== "__esModule" && !(key in target)) missing("SP_REACT." + key);
+				return Reflect.get(target, key, receiver);
+			},
+		});
+		realm.SP_REACTDOM = view.ReactDOM;
+		realm.SP_JSX = view.JSX;
+		realm.DFL = controls();
+		realm.SteamClient = options.steamClient || absent("SteamClient");
+		realm.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
+			connect(version, name) {
+				active();
+				if (name !== options.name) throw new Error("Plugin identity mismatch");
+				if (!Number.isInteger(version) || version < 1 || version > modern._version)
+					throw new Error("Unsupported Decky API version");
+				// Plugins take this one from here or from DFL, so both give the same.
+				return { ...modern, useQuickAccessVisible: parts.useQuickAccessVisible, _version: version };
+			},
+		};
+	}
 	async function load(source, format, container) {
 		active();
 		if (loadStarted) throw new Error("A host can load one plugin; dispose it before creating another");
 		if (typeof source !== "string" || !["esm", "iife", "modern", "legacy"].includes(format))
 			throw new TypeError("Expected source text and esm or iife format");
-		if (!container?.ownerDocument) throw new TypeError("A panel container is required");
+		if (!options.world && !container?.ownerDocument) throw new TypeError("A panel container is required");
 		loadStarted = true;
 		panel = "loading";
 		publish();
@@ -490,129 +633,21 @@ const createFrameyDeckyHost = function (api, options = {}) {
 					throw Object.assign(new Error("Invalid owned module graph lease"), { code: "module_graph_invalid" });
 				graphRoot = checked.root;
 			}
-			let streamRoot = "";
 			if (options.streams === true) {
 				streams = createFrameyDeckyStreams({
 					ask: bridge.askStreams,
-					clock: container.ownerDocument.defaultView,
+					clock: options.world?.window ?? container.ownerDocument.defaultView,
 					say: state => !disposed && options.onBackend?.(state),
 				});
 				streamRoot = await streams.open();
 				active();
-				source = streams.source(source);
+				if (!options.world) source = streams.source(source);
 			}
-			realm = frame.open(container, graphRoot, streamRoot);
-			const doc = realm.document;
-			frame.instrument(realm);
-			if (options.createNavigation) {
-				navigationAdapter = options.createNavigation(api, {
-					onUnsupported: capability => {
-						if (!disposed) missing(capability);
-					},
-					onDiagnostic: diagnostic => {
-						if (
-							disposed ||
-							!["window.open", "Navigation.NavigateToExternalWeb"].includes(diagnostic?.capability) ||
-							!["bad_url", "disposed", "unavailable", "unsupported_shape", "request_failed"].includes(diagnostic?.code)
-						)
-							return;
-						navigationDiagnostic = { capability: diagnostic.capability, code: diagnostic.code };
-						recordError(diagnostic.capability + ": " + diagnostic.code);
-						if (navigationReady && panel === "mounted" && typeof api.notify === "function") {
-							try {
-								Promise.resolve(
-									api.notify({
-										title: "Link unavailable",
-										body: "Link could not be opened. This action is unavailable here.",
-									}),
-								).catch(() => {});
-							} catch {}
-						}
-					},
-				});
-				if (
-					!navigationAdapter ||
-					typeof navigationAdapter.install !== "function" ||
-					typeof navigationAdapter.dispose !== "function" ||
-					typeof navigationAdapter.navigateToExternalWeb !== "function"
-				)
-					throw new TypeError("Native navigation adapter methods are required");
-				navigationAdapter.install(realm);
-				navigationReady = true;
-			}
-			options.assets?.install(realm);
-			view = options.createViewRuntime(doc, { onError: failRuntime, onCaughtError: recordError });
-			active();
-			if (options.createMenus) {
-				menuAdapter = options.createMenus({
-					document: doc,
-					React: view.React,
-					ReactDOM: view.ReactDOM,
-					onUnsupported: capability => {
-						menuUnsupportedEpoch++;
-						if (!disposed) missing(capability);
-					},
-					onError: error => {
-						if (!disposed) recordError(error);
-					},
-					onChange: () => {
-						if (!disposed) publish();
-					},
-				});
-				if (
-					!menuAdapter ||
-					["Menu", "MenuItem", "showContextMenu", "closeAll", "status", "dispose"].some(
-						key => typeof menuAdapter[key] !== "function",
-					)
-				)
-					throw new TypeError("Owned menu adapter methods are required");
-			}
-			if (options.createSidebar) {
-				sidebarAdapter = options.createSidebar({
-					React: view.React,
-					onUnsupported: capability => {
-						if (!disposed) missing(capability);
-					},
-					onError: error => {
-						if (!disposed) recordError(error);
-					},
-				});
-				if (
-					!sidebarAdapter ||
-					typeof sidebarAdapter.SidebarNavigation !== "function" ||
-					typeof sidebarAdapter.status !== "function"
-				)
-					throw new TypeError("Owned sidebar component and status are required");
-			}
-			routes.start();
-			// Translate the browser/document locale data contract; no Steam hook is claimed.
-			realm.LocalizationManager = {
-				m_rgLocalesToUse: [container.ownerDocument.documentElement.lang || realm.navigator.language || "en"],
-				m_mapTokens: new Map(),
-				m_mapFallbackTokens: new Map(frameyDeckySteamWords),
-			};
-			realm.SP_REACT = new Proxy(view.React, {
-				get(target, key, receiver) {
-					if (typeof key === "string" && key !== "__esModule" && !(key in target)) missing("SP_REACT." + key);
-					return Reflect.get(target, key, receiver);
-				},
-			});
-			realm.SP_REACTDOM = view.ReactDOM;
-			realm.SP_JSX = view.JSX;
-			realm.DFL = controls();
-			realm.SteamClient = options.steamClient || absent("SteamClient");
-			realm.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
-				connect(version, name) {
-					active();
-					if (name !== options.name) throw new Error("Plugin identity mismatch");
-					if (!Number.isInteger(version) || version < 1 || version > modern._version)
-						throw new Error("Unsupported Decky API version");
-					// Plugins take this one from here or from DFL, so both give the same.
-					return { ...modern, useQuickAccessVisible: parts.useQuickAccessVisible, _version: version };
-				},
-			};
+			realm = options.world?.window ?? openPage(container, graphRoot);
+			furnish((container?.ownerDocument ?? realm.parent.document).documentElement.lang);
 			let factory;
-			if (format === "esm" || format === "modern") {
+			if (options.world) factory = (await options.world.load(source)).default;
+			else if (format === "esm" || format === "modern") {
 				if (graphLease) factory = (await waitForGraph(modulesAdapter.import(realm, graphLease))).default;
 				else {
 					const url = realm.URL.createObjectURL(new realm.Blob([source], { type: "text/javascript" }));
@@ -641,15 +676,10 @@ const createFrameyDeckyHost = function (api, options = {}) {
 				safely(() => plugin.onDismount?.());
 			}
 			active();
-			if (!plugin || typeof plugin !== "object" || !("content" in plugin))
+			if (!plugin || typeof plugin !== "object" || !(options.world || "content" in plugin))
 				throw new TypeError("Plugin factory did not return panel content");
-			root = view.ReactDOM.createRoot(doc.querySelector("main"));
-			root.render(plugin.content);
-			active();
-			drawTitle(doc);
-			active();
-			frame.watchLayout();
-			panel = "mounted";
+			if (page) drawPanel();
+			panel = page ? "mounted" : "closed";
 			publish();
 			return status();
 		} catch (error) {
@@ -662,10 +692,58 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			throw options.moduleGraph === true ? graphFailure(error) : error;
 		}
 	}
+	function drawPanel() {
+		buttons.open(page);
+		root = view.ReactDOM.createRoot(page.querySelector("main"));
+		root.render(plugin.content);
+		active();
+		drawTitle();
+		active();
+		frame.watchLayout();
+	}
+	/* For a plugin with a world of its own: its panel in this element, also of another window. False: it has none. */
+	function show(container) {
+		active();
+		if (!options.world || !plugin?.content) return false;
+		hide();
+		const opened = openPage(container);
+		try {
+			options.assets?.install(opened);
+			drawPanel();
+		} catch (error) {
+			hide();
+			throw error;
+		}
+		panel = "mounted";
+		publish();
+		return true;
+	}
+	function hide() {
+		if (!options.world || !page) return;
+		menuAdapter?.closeAll();
+		closePanel();
+		closePage();
+		panel = "closed";
+		if (!disposed) publish();
+	}
+	/* For a plugin that froze: lets go of everything without running any of its code. What it drew is not taken down
+	 * here, only out of sight. */
+	function forget() {
+		if (disposed) return;
+		disposed = dismounted = true;
+		bridge.forget();
+		for (const cleanup of resources) safely(cleanup);
+		resources.clear();
+		safely(() => navigationAdapter?.dispose());
+		safely(() => options.assets?.dispose());
+		closePage();
+		if (typeof unregister === "function") safely(unregister);
+		panel = "disposed";
+	}
 	/* The plugin's own title bar, for its buttons. When it fails, the page goes on without it. */
-	function drawTitle(doc) {
+	function drawTitle() {
 		if (!plugin.titleView) return;
-		const place = doc.querySelector("header");
+		const place = page.querySelector("header");
 		const failed = error => {
 			if (disposed) return;
 			recordError(error);
@@ -684,11 +762,11 @@ const createFrameyDeckyHost = function (api, options = {}) {
 			? createFrameyDeckyIcon({
 					icon: plugin.icon,
 					view,
-					page: realm.document,
-					document: realm.frameElement.ownerDocument,
+					page,
+					document: page.defaultView.frameElement.ownerDocument,
 				})
 			: "";
 	unregister = api.cleanup(dispose);
-	return Object.freeze({ load, status, icon, dispose });
+	return Object.freeze({ load, status, icon, show, hide, goodbye: sayGoodbye, forget, dispose });
 };
 if (typeof module === "object" && module && module.exports) module.exports = { createFrameyDeckyHost };

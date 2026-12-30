@@ -1,7 +1,8 @@
 """Notices that somebody presses Framey's icon again and again, and offers to start without plugins.
 
 Then Framey itself is whole, but a plugin may be in the way of its window. Damage is another matter:
-host.CARD names it, and it is always shown first. This part owns host.DOUBT.
+host.CARD names it, and it is always shown first. This part owns host.DOUBT. What fy_steam_error has
+to say about Steam's page comes through here too, in about_steam, and goes before the offer.
 """
 
 import collections
@@ -18,6 +19,7 @@ class Presses:
     def __init__(self):
         self.times = collections.deque(maxlen=TIMES)
         self.end = None
+        self.steam = False  # The card speaks of an error of Steam's.
 
 
 def _presses(host):
@@ -42,7 +44,21 @@ def pressed(host):
             host.spawn(_offer(host, presses))
 
 
+async def about_steam(host, text):
+    """Say this on the card until it is called again. None: Steam's page is well."""
+    presses = _presses(host)
+    if not text and not presses.steam:
+        return  # An offer that somebody asked for by pressing stays.
+    if presses.end:
+        presses.end.cancel()
+    presses.steam, host.DOUBT = bool(text), text
+    await host.draw_card(later_lasts=True)
+
+
 async def _offer(host, presses):
+    if presses.steam:  # That card can start without plugins too, and says more.
+        await host.bring_card_back()
+        return
     host.DOUBT = TEXT
     if presses.end:
         presses.end.cancel()
