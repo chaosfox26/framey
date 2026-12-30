@@ -8,6 +8,7 @@ const boot = (width = 1200) => {
   const env = makeDom({
     before(window) {
       window.FY_ICON_URL = "icon.svg";
+      Object.defineProperty(window.Event.prototype, "timeStamp", { get: () => 1234.5 });
       Object.defineProperty(window, "innerWidth", { value: width, writable: true });
       window.Element.prototype.getBoundingClientRect = function () {
         const width = this.tagName === "IMG" ? 48 : 1200;
@@ -40,7 +41,7 @@ const toggleRequest = anchor => ({
   id: 0,
   plugin: "_core",
   method: "toggle",
-  arg: { anchor_x: anchor },
+  arg: { anchor_x: anchor, made: 1234.5 },
 });
 
 test("bar clicks send the current icon center in bar viewport coordinates", () => {

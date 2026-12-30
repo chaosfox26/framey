@@ -13,7 +13,7 @@ sys.path[:0] = [str(HERE), str(HERE / "fixtures" / "j"), str(HERE.parent)]
 
 import jharness as H
 from test_fy_card_in_use import CardCase, cards
-from test_fy_way_in import WayInCase
+from test_fy_way_in import STEAM, WayInCase
 
 DAMAGE = "The made-up part is damaged."
 
@@ -175,6 +175,124 @@ class StuckWindowTests(WayInCase):
         self.addCleanup(starting.cancel)
         self.assertTrue(await H.settle(lambda: self.stuck, 10))
         self.assertEqual(await self.presses_until_the_card(2, 8), 5)
+
+
+class OverAnErrorTests(WayInCase):
+    """As seen on the headset on 30 December 2026: Steam shows an error, somebody said Later, and presses the icon five
+    times. The presses come from Steam's bar as real ones do, and each opens or closes Framey's own window."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.fy.MODS.pop("fy_platform", None)
+        self.fy.use("fy_session").asyncio = asyncio
+        self.loader.plugin("clock", {"name": "Clock"})
+        self.own_window()
+        bar = {"url": STEAM + "?vrOverlayKey=valve.steam.gamepadui.bar"}
+        self.pages.append(dict(bar, id="bar", webSocketDebuggerUrl="ws://made-up/bar"))
+        self.box = False
+        connect = self.fy.WS.open.__func__
+
+        async def opened(cls, url):
+            page = await connect(cls, url)
+            send = page.send
+
+            async def answer(message):
+                if "ErrorBoundary" not in message["params"].get("expression", ""):
+                    return await send(message)
+                page.sent.append(message)
+                reply = {"result": {"value": page.name == "main" and self.box}}
+                page.q.put_nowait(json.dumps({"id": message["id"], "result": reply}))
+
+            page.send = answer
+            return page
+
+        self.fy.WS.open = classmethod(opened)
+        self.fy.use("fy_targets").get(self.fy)
+        self.look_for("bar")
+        self.fy.start_surface_watches()
+        await self.fy.panel_controller.start()
+        self.assertTrue(await H.settle(lambda: {"main", "bar", "panel"} <= set(self.fy.LIVE)))
+        await self.fy.targets.add("clock", "main", "js", "one", "1")
+        self.part = self.fy.use("fy_steam_error")
+        await self.look()
+
+    def page(self, name):
+        return [page for page in self.sent_to if page.name == name][-1]
+
+    def card(self):
+        return (cards(self.page("main")) or [{}])[-1]
+
+    async def look(self, times=1):
+        for _ in range(times):
+            await self.part.look(self.fy, "main")
+
+    async def error_and_later(self):
+        self.box = True
+        await self.look(2)
+        call = {"id": 1, "gen": "rescue", "plugin": "_core", "method": "card_later", "arg": None}
+        self.page("main").bind(**call, t=self.card()["token"])
+        self.assertTrue(await H.settle(lambda: self.card() == {"close": 1}))
+
+    async def presses(self, times=5, apart=0.25, made=None):
+        """made: when each was made, by the clock of the bar's page."""
+        for n in range(times):
+            arg = {"anchor_x": 0.5, **({"made": made[n]} if made else {})}
+            self.page("bar").bind(id=0, plugin="_core", method="toggle", arg=arg, t=None)
+            await asyncio.sleep(apart)
+
+    async def test_five_presses_bring_the_same_card_back(self):
+        await self.error_and_later()
+        await self.presses(1)
+        self.assertEqual(self.card(), {"close": 1})
+        await self.presses(4)
+        self.assertIn("steam", self.card())
+        self.assertIn("pressed 5 times", self.loader.errors.getvalue(), "the log can tell it from a lost press")
+
+    async def test_a_fault_on_the_way_to_the_card_is_logged(self):
+        with mock.patch.object(self.part, "asked_for", side_effect=RuntimeError("made-up")):
+            await self.presses()
+        self.assertIn("could not offer help: made-up", self.loader.errors.getvalue())
+
+    async def test_also_when_the_plugin_s_code_went_and_came_back_meanwhile(self):
+        await self.error_and_later()
+        self.box = False  # Framey's window loads, and takes the plugin's code out of Steam's page and puts it back.
+        await self.look()
+        self.box = True
+        await self.look(3)
+        self.assertEqual(self.card(), {"close": 1}, "the same words, within the ten minutes")
+        await self.presses()
+        self.assertIn("steam", self.card())
+        await self.look(2)
+        self.assertIn("steam", self.card(), "and it stays")
+
+    async def test_later_ends_after_ten_minutes_for_a_case_made_anew(self):
+        await self.error_and_later()
+        self.box = False
+        await self.look()
+        self.box = True
+        await self.look(2)
+        self.assertEqual(self.card(), {"close": 1})
+        self.clock += self.part.QUIET + 1
+        await self.look()
+        self.assertIn("steam", self.card())
+
+    async def test_presses_that_steam_hands_over_late_count_by_when_they_were_made(self):
+        """A page that Steam does not draw gave Framey five quick presses about six seconds apart."""
+        await self.error_and_later()
+        for n in range(5):
+            self.assertEqual(self.card(), {"close": 1})
+            await self.presses(1, made=[1000 + 700 * n])
+            self.clock += 6
+        self.assertIn("steam", self.card())
+
+    async def test_slow_presses_do_not_count_and_a_page_that_says_nonsense_harms_nothing(self):
+        await self.error_and_later()
+        for made in ([1000 + 6000 * n for n in range(5)], [None, "5", True, {}, float("nan")]):
+            for n in range(5):
+                await self.presses(1, made=[made[n]])
+                self.clock += 6
+            self.assertEqual(self.card(), {"close": 1})
+        self.assertNotIn("presses are not counted", self.loader.errors.getvalue())
 
 
 class DamageFirstTests(DoubtCase):

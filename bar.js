@@ -177,17 +177,18 @@
 		}
 		return anchorX;
 	};
-	const togglePanel = () => {
-		if (!disposed) ask({ anchor_x: anchor() });
+	// When it was made goes along: Steam can hand a press over seconds later while it does not draw this page.
+	const togglePanel = event => {
+		if (!disposed) ask({ anchor_x: anchor(), made: event.timeStamp });
 	};
 	button.addEventListener("mouseenter", positionLabel);
 	button.addEventListener("focus", positionLabel);
-	button.addEventListener("click", () => {
+	button.addEventListener("click", event => {
 		endNote();
 		button.classList.remove("fy-p");
 		void button.offsetWidth;
 		button.classList.add("fy-p");
-		togglePanel();
+		togglePanel(event);
 	});
 	button.addEventListener("animationend", () => button.classList.remove("fy-p"));
 	button.addEventListener("keydown", event => {

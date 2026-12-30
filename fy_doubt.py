@@ -34,14 +34,26 @@ def could_help(host):
     return any(host.enabled(m["id"]) for m in host.manifests())
 
 
-def pressed(host):
-    """Counts each press when it is made. An opening that waits for a stuck page holds nothing up."""
+def _quick(times):
+    """Did they come so quickly, or were they made so quickly? Steam can hand presses over seconds late while it does not
+    draw its bar. Framey does not react then either, so both count."""
+    made = [at for _, at in times]
+    if times[-1][0] - times[0][0] < WITHIN:
+        return True
+    return None not in made and max(made) - min(made) < WITHIN * 1000
+
+
+def pressed(host, made=None):
+    """Counts each press when it is made. An opening that waits for a stuck page holds nothing up.
+
+    made: when that was, in milliseconds by the clock of Steam's bar."""
     presses = _presses(host)
-    presses.times.append(host.mono())
-    if len(presses.times) == TIMES and presses.times[-1] - presses.times[0] < WITHIN:
+    presses.times.append((host.mono(), made if type(made) in (int, float) else None))
+    if len(presses.times) == TIMES and _quick(presses.times):
         presses.times.clear()
         if could_help(host):
-            host.spawn(_offer(host, presses))
+            host.log("Framey's icon was pressed", TIMES, "times quickly, so the card offers help")
+            host.spawn(_offer_or_say(host, presses))
 
 
 async def about_steam(host, text):
@@ -61,6 +73,13 @@ async def put_away(host, done):
         await _withdraw(host)
     elif part := host.use("fy_steam_error"):
         await part.put_away(host, done)
+
+
+async def _offer_or_say(host, presses):
+    try:
+        await _offer(host, presses)
+    except Exception as e:
+        host.log("the card could not offer help:", str(e) or type(e).__name__)
 
 
 async def _offer(host, presses):

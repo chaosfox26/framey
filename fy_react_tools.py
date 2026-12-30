@@ -14,9 +14,9 @@ from time import monotonic
 import fy_platform
 from fy_steam_page import PAGE_ID
 
-# False: nobody is offered it. True once a headset has shown what happens when Steam's shared page loads again: Steam's
-# windows close and open, and nobody knows yet how SteamVR takes that. See design/dev-tools.md.
-READY = False
+# True since 30 December 2026: a headset has shown that Steam's shared page loads again with it, in about two seconds, and
+# that Steam and SteamVR go on. False: nobody is offered it.
+READY = True
 PORT = (
     8097  # Where React's program listens, on the maker's computer and at this end of the SSH line.
 )

@@ -121,37 +121,37 @@ class InsideTests(Base):
 
     async def test_looking_changes_nothing(self):
         loader = await self.ready()
-        self.assertEqual(await loader.core("inside_look"), {"valve": False, "react": False})
+        self.assertEqual(await loader.core("inside_look"), {"valve": False, "react": False, "tools": False})
         self.assertEqual(self.steam.now(), (False, False))
         self.assertTrue(all(link.closed for link in self.steam.links))
 
     async def test_each_switch_works_in_the_page_where_it_is(self):
         loader = await self.ready()
-        self.assertEqual(await loader.core("inside_set", {"valve": True}), {"valve": True, "react": False})
+        self.assertEqual(await loader.core("inside_set", {"valve": True}), {"valve": True, "react": False, "tools": False})
         self.assertEqual(self.steam.now(), (True, False))
-        self.assertEqual(await loader.core("inside_set", {"react": True}), {"valve": True, "react": True})
+        self.assertEqual(await loader.core("inside_set", {"react": True}), {"valve": True, "react": True, "tools": False})
         self.assertEqual(self.steam.now(), (True, True))
-        self.assertEqual(await loader.core("inside_look"), {"valve": True, "react": True})
-        self.assertEqual(await loader.core("inside_set", {"valve": False}), {"valve": False, "react": True})
+        self.assertEqual(await loader.core("inside_look"), {"valve": True, "react": True, "tools": False})
+        self.assertEqual(await loader.core("inside_set", {"valve": False}), {"valve": False, "react": True, "tools": False})
         self.assertEqual(self.steam.now(), (False, True))
 
     async def test_only_a_plain_yes_or_no_counts(self):
         loader = await self.ready()
         for odd in ({"valve": 1, "other": True, "react": "yes"}, "valve", None, [True]):
-            self.assertEqual(await loader.core("inside_set", odd), {"valve": False, "react": False})
+            self.assertEqual(await loader.core("inside_set", odd), {"valve": False, "react": False, "tools": False})
 
     async def test_what_a_page_cannot_do_is_said_and_the_other_still_works(self):
         loader = await self.ready()
         self.steam.run("SHARED", "delete window.settingsStore; null")
         reply = await loader.core("inside_set", {"valve": True, "react": True})
         self.assertIn("no such setting", reply.pop("error"))
-        self.assertEqual(reply, {"valve": False, "react": True})
+        self.assertEqual(reply, {"valve": False, "react": True, "tools": False})
         self.steam.pages = [MAIN]  # Steam's shared page is not there yet.
         reply = await loader.core("inside_look")
         self.assertIn("Steam", reply.pop("error"))
-        self.assertEqual(reply, {"react": True})
+        self.assertEqual(reply, {"react": True, "tools": False})
         self.steam.pages = []
-        self.assertEqual(list(await loader.core("inside_look")), ["error"])
+        self.assertEqual(list(await loader.core("inside_look")), ["tools", "error"])
 
     async def test_both_end_when_framey_ends(self):
         loader = await self.ready()
@@ -248,11 +248,11 @@ class InsideTests(Base):
         self.addCleanup(change.stop)
         return loader
 
-    async def test_reacts_own_tools_are_not_offered_yet(self):
+    async def test_reacts_own_tools_are_not_offered_while_they_are_held_back(self):
         loader = await self.ready()
         tools = loader.fy.host.use("fy_react_tools")
-        self.assertIs(tools.READY, False)
-        with unittest.mock.patch.object(tools, "turn_on") as turn_on:
+        turn_on = unittest.mock.Mock()
+        with unittest.mock.patch.multiple(tools, READY=False, turn_on=turn_on):
             self.assertNotIn("tools", await loader.core("inside_set", {"tools": True}))
         turn_on.assert_not_called()
 

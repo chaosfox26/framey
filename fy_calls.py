@@ -358,7 +358,7 @@ async def toggle(host, arg):
         doubt = host.use("fy_doubt")
         try:
             if doubt:
-                doubt.pressed(host)
+                doubt.pressed(host, arg.get("made"))
         except Exception as e:  # This part only helps. Framey opens without it.
             host.log("presses are not counted:", str(e) or type(e).__name__)
         return await press(host, arg["anchor_x"])

@@ -67,11 +67,19 @@ async def _tell(host, wants):
     found, wrong, tools = {}, [], _tools(host)
     if any(wants.values()):
         _on.add(host)  # Before anything is on: Framey may be asked to end in the middle of it.
-    if tools:  # First, because Steam's page may load again.
-        found["tools"] = await _connect(host, tools, wants.get("tools"), wrong)
     pages = _pages(host)
+
+    async def connect():
+        if tools:
+            found["tools"] = await _connect(host, tools, wants.get("tools"), wrong)
+
+    if wants.get("tools") is True:  # First, because Steam's page loads again.
+        await connect()
+        tools = None
     # At the same time, so that a page that stands still does not use up what Framey has left when it ends.
-    said = await asyncio.gather(*(_page(host, *page, source, wants) for page in pages.items()))
+    _, *said = await asyncio.gather(
+        connect(), *(_page(host, *page, source, wants) for page in pages.items())
+    )
     for name, now in zip(pages, said, strict=True):
         if now is None:
             wrong.append(NOT_THERE)
