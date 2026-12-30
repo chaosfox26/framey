@@ -462,7 +462,6 @@ For makers and for people changing Framey. The headset does not need them.
 | `tools/pretend_steam.py` | Stands in for Steam: two pages, on a free local port, that accept Framey's window and button. | - |
 | `tools/resting.py` | Measures Framey's service while nobody uses it: its window is in Steam, closed and idle. | - |
 | `tools/structure.py` | Checks the shape of the repository: file lengths, the download, shared copies, the core list, and that every test file is one that runs. | `fy_core_layout` |
-| `.github/ci/offline_assessment.py` | Runs the Decky checks on GitHub with the network blocked. | - |
 | `eslint.config.mjs` | Rules for the check on mistakes in page scripts. | - |
 | `playwright.config.mjs` | How the window is tested in a browser. | - |
 | `types/framey.d.ts` | Types for a plugin's page. | - |

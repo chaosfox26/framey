@@ -63,14 +63,14 @@ The groups are:
 | `structure` | File lengths, the list of Framey's files, stray tests, the two maps, and that every Python test file loads alone |
 | `style` | Format, common mistakes and types |
 | `python`, `js` | Every `test_*.py` and `*.test.js`, wherever it is |
-| `browser` | The window in Chromium: every `*.spec.mjs` |
+| `browser` | The window in Chromium: every `*.spec.mjs`. They measure words, so install the headset's font first, Noto Sans (`fonts-noto-core` on Ubuntu) |
 | `weight` | Memory and processor time: at rest at most 40 MB and 0.3% of one core, with the example plugins at most 120 MB, and at most 10% more than the released version. Plugins are compared by what each running one adds |
 
 `TIMED OUT` is not the same as `FAILED`: the check waited too long, often because the computer was busy. Run it again alone, with `-j 1 -k NAME`.
 
 Each check runs in a room of its own: a throwaway home, no network, and stand-ins for `sudo` and `systemctl`. A test that looks for the real Steam or leaves files behind fails. So does a Python test that uses the home it was lent: `own_home` in `tests/home_fixture.py` gives it one of its own. If your Linux does not allow such rooms, the check says so, and on Ubuntu which setting to change. Do not run test files without the room, and **never point them at a running Framey.**
 
-GitHub runs these tests on x64 and ARM64. When you raise a tool's version, change it in the workflow or the lockfile too.
+GitHub runs the same command on x64 and ARM64, one part on each computer (`.github/workflows/fixture-tests.yml`, which also shows the setting for Ubuntu). When you raise a tool's version, change it in the workflow or the lockfile too.
 
 Some limits are checked on purpose, for example that `inject.js` stays under 52 KiB. If a change hits a limit, look for something to remove before you raise it.
 

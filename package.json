@@ -9,7 +9,7 @@
     "javascript:types": "tsc -p tsconfig.checks.json",
     "language:server": "tsserver",
     "browser:install": "playwright install chromium",
-    "browser:test": "playwright test",
+    "browser:test": "python3 tools/check.py browser",
     "check": "python3 tools/check.py"
   },
   "devDependencies": {
