@@ -165,7 +165,7 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 	const begin = (item, version, needs, view) => {
 		const run = startImport(item, version, importRequest(item, version, needs), view),
 			unasked = () => !needs.length && onDetails(item, view) && programsOf(item, version, view).needs.length > 0;
-		return run && (() => run().then(() => unasked() && reviewImport(item, version, view)));
+		return run && (() => run().then(() => unasked() && reviewImport(item, version, view, true)));
 	};
 	/* The same words as "Update" under Plugins, in fy_update_sources.py. */
 	const otherMaker = item => {
@@ -180,15 +180,17 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 		view.redraw();
 		return start && start();
 	};
-	const reviewImport = (item, version, view) => {
+	/* One thing at a time, so that each is read whole in a small window: first the maker, then the programs, which the
+	   service asks about by itself. makerKnown: that question was answered just now. */
+	const reviewImport = (item, version, view, makerKnown = false) => {
 		if (importBlocked(item, version, view)) return;
 		const known = expected(item, view),
 			changing = item.installed === true && change(item, version),
 			own = frameyDeckyNote(version.hash),
 			rights = rightsOf(item, version, view),
 			note = [own, rights && rights + "."].filter(Boolean).join(" "),
-			maker = otherMaker(item),
-			programs = programsOf(item, version, view);
+			maker = makerKnown ? "" : otherMaker(item),
+			programs = maker ? { words: [], needs: [] } : programsOf(item, version, view);
 		const expectation = known
 			? {
 					should:
@@ -207,6 +209,10 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 			: "";
 		/* What the person once said yes to, so that it is not forgotten. */
 		const still = changing ? stillAllowed(item) : [];
+		/* For a question with too little room, the shorter the later. That it can do anything you can do, scripts too,
+		   always stays below it, and all of it is under All details. */
+		const goBack = changing ? "Its settings stay, and you can go back to " + (had ? "version " + had : "it") + "." : "";
+		const briefs = [[maker, goBack, own], [maker, own], [maker]].map(said => said.filter(Boolean).join(" "));
 		let room = "Asking for the size…";
 		const plan = {
 			title: changing ? changing.button : "Install",
@@ -219,12 +225,8 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 				(changing ? kept + (known && known.status !== "should" ? " " + expectation : "") : expectation) +
 				(note && " " + note) +
 				scriptsOf(item, version, view),
-			/* For a question with too little room. That it can do anything you can do, scripts too, always stays below it. */
-			brief: (
-				(maker && maker + " ") +
-				(changing ? "Its settings stay, and you can go back to " + (had ? "version " + had : "it") + "." : "") +
-				(own && " " + own)
-			).trim(),
+			brief: briefs[0], // A Framey from before knows only this one.
+			briefs,
 			fetches: [programs.words.join(" "), fetching(programs.needs)].filter(Boolean),
 			still,
 			/* Where a yes stays with the new version, only a person's own press may start this. */

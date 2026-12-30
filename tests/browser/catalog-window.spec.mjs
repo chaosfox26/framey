@@ -31,12 +31,18 @@ const files = [
 ];
 /* Packages with a note that has to be read before the import. */
 const NOTED = JSON.parse(readFileSync(resolve(root, "decky_runtime/compat/reviewed.json"), "utf8")).packages;
+/* Framey's own German, as the service hands it to the window. Only a test that asks for it gets it. */
+const GERMAN = JSON.parse(readFileSync(resolve(root, "words/de.json"), "utf8"));
 /* This page has no storage of its own. Without fixtureSorted the Decky Store shows every plugin. */
 const script =
 	"(function(__fyt){const sessionStorage={fyDeckyShows:window.fixtureSorted?'':'all'};" +
 	files.map(file => readFileSync(resolve(root, file), "utf8")).join("\n") +
 	`
  const core = __FY._k(__fyt);
+ if(window.fixtureGerman){
+${readFileSync(resolve(root, "fy-said.js"), "utf8")}
+ core.str('de', window.fixtureGerman.words); core.saying(window.fixtureGerman.said); }
+ window.fixtureSay = words => core.say(words);
  const FRAMEY_DECKY_HELD = { "made-up plugin": "It changes the picture of the whole screen, to correct a fault of one Steam Deck screen. Nobody has tried that on this headset" };
  const FRAMEY_DECKY_NOTES = ${JSON.stringify(Object.fromEntries(Object.entries(NOTED).map(([hash, { note }]) => [hash, note])))};
 ${deckyFrontend.SOURCE}
@@ -78,7 +84,7 @@ const pressInstall = async (page, name = "Install") => {
 	await page.waitForTimeout(600);
 	await page.locator("#catalog-fixture").getByLabel(name, { exact: true }).click();
 };
-const open = async (page, dimensions, decky, extra, sources) => {
+const open = async (page, dimensions, decky, extra, sources, german) => {
 	const errors = [];
 	page.on("pageerror", error => errors.push(error.message));
 	await page.setViewportSize({ width: dimensions.width + 40, height: dimensions.height + 40 });
@@ -87,10 +93,16 @@ const open = async (page, dimensions, decky, extra, sources) => {
 		`<style>${PLAIN}</style><div class="fy-panel" data-fy-navigation="single" style="width:${dimensions.width + 24}px;height:${dimensions.height + 24}px;display:flex"><div role="tabpanel" style="flex:1"><div id="catalog-fixture" style="height:${dimensions.height}px;box-sizing:border-box"></div></div></div>`,
 	);
 	await page.evaluate(
-		({ decky, extra, sources }) => {
+		({ decky, extra, sources, german }) => {
+			window.fixtureGerman = german;
 			window.fixtureDecky = decky;
 			window.fixtureImport = !!extra;
-			window.FY_RUNTIME = { panel_navigation: "launcher", panel_layout: "window", trusted_input: "off" };
+			window.FY_RUNTIME = {
+				panel_navigation: "launcher",
+				panel_layout: "window",
+				trusted_input: "off",
+				lang: german ? "de" : "en",
+			};
 			window.fixtureDescription = "Line\r\n".repeat(50) + "\n".repeat(20) + "界".repeat(1000) + "Final complete line";
 			window.fixtureCalls = [];
 			const entry = {
@@ -159,7 +171,7 @@ const open = async (page, dimensions, decky, extra, sources) => {
 				queueMicrotask(() => window.Framey._reply(c.gen, c.id, r));
 			}).bind(null);
 		},
-		{ decky, extra, sources },
+		{ decky, extra, sources, german },
 	);
 	await page.addScriptTag({ content: script });
 	return errors;
@@ -724,6 +736,80 @@ for (const [width, height] of [
 			expect(said).toContain("This plugin can do anything you can do on this headset.");
 			expect(await cut(), "nothing in the question is cut off").toEqual([]);
 			await fitsIn(page);
+			expect(errors).toEqual([]);
+		});
+
+/* The smallest window and the fullest questions, in both languages: an update by another maker, with a note, a long
+   name, what stays allowed and programs. Nothing is cut or covered, and what decides the answer is always there. */
+const LONGEST_NOTE = Object.entries(NOTED).reduce((most, one) =>
+	one[1].note.length > most[1].note.length ? one : most,
+);
+const MAKERS = { author: "The New Made-Up Workshop Of Examples", maker_before: "Somebody With A Rather Long Name" };
+for (const german of [null, GERMAN])
+	for (const [name, needs, extra] of [
+		["another maker", [], MAKERS],
+		["another maker, what stays allowed", [], { ...MAKERS, still_allowed: STILL }],
+		["a program", [need(PROGRAMS[0])], {}],
+		["the longest program", [ONE_LONG], {}],
+		["three programs", MOST, {}],
+		["another maker, the longest program", [ONE_LONG], MAKERS],
+		["another maker, three usual programs", THREE_USUAL, MAKERS],
+		["everything", MOST, { ...MAKERS, still_allowed: STILL }],
+	])
+		test(`the question before an update fits in the smallest window, ${german ? "German" : "English"}: ${name}`, async ({
+			page,
+		}) => {
+			const item = {
+				name: LONG,
+				installed: true,
+				catalog_managed: true,
+				installed_version: "12.10.3-beta",
+				update_available: true,
+				versions: [{ name: "12.11.0-beta", identity: "version-one", hash: LONGEST_NOTE[0] }],
+				...extra,
+			};
+			const errors = await open(page, { width: 536, height: 414 }, true, item, null, german);
+			const box = page.locator("#catalog-fixture"),
+				about = box.locator(".fys-about"),
+				say = words => page.evaluate(text => window.fixtureSay(text), words);
+			const asked = await say("Update this plugin?"),
+				update = await say("Update");
+			if (german) expect(asked).not.toBe("Update this plugin?");
+			const trust = await say("This plugin can do anything you can do on this headset.");
+			/* This question shows these words whole, and nothing of it is cut or covered. */
+			const reads = async (which, ...words) => {
+				await expect(box).toContainText(asked);
+				await expect(about).toContainText(words[0]);
+				await page.waitForTimeout(300); // Its size arrives by itself, and then it is drawn again.
+				await shot(page, `update-${german ? "de" : "en"}-${name.replace(/\W+/g, "-")}-${which}`);
+				const said = await about.textContent();
+				for (const each of [...words, trust]) expect(said).toContain(each);
+				const cut = await about
+					.locator(">*")
+					.evaluateAll(all =>
+						all
+							.filter(node => node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)
+							.map(node => node.textContent),
+					);
+				expect(cut, "nothing in the question is cut off").toEqual([]);
+				await fitsIn(page);
+			};
+			await box.locator("[data-catalog-result]").first().click();
+			await pressInstall(page, update);
+			if (extra.author) {
+				await reads("maker", extra.author, extra.maker_before);
+				if (needs.length) await pressInstall(page, update);
+			}
+			if (needs.length) {
+				await page.waitForFunction(() => window.fixtureAnswer);
+				await page.evaluate(reply => window.fixtureAnswer(reply), {
+					error:
+						"Nothing was changed yet. This plugin also needs programs from elsewhere. Press Install again to see which, before anything is fetched.",
+					code: "programs_first",
+					programs: { why: "", left: [], needs: needs.map(each => each.needs), words: needs.map(each => each.words) },
+				});
+				await reads("programs", ...needs.flatMap(each => [each.needs.name, each.needs.host]));
+			}
 			expect(errors).toEqual([]);
 		});
 

@@ -296,7 +296,7 @@ test("in German every page and every warning is whole", async ({ page }) => {
 	await whole("the profiles");
 	await shot("profiles");
 	await press("Eigenes Profil");
-	for (const kind of ["Fest", "Steigend", "Kurve"]) {
+	for (const kind of ["Fest", "Anstieg", "Kurve"]) {
 		await press(kind);
 		await whole(kind);
 		await shot(kind);

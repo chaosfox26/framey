@@ -41,9 +41,11 @@
 	core.saying = texts => {
 		for (const [english, chosen] of Object.entries(texts)) {
 			keep(english, chosen);
-			/* A sentence of a longer text may also come alone, or beside another one. */
+			/* A sentence of a longer text may also come alone, or beside another one. Not "{name} is {why}.": it would take
+			   every text with an "is" in it, and leave most of it in English. */
 			const [from, to] = [parts(english), parts(chosen)];
-			if (from.length > 1 && from.length === to.length) from.forEach((part, i) => i % 2 || keep(part, to[i]));
+			if (from.length > 1 && from.length === to.length)
+				from.forEach((part, i) => i % 2 || /\{\w+\}.*\{why\}/.test(part) || keep(part, to[i]));
 		}
 		shapes.sort((a, b) => b.size - a.size);
 	};

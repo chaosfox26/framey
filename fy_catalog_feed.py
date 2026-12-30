@@ -247,6 +247,7 @@ class CatalogFeed:
             "error": access.message if access else failed,
             "retry_after": retry,
             "stopped": next((code for code in STOPS if code == value.get("stopped")), ""),
+            "framey": str(value.get("framey", ""))[:64],
         }
         if catalog is not None:
             record["catalog"] = catalog
@@ -309,6 +310,7 @@ class CatalogFeed:
                 "error": "",
                 "retry_after": 0,
                 "stopped": "",
+                "framey": self._framey(),
             }
             waiting = self._records().get(key, {}).get("archive_access")
             if waiting:
@@ -342,6 +344,10 @@ class CatalogFeed:
             record["save_warning"] = warning
         return record
 
+    def _framey(self):
+        """Which Framey this is. A new one may bring plugins that a saved list does not know yet."""
+        return getattr(self.host, "loader_sha", str)()
+
     def _trim(self, key):
         """Drop saved copies beyond what this catalog keeps; key was just refreshed."""
 
@@ -353,6 +359,7 @@ class CatalogFeed:
             refresh
             or not record
             or now - record.get("downloaded_at", 0) >= TTL
+            or record.get("framey", "") != self._framey()
             or bool(record.get("error"))
         )
         refused = waiting and record.get("access_code") in ACCESS_CODES

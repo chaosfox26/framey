@@ -133,7 +133,7 @@ test("late words leave the person in the editor, with the values they set", asyn
 	await env.arrive();
 	assert.deepEqual(values().slice(0, 4), set.slice(0, 4));
 	assert.equal(values()[4], german["bend.even"], "the words are German now");
-	assert.equal(named("Steigend").getAttribute("aria-pressed"), "true");
+	assert.equal(named("Anstieg").getAttribute("aria-pressed"), "true");
 	assert.equal(focused(), german.more.replace("{what}", german.from), "the same button is selected");
 	press("Zurück zu den Profilen");
 	press("Eigenes Profil");
@@ -153,6 +153,73 @@ test("a first answer about the fan that comes late does not replace the values t
 	press(german.use);
 	const { floor, ceil, t0, t1 } = env.sent("set")[0].arg;
 	assert.deepEqual([floor, ceil, t0, t1], [68, 98, 30, 75], "what is shown is what is sent");
+});
+
+const RUNNING = { ...STATE, applied: { floor: 80, ceil: 90, t0: 40, t1: 60, s: 0 } };
+const running = ["82%", "92%", "40 °C", "60 °C"];
+
+test("an editor that was opened before the first answer takes over the profile that runs", async t => {
+	const env = await open(t, "en", null, false, null),
+		{ press, values, named, focused } = handle(env);
+	press("Make your own");
+	named("Speed, more").focus();
+	assert.deepEqual(values(), ["100%"], "nothing is known yet");
+	env.answer(env.sent("get")[0], RUNNING);
+	await flush();
+	assert.equal(named("Rising").getAttribute("aria-pressed"), "true");
+	assert.deepEqual(values().slice(0, 4), running);
+	assert.equal(focused(), "Rising", "the selection stays in the editor, on nothing that changes the fan");
+	press("Slowest, less");
+	press("Back to profiles");
+	press("Make your own");
+	assert.deepEqual(values().slice(0, 2), ["81%", "92%"], "and what is set from here on stays");
+	assert.equal(env.sent("set").length + env.sent("save").length, 0, "the fan was asked for nothing");
+});
+
+test("so does one that was left again without a change, and a curve", async t => {
+	const env = await open(t, "en", null, false, null),
+		{ press, values, all } = handle(env);
+	press("Make your own");
+	press("Back to profiles");
+	env.answer(env.sent("get")[0], RUNNING);
+	await flush();
+	press("Make your own");
+	assert.deepEqual(values().slice(0, 4), running);
+
+	const points = [[30, 40], [40, 45], [50, 50], [60, 60], [70, 70], [80, 80], [90, 98]];
+	const other = await open(t, "en", null, false, null),
+		curve = handle(other);
+	curve.press("Make your own");
+	other.answer(other.sent("get")[0], { ...STATE, applied: { points } });
+	await flush();
+	assert.deepEqual(curve.all(".fan-step").map(e => e.textContent), ["30 °C", "41%"]);
+	assert.equal(all(".fan-step").length, 0);
+});
+
+test("values that were set stay, also when the first answer finds the person back at the list", async t => {
+	for (const back of [false, true]) {
+		const env = await open(t, "en", null, false, null),
+			{ press, values } = handle(env);
+		press("Make your own");
+		press("Speed, less", 8);
+		const set = values();
+		if (back) press("Back to profiles");
+		env.answer(env.sent("get")[0], RUNNING);
+		await flush();
+		if (back) press("Make your own");
+		assert.deepEqual(values(), set);
+	}
+});
+
+test("what was asked for with Use this stays, although the first answer still names the old profile", async t => {
+	const env = await open(t, "en", null, false, null),
+		{ press, values } = handle(env);
+	press("Make your own");
+	press("Use this");
+	env.answer(env.sent("get")[0], RUNNING);
+	await flush();
+	assert.deepEqual(values(), ["100%"]);
+	assert.equal(env.sent("set")[0].arg.ceil, 98);
 });
 
 test("late words keep the chosen point of a curve", async t => {

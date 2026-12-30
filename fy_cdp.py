@@ -124,13 +124,19 @@ def cdp_owner_ok(host, path="/proc/net/tcp"):
         return True
     if host.CDP[0] != "127.0.0.1" or type(host.CDP[1]) is not int or not 1 <= host.CDP[1] <= 65535:
         return False
-    listener = "0100007F:%04X" % host.CDP[1]
+    listener, owners = b"0100007F:%04X" % host.CDP[1], []
     try:
-        with open(path) as f:
-            rows = [r.split() for r in f.readlines()[1:]]
+        # Linux lists the open doors before the connections. Reading on takes it six times as long,
+        # and each of Steam's pages asks for this every five seconds. So: small bites, and stop there.
+        with open(path, "rb", 600) as f:
+            next(f, None)
+            for row in map(bytes.split, f):
+                if len(row) > 7 and row[3] != b"0A":
+                    break
+                if len(row) > 7 and row[1] == listener:
+                    owners.append(int(row[7]))
     except OSError:
         return False
-    owners = [int(r[7]) for r in rows if len(r) > 7 and r[1] == listener and r[3] == "0A"]
     return bool(owners) and all(u == os.getuid() for u in owners)
 
 

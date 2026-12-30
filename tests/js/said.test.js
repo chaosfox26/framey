@@ -50,6 +50,20 @@ test("a text is found whole, with its gaps, by its sentences, and otherwise stay
 	assert.equal(K.say("Loading…"), "Wird geladen…", "the list knows it by its key");
 });
 
+test("what a question says before an update is German to its end", t => {
+	const { K } = boot(t);
+	const say = {
+		"Its maker is now Example. It was Other. Its settings stay, and you can go back to version 1.2.":
+			"Es kommt jetzt von Example. Vorher kam es von Other. Seine Einstellungen bleiben, und du kannst zu Version 1.2 zurück.",
+		"Its maker is now Example. It was Other. You have version 1.2. Its settings stay, and you can go back to it. A maker's own note is here.":
+			"Es kommt jetzt von Example. Vorher kam es von Other. Du hast Version 1.2. Seine Einstellungen bleiben, und du kannst zu ihr zurück. A maker's own note is here.",
+		"Framey also fetches a from a.example (up to 100 MB), b from b.example (20 MB) and c from c.example (3 MB).":
+			"Framey holt auch a von a.example (bis zu 100 MB), b von b.example (20 MB) und c von c.example (3 MB).",
+		"Framey also fetches a from a.example (20 MB).": "Framey holt auch a von a.example (20 MB).",
+	};
+	for (const [english, chosen] of Object.entries(say)) assert.equal(K.say(english), chosen);
+});
+
 test("a sentence that only begins like a button is not torn apart", t => {
 	const { K } = boot(t);
 	for (const words of [

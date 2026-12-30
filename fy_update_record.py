@@ -113,19 +113,24 @@ class Record:
             decky = None
         return "%s %s" % (self.host.VERSION, decky or "")
 
-    def refused(self, pid, latest):
-        """Framey looked into this version and does not take it, so it is not offered again."""
-        found = {"latest": latest, "state": "refused", "by": self._judges()}
+    def _refusal(self, latest, version):
+        # The settings file keeps no empty field, and a longer or unusual one not at all.
+        words = {"by": self._judges(), "version": version}
+        kept = {k: clean_text(v, 80) for k, v in words.items()}
+        return {"latest": latest, "state": "refused", **{k: v for k, v in kept.items() if v}}
+
+    def refused(self, pid, latest, version):
+        """Framey looked into this package and does not take it, so it is not offered again under this version number."""
+        found = self._refusal(latest, version)
         try:
             self.store(lambda u: u["plugins"].__setitem__(pid, found))
         except Exception as e:
             self.host.log("could not store update state:", e)
 
-    def refusal(self, pid, latest):
-        """What refused() kept, if it still holds for this version. Else None."""
+    def refusal(self, pid, latest, version):
+        """What refused() kept, if it still holds: a store can correct the number of a package, and then it may fit."""
         found = normalise(self.host.settings().get("updates"))["plugins"].get(pid, {})
-        holds = {"latest": latest, "state": "refused", "by": self._judges()}
-        return found if found == holds else None
+        return found if found == self._refusal(latest, version) else None
 
     def _news(self, s):
         """The plugins with an update that somebody would want to hear about, as {id: version}."""

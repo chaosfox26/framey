@@ -251,6 +251,26 @@ class CatalogFlow(unittest.IsolatedAsyncioTestCase):
         missing = await self.catalog.details({"id": "absent"})
         self.assertEqual(missing, {"error": "Module is not in this catalog", "code": "not_found"})
 
+    async def test_another_framey_asks_for_the_list_once_and_keeps_the_saved_one_when_that_fails(self):
+        """Seen on a headset: the list of the day before hid a plugin that the new Framey had just brought."""
+        self.host.loader_sha = lambda: "a" * 40
+        await self.catalog.list()
+        self.host.clock += 60
+        same = fy_catalog.Catalog(self.host, fetcher=self.fetcher)
+        self.assertEqual((await same.list())["origin"], "cache")
+        self.assertEqual(len(self.fetcher.calls), 1)
+        self.host.loader_sha = lambda: "b" * 40
+        self.fetcher.failure = OSError("offline")
+        offline = await fy_catalog.Catalog(self.host, fetcher=self.fetcher).list()
+        self.assertEqual((len(offline["rows"]), offline["origin"]), (5, "cache"))
+        self.assertEqual(len(self.fetcher.calls), 2)
+        self.fetcher.failure = None
+        self.host.clock += 3600
+        for _ in range(2):  # The second one finds what the first one saved.
+            page = await fy_catalog.Catalog(self.host, fetcher=self.fetcher).list()
+            self.assertEqual((page["stale"], page["error"]), (False, None))
+        self.assertEqual(len(self.fetcher.calls), 3)
+
     async def test_fresh_cache_survives_a_new_catalog_instance_without_fetching(self):
         downloaded = await self.catalog.list()
         self.fetcher.failure = OSError("offline")

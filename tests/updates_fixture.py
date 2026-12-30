@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import fy_state
 import fy_updates as fu
 
 SHA_A, SHA_B, SHA_C, SHA_D = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
@@ -129,7 +130,8 @@ class FakeHost:
         return json.loads(json.dumps(self.state))
 
     def save(self, s):
-        self.state = json.loads(json.dumps(s))
+        # As the real settings file does it: what fy_state does not know is not kept.
+        self.state = json.loads(json.dumps(fy_state.validate(s)[0]))
 
     def prefs(self, **kw):
         self.state.setdefault("prefs", {}).update(kw)

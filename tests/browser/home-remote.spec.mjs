@@ -19,6 +19,7 @@ const whole = page =>
 		);
 
 test("each state, and the question, fit in both sizes of the window", async ({ page }) => {
+	test.slow(); /* A tour: about a hundred presses, often on three busy cores. */
 	await open(page);
 	for (const [width, height] of SIZES) {
 		await page.setViewportSize({ width, height });

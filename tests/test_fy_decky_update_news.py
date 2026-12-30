@@ -20,7 +20,7 @@ class FromDeckysStore(News):
         super().setUp()
         self.host.prefs(autocheck=True, notify_plugins=True)
         self.no_new_framey()
-        self.asked, self.reply, self.offered = [], None, True
+        self.asked, self.reply, self.offered, self.listed_as = [], None, True, "2.0.0"
 
         async def details(host, arg):
             self.asked.append(arg)
@@ -28,7 +28,7 @@ class FromDeckysStore(News):
                 return self.reply
             receipt = json.loads((host.PLUGINS / arg["id"] / ".catalog.json").read_text())
             newer = receipt["hash"] != NEW
-            versions = [{"name": "2.0.0", "hash": NEW, "inspectable": self.offered}]
+            versions = [{"name": self.listed_as, "hash": NEW, "inspectable": self.offered}]
             return {"entry": {"id": arg["id"], "hash": NEW, "update_available": newer, "versions": versions}}
 
         patched = mock.patch.dict(fy_catalog.METHODS, {"catalog_details": details})
@@ -72,16 +72,34 @@ class FromDeckysStore(News):
         self.decky(31)
         await self.cycle()
         self.assertEqual((await self.news())["n"], 1)
-        self.up.record.refused("decky-31", NEW[:7])
+        self.up.record.refused("decky-31", NEW[:7], "2.0.0")
         self.assertEqual((await self.news())["n"], 0)
         await self.cycle()
         self.assertEqual((await self.news())["n"], 0, "the daily look does not bring it back")
         with mock.patch.object(self.host, "VERSION", "9.0.0"):
             await self.cycle()
             self.assertEqual((await self.news())["n"], 1, "a newer Framey may take it")
-        self.up.record.refused("decky-31", "c" * 7)
+        self.up.record.refused("decky-31", "c" * 7, "2.0.0")
         await self.cycle()
         self.assertEqual((await self.news())["n"], 1, "another version was refused")
+
+    async def test_a_refused_package_is_offered_again_once_the_store_corrects_its_version_number(self):
+        self.decky(31)
+        self.up.record.refused("decky-31", NEW[:7], "2.0")
+        await self.cycle()
+        self.assertEqual((await self.news())["n"], 1)
+        self.up.record.refused("decky-31", NEW[:7], "2.0.0")
+        await self.cycle()
+        self.assertEqual((await self.news())["n"], 0)
+
+    async def test_a_refused_version_with_a_strange_number_stays_refused(self):
+        for name in ("9" * 80, "2.0 \u00df", ""):
+            with self.subTest(name=name):
+                self.listed_as = name
+                self.decky(31)
+                self.up.record.refused("decky-31", NEW[:7], name)
+                await self.cycle()
+                self.assertEqual((await self.news())["n"], 0)
 
     async def test_the_dot_goes_once_it_is_here(self):
         self.decky(31)

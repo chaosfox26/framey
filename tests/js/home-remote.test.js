@@ -32,6 +32,13 @@ test("each state is said on the list and on its page, and only off can be change
 	}
 });
 
+test("it has a picture of its own, so that nobody takes it for Add a plugin", async t => {
+	const env = await look(t, {});
+	const picture = name => env.find(name).querySelector("svg path").getAttribute("d");
+	assert.notEqual(picture(/^Remote access/), picture(/^Add a plugin/));
+	assert.ok(!picture(/^Remote access/).startsWith("M8 3h8v5h5"), "the plugin's picture stands in for a name nobody knows");
+});
+
 test("a service that fails leaves the rest of the page as it is", async t => {
 	const env = await look(t, { remote_state: { error: "fy_remote unavailable" } });
 	assert.ok(env.find("Developer mode", "switch"));

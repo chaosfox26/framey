@@ -26,7 +26,8 @@ async def from_store(host, manifests):
         if row:
             newer = row["update_available"] and row["versions"][0]["inspectable"]
             latest = row["hash"][:7]
-            found[pid] = host.upd().record.refusal(pid, latest) or {
+            number = row["versions"][0]["name"] if row["versions"] else ""
+            found[pid] = host.upd().record.refusal(pid, latest, number) or {
                 "latest": latest,
                 "state": "update" if newer else "current",
             }

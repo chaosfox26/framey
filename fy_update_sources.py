@@ -72,7 +72,7 @@ class Sources:
             reply = await self._done(pid, "catalog_import", chosen, but=ASKS)
         except UpdateError as error:
             if error.code in REFUSED:
-                self.record.refused(pid, version["hash"][:7])
+                self.record.refused(pid, version["hash"][:7], version["name"])
             raise
         if reply.get("code") in ASKS:
             return {"state": "ask", "reason": ASKS[reply["code"]]}

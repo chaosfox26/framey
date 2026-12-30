@@ -239,7 +239,7 @@ class SteamHostTests(unittest.IsolatedAsyncioTestCase):
         )
         with (
             mock.patch.object(self.fy, "CDP", ("127.0.0.1", 42033)),
-            mock.patch("builtins.open", mock.mock_open(read_data=rows)),
+            mock.patch("builtins.open", mock.mock_open(read_data=rows.encode())),
         ):
             # The setup patches the public callback for all other host tests;
             # execute the real implementation here.

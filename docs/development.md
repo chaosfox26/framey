@@ -112,7 +112,7 @@ For a page script `fy-lamp.js`, add it to `MANIFEST` in `framey.py` and to `PANE
 - Words a newcomer understands.
 - A reply that arrives after the person has moved on is dropped. Give each screen a turn number, as `fy-home-kit.js` does.
 
-Framey's window is a browser popup it creates through Steam and shows as its own SteamVR overlay. `fy_panel.py` decides where it goes, `fy_overlay_browser.py` owns the popup and `fy_overlay.py` makes the SteamVR calls, in a small process of its own (`fy_overlay_helper.py`). Framey never moves, adopts or closes a window it did not make.
+Framey's window is a browser popup it creates through Steam and shows as its own SteamVR overlay. `fy_panel.py` decides where it goes, `fy_overlay_browser.py` owns the popup and `fy_overlay.py` makes the SteamVR calls, in a small process of its own (`fy_overlay_helper.py`). While the window waits for Steam's menu, that small process looks for the menu by itself and Framey sleeps until it hears that something changed. Framey never moves, adopts or closes a window it did not make.
 
 `examples/decky-style/main.js` is generated. Change `source.js` or `compat/decky-source.js`, then run `python3 examples/decky-style/build.py`.
 

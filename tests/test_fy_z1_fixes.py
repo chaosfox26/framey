@@ -2,8 +2,10 @@ import asyncio
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import sys
+import threading
 import tracemalloc
 import unittest
 import zipfile
@@ -114,6 +116,23 @@ class Owner(Base):
             self.assertFalse(self.fy.cdp_owner_ok(str(foreign)))
             self.assertFalse(self.fy.cdp_owner_ok(str(none)))
             self.assertFalse(self.fy.cdp_owner_ok(str(pathlib.Path(self.loader.base) / "missing")))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux keeps this table")
+    def test_only_the_open_doors_are_read_not_every_connection(self):
+        """Linux lists listeners first. This is asked for each of Steam's pages every five seconds."""
+        self.fy.CDP = ("127.0.0.1", 8080)
+        rows = proc_row(0, "0100007F:1F90", "0A", os.getuid()) + proc_row(1, "0100007F:0050", "01", 0)
+        read, write = os.pipe()
+        said = []
+        look = threading.Thread(target=lambda: said.append(self.fy.cdp_owner_ok("/dev/fd/%d" % read)), daemon=True)
+        with open(write, "wb", 0) as table:  # It stays open: whoever wants the rest of it waits.
+            table.write((HEAD + rows).encode())
+            look.start()
+            look.join(3)
+            finished = list(said)
+        look.join(3)
+        os.close(read)
+        self.assertEqual(finished, [True])
 
     def test_other_platforms_skip_the_check(self):
         with mock.patch.object(sys, "platform", "win32"):

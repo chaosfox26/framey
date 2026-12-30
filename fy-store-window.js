@@ -861,7 +861,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				),
 			];
 			/* The longest sentence that has room about what stays allowed; all of it is under All details. Everything moves
-			   closer together before the last one, which no longer names it all. */
+			   closer together before the last one, which no longer names it all. Then the warning gives way, shorter each
+			   time, and last the size. What is fetched and that a plugin can do anything are always there to their end. */
 			screen.after = () => {
 				const tooTall = () => about.scrollHeight > about.clientHeight + 1;
 				const shorter = left => {
@@ -872,11 +873,17 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				if (fetches.length && (tooTall() || fetched.scrollHeight > fetched.clientHeight + 1))
 					fetched.textContent = say(fetches.shift());
 				if (tooTall()) about.classList.add("fys-tight");
-				if (fetched && tooTall()) {
-					if (plan.brief) warning.textContent = say(plan.brief);
+				const briefs = (plan.briefs || (fetched ? [plan.brief] : [])).slice();
+				const warnLess = () => {
+					const brief = briefs.shift();
+					if (brief) warning.textContent = say(brief);
 					else if (warning) warning.remove();
-				}
+				};
+				if (briefs.length && tooTall()) warnLess();
 				if (tooTall()) risk.textContent = say(core.storeView.RISK_BRIEF);
+				if (tooTall()) about.classList.add("fys-close");
+				while (briefs.length && tooTall()) warnLess();
+				if (tooTall()) from.remove();
 				shorter(0);
 				/* Where it comes from is read to its end where a second line has room. */
 				from.classList.toggle("fys-long", from.scrollWidth > from.clientWidth);

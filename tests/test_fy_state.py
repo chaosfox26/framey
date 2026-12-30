@@ -96,6 +96,18 @@ class DailyLook(TmpCase):
                 self.write_raw(data)
                 self.assertEqual(self.looks(), [False] * 3)
 
+    def test_nor_is_it_one_after_the_damaged_file_was_repaired(self):
+        self.write_raw(b"not json")
+        self.assertEqual(fs.repair(self.path), {"ok": True})
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.looks(), [False] * 3)
+        s = fs.load(self.path)
+        fs.save(self.path, s)
+        self.assertEqual(self.looks(), [False] * 3)
+        s["prefs"].update(LOOK)
+        fs.save(self.path, s)
+        self.assertEqual(self.looks(), [True] * 3, "it can be turned on again")
+
 
 class LoadValidation(TmpCase):
     def test_missing_file_gives_defaults_not_repaired(self):

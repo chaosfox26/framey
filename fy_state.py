@@ -150,10 +150,11 @@ def _entry(spec):
 
 
 def _found_by_a_check(x):
-    spec = {"latest": (_text(64), ""), "state": (_text(32), ""), "base": (_text(64), "")}
-    r, bad = _entry(spec)(x)
-    if r is not None and not r["base"]:
-        del r["base"]
+    always = {"latest": (_text(64), ""), "state": (_text(32), "")}
+    sometimes = {"base": (_text(64), ""), "by": (_text(80), ""), "version": (_text(80), "")}
+    r, bad = _entry({**always, **sometimes})(x)
+    if r is not None:
+        r = {k: v for k, v in r.items() if v or k in always}
     return r, bad
 
 
@@ -287,6 +288,16 @@ def keep_bad(path, raw):
         pass
 
 
+def _set_aside(path):
+    named = re.compile(re.escape(path.name) + r"\.corrupt-(\d+)")
+    try:
+        found = [(named.fullmatch(p.name), p) for p in path.parent.iterdir()]
+        kept = [(int(m.group(1)), p) for m, p in found if m and p.is_file() and not p.is_symlink()]
+    except OSError:
+        return []
+    return sorted(kept, key=lambda t: t[0])
+
+
 def load(path):
     key = os.path.abspath(str(path))
     try:
@@ -295,7 +306,11 @@ def load(path):
     except FileNotFoundError:
         _UNREADABLE.pop(key, None)
         s = defaults()
-        _look_daily({}, s)
+        may_have_said_no = bool(_set_aside(Path(path)))
+        if may_have_said_no:
+            s["updates"]["asked"] = True
+        else:
+            _look_daily({}, s)
         s["repaired"] = False
         return s
     except OSError:
@@ -351,16 +366,7 @@ def repair(path):
             "error": "could not move settings.json aside: " + (e.strerror or "i/o error"),
         }
     _UNREADABLE.pop(key, None)
-    pat = re.compile(re.escape(path.name) + r"\.corrupt-(\d+)")
-    kept = []
-    try:
-        for p in path.parent.iterdir():
-            m = pat.fullmatch(p.name)
-            if m and p.is_file() and not p.is_symlink():
-                kept.append((int(m.group(1)), p))
-    except OSError:
-        return {"ok": True}
-    for _, p in sorted(kept, key=lambda t: t[0])[:-SAVED_CORRUPT]:
+    for _, p in _set_aside(path)[:-SAVED_CORRUPT]:
         try:
             p.unlink()
         except OSError:

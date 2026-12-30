@@ -346,8 +346,16 @@ const openPage = (box, api) => {
 		closed = false,
 		update = () => {},
 		again = () => {};
-	/* What the editor holds. point is the chosen point of the curve. */
-	const own = { kind: "one", cfg: { floor: 60, ceil: 98, t0: 30, t1: 75, s: 0 }, points: [], floor: null, point: 0 };
+	/* What the editor holds. point is the chosen point of the curve. touched: the person has set or used something in it,
+	   so nothing else may replace its values. */
+	const own = {
+		kind: "one",
+		cfg: { floor: 60, ceil: 98, t0: 30, t1: 75, s: 0 },
+		points: [],
+		floor: null,
+		point: 0,
+		touched: false,
+	};
 	const card = node("fan-card");
 	card.setAttribute("role", "group");
 	const body = node("fan-body");
@@ -404,8 +412,11 @@ const openPage = (box, api) => {
 		silent = !!reply.error;
 		if (!silent) {
 			state = settle(reply);
-			/* The editor begins with what runs now, unless somebody has already begun to set values in it. */
-			if (!known && !state.applied.stock && again !== editor) startFrom(state.applied);
+			/* The editor begins with what runs now, also when it was opened before that was known. */
+			if (!known && !state.applied.stock && !own.touched) {
+				startFrom(state.applied);
+				if (again === editor) keepFocus(editor);
+			}
 			known = true;
 			if (pending && (same(pending.profile, state.applied) || isRefusal(state))) pending = null;
 		}
@@ -474,15 +485,16 @@ const openPage = (box, api) => {
 		if (selected >= 0) controls()[selected]?.focus({ preventScroll: true });
 	};
 
-	/* Runs change, which draws the list again. If the selected button is gone, "Make your own" is selected: it cannot
-	   change the fan. */
+	/* Runs change, which draws the screen again. If the selected button is gone, one that cannot change the fan is
+	   selected: "Make your own" below the list, the kind of profile in the editor. */
 	const keepFocus = change => {
 		const had = body.contains(document.activeElement) && document.activeElement;
 		change();
 		if (!had) return;
 		const key = e => e.dataset.profile || e.getAttribute("aria-label");
-		const buttons = [...body.querySelectorAll(".fan-b")].filter(e => e.style.visibility !== "hidden");
-		const again = buttons.find(e => key(e) === key(had)) || body.querySelector(".fan-foot .fan-b");
+		const buttons = [...body.querySelectorAll(".fan-b,.fan-slide")].filter(e => e.style.visibility !== "hidden");
+		const again =
+			buttons.find(e => key(e) === key(had)) || body.querySelector('.fan-kind[aria-pressed="true"],.fan-foot .fan-b');
 		if (again) again.focus({ preventScroll: true });
 	};
 	const profileRow = (p, index, remove) => {
@@ -558,6 +570,7 @@ const openPage = (box, api) => {
 	const switchKind = kind => {
 		const cfg = own.cfg;
 		if (kind === own.kind) return;
+		own.touched = true;
 		if (kind === "curve" && !own.points.length) own.points = toPoints(cfg);
 		if (kind === "one") {
 			own.floor = cfg.floor;
@@ -596,9 +609,13 @@ const openPage = (box, api) => {
 		kinds.append(now);
 		const said = node("fan-said");
 		said.setAttribute("role", "status");
-		const use = act(say("use"), () => choose(wanted()), "fan-go");
+		const taken = () => {
+			own.touched = true;
+			return wanted();
+		};
+		const use = act(say("use"), () => choose(taken()), "fan-go");
 		const save = act(say("save"), () =>
-			send("save", { name: nextName(), ...wanted() }).then(done => done && profiles(Infinity)),
+			send("save", { name: nextName(), ...taken() }).then(done => done && profiles(Infinity)),
 		);
 		const redraw = () => {
 			const bad = problem();
@@ -646,6 +663,7 @@ const openPage = (box, api) => {
 			slide.max = high;
 			slide.setAttribute("aria-label", label);
 			const set = v => {
+				own.touched = true;
 				cfg[key] = clamp(v, low, high);
 				if (own.kind === "one") cfg.floor = cfg.ceil;
 				/* The value just moved wins, and the other one follows. */

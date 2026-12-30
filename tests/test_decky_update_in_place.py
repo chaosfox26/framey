@@ -134,7 +134,7 @@ class Update(flow.ImportCase):
             return await self.catalog.details(arg)
 
         store = SimpleNamespace(METHODS={"catalog_details": details})
-        updates = SimpleNamespace(record=SimpleNamespace(refusal=lambda _, latest: None))
+        updates = SimpleNamespace(record=SimpleNamespace(refusal=lambda pid, latest, number: None))
         host = SimpleNamespace(PLUGINS=self.host.PLUGINS, use=lambda _: store, upd=lambda: updates)
         for version, state in (("1.0.0", "update"), ("2.0.0", "current")):
             await (self.begin() if version == "1.0.0" else self.change(version))

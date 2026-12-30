@@ -1,6 +1,7 @@
 """SteamVR runs in a helper: when a call hangs or SteamVR ends its programs, Framey lives on."""
 
 import os
+import select
 import sys
 import tempfile
 import time
@@ -119,6 +120,30 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(len(self.told("started")), 1)
         self.assertFalse(self.adapter(enabled=False).probe()["available"])
         self.assertEqual(len(self.told("started")), 1)
+
+    def test_watching_says_once_that_something_changed(self):
+        adapter = self.adapter()
+        adapter.probe()
+        with adapter.watch(True, False) as news:
+            self.assertFalse(select.select([news], [], [], 0.6)[0], "nothing is new")
+            self.notes.with_name("now").write_text("closed")
+            self.assertTrue(select.select([news], [], [], 2)[0])
+        self.assertIs(adapter.dashboard_visible(), False, "the next answer is no old news")
+        self.assertIs(adapter.own_visible(), False)
+        self.assertEqual(len(self.told("started")), 1)
+
+    def test_news_that_comes_together_with_the_answer_is_not_lost(self):
+        lines = (
+            "import sys; sys.stdin.readline();"
+            "print('\"looks itself\"\\n[true, null, null]', flush=True); sys.stdin.readline();"
+            "print('[true, null, null]\\n\"changed\"', flush=True); sys.stdin.readline();"
+            "print('[true, null, null]', flush=True)"
+        )
+        adapter = helper.Helper(True, (sys.executable, "-c", lines))
+        self.addCleanup(adapter.close)
+        self.assertIs(adapter.own_visible(), True)
+        self.assertIsNone(adapter.watch(False, False), "nothing would wake Framey any more")
+        self.assertIs(adapter.dashboard_visible(), True)
 
     def test_the_helper_ends_when_framey_does(self):
         adapter = self.adapter()

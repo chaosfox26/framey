@@ -88,6 +88,7 @@ t("a program that only the service knew of is asked about right after the maker"
 	assert.equal(asked.length, 1);
 	assert.match(c.text(), /Update this plugin\?/, "the question comes by itself");
 	assert.match(c.text(), /Brings a program\./);
+	assert.doesNotMatch(c.text(), /Its maker is now/, "that was answered with the press before");
 	await c.click("Update");
 	assert.deepEqual([...asked[1].programs], [need.sha256]);
 });

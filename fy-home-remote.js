@@ -21,7 +21,7 @@
 
 	core.homeRemote = ui => {
 		const { about, act, alive, failedOn, foot, loading, row, said, show, top, wait } = ui;
-		const item = now => ({ name: T("name"), icon: "link", plain: true, off: now.state === "off" });
+		const item = now => ({ name: T("name"), icon: "terminal", plain: true, off: now.state === "off" });
 		const page = (now, back) => {
 			const state = kind(now);
 			const more = state === "off" && !now.can ? T("no_way") : ["on", "now", "later"].includes(state) && T("how_off");

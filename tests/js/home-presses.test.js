@@ -6,7 +6,8 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { open, plugin, settle, watchPresses } = require("./home-fixture");
 
-/* Presses `e` by pointer at once, a millisecond too early, and in time; says how often it was heard after each. */
+/* Presses `e` by pointer at once, a millisecond too early, and in time; says how often it was heard after each. A busy
+   computer may need longer until the last one has reached the service, so that one is waited for. Call still() first. */
 const clock = async (env, e, heard) => {
 	let now = env.window.performance.now();
 	env.window.performance.now = () => now;
@@ -15,12 +16,14 @@ const clock = async (env, e, heard) => {
 		now += later;
 		e.dispatchEvent(new env.window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
 		await settle();
+		for (let i = 0; later === 1 && !heard() && i < 50; i++) await settle();
 		counts.push(heard());
 	}
 	return counts;
 };
+/* The clock stands still, at a whole number: with fractions, 499 and 1 can come out as a little less than 500. */
 const still = env => {
-	const at = env.window.performance.now();
+	const at = Math.ceil(env.window.performance.now());
 	env.window.performance.now = () => at;
 };
 test("a red button takes no press by pointer in its first half second", async t => {

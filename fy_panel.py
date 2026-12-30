@@ -3,6 +3,7 @@ import copy
 import inspect
 import json
 import math
+import typing
 
 import fy_overlay
 import fy_overlay_browser
@@ -13,6 +14,7 @@ import fy_platform
 
 MODES = ("embedded", "dashboard", "floating", "compact", "window")
 POLL_INTERVAL = 0.5
+RARE_LOOK = 30.0  # While the helper looks. Only for a helper that stands still and cannot even end.
 ALIGN_INTERVAL = 1.0
 FIND_TIMEOUT = 1.0
 LAUNCHER_WIDTH = 462  # What inject.js reports; another size rebuilds the window.
@@ -89,6 +91,7 @@ class Controller:
         self._requested = None
         self._busy = self._applying = self._recovering = self._closed = False
         self._wake = asyncio.Event()
+        self._sleeping = False  # The helper looks, until anybody asks it something.
         self._shown = self._interactive = self._ui_visible = None
         self._menu_open = True  # What SteamVR said last.
         self._misses = 0
@@ -163,6 +166,8 @@ class Controller:
             native = self._native
             if native is None:
                 raise _Failure()
+            if self._sleeping:
+                self._wake.set()
             task = self._native_task = asyncio.create_task(
                 self._runner(getattr(native, name), *args)
             )
@@ -834,10 +839,36 @@ class Controller:
                 except Exception as error:
                     await self._lost(error, self._open)
                     return
-            try:
-                await asyncio.wait_for(self._wake.wait(), POLL_INTERVAL)
-            except asyncio.TimeoutError:
-                pass
+            if not await self._sleep():
+                try:
+                    await asyncio.wait_for(self._wake.wait(), POLL_INTERVAL)
+                except asyncio.TimeoutError:
+                    pass
+
+    async def _sleep(self):
+        """With Steam's menu closed only the menu can change something. The helper looks for that and
+        wakes Framey once. False when it does not, so that Framey goes on asking."""
+        watch = getattr(self._native, "watch", None)
+        if self._menu_open or self._shown is None or not callable(watch) or self._transition_busy():
+            return False
+        try:
+            news: typing.Any = await self._native_call("watch", self._menu_open, self._shown)
+        except Exception:
+            return False  # The next question says what is wrong.
+        if news is None:
+            return False
+        loop = asyncio.get_running_loop()
+        self._sleeping = True
+        try:
+            loop.add_reader(news, self._wake.set)
+            await asyncio.wait_for(self._wake.wait(), RARE_LOOK)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            self._sleeping = False
+            loop.remove_reader(news)
+            news.close()
+        return True
 
     def _page_gone(self):
         """Whether "closed" means that the window's page vanished, not that the person closed it."""
