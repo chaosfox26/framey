@@ -170,7 +170,7 @@ class FromTheStore(News):
         await self.cycle()
         self.assertEqual(
             await self.news(),
-            {"n": 1, "loader": False, "plugins": ["lamp"], "store": ["lamp"], "decky": {}},
+            {"n": 1, "loader": False, "plugins": ["lamp"], "store": ["lamp"], "lists": {}, "decky": {}},
         )
         self.assertIn("Lamp", self.host.notices[0][2]["body"])
         self.assertEqual(self.host.latest_calls.count(("o", "lamp", "HEAD")), 0)

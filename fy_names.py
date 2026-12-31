@@ -18,7 +18,7 @@ LENT = {
         ),
         "fy_surface": (
             "EVENT show_card draw_card attached send send_main call_core panel_overlay_url ui_name ui_sender "
-            "capture_panel_state launcher_width start_surface_watches "
+            "capture_panel_state launcher_width only_framey start_surface_watches "
             "switch_panel_surface panel_session_lost ui_panel_visibility "
             "panel_route_allowed ui_panel_route panel refresh sync_watches events_ready tell_page "
             "flush event_context emit_all notify_page say_note note_read progress badge_n push_badge"
@@ -143,7 +143,10 @@ REQUIRED = {
         "replace_guard",
         "zip_list_ok",
     ),
-    "fy_files": ("roots", "hostcall"),
+    "fy_files": ("roots", "hostcall", "picked"),
+    "fy_reach": ("of", "hold", "Unreachable"),
+    "fy_picked": ("METHODS", "of", "is_root", "listing", "place", "own", "has_any"),
+    "fy_choose": ("METHODS",),
     "fy_protected": ("update", "settle", "run_helper"),
     "fy_media": ("get", "hostcall"),
     "fy_pictures": ("METHODS", "icon_problem", "drawn", "forget"),
@@ -160,6 +163,18 @@ REQUIRED = {
         "asked_for",
         "say_removed",
     ),
+    "fy_card_update": (
+        "broke",
+        "known",
+        "find",
+        "bring",
+        "begin",
+        "ended",
+        "unfinished",
+        "stays_off",
+        "changed_since",
+        "go_on",
+    ),
     "fy_home_net": ("Home", "Unknown", "NoWay", "of_a_home"),
     "fy_home_search": ("search",),
     "fy_devices": ("of", "Refused", "place_ok"),
@@ -167,6 +182,7 @@ REQUIRED = {
     "fy_home_fetch": ("way",),
     "fy_guest": ("METHODS", "stop", "run", "watch"),
     "fy_own": ("METHODS",),
+    "fy_plugin_names": ("METHODS",),
     "fy_place": ("of_page", "of_program"),
     "fy_starters": ("cards", "write"),
     "fy_switches": ("METHODS", "switch"),

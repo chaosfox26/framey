@@ -17,7 +17,7 @@ import fy_pkg
 import fy_store
 from fy_catalog_feed import finish, settle
 from fy_catalog_format import decode_json, encode_json
-from fy_receipts import REPO, CatalogError, read_receipt
+from fy_receipts import FRAMEYS, REPO, CatalogError, read_receipt
 from fy_update_keep import KeptCopy
 from fy_update_words import UpdateError
 
@@ -53,6 +53,11 @@ ROLLED_BACK = (
     "The update did not start, so the version and settings you had are back. "
     "Other files it changed were not put back. Reason: "
 )
+OTHER_LIST = (
+    "It came from another list and is updated from there. To take it from this one, remove it under "
+    "Plugins first."
+)
+UNKNOWN_LIST = "Framey does not know which list it came from. Remove it under Plugins, then install it again from its list."
 CHECKOUT = "This plugin's folder is your own Git project. Framey never replaces one."
 ASIDE = "The version you had is kept aside. Restart Framey to bring it back."
 STORAGE_FULL = (
@@ -117,15 +122,20 @@ def frozen(host, pid):
 
 
 def installed_state(host, entry, decision):
-    """What is installed for a listed plugin, and why it cannot be installed (or "")."""
+    """What is installed for a listed plugin, and why it cannot be installed (or "").
+
+    entry names its own list under "list". Only the list that a plugin came from has updates for it.
+    """
     pid = entry["id"]
     dest = Path(host.PLUGINS) / pid
     installed = os.path.lexists(dest)
     linked = dest.is_symlink() or getattr(dest, "is_junction", lambda: False)()
     readable = installed and not linked
     receipt = read_receipt(dest) if readable else None
+    ours = not receipt or receipt["list"] == entry.get("list", FRAMEYS)
     managed = bool(
         receipt
+        and ours
         and receipt["id"] == pid
         and all(receipt["source"][k] == entry["source"][k] for k in ("repository", "path"))
     )
@@ -146,6 +156,8 @@ def installed_state(host, entry, decision):
         reason = "This module is linked; manage it from Modules"
     elif installed and (not isinstance(existing, dict) or "privileged" in existing):
         reason = "Use the module's protected update action"
+    elif installed and not ours:
+        reason = OTHER_LIST if receipt["named"] else UNKNOWN_LIST
     elif installed and frozen(host, pid):
         reason = "Unfreeze this module from Modules before updating"
     elif installed and current is not None and candidate is not None and candidate < current:
@@ -289,6 +301,7 @@ def _record_origin(row, package, manifest):
             "id": row["id"],
             "source": source,
             "identity": row["identity"],
+            "list": row.get("list", FRAMEYS),
             # For the card, and for its switch "Administrator rights".
             **{key: row[key] for key in ("administrator", "supported") if row.get(key)},
         },

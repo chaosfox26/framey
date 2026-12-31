@@ -303,6 +303,11 @@ class Rpc:
     def event_dropped(self, count=1):
         self.worker.event_dropped(count)
 
+    def later(self, seconds, act):
+        """Runs `act` on the worker's loop. May be called from any thread."""
+        loop = self.worker.loop
+        loop.call_soon_threadsafe(loop.call_later, seconds, act)
+
     async def host(self, op, arg=None):
         return await self.worker.host(op, arg)
 
@@ -814,11 +819,12 @@ class Worker:
         self.waiting.clear()
         self.outbox.flush()
         close = getattr(getattr(self.sdk, "log", None), "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                pass
+        for last in (getattr(self.sdk, "_last_words", None), close):
+            if callable(last):
+                try:
+                    last()
+                except Exception:
+                    pass
         self.reply(rid, {"unloaded": True}, err)
         leave(0)
 

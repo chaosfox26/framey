@@ -283,16 +283,20 @@ class Controller:
             else:
                 self._misses = 0
 
-    async def _app_in_front(self):
-        """Whether Steam names an app in front. A VR game may be running when it names none."""
+    async def target(self):
+        """What is in front, as Steam says: {"ok": True} is Steam itself. {} when nobody knows."""
         try:
             async with asyncio.timeout(CLOSE_TIMEOUT):
-                target = await self._browser_factory(self.host).active_target()
+                return await self._browser_factory(self.host).active_target()
         except Exception:
-            return False
-        return target.get("code") == "app_target_unavailable"
+            return {}
 
-    async def toggle_launcher(self, anchor_x=0.5):
+    async def _app_in_front(self):
+        """Whether Steam names an app in front. A VR game may be running when it names none."""
+        return (await self.target()).get("code") == "app_target_unavailable"
+
+    async def toggle_launcher(self, anchor_x=0.5, whole=False):
+        """A press on Framey's button. `whole`: the window with Framey's first page at once, never the strip of tiles."""
         if (
             isinstance(anchor_x, bool)
             or not isinstance(anchor_x, (int, float))
@@ -309,7 +313,7 @@ class Controller:
             return self._busy_reply()
         self._launcher_task = asyncio.current_task()
         try:
-            result = await self._toggle_launcher(anchor_x)
+            result = await self._toggle_launcher(anchor_x, whole)
         finally:
             await self._show_opening(False)
             self._launcher_task = None
@@ -400,7 +404,7 @@ class Controller:
             pass
         return False
 
-    async def _toggle_launcher(self, anchor_x):
+    async def _toggle_launcher(self, anchor_x, whole):
         if self.mode == "compact" and self._open and await self._has_vanished():
             # Nothing is on screen, so this press is meant to open Framey, not to close it.
             await self._lost(_Failure("window_lost"), True)
@@ -423,7 +427,10 @@ class Controller:
             return dict(self._busy_reply(), error=CLOSING.words)
         self._launcher_flow = True
         self._anchor_x = anchor_x
-        if self.mode == "compact" and self._open:
+        # A menu with one tile that looks like the icon would seem as if nothing had opened.
+        only_framey = whole or self._only_framey()
+        mode, page = ("window", "#home") if only_framey else ("compact", "#launcher")
+        if self.mode == mode and self._open:
             if not self.visible:
                 # Nothing to see, so nothing to close: look again.
                 return await self.panel_changed(True)
@@ -443,7 +450,7 @@ class Controller:
         await self._call("panel", True)
         if getattr(self.host, "PANEL", True) is not True:
             await self._call("panel", True)  # The old window was gone, and closing it said "off".
-        prepared = await self.request("compact")
+        prepared = await self.request(mode)
         if prepared.get("error"):
             if self._closed or prepared.get("code") == "busy":
                 return prepared
@@ -452,14 +459,20 @@ class Controller:
             await self._call("panel", False)
             return prepared
         if self._pending is not None:
-            self._pending["state"].update(tab="#launcher", open=True)
+            self._pending["state"].update(tab=page, open=True)
             applied = await self.apply_pending()
             if applied.get("error"):
                 if not self._closed and self._trouble.give_up():
                     return await self._open_inside(self.error)
                 return applied
-        await self._call("ui_panel_route", "#launcher")
+        await self._call("ui_panel_route", page)
         return self.status()
+
+    def _only_framey(self):
+        try:
+            return self.host.only_framey() is True
+        except Exception:
+            return False  # The menu always works.
 
     async def launch(self, route):
         allowed = getattr(self.host, "panel_route_allowed", None)

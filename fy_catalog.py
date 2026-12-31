@@ -26,6 +26,7 @@ from fy_catalog_feed import (
     user_agent,
 )
 from fy_catalog_install import (
+    UNKNOWN_LIST,
     install_package,
     installed_state,
     naming_full_storage,
@@ -48,6 +49,7 @@ from fy_catalog_format import (
     validate_source_url,
     visible,
 )
+from fy_receipts import read_receipt
 
 # What the installed Decky package and the tests may use from here. Keep these names.
 __all__ = (
@@ -92,6 +94,13 @@ HOLDS = {
 # tests/test_fy_release_addresses.py refuses a release that forgets it.
 DEFAULT_URL = "https://raw.githubusercontent.com/chaosfox26/framey/experimental/catalog/index.json"
 SOURCES = {"stable": "Stable", "testing": "Testing", "custom": "Custom"}
+FRAMEYS = ("stable", "testing")  # Its own list, and the same with its unfinished plugins.
+# Decky's lists, which Decky support answers for: its ordinary one, its test list and somebody's own one.
+DECKY = ("decky_stable", "decky_testing", "decky_custom")
+# The test list is the same file, with its unfinished plugins shown, so it is fetched and kept once.
+FRAMEYS_KEY = hashlib.sha256(
+    encode_json({"id": "stable", "label": SOURCES["stable"], "url": DEFAULT_URL}).encode()
+).hexdigest()
 SETTINGS_LOST = (
     "Your saved Store source could not be read, so Stable is shown. "
     "The damaged file was kept as catalog.json.bad."
@@ -104,16 +113,29 @@ NOT_OPENED = (
     "Your saved Store source could not be opened, so Stable is shown. The file was left alone. "
     "Restart Framey to try again."
 )
-NEEDS_DEVELOPER = (
-    "Testing needs developer mode, so Stable is shown. Your choice comes back when it is on."
-)
 BAD_ADDRESS = "The saved custom address cannot be used, so Stable is shown. Enter it again."
+NOT_USABLE = (
+    "That address cannot be used. It has to begin with https://, be open to everybody on the "
+    "internet and have no ? or # in it."
+)
+NO_ANSWER = (
+    "This address did not answer. Check it and your internet connection, then try again. "
+    "Framey's own list is not affected."
+)
+NO_LIST = (
+    "There is no plugin list that Framey can read at this address. Check it with whoever gave it "
+    "to you. Framey's own list is not affected."
+)
+ALL_UNFINISHED = "Every plugin on this list is marked as not finished, so none is shown. Ask whoever made the list."
 DECKY_BROKEN = (
     "Decky support is on but not working. Turn it off and on again in Settings, or update Framey."
 )
 DECKY_MISMATCH = (
     "The Decky compatibility package does not match this version of Framey. "
     "Remove it in Settings and turn it on again."
+)
+CHANGED_MEANWHILE = (
+    "This plugin was changed while its update was on the way, so it was left as it is."
 )
 NO_NOTES = {
     "status": "untested",
@@ -137,6 +159,36 @@ def decky_import_available(host):
 RIGHTS_FROM_OTHERS = (
     "It needs administrator rights, and Framey gives those only to plugins on its own list"
 )
+# On Framey's own list for good, also when the copy of it that came with Framey cannot be read.
+OURS = {"fan": "Fan Control", "battery": "Battery Limit", "hello": "Hello", "starter": "Starter"}
+TAKEN = "This name belongs to a plugin on Framey's own list, so it cannot come from this one."
+TAKEN_HERE = (
+    "This name belongs to a plugin on Framey's own list, so it gets no updates from this one. "
+    "To have Framey's, remove it under Plugins first."
+)
+WITHDRAWN = "Its list no longer has it. It stays as it is."
+
+
+def maker_of(entry):
+    """Who made it: the account that the project belongs to."""
+    return entry["source"]["repository"].removeprefix("https://github.com/").split("/")[0]
+
+
+def _alike(name):
+    """Two names that a person reads as the same one are the same text here."""
+    return " ".join(name.split()).casefold()
+
+
+def no_list(record):
+    """Why a person's own address shows nothing. No other list ever stands in for it."""
+    refused = access_error(record.get("access_code"))
+    if refused:
+        return refused
+    if record.get("stopped") == NEWER:
+        return CatalogError("no_list", HOLDS[NEWER])
+    if record.get("no_connection"):
+        return CatalogError("no_answer", NO_ANSWER)
+    return CatalogError("no_list", NO_LIST)
 
 
 class Catalog(CatalogFeed):
@@ -150,6 +202,8 @@ class Catalog(CatalogFeed):
         self.settings_lost = ""
         self.jobs, self.checks = JobDesk(host), CheckDesk(host)
         self.notes = None
+        self.taken = None
+        self.closed = None
         self.install_lock = self.jobs.lock
 
     def _records(self):
@@ -180,9 +234,20 @@ class Catalog(CatalogFeed):
         return json.loads(encode_json(self.state))
 
     def _trim(self, key):
+        """Keep Framey's own list and the newest others. An address that gave none never pushes out a saved list."""
         cache = self.state["cache"]
         while len(cache) > CACHE_SOURCES:
-            del cache[min(cache.keys() - {key}, key=lambda k: cache[k].get("checked_at", 0))]
+            oldest = min(
+                cache.keys() - {key},
+                key=lambda k: (
+                    k == FRAMEYS_KEY,
+                    "catalog" in cache[k],
+                    cache[k].get("checked_at", 0),
+                ),
+            )
+            if "catalog" in cache[oldest] and "catalog" not in cache[key]:
+                break
+            del cache[oldest]
 
     async def _load(self):
         async with self.load_lock:
@@ -228,10 +293,17 @@ class Catalog(CatalogFeed):
         except CatalogError:
             pass
         cache = raw.get("cache")
-        for key, value in list(cache.items() if isinstance(cache, dict) else ())[:CACHE_SOURCES]:
+        # An address that gave no list may stand among them. It takes no list's place here either.
+        saved = sorted(
+            cache.items() if isinstance(cache, dict) else (),
+            key=lambda item: not (isinstance(item[1], dict) and "catalog" in item[1]),
+        )
+        for key, value in saved[:CACHE_SOURCES]:
             record = self._restore_record(value) if HEX.fullmatch(key) else None
             if record:
                 state["cache"][key] = record
+        if raw.get("closed"):
+            state["closed"] = raw["closed"]
         return state
 
     def _saved_choice(self):
@@ -239,8 +311,6 @@ class Catalog(CatalogFeed):
         if self.settings_lost:
             return "stable", self.settings_lost
         source = self.state["source"]
-        if source == "testing" and not self.developer():
-            return "stable", NEEDS_DEVELOPER
         if source == "custom" and not self.state["custom_url"]:
             return "stable", BAD_ADDRESS
         return source, ""
@@ -249,12 +319,14 @@ class Catalog(CatalogFeed):
         source = arg.get("source", self.state["source"])
         if not isinstance(source, str) or source not in SOURCES:
             raise CatalogError("bad_source", "Unknown catalog source")
-        if source == "testing" and not self.developer():
-            raise CatalogError("dev_off", "Testing catalog requires developer mode")
         url = arg.get("url", self.state["custom_url"]) if source == "custom" else DEFAULT_URL
         if source == "custom" and not url:
             raise CatalogError("bad_source", "Enter a custom catalog URL")
-        return {"id": source, "label": SOURCES[source], "url": validate_source_url(url)}
+        try:
+            url = validate_source_url(url)
+        except CatalogError:
+            raise CatalogError("bad_source", NOT_USABLE) from None
+        return {"id": source, "label": SOURCES[source], "url": url}
 
     @answers
     async def sources(self, arg=None):
@@ -328,6 +400,13 @@ class Catalog(CatalogFeed):
             raise CatalogError("runtime_unavailable", "Decky compatibility was disabled")
         return result
 
+    @staticmethod
+    def _key(source):
+        """Under which name a list is kept."""
+        if source["id"] != "custom":
+            return FRAMEYS_KEY
+        return hashlib.sha256(encode_json(source).encode()).hexdigest()
+
     async def _catalog(self, arg):
         await self._load()
         notice = ""
@@ -335,10 +414,14 @@ class Catalog(CatalogFeed):
             saved, notice = self._saved_choice()
             arg = {**arg, "source": saved}
         source = self._selection(arg)
-        key = hashlib.sha256(encode_json(source).encode()).hexdigest()
+        key = self._key(source)
         record, fetched = await self._record(source, key, arg.get("refresh") is True)
         catalog = record.get("catalog") if record else None
+        if self._silent(arg, source, record):
+            raise no_list(record)
         if catalog is None:
+            if source["id"] == "custom":
+                raise no_list(record)
             catalog = await asyncio.to_thread(self._bundled)
         status = self._status(source, record, fetched)
         status.update(
@@ -348,6 +431,11 @@ class Catalog(CatalogFeed):
             no_connection=bool(record) and record.get("no_connection") is True,
         )
         return catalog, status
+
+    def _silent(self, arg, source, record):
+        """Whether an update asks somebody's own list that cannot be read now. Its saved copy does not count:
+        what is on it may have been withdrawn, and the person should hear that the address is silent."""
+        return arg.get("update") is True and source["id"] == "custom" and bool(record.get("error"))
 
     def _hold(self, record):
         """Why nothing may be installed from the list on show, or None.
@@ -368,6 +456,15 @@ class Catalog(CatalogFeed):
             return parse_catalog((Path(self.host.ROOT) / "catalog/index.json").read_bytes())
         except (OSError, CatalogError):
             return {"schema": 1, "name": "Plugin catalog", "plugins": []}
+
+    def _is_taken(self, entry):
+        """Whether an entry of somebody's own list would pass for a plugin of Framey's own one."""
+        if self.taken is None:
+            listed = {x["id"]: x["name"] for x in self._bundled()["plugins"]}
+            pairs = (*OURS.items(), *listed.items())
+            self.taken = {_alike(x) for x, _ in pairs}, {_alike(x) for _, x in pairs}
+        ids, names = self.taken
+        return _alike(entry["id"]) in ids or _alike(entry["name"]) in names
 
     async def _with_tests(self, rows, store=""):
         """Add what was recorded on a real headset; store names a Decky source."""
@@ -393,32 +490,96 @@ class Catalog(CatalogFeed):
             row["frame_tests"] = tests
         return rows
 
+    def _closed_projects(self):
+        import fy_github
+
+        if self.closed is None:
+            self.closed = fy_github.ClosedProjects(self.host, self.state.get("closed"), self.now())
+        return self.closed
+
+    async def _with_closed(self, rows, source, one=False):
+        """Mark the plugins whose makers closed their project, as far as it is known here. Nobody is asked.
+
+        one: a plugin's own page, which is told whether it may ask. Framey's own list says it itself, and
+        nothing else counts for its plugins. For another list, what GitHub said today is newer than that list.
+        """
+        if source in FRAMEYS:
+            return rows
+        try:
+            await self._load()
+            known, now = self._closed_projects(), self.now()
+            for row in rows:
+                says = known.says(row, now)
+                if says:
+                    row["archived"] = True
+                elif says is False:
+                    row.pop("archived", None)
+                elif one and known.may_ask(row, now):
+                    row["ask_archived"] = True
+        except Exception as error:  # An extra: the Store works without it.
+            self._log("closed projects cannot be shown:", error)
+        return rows
+
+    async def closed_here(self):
+        """The plugins that Framey's own list, as it is saved here, calls closed. Nothing is fetched."""
+        await self._load()
+        catalog = self.state["cache"].get(FRAMEYS_KEY, {}).get("catalog")
+        if catalog is None:
+            catalog = await asyncio.to_thread(self._bundled)
+        return {row["id"] for row in catalog["plugins"] if row.get("archived")}
+
+    async def _ask_closed(self, arg):
+        """For a page that is on show already: whether the plugin's project was closed, or None."""
+        reply = await self.details({k: v for k, v in arg.items() if k != "archived"})
+        if "entry" not in reply:
+            return reply
+        row, projects = reply["entry"], self._closed_projects()
+        if row.get("ask_archived") and await projects.ask(row, self.now()) is not None:
+            self.state["closed"] = projects.kept
+            await self._save()
+        if reply["source"]["id"] in FRAMEYS:
+            return {"archived": row.get("archived", False)}
+        says = projects.says(row, self.now())
+        return {"archived": row.get("archived") if says is None else says}
+
     async def _decky_page(self, operation, arg):
         reply = await self._decky_dispatch(operation, arg)
         if "error" not in reply or reply["error"] is None:
             rows = reply["rows"] if operation == "list" else [reply["entry"]]
             await self._with_tests(rows, arg["source"])
+            await self._with_closed(rows, arg["source"], operation == "details")
             check = operation == "details" and self.checks.about(arg["source"], arg.get("id"))
             if check:
                 reply["entry"]["check"] = check
         return reply
 
+    @staticmethod
+    def _where(source):
+        """This list as a receipt names it."""
+        own = source["id"] == "custom"
+        return {"source": source["id"], **({"url": source["url"]} if own else {})}
+
     def _row(self, entry, source):
         decision = fy_catalog_compat.decide(entry, self.host)
         declared = bool(entry.get("platform"))
-        state = installed_state(self.host, entry, decision)
-        if source == "custom":  # What Framey supports is said by Framey's own list alone.
-            if entry.get("administrator"):
-                state.update(eligible=False, reason=RIGHTS_FROM_OTHERS)
+        own = source["id"] == "custom"
+        where = self._where(source)
+        state = installed_state(self.host, {**entry, "list": where}, decision)
+        if own and entry.get("administrator"):
+            state.update(eligible=False, reason=RIGHTS_FROM_OTHERS)
+        if own and self._is_taken(entry):
+            here = state["catalog_managed"]
+            state.update(eligible=False, reason=TAKEN_HERE if here else TAKEN)
+        # What Framey supports is said by its own list alone, and not of a plugin from elsewhere with the same id.
+        if own or (state["installed"] and not state["catalog_managed"]):
             entry = {k: v for k, v in entry.items() if k != "supported"}
         return {
             **entry,
             **state,
+            "list": where,
             "identity": fingerprint(source, entry),
             "picture": entry["kind"] == "plugin",
-            "maker": entry["source"]["repository"]
-            .removeprefix("https://github.com/")
-            .split("/")[0],
+            "maker": maker_of(entry),
             "compat": decision,
             "platform_declared": declared,
             "compatibility": fy_catalog_compat.describe(decision, self.host.PLATFORM, declared),
@@ -427,21 +588,37 @@ class Catalog(CatalogFeed):
     @answers
     async def list(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
-        if arg.get("source") in ("decky_stable", "decky_testing"):
+        if arg.get("source") in DECKY:
             return await self._decky_page("list", arg)
         request = read_request(arg, PLUGIN_MAX)
         catalog, status = await self._catalog(arg)
         entries = [x for x in catalog["plugins"] if visible(x, status["source"])]
-        page, counts = select_rows(
-            entries, request, lambda x: (x["name"], x["description"], x["id"], *x["tags"])
+        page, counts = await asyncio.to_thread(
+            select_rows,
+            entries,
+            request,
+            lambda x: (x["name"], x["description"], maker_of(x), x["id"], *x["tags"]),
         )
         rows = await self._with_tests([self._row(x, status["source"]) for x in page])
-        return {**status, "rows": rows, **counts}
+        await self._with_closed(rows, status["source"]["id"])
+        hides = status["source"]["id"] == "custom" and catalog["plugins"] and not entries
+        return {**status, "rows": rows, **counts, "empty": ALL_UNFINISHED if hides else ""}
+
+    async def offered(self, where, ids, refresh):
+        """What one list has now for the plugins that came from it: {id: row}. With refresh it is fetched anew, once."""
+        if where["source"] in DECKY:
+            return await self._decky_dispatch("offered", {**where, "ids": ids})
+        catalog, status = await self._catalog({**where, "refresh": refresh, "update": True})
+        source = status["source"]
+        listed = (x for x in catalog["plugins"] if x["id"] in ids and visible(x, source))
+        return {x["id"]: self._row(x, source) for x in listed}
 
     @answers
     async def details(self, arg):
         arg = arg if isinstance(arg, dict) else {}
-        if arg.get("source") in ("decky_stable", "decky_testing"):
+        if arg.get("archived") is True:  # Asked once the page is on show, never on opening it.
+            return await self._ask_closed(arg)
+        if arg.get("source") in DECKY:
             return await self._decky_page("details", arg)
         pid = arg.get("id")
         if not isinstance(pid, str) or not fy_pkg.ID.fullmatch(pid):
@@ -452,8 +629,9 @@ class Catalog(CatalogFeed):
             None,
         )
         if entry is None:
-            raise CatalogError("not_found", "Module is not in this catalog")
+            raise CatalogError("not_found", self._not_listed(pid, status))
         rows = await self._with_tests([self._row(entry, status["source"])])
+        await self._with_closed(rows, status["source"]["id"], True)
         return {
             k: status[k]
             for k in (
@@ -469,19 +647,35 @@ class Catalog(CatalogFeed):
             )
         } | {"entry": rows[0]}
 
+    def _not_listed(self, pid, status):
+        """Why the list has no such plugin, for one that is installed and is updated from this very list."""
+        receipt = read_receipt(Path(self.host.PLUGINS) / pid)
+        read = status["origin"] != "bundled"  # What came with Framey says nothing about today.
+        if read and receipt and receipt["list"] == self._where(status["source"]):
+            return WITHDRAWN if receipt["named"] else UNKNOWN_LIST
+        return "Module is not in this catalog"
+
     async def picture_source(self, arg):
         """Where a listed plugin's picture comes from: its entry, or a Decky picture's address.
 
         It reads the lists that are already here and never downloads one.
         """
-        if arg.get("source") in ("decky_stable", "decky_testing"):
+        if arg.get("source") in DECKY:
             url = await self._decky_dispatch("picture", arg)
             return {"url": url} if url else None
         await self._load()
         source = self._selection(arg)
-        key = hashlib.sha256(encode_json(source).encode()).hexdigest()
-        saved = self._records().get(key, {}).get("catalog")
-        for entry in (saved or await asyncio.to_thread(self._bundled))["plugins"]:
+        catalog = self._records().get(self._key(source), {}).get("catalog")
+        if catalog is None:
+            if source["id"] == "custom":
+                # The page of Decky's lists calls somebody's own one "custom" as well.
+                try:
+                    url = await self._decky_dispatch("picture", {**arg, "source": "decky_custom"})
+                except CatalogError:  # Decky support is off.
+                    url = ""
+                return {"url": url} if url else None
+            catalog = await asyncio.to_thread(self._bundled)
+        for entry in catalog["plugins"]:
             if (
                 entry["id"] == arg.get("id")
                 and entry["kind"] == "plugin"
@@ -493,7 +687,7 @@ class Catalog(CatalogFeed):
     @answers
     async def install(self, arg):
         arg = arg if isinstance(arg, dict) else {}
-        if arg.get("source") in ("decky_stable", "decky_testing") or arg.get("format") == "decky":
+        if arg.get("source") in DECKY or arg.get("format") == "decky":
             raise CatalogError(
                 "decky_port_required",
                 "Built for Decky’s interface; it needs a Framey version before it can run here.",
@@ -511,6 +705,8 @@ class Catalog(CatalogFeed):
             # Asked before the first wait: the person may remove the plugin at any time after it.
             update = bool(job.pid) and os.path.lexists(Path(self.host.PLUGINS) / job.pid)
             row = self._reviewed(await job.wait(self.details(arg)), arg["identity"])
+            if arg.get("update") is True and not row["update_available"]:
+                raise CatalogError("changed", CHANGED_MEANWHILE)
             result = await install_package(self.host, row, job, update)
         return {**result, "job": job.number}
 
@@ -545,7 +741,7 @@ class Catalog(CatalogFeed):
     @answers
     async def assess(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
-        if arg.get("source") not in ("decky_stable", "decky_testing"):
+        if arg.get("source") not in DECKY:
             raise CatalogError("bad_source", "Choose a plugin in Decky Store to inspect")
         if arg.get("again") is True:
             return await self.checks.again(arg)
@@ -582,6 +778,16 @@ def _method(name):
             return {"error": "Catalog operation could not be completed", "code": "catalog_failed"}
 
     return invoke
+
+
+async def offered(host, where, ids, refresh=True):
+    """For the daily look for updates; where is "list" of read_receipt. A CatalogError when it cannot be read."""
+    return await _service(host).offered(where, ids, refresh)
+
+
+async def closed_here(host):
+    """For the Plugins page: which plugins of Framey's own list were closed by their makers."""
+    return await _service(host).closed_here()
 
 
 async def picture_source(host, arg):

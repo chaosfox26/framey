@@ -43,7 +43,6 @@ PAYLOAD_FILES = (
     "compat/decky-toasts.js",
     "compat/decky-files.js",
     "compat/decky-streams.js",
-    "compat/decky_files.py",
     "compat/decky_streams.py",
     "compat/decky-routes.js",
     "compat/decky-dialogs.js",

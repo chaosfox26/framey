@@ -53,14 +53,14 @@ FIRST = ".aside-first"  # The released Framey App deletes .bak and .new at any t
 # fmt: off
 MANIFEST = (
     "framey.py", "inject.js", "bar.js", "icon.svg",
-    "core-files.txt", "fy_core_layout.py", "fy_names.py", "fy_startup.py", "fy_give_back.py", "fy_setup.py", "fy_way_in.py", "fy_way_out.py", "fy_rescue.py", "fy-rescue.js", "fy_doubt.py", "fy_steam_error.py",
+    "core-files.txt", "fy_core_layout.py", "fy_names.py", "fy_startup.py", "fy_give_back.py", "fy_setup.py", "fy_way_in.py", "fy_way_out.py", "fy_rescue.py", "fy-rescue.js", "fy_doubt.py", "fy_steam_error.py", "fy_card_update.py",
     "fy_cdp.py", "fy_session.py", "fy_surface.py", "fy_frontend.py", "fy_access.py", "fy_admin.py", "fy_admin_entry.py", "fy_admin_wish.py", "fy_admin_window.py", "fy_admin_line.py", "fy_admin_settings.py", "fy_calls.py",
-    "fy_config.py", "fy_state.py", "fy_plugins.py", "fy_old_plugins.py", "fy_old_backends.py", "fy_old_worker.py", "fy_install.py", "fy_jobs.py", "fy_store.py", "fy_files.py",
+    "fy_config.py", "fy_state.py", "fy_plugins.py", "fy_old_plugins.py", "fy_old_backends.py", "fy_old_worker.py", "fy_install.py", "fy_jobs.py", "fy_store.py", "fy_files.py", "fy_reach.py", "fy_picked.py", "fy_choose.py", "fy-choose.js",
     "fy_backend_events.py", "fy_backend_farewell.py", "fy_backend_kin.py", "fy_backend_memory.py", "fy_backend_places.py", "fy_backend_process.py", "fy_backend_programs.py", "fy_backend_record.py", "fy_backend_requests.py", "fy_backend_room.py",
     "fy_backend_rules.py", "fy_backend_start.py",
     "fy_backends.py", "fy_supervisor.py", "fy_worker.py", "fy_proto.py", "fy_sdk.py", "fy_iso.py",
     "fy_net.py", "fy_home_net.py", "fy_home_search.py", "fy_devices.py", "fy_home_ask.py", "fy_home_fetch.py", "fy_fetch.py", "fy_github.py", "fy_pkg.py", "fy_updates.py", "fy_protected.py", "fy_maint.py", "fy_catalog.py",
-    "fy_catalog_compat.py", "fy_catalog_feed.py", "fy_catalog_format.py", "fy_receipts.py", "fy_catalog_install.py", "fy_catalog_job.py", "fy_catalog_notes.py", "fy_file_install.py", "fy_link_file.py", "fy_update_news.py",
+    "fy_catalog_compat.py", "fy_catalog_feed.py", "fy_search.py", "fy_catalog_format.py", "fy_receipts.py", "fy_catalog_install.py", "fy_catalog_job.py", "fy_catalog_notes.py", "fy_file_install.py", "fy_link_file.py", "fy_update_news.py",
     "fy_from_first.py", "first/framey.py.txt", "first/inject.js.txt", "first/bar.js.txt", "first/icon.svg.txt",
     "fy_unfinished_install.py", "fy_app_lock.py", "fy_old_service.py", "fy_first_minute.py", "fy_update_words.py", "fy_update_base.py", "fy_update_check.py",
     "fy_update_record.py", "fy_update_apply.py", "fy_update_keep.py", "fy_update_batch.py", "fy_update_sources.py",
@@ -69,9 +69,9 @@ MANIFEST = (
     "fy_rooms.py", "fy_steam.py", "fy_steam_data.py", "fy_steam_transport.py", "fy_steam_page.py", "fy_steam_places.py", "fy_links.py", "fy_steam_messages.py",
     "fy_remote.py",
     "fy_panel.py", "fy_panel_trouble.py", "fy_overlay.py", "fy_overlay_helper.py", "fy_overlay_browser.py", "fy_platform.py",
-    "fy_dev.py", "fy_redact.py", "fy_redact_words.py", "fy_diag.py", "fy_report.py",
+    "fy_dev.py", "fy_redact.py", "fy_redact_words.py", "fy_diag.py", "fy_report.py", "fy_test_report.py",
     "fy-registry.js", "fy-old-plugins.js", "fy-shell.js", "fy-launcher.js",
-    "fy-fit.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-home-settings.js",
+    "fy-fit.js", "fy-home-kit.js", "fy-home-plugins.js", "fy-home-store.js", "fy-search.js", "fy-home-settings.js",
     "fy-api.js", "fy-steam-asks.js", "fy-ui.js", "fy-ui-base.js", "fy-ui-layer.js", "fy-ui-choose.js", "fy-ui-text.js", "fy-ui-show.js", "fy-ui-ask.js", "fy-ui-order.js", "fy-ui-color.js", "fy-ui-menu.js", "fy-ui-sections.js", "fy-pictures.js", "fy-pages.js", "fy-strings-en.js", "fy-words-home.js", "fy-optional.js", "fy-badge.js",
     "fy-home.js", "fy-home-file.js", "fy-home-remote.js", "fy-home-rights.js", "fy-news.js", "fy-modules.js", "fy-catalog.js", "fy-settings.js", "fy-report.js", "fy-picker.js", "fy-dev.js",
     "fy-page-kit.js", "fy-window-kit.js", "fy-page-results.js", "fy-versions.js",
@@ -91,8 +91,8 @@ MANIFEST = (
     "inside_steam/steam-tabs.js", "inside_steam/steam-windows.js", "inside_steam/whose.py",
     "inside_steam/window-scripts.js", "inside_steam/window-styles.js", "inside_steam/window_scripts.py",
     "inside_steam/words.py",
-    "fy_starters.py", "fy_guest.py", "fy_own.py", "fy_place.py", "fy_switches.py", "fy_reopen.py", "fy_language.py", "fy-language.js", "fy-said.js",
-    "fy-home-devices.js", "fy-guest.js", "fy-home-own.js", "fy-home-dev.js",
+    "fy_starters.py", "fy_guest.py", "fy_own.py", "fy_logs.py", "fy_plugin_names.py", "fy_place.py", "fy_switches.py", "fy_reopen.py", "fy_language.py", "fy-language.js", "fy-said.js", "fy-home-verdict.js",
+    "fy-home-devices.js", "fy-guest.js", "fy-home-own.js", "fy-home-rename.js", "fy-home-dev.js", "fy-home-logs.js",
     "words/de.json", "catalog/index.json",
     "catalog/frame-notes.json",
     "starters/index.json",
@@ -778,7 +778,11 @@ async def install_loader(tag, sha, repair=False, tried=False):
             clear(leftovers(held))
             new.mkdir(mode=0o700)
             mark_stage(new)
-            await asyncio.to_thread(fill, new)
+            work = asyncio.get_running_loop().run_in_executor(None, fill, new)
+            try:
+                await asyncio.shield(work)
+            finally:  # Being stopped does not stop the thread, and it would make the folder again.
+                await asyncio.wait([work])
             await sync_disk()
             await loader_step(job, "unpack", "ok")
             at = "swap"

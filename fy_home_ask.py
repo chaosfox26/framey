@@ -16,6 +16,7 @@ import time
 import fy_devices
 import fy_home_net
 import fy_home_search
+import fy_plugins
 
 EACH = fy_devices.EACH
 FRESH = 300.0  # Seconds in which a question can be answered.
@@ -101,7 +102,9 @@ async def ask(host, a):
     devices = fy_devices.of(host)
     has = {x["key"]: x["name"] for x in devices.listed(a["id"])}
     return {
-        "plugin": words(meta["name"], 60) or a["id"],
+        "plugin": words(fy_plugins.trusted_name(host, meta), 60)
+        or words(meta["name"], 60)
+        or a["id"],
         "label": says["label"],
         "why": says["why"],
         "state": devices.state(a["id"], a["key"]),

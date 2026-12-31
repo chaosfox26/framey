@@ -16,6 +16,7 @@ KINDS = {
     "browser": re.compile(r"[^/]+\.spec\.mjs"),
 }
 NOT_RUN = {
+    "fy_test_report.py": "writes the report of a person who tried a plugin, not a test",
     "tests/js/catalog-fixture-driver.test.js": "a helper for six other files, not a test",
     "modules/administrator/tests/as_framey.py": "what scenarios.py runs as Framey, not a test",
 }

@@ -596,9 +596,37 @@
 			load(undefined, "");
 		});
 
+	/* A file or folder anywhere: the person looks for it on a page of its own, fy-choose.js, and what they press is what
+	   the plugin may use from then on. The service, fy_choose.py, holds the question and decides, also whether it may come
+	   over another page ("aside"): for a plugin inside Steam. */
+	const filesOf = api => {
+		const ask = (method, arg) => api._rpc(method, { ...arg, pid: api.id });
+		const at = (root, path) => ({ root: String(root), path: String(path ?? "") });
+		return Object.freeze({
+			/* Only a plugin inside Steam says these two, see inside_steam/room-api.js. */
+			choose: async what => (await ask("files_choose", { ...what, inside: false, pressed: false })).picked,
+			kept: async () => (await ask("files_own")).picked,
+			list: (root, path, more) => ask("files_list", { ...more, ...at(root, path) }),
+			read: (root, path, more) => ask("files_read", { ...more, ...at(root, path) }),
+			write: (root, path, what) =>
+				ask("files_write", { ...(typeof what === "string" ? { text: what } : { b64: what?.b64 }), ...at(root, path) }),
+		});
+	};
+	privateApi.listen("files", async asked => {
+		const { shell } = privateApi;
+		const own = () => [shell.owner(), privateApi.guestShown].includes(asked.id);
+		const here = () => framey.panelOpen !== false && privateApi.singleWindow() && (asked.aside || own());
+		const no = why => privateApi.call("choose_leave", { ticket: asked.ticket, why });
+		if (!here()) return no("not_shown");
+		if (!privateApi.chooseFiles) await privateApi.call("asset", { name: "choose" }).catch(() => {});
+		if (!privateApi.chooseFiles) return no("missing");
+		return here() ? privateApi.chooseFiles({ ...asked, aside: !own() }, framey) : no("not_shown");
+	});
+
 	const attach = api => {
 		api.pickFile = o => pick(api, o, false);
 		api.pickFolder = o => pick(api, o, true);
+		api.files = filesOf(api);
 	};
 	framey.plugins.forEach(p => {
 		const a = privateApi && privateApi.apiOf(p);

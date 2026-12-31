@@ -62,6 +62,14 @@
 	};
 	/* What 1.0 told every plugin about Framey itself, and opening and closing it. Changing plugins is not possible any more. */
 	core.tells = method => started.size > 0 && ["list", "store", "toggle"].includes(method);
+	/* As 1.0 answered. A name of the person's own is nobody else's business, and these plugins find others by name. */
+	const asMade = row => {
+		if (!row.own_name) return row;
+		const made = { ...row, name: row.maker_name };
+		["own_name", "maker_name", "maker"].forEach(key => delete made[key]);
+		return made;
+	};
+	core.told = reply => (Array.isArray(reply) ? reply.map(asMade) : reply);
 	core.keyOf = id => (started.has(id) ? started.get(id).key : undefined);
 	defineProperty(framey, "_meta", { value: undefined, writable: true });
 	defineProperty(framey, "_run", {

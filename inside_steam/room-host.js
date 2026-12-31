@@ -187,6 +187,7 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 			noted: (kind, name) => notes.get(id)?.[kind].add(name),
 			door,
 			send,
+			pressed: windows.pressed,
 			kinds,
 			layout,
 			table,

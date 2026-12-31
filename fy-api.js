@@ -510,7 +510,7 @@
 			const s = { p, regs: 0, raf: new Set(), tok: new Map(), lt: 0, ln: 0 };
 			const key = api.id;
 			/* From plugin.json, so a plugin cannot sign as somebody else later. */
-			const from = cut(p.meta && p.meta.name, 40);
+			const from = () => (privateApi.ownName && cut(privateApi.ownName(key), 40)) || cut(p.meta && p.meta.name, 40);
 			Object.defineProperty(api, "id", {
 				value: key,
 				enumerable: true,
@@ -736,7 +736,7 @@
 					if (!p.dead) s.hub.off(name, fn);
 				},
 			};
-			api.notify = o => (p.dead ? { id: 0, dismiss: noop } : notify(p, key, o, from));
+			api.notify = o => (p.dead ? { id: 0, dismiss: noop } : notify(p, key, o, from()));
 			const tellWhen = now => fn => {
 				if (p.dead || typeof fn !== "function") return noop;
 				let off = noop;

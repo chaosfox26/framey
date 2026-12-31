@@ -739,7 +739,7 @@ t("Decky report uses the selected version and source with a bounded literal insp
 		catalog_details: { entry: item, source: testing, origin: "downloaded", stale: false, error: "", warning: "" },
 		catalog_assess: { error, code: "C".repeat(500), logs: omitted, diagnostics: { detail: omitted } },
 	});
-	c.env.window.sessionStorage.fyDeckyCatalogSource = "decky_testing";
+	c.env.window.localStorage.fyDeckyCatalogSource = "decky_testing";
 	const reports = reportSpy(c);
 	await c.open();
 	await c.details(item.name);

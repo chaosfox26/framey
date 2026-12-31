@@ -276,10 +276,11 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		onBackend: options.onBackend,
 	});
 	const { call, request, addEventListener, removeEventListener, fetchNoCors } = bridge;
-	const files = createFrameyDeckyFiles({ api, name: options.name, ask: bridge.askFiles });
+	const files = createFrameyDeckyFiles({ api });
 	let streams = null; // Only for a plugin that has large files or asks for some.
 	const toaster = createFrameyDeckyToasts({
 		api,
+		name: options.name,
 		view: liveView,
 		active,
 		isDisposed,

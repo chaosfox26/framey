@@ -20,6 +20,7 @@ from pathlib import Path
 import fy_catalog
 import fy_files
 import fy_pkg
+import fy_plugins
 from fy_catalog_feed import finish
 from fy_receipts import REPO, CatalogError
 from fy_catalog_install import (
@@ -233,14 +234,15 @@ def _makers(meta):
     ]
 
 
-def _replaces(now, meta, pid):
+def _replaces(host, now, meta, pid):
     """The installed plugin that would go, when this is another one with the same id and not a version of it."""
     if not now:
         return ""
-    name, ours, theirs = _clean(now.get("name")) or pid, _makers(now), _makers(meta)
+    maker, ours, theirs = _clean(now.get("name")) or pid, _makers(now), _makers(meta)
+    name = _clean(fy_plugins.trusted_name(host, now)) or pid
     if ours and theirs and not {x.casefold() for x in ours} & {x.casefold() for x in theirs}:
         return "%s by %s" % (name, ours[0])
-    return name if name.casefold() != _clean(meta.get("name")).casefold() else ""
+    return name if maker.casefold() != _clean(meta.get("name")).casefold() else ""
 
 
 def _read(host, file):
@@ -271,7 +273,7 @@ def _read(host, file):
         **{k: _clean(meta.get(k)) for k in ("name", "version")},
         "description": str(meta.get("description") or meta.get("short") or "")[:400],
         "maker": next(iter(_makers(meta)), ""),
-        "replaces": _replaces(now, meta, pid),
+        "replaces": _replaces(host, now, meta, pid),
         "page": page,
         "program": program,
         "downloads": len(companions) if isinstance(companions, list) else 0,

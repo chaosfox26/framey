@@ -42,11 +42,13 @@ from .feed import (
     CDN,
     FEED_MAX,
     HEX,
+    OWN,
     ROW_MAX,
     SOURCES,
     VERSION_MAX,
     cache_bytes,
     display_text,
+    own_list,
     parse_decky,
     parse_rows,
 )
@@ -395,11 +397,28 @@ class DeckyCatalog(CatalogFeed):
 
     def source(self, arg):
         key = arg.get("source", "decky_stable")
+        if key == OWN:
+            from fy_catalog import NOT_USABLE
+
+            try:
+                return own_list(arg.get("url"))
+            except (CatalogError, TypeError, AttributeError):
+                raise CatalogError("bad_source", NOT_USABLE) from None
         if not isinstance(key, str) or key not in SOURCES:
             raise CatalogError("bad_source", "Choose an official Decky catalog")
-        if key == "decky_testing" and not self.developer():
-            raise CatalogError("dev_off", "Decky testing catalog requires developer mode")
         return dict(SOURCES[key])
+
+    @staticmethod
+    def _key(source):
+        """Under which name a list is kept. Two addresses never share one."""
+        return source["url"] if source["id"] == OWN else source["id"]
+
+    def _trim(self, key):
+        """Keep Decky's ordinary list and one other. An address that gave none never pushes out a list."""
+        gave = "catalog" in self.cache[key]
+        for other in self.cache.keys() - {key, "decky_stable"}:
+            if key != "decky_stable" and (gave or "catalog" not in self.cache[other]):
+                del self.cache[other]
 
     def _records(self):
         return self.cache
@@ -437,8 +456,8 @@ class DeckyCatalog(CatalogFeed):
             if not isinstance(saved, dict):
                 self.damaged = self.path.exists()
                 return
-            for key in SOURCES:
-                record = self._restore_record(saved.get(key))
+            for key in [x for x in saved if x in SOURCES or x.startswith("https://")][:3]:
+                record = self._restore_record(saved[key])
                 if record:
                     self.cache[key] = record
 
@@ -457,8 +476,14 @@ class DeckyCatalog(CatalogFeed):
     async def _catalog(self, arg):
         source = self.source(arg)
         await self._load()
-        record, fetched = await self._record(source, source["id"], arg.get("refresh") is True)
+        record, fetched = await self._record(source, self._key(source), arg.get("refresh") is True)
         catalog = record.get("catalog") if record else None
+        # An update does not count a saved copy: what is on it may have been withdrawn.
+        silent = arg.get("update") is True and bool(record.get("error"))
+        if source["id"] == OWN and (catalog is None or silent):
+            from fy_catalog import no_list
+
+            raise no_list(record)
         catalog, status = catalog or {"plugins": []}, self._status(source, record, fetched)
         status["skipped"] = skipped = catalog.get("skipped", 0)
         if skipped:
@@ -554,7 +579,8 @@ class DeckyCatalog(CatalogFeed):
         arg = arg if isinstance(arg, dict) else {}
         request = read_request(arg, ROW_MAX)
         catalog, status = await self._catalog(arg)
-        page, counts = select_rows(
+        page, counts = await asyncio.to_thread(
+            select_rows,
             catalog["plugins"],
             request,
             lambda x: (x["name"], x["description"], x["author"], *x["tags"]),
@@ -588,6 +614,12 @@ class DeckyCatalog(CatalogFeed):
             }
         return reply
 
+    async def offered(self, arg):
+        """What one list has now for the plugins that came from it: {id: row}. It is fetched anew, once."""
+        catalog, status = await self._catalog({**arg, "refresh": True, "update": True})
+        listed = (x for x in catalog["plugins"] if x["id"] in arg["ids"])
+        return {x["id"]: self._row(x, status["source"], True) for x in listed}
+
     def _headers(self):
         return {"User-Agent": user_agent(self.host)}
 
@@ -595,7 +627,7 @@ class DeckyCatalog(CatalogFeed):
         """The address of a listed plugin's picture, or "". It never downloads the list."""
         source = self.source(arg)
         await self._load()
-        catalog = self.cache.get(source["id"], {}).get("catalog") or {"plugins": []}
+        catalog = self.cache.get(self._key(source), {}).get("catalog") or {"plugins": []}
         return next((x["picture"] for x in catalog["plugins"] if x["id"] == arg.get("id")), "")
 
     async def _archive(self, url, file, progress):
@@ -644,19 +676,21 @@ class DeckyCatalog(CatalogFeed):
 
     async def _download_version(self, source, chosen, folder, progress=None):
         """Download into folder; returns the checked file."""
-        record_state = self.cache[source["id"]]
+        label = "The catalog server" if source["id"] == OWN else "The Decky Store"
+        # Another list may have taken the place of this one meanwhile.
+        record_state = self.cache.get(self._key(source), {})
         archive_access = record_state.get("archive_access", {})
-        access = access_error(archive_access.get("code"), label="The Decky Store")
+        access = access_error(archive_access.get("code"), label=label)
         if access and self.now() < archive_access.get("retry_after", 0):
             raise access
         try:
             file = package.file_in(folder)
             await self._archive(chosen["artifact"], file, progress)
         except fy_net.NetError as error:
-            access = transport_access(error, "The Decky Store")
+            access = transport_access(error, label)
             if access is None:
                 raise
-            self.cache[source["id"]]["archive_access"] = {
+            record_state["archive_access"] = {
                 "code": access.code,
                 "retry_after": self.now() + access.retry_after,
             }
@@ -840,8 +874,7 @@ class CatalogService(DeckyCatalog):
 
     async def import_decky(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
-        if arg.get("source") not in ("decky_stable", "decky_testing"):
-            raise CatalogError("bad_source", "Choose an official Decky catalog")
+        self.source(arg)
         if not _confirmed(arg):
             raise CatalogError(
                 "confirmation_required", "Look at the chosen version before installing it"

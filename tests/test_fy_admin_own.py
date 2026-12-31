@@ -79,7 +79,9 @@ class Store(way.CatalogInstall):
         self.selected = way.entry(administrator="backend", framey={"min": "1.1"})
 
     async def test_installing_asks_nothing_and_the_receipt_knows_what_the_store_said(self):
-        self.selected = way.entry(administrator=SERVICE, supported=True, must_know=["administrator"])
+        self.selected = way.entry(
+            administrator=SERVICE, supported=True, must_know=["administrator"]
+        )
         self.host.payload = way.archive(MINE, files={"root/clock.service": "[Service]"})
         said = await self.install()
         self.assertEqual(said.get("ok"), "sample", said)
@@ -100,11 +102,11 @@ class Store(way.CatalogInstall):
         self.assertEqual(self.host.swaps, [])
 
     async def test_somebody_s_own_list_cannot_give_rights(self):
-        named = {**self.selected, "supported": True}
-        checked = fy_catalog.normalize_catalog({"schema": 1, "plugins": [named]})
-        entry = checked["plugins"][0]
-        self.assertTrue(self.catalog._row(entry, "stable")["eligible"])
-        row = self.catalog._row(entry, "custom")
+        """Asked as a page asks, because the rows know their list only there."""
+        self.selected["supported"] = True
+        self.assertTrue((await self.catalog.list({"source": "stable"}))["rows"][0]["eligible"])
+        own = {"source": "custom", "url": "https://example.com/list.json"}
+        row = (await self.catalog.list(own))["rows"][0]
         self.assertFalse(row["eligible"])
         self.assertIn("only to plugins on its own list", row["reason"])
         self.assertNotIn("supported", row)

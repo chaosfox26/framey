@@ -33,9 +33,20 @@ class Host:
         folder.mkdir(parents=True)
         (folder / "plugin.json").write_text(json.dumps({"id": pid, "version": "1.0.0", **meta}))
         if administrator:
-            source = {"repository": "https://github.com/example/clock", "commit": COMMIT, "path": ""}
+            source = {
+                "repository": "https://github.com/example/clock",
+                "commit": COMMIT,
+                "path": "",
+            }
             receipt = {"v": 1, "id": pid, "source": source, "administrator": administrator}
             (folder / ".catalog.json").write_text(json.dumps(receipt))
+
+    def decky(self, pid, which, right="backend", **source):
+        """A Decky plugin from one of Decky's lists, which asks for rights."""
+        self.plugin(pid, decky_compat={"administrator": right, "sha256": "b" * 64})
+        receipt = {"v": 1, "id": pid, "format": "decky", "hash": "b" * 64}
+        receipt["source"] = {"id": which, **source}
+        (self.PLUGINS / pid / ".catalog.json").write_text(json.dumps(receipt))
 
     def settings(self):
         return {"disabled": self.off}
@@ -94,6 +105,39 @@ class Window(unittest.IsolatedAsyncioTestCase):
     def state(self):
         card = self.card()
         return card["on"], card["has"], card["waits"], card["wrong"]
+
+    async def test_a_decky_plugin_from_another_list_has_no_switch_but_the_reason(self):
+        """The part takes Decky plugins from their ordinary list alone, so the switch would lead nowhere."""
+        self.host.decky("ordinary", "decky_stable")
+        self.host.decky("unfinished", "decky_testing")
+        self.host.decky("theirs", "decky_custom", url="https://example.com/plugins")
+        self.host.decky("modest", "decky_testing", right="")
+        self.assertNotIn("refused", window.card(self.host, "ordinary"))
+        self.assertEqual(window.card(self.host, "ordinary")["on"], False)
+        self.assertIsNone(window.card(self.host, "modest"))
+        for there in (True, False):
+            if not there:
+                self.door.unlink()
+            for pid in ("unfinished", "theirs"):
+                with self.subTest(pid=pid, there=there):
+                    self.assertEqual(window.card(self.host, pid)["refused"], fy_admin.ONLY_ORDINARY)
+                    said = await window.turn_on(self.host, pid)
+                    self.assertEqual(said["error"], fy_admin.ONLY_ORDINARY)
+                    self.assertFalse(wish.on(self.host, pid))
+                    wish.turn(self.host, pid, True)  # As the version before left it.
+                    self.assertEqual(window.pending(self.host), [])
+                    wish.turn(self.host, pid, False)
+        self.assertEqual(self.asked, [], "the part was not even asked")
+        self.assertFalse((self.host.CONF.parent / "administrator-wanted").exists())
+
+    async def test_one_that_has_them_already_keeps_its_switch(self):
+        self.host.decky("unfinished", "decky_testing")
+        now = self.home / "part/unfinished/now.json"
+        now.parent.mkdir(parents=True)
+        now.write_text('{"right": "backend"}')
+        wish.turn(self.host, "unfinished", True)
+        card = window.card(self.host, "unfinished")
+        self.assertEqual((card["on"], card["has"], "refused" in card), (True, True, False))
 
     async def test_it_is_off_at_first_and_one_press_is_the_whole_yes(self):
         card = self.card()

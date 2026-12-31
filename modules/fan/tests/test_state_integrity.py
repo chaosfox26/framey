@@ -23,14 +23,14 @@ class ApplyFixture:
         tree = ast.parse((ROOT / 'fan-apply.py').read_text())
         names = {'go_stock', 'invalidate_stamp', 'sub', 'interp', 'valid_points', 'parse', 'switch', 'reason_for', 'recorded_reason', 'say', 'build', 'in_place', 'cannot'}
         definitions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-        start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Tuple))
+        start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Try) and n.finalbody)
         self.recovery = compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.If) and '--stock' in ast.unparse(n.test)], type_ignores=[]), 'recovery', 'exec')
         self.reasons = next((ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'REASONS'), ())
         self.tail = compile(ast.Module(body=tree.body[start:], type_ignores=[]), 'apply-fixture', 'exec')
         early = [n for n in tree.body[:start] if isinstance(n, ast.If) and 'STARTING' in ast.unparse(n)]
         self.early = compile(ast.Module(body=early, type_ignores=[]), 'early-fixture', 'exec')
         self.files = {'yaml': YAML}
-        self.events = []
+        self.events, self.looked = [], []
         self.now = 1000.0
         self.request = REQUEST
         self.fail_patch = False
@@ -45,6 +45,7 @@ class ApplyFixture:
             'VALVE': 'valve', 'VALVE_UNIT': 'unit file', 'SUMS': 'sums', 'file_sums': lambda: 'inert sums', 'copy_helpers': lambda: None,
             'hashlib': hashlib, 'write_guard': lambda: self.events.append(('guard',)),
             'last_resort': lambda: self.events.append(('last resort',)),
+            'chosen_again': lambda: self.looked.append(len(self.events)),
             'max_fan': lambda: True, 'sc': lambda *a, **k: self.events.append(('service', *a)),
             'os': SimpleNamespace(
                 path=SimpleNamespace(exists=lambda p: p in self.files, dirname=lambda p: 'inert'),
@@ -80,11 +81,14 @@ class ApplyFixture:
     def apply(self, request):
         self.request = request
         self.events.clear()
+        self.looked.clear()
         try:
             exec(self.tail, self.ns)
         except SystemExit as error:
             if error.code != 0:
                 raise
+        finally:
+            assert self.looked == [len(self.events)], 'the last thing of all: was something else chosen meanwhile?'
 
 
 def shell_function(source, name):
@@ -529,6 +533,27 @@ class StateIntegrity(unittest.TestCase):
         fixture.ns['patched'] = fail
         fixture.apply(REQUEST)
         return fixture
+
+    def test_it_starts_again_only_when_something_else_was_chosen_meanwhile(self):
+        tree = ast.parse((ROOT / 'fan-apply.py').read_text())
+        code = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'chosen_again']
+        for before, now, times, again in (
+            (b'cool', b'cool', None, False), (b'cool', b'full', None, True), (b'cool', b'full', '19', True),
+            (b'cool', b'full', '20', False), (None, b'full', None, False), (b'cool', OSError(), None, False), (b'cool', ValueError(), None, False), (b'cool', RecursionError(), None, False),
+        ):
+            with self.subTest(before=before, now=now, times=times):
+                read, started, env = [before] if before else [], [], {'FRAME_FAN_AGAIN': times} if times else {}
+
+                def look(now=now, read=read):
+                    if isinstance(now, Exception):
+                        raise now
+                    read[:] = [now]
+                ns = {'READ': read, 'read_request': look, 'say': lambda text: None, 'sys': SimpleNamespace(executable='python', argv=['fan-apply.py', '--start']),
+                      'os': SimpleNamespace(environ=env, execv=lambda *a, started=started: started.append(a))}
+                exec(compile(ast.Module(body=code, type_ignores=[]), 'again', 'exec'), ns)
+                ns['chosen_again']()
+                self.assertEqual(started, [('python', ['python', 'fan-apply.py', '--start'])] if again else [])
+                self.assertEqual(env.get('FRAME_FAN_AGAIN'), str(int(times or 0) + 1) if again else times)
 
     def test_a_fallback_writes_down_why(self):
         for error, reason in (

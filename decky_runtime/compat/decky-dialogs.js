@@ -19,7 +19,8 @@ const createFrameyDeckyDialogs = function ({
 	const dialogs = [];
 	let dialogContext = null,
 		dialogSequence = 0,
-		dialogBaseTitle = "";
+		dialogBaseTitle = "",
+		closingAll = false;
 	function refreshDialog(record) {
 		if (record.closed) return;
 		const p = record.config || {},
@@ -68,6 +69,7 @@ const createFrameyDeckyDialogs = function ({
 				focus.focus({ preventScroll: true });
 		} finally {
 			record.resolve();
+			if (record.onClosed) safely(record.onClosed);
 			publish();
 		}
 	}
@@ -168,6 +170,7 @@ const createFrameyDeckyDialogs = function ({
 	}
 	function showModal(element, parent, props = {}) {
 		active();
+		if (closingAll) throw new Error("This page is closing");
 		const doc = page();
 		if (!doc) return unsupported("dialogs.closedPage");
 		let owned = [realm(), doc.defaultView, doc, undefined, null].includes(parent);
@@ -179,13 +182,15 @@ const createFrameyDeckyDialogs = function ({
 		if (!owned) return unsupported("dialogs.externalParent");
 		if (!props || typeof props !== "object" || Array.isArray(props))
 			throw new TypeError("Dialog options must be an object");
-		if (Object.keys(props).length > 16) return unsupported("dialogs.options");
+		const onClosed = typeof props.fnOnClose === "function" ? props.fnOnClose : null;
+		// A size, a window of its own and whatever else Framey does not know is a wish: noted, and the pop-up opens.
 		for (const key of Object.keys(props)) {
-			if (["strTitle", "bNeverPopOut"].includes(key)) continue;
+			if (["strTitle", "bNeverPopOut"].includes(key) || (key === "fnOnClose" && onClosed)) continue;
 			if (["bForcePopOut", "bHideMainWindowForPopouts", "bHideActionIcons"].includes(key) && !props[key]) continue;
-			if (props[key] !== undefined) return unsupported("dialogs." + key);
+			if (props[key] != null) missing("dialogs." + key);
 		}
-		if (props.strTitle !== undefined && (typeof props.strTitle !== "string" || props.strTitle.length > 200))
+		active(); // Whoever hears of a missing part may have closed the plugin.
+		if (props.strTitle != null && (typeof props.strTitle !== "string" || props.strTitle.length > 200))
 			throw new TypeError("Dialog document title must be bounded text");
 		if (dialogs.length >= 8) return unsupported("dialogs.limit");
 		const dialog = doc.createElement("dialog"),
@@ -228,6 +233,7 @@ const createFrameyDeckyDialogs = function ({
 			config: null,
 			actionPending: false,
 			closePending: false,
+			onClosed,
 			originalClose: typeof element?.props?.closeModal === "function" ? element.props.closeModal : null,
 		};
 		close.onclick = () => cancelDialog(record, "cancel");
@@ -411,7 +417,12 @@ const createFrameyDeckyDialogs = function ({
 			for (const dialog of [...dialogs].reverse()) if (dialog.routeOwner === modal) finishDialog(dialog);
 		},
 		closeAll() {
-			for (const dialog of [...dialogs].reverse()) finishDialog(dialog);
+			closingAll = true; // An fnOnClose may open the next pop-up, and nobody would close that one.
+			try {
+				for (const dialog of [...dialogs].reverse()) finishDialog(dialog);
+			} finally {
+				closingAll = false;
+			}
 		},
 	});
 };

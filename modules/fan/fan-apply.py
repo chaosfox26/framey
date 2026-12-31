@@ -23,6 +23,7 @@ LOCK = "/run/frame-fan.lock"
 # Run once at each start of the headset, to bring the chosen profile back if it is not there.
 STARTING = "--start" in sys.argv
 STAMP = "/run/frame-fan.stamp"
+READ = []  # The choice as it was read last.
 OVERRIDES = "/etc/systemd/system/deckard-fan-control.service.d"
 # systemd reads these in this order. SteamOS updates keep both, but may remove /etc/frame-fan.
 GUARD = OVERRIDES + "/frame-fan-guard.conf"
@@ -238,7 +239,22 @@ def read_request():
         os.close(fd)
     if len(data) > 65536:
         raise ValueError
+    READ[:] = [data]
     return json.loads(data)
+
+
+def chosen_again():
+    """Somebody chose something else while the last choice was being switched on. systemd does not start
+    this program a second time while it runs, so it starts itself again. Every way it ends leads here."""
+    before, times = READ[:], int(os.environ.get("FRAME_FAN_AGAIN", "0"))
+    try:
+        read_request()
+    except Exception:  # Whatever is wrong with that file, the choice that runs is right.
+        return
+    if before and READ != before and times < 20:
+        os.environ["FRAME_FAN_AGAIN"] = str(times + 1)
+        say("something else was chosen meanwhile")
+        os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
 def sc(*args, **kw):
@@ -523,34 +539,37 @@ def parse():
     return req, param, f, c
 
 
-req, param, f, c = parse()
-if STARTING and in_place(req):
-    raise SystemExit(0)
-if STARTING and not os.path.exists(DROPIN):
-    try:
-        build(param, f, c)
-    except Exception as error:
-        # Valve's controller runs already, so leave it alone. The next start tries again.
-        cannot(reason_for(error))
-        raise SystemExit(0)
-request_key = json.dumps(req, sort_keys=True)
 try:
-    with open(STAMP) as stamp_file:
-        stamp_t, stamp_key = stamp_file.read().split(" ", 1)
-    age = time.time() - float(stamp_t)
-except (OSError, ValueError):
-    age, stamp_key = 1e9, ""
-if request_key == stamp_key and 0 <= age < 5:
-    print("skipped: identical request applied %.1f s ago" % age, file=sys.stderr)
-    raise SystemExit(0)
-if request_key != stamp_key and 0 <= age < 2:
-    time.sleep(2 - age)
     req, param, f, c = parse()
+    if STARTING and in_place(req):
+        raise SystemExit(0)
+    if STARTING and not os.path.exists(DROPIN):
+        try:
+            build(param, f, c)
+        except Exception as error:
+            # Valve's controller runs already, so leave it alone. The next start tries again.
+            cannot(reason_for(error))
+            raise SystemExit(0)
     request_key = json.dumps(req, sort_keys=True)
+    try:
+        with open(STAMP) as stamp_file:
+            stamp_t, stamp_key = stamp_file.read().split(" ", 1)
+        age = time.time() - float(stamp_t)
+    except (OSError, ValueError):
+        age, stamp_key = 1e9, ""
+    if request_key == stamp_key and 0 <= age < 5:
+        print("skipped: identical request applied %.1f s ago" % age, file=sys.stderr)
+        raise SystemExit(0)
+    if request_key != stamp_key and 0 <= age < 2:
+        time.sleep(2 - age)
+        req, param, f, c = parse()
+        request_key = json.dumps(req, sort_keys=True)
 
-try:
-    switch(param, f, c)
-except Exception as error:
-    go_stock(True, reason_for(error))
-write(APPLIED, json.dumps(req))
-write(STAMP, "%f %s" % (time.time(), request_key))
+    try:
+        switch(param, f, c)
+    except Exception as error:
+        go_stock(True, reason_for(error))
+    write(APPLIED, json.dumps(req))
+    write(STAMP, "%f %s" % (time.time(), request_key))
+finally:
+    chosen_again()

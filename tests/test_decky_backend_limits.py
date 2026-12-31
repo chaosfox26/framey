@@ -177,6 +177,25 @@ class ImportedBackends(ImportedCase):
         self.install("threads")
         self.assertGreaterEqual(await self.call("threads", "threads", 6), 6)
 
+    async def test_a_plugin_whose_main_fails_at_once_starts_and_its_log_says_why(self):
+        broken = SOURCE.replace(
+            "while True:",
+            "import decky\n"
+            "        for n in range(25): decky.logger.info('made-up line %d', n)\n"
+            "        raise OSError('a made-up missing file')\n"
+            "        while True:",
+        )
+        self.install("broken", broken)
+        for _ in range(2):
+            self.assertTrue(await self.call("broken", "ping"))
+        self.assertEqual(self.worker("broken")[0], "ready")
+        log = next(self.host.HOME.rglob("plugin.log")).read_text().splitlines()
+        (error,) = [line for line in log if " ERROR " in line]
+        self.assertEqual(
+            error.count("OSError: a made-up missing file"), 2
+        )  # The sentence, its trace.
+        self.assertEqual(len(log), 21, "it had just written more than the log takes in a second")
+
     async def test_progress_answers_while_a_slow_call_runs(self):
         self.install("slow")
         await self.call("slow", "ping")

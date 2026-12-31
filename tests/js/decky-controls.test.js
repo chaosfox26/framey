@@ -58,7 +58,7 @@ for (const control of ["Focusable", "Field", "DialogButton", "ButtonItem"])
 			const e = setup(t);
 			let calls = 0;
 			e.draw(e.h(e.ui[control], { [handler]: () => calls++, label: "Tile" }, "Open"));
-			e.box.firstElementChild.click();
+			(e.box.querySelector("button") ?? e.box.firstElementChild).click(); // A ButtonItem has its label beside it.
 			assert.equal(calls, 1);
 		});
 

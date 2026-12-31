@@ -218,7 +218,10 @@
 				);
 			const turn = (name, run) => ({ label: "Results", button: name, run: view.guard(run) });
 			return [
-				...copy("Results", offset + 1 + "–" + (offset + rows.length) + " of " + data.total + " " + page.noun),
+				...copy("Results", [
+					data.close && core.word("w.did_you_mean"),
+					offset + 1 + "–" + (offset + rows.length) + " of " + data.total + " " + page.noun,
+				]),
 				...rows.flatMap(item => [
 					...copy("Name", item.name.length > 32 && item.name, "text"),
 					{ label: "Results", button: "Details: " + item.name, run: () => view.open(item) },
@@ -226,6 +229,7 @@
 						page.kind,
 						(item.maker || item.author) && "By " + text(item.maker || item.author, 200),
 						view.summary(item),
+						core.storeData.facts.closed(item),
 						text(item.description, 600),
 					]),
 					...copy("Module info", page.compat(item, view)),

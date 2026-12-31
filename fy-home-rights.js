@@ -5,7 +5,7 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { add, call, failure, node, obj, text } = core.homeKit;
+	const { add, call, failure, node, obj, text, trustedName } = core.homeKit;
 	const T = core.word;
 	const LOOK = 4000;
 
@@ -81,8 +81,9 @@
 			/* Nothing for a plugin that wants no such rights. again() shows its card anew, with what is true then. */
 			card(x, again) {
 				const about = obj(x.administrator),
-					name = text(x.name, 80) || x.id;
+					name = trustedName(x);
 				if (!about.right) return null;
+				if (about.refused) return node("fyh-text fyh-why fyh-soft", core.say(text(about.refused, 300)));
 				const press = on =>
 					wait(
 						turn(x.id, on),
@@ -117,7 +118,7 @@
 			call("admin_state", id).then(about => {
 				stop();
 				if (!box.isConnected) return about;
-				if (!about.right) {
+				if (!about.right || about.refused) {
 					box.replaceChildren();
 					return about;
 				}
@@ -141,6 +142,9 @@
 				control.setAttribute("aria-checked", String(about.on));
 				const strip = block(about, control, { page: true });
 				strip.classList.add("fyh-strip");
+				/* The page's title may be a name of the person's own, or be the same as one. */
+				const called = core.trustedName(id);
+				if (called) strip.querySelector("b").after(node("", called));
 				box.replaceChildren(strip);
 				stop = follow(id, about, draw);
 				changed();

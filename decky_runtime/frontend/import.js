@@ -149,9 +149,9 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 		list(item.still_allowed)
 			.map(each => text(each, 400))
 			.filter(Boolean);
-	const importRequest = (item, version, needs) => {
+	const importRequest = (item, version, needs, view) => {
 		return Object.freeze({
-			source: item._catalogSource,
+			...view.data.sourceArgs(item),
 			id: item.id,
 			identity: item.identity,
 			version_identity: version.identity,
@@ -163,7 +163,7 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 	};
 	/* The service may answer that it needs programs nobody was asked about. Then the question comes by itself. */
 	const begin = (item, version, needs, view) => {
-		const run = startImport(item, version, importRequest(item, version, needs), view),
+		const run = startImport(item, version, importRequest(item, version, needs, view), view),
 			unasked = () => !needs.length && onDetails(item, view) && programsOf(item, version, view).needs.length > 0;
 		return run && (() => run().then(() => unasked() && reviewImport(item, version, view, true)));
 	};

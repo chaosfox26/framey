@@ -287,15 +287,16 @@ class DeckyImportFlow(ImportCase):
         self.assertEqual(self.downloads, [])
         self.assertFalse(self.destination().exists())
 
-    async def test_official_source_and_testing_developer_guard_are_enforced(self):
+    async def test_only_deckys_lists_are_known_and_the_test_list_needs_no_developer_mode(self):
         selected = await self.selection()
         for source in ("custom", "stable", "unknown"):
             self.assertEqual(
                 (await self.invoke(selected | {"source": source}))["code"], "bad_source"
             )
         self.host.state["prefs"]["dev"]["enabled"] = False
+        # It is asked, and what was chosen from another list does not count there.
         self.assertEqual(
-            (await self.invoke(selected | {"source": "decky_testing"}))["code"], "dev_off"
+            (await self.invoke(selected | {"source": "decky_testing"}))["code"], "stale_catalog"
         )
         self.assertEqual(self.downloads, [])
 

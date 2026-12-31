@@ -6,8 +6,8 @@ and Starter examples from Framey commit
 platforms, and Starter API generation come from the manifests at that commit.
 The public source links identify those folders; the manifests' template source
 URLs are not download locations. The `stable` channel identifies the example
-snapshot, not production readiness or headset verification. `updated` records
-the catalog entry date, not an upstream release date.
+snapshot, not production readiness or headset verification. `updated` is
+the day of the listed copy, and the Store shows it as "Last changed".
 
 The catalog in this experimental branch still points at that earlier example
 snapshot; it does not automatically track edits to `examples/` or a branch head.
@@ -62,6 +62,10 @@ Framey reads lists that are newer than itself:
   named in `must_know`.
 - **`"supported": true`** shows "Supported by Framey" on the card. Only for a plugin that Framey's
   own tests run, and that we mend our side for when it breaks.
+- **`"archived": true`** says that the maker closed the project on GitHub. The Store then says
+  "No longer looked after", and that it may be finished, or have moved. It never stops an install.
+  `python3 -B tools/list_upkeep.py --write` asks GitHub and writes this field and `updated`. Do not
+  write either by hand, and never take an old day for a closed project.
 - **A field named in `must_know` has to be in the entry.** So `"must_know": ["artifact"]`
   says: never take this one without its checksum, also when the name is misspelt.
 - **For something the whole list needs,** use a new `schema` number: that stops every install.

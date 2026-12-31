@@ -4,6 +4,10 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 	const { chosen, evidence, latest, onDetails } = check;
 	const list = value => (Array.isArray(value) ? value : []);
 	const OTHER_CHIP = "Includes a program built for Intel/AMD processors; your headset needs an ARM64 build.";
+	/* Decky's ordinary list is the one whose plugins were read, and the one that the part for these rights knows. */
+	const ordinary = item => item._catalogSource === "decky_stable";
+	const RIGHTS_ELSEWHERE =
+		"It asks for administrator rights. Framey can give those only to plugins from Decky's ordinary list";
 	const RIGHTS =
 		"It has a switch for administrator rights, off at first. With it on, the plugin can do everything on this headset";
 	const tagged = (item, word) => list(item.tags).some(tag => text(tag, 40).toLowerCase() === word);
@@ -15,7 +19,11 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 	};
 	/* Said before the install. A plugin that cannot be installed has no switch either. */
 	const rightsOf = (item, version, view) =>
-		asks(item, version, view) && !object(expected(item, view)).refused ? RIGHTS : "";
+		asks(item, version, view) && !object(expected(item, view)).refused
+			? ordinary(item)
+				? RIGHTS
+				: RIGHTS_ELSEWHERE
+			: "";
 	/* The note stands first, because the window makes room by leaving out the lines that come after it. */
 	const notesFor = (item, view) => {
 		const version = (onDetails(item, view) && chosen(item)) || latest(item);
@@ -27,7 +35,7 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 	/* What reading the newest package told, or the chosen one on the details page. */
 	const expected = (item, view) => {
 		const version = onDetails(item, view) ? chosen(item) || latest(item) : latest(item);
-		const known = frameyDeckyExpected(version ? version.hash : item.hash, item.name),
+		const known = frameyDeckyExpected(ordinary(item) ? (version ? version.hash : item.hash) : "", item.name),
 			rights = !known && refused(item, view);
 		return rights
 			? { status: "later", reasons: [rights], basis: NOT_YET, refused: true, out: !ASKABLE.includes(rights) }

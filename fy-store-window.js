@@ -11,6 +11,8 @@
 	const ROWS = 4;
 	/* What stands under these is the maker's own. */
 	const THEIRS = ["Name", "Description", "Tags"];
+	/* Why the list was not changed, where there is room for a few words only. The page before says it whole. */
+	const SOURCE_ERRORS = { "": "lists.no_address", bad_source: "lists.bad_address" };
 	const LINE = 30;
 	const RING = ["#4f79ea", "#7565dd", "#9b52cc", "#bb41b0"];
 	const ICONS = {
@@ -88,7 +90,7 @@ ${S} .fys-full .fys-count{padding:0 4px}
 .fys-head .fys-wide{width:122px}
 .fys-head .fys-name{font-size:28px;line-height:36px}
 .fys-head .fys-made{max-height:none}
-.fys-head .fys-made .fys-name{font-size:26px;line-height:28px}
+.fys-head .fys-made .fys-name{font-size:26px;line-height:28px}.fys-head .fys-words .fys-sub{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 ${S} .fys-look{flex:none;margin:-3px}
 .fys-shot{display:block;max-width:100%;max-height:100%;margin:auto;border-radius:18px}
 .fys-tight .fys-head .fys-tile{width:56px;height:56px;border-radius:17px;font-size:28px}
@@ -97,6 +99,7 @@ ${S} .fys-look{flex:none;margin:-3px}
 .fys-text{margin:14px 0 0;height:52px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .fys-from{margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fys-from.fys-long{white-space:normal}
+.fys-near{margin:14px 14px 0}
 .fys-whole{height:auto;-webkit-line-clamp:4}
 .fys-full{height:auto;max-height:234px;-webkit-line-clamp:9}
 .fys-card{margin-top:14px;padding:12px 18px 14px;border-radius:22px;background:${LIFT}}
@@ -158,7 +161,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		if (kind) e.append(icon(kind));
 		else {
 			e.style.background = RING[index % RING.length];
-			e.textContent = (Array.from(name.trim())[0] || "?").toUpperCase();
+			e.textContent = (core.tools.signs(name.trim())[0] || "?").toUpperCase();
 		}
 		return e;
 	};
@@ -209,12 +212,12 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		);
 	};
 
-	/* The lines beside a tile: the name, the maker when it is known, and one more. */
-	const lines = (name, maker, sub, theirs) =>
+	/* The lines beside a tile: the name, whose it is when that is known, and one more. */
+	const lines = (name, by, sub, theirs) =>
 		add(
-			node("fys-words" + (maker ? " fys-made" : "")),
+			node("fys-words" + (by ? " fys-made" : "")),
 			(theirs ? raw : node)("fys-name", name),
-			maker && node("fys-maker", "By " + maker),
+			by && node("fys-maker", by),
 			sub && (theirs ? raw : node)("fys-sub", sub),
 		);
 
@@ -244,24 +247,25 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			return add(e, ...kids);
 		};
 		const iconButton = (kind, name, run) => button("fys-icon", name, run, icon(kind));
-		const act = (name, run, { short = name, go = false, disabled = false, hand = false, slow = false } = {}) => {
+		const act = (name, run, { short = name, go, disabled = false, hand, slow, first } = {}) => {
 			const e = make(!!hand, "fys-act" + (go ? " fys-go" : ""), name, run, node("", short));
 			e.setAttribute("aria-disabled", String(disabled));
 			if (slow) e.dataset.fySlow = "1";
+			if (first) e.style.order = "-1";
 			return e;
 		};
-		const row = (name, sub, run, { tag, mark, maker, label = name, theirs } = {}) => {
+		const row = (name, sub, run, { tag, mark, maker, first, label = name, theirs } = {}) => {
+			/* What must not be lost stands before the maker: the line below is the first to go. */
+			const by = [first, maker && say("By " + maker)].filter(Boolean).join(" · ");
 			const e = button(
 				"fys-row",
 				label,
 				run,
 				mark,
-				lines(name, maker, sub, theirs),
+				lines(name, by, sub, theirs),
 				tag && node("fys-tag fys-" + tag[0], tag[1]),
 			);
-			const more = [maker && say("By " + maker), theirs ? sub : say(sub), tag && say(tag[1])]
-				.filter(Boolean)
-				.join(", ");
+			const more = [by, theirs ? sub : say(sub), tag && say(tag[1])].filter(Boolean).join(", ");
 			if (more) e.setAttribute("aria-description", more);
 			return e;
 		};
@@ -565,7 +569,10 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				reportNote() ||
 				(data.saving
 					? { copy: "Saving catalog source…" }
-					: data.sourceError && { tone: "bad", copy: data.sourceError.message }),
+					: data.sourceError && {
+							tone: "bad",
+							copy: core.word(SOURCE_ERRORS[data.sourceError.code] || "lists.not_changed"),
+						}),
 		);
 		const catalogMenu = menu(
 			"About this list",
@@ -598,7 +605,9 @@ ${S} .fys-field:focus{border-color:#5585ff}
 		};
 		const list = () => {
 			const heading = top(
-				data.form.source === page.sources[0].id ? page.title : page.title + ": " + sourceShort(data.form.source),
+				data.form.source === page.sources[0].id
+					? page.title
+					: say(page.titleShort || page.title) + ": " + say(sourceShort(data.form.source)),
 				goBack,
 				iconButton("sliders", "Filters", () => push(filters)),
 				iconButton("more", "Catalog details", () => push(catalogMenu)),
@@ -606,18 +615,22 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			/* Beside the count of hidden ones and the page number there is no room for the word. */
 			const both = data.hidden > 0 && data.rows.length > 0;
 			const find = both ? iconButton("search", "Search", search) : act("Search", search);
+			/* While another list than Framey's own is in use: the one press back. */
+			const home = !data.saving && view.homeward();
+			const homeRow = () => home && row(home.button, "", home.run, { mark: tile("", 0, "back") });
+			const leaveOr = (other, beside) => (home ? act(home.button, home.run, beside && { short: home.short }) : other);
 			const seeAll =
 				data.hidden > 0 &&
 				act(T("ease.show_hidden", { count: data.hidden }), () => data.showAll(true), {
 					short: T(data.rows.length ? "ease.hidden" : "ease.show_them", { count: data.hidden }),
 				});
-			if (data.loading) return [heading, bar(), status("fys-none", "Loading " + page.noun + "…"), foot(find)];
+			if (data.loading) return [heading, bar(), status("fys-none", "Loading " + page.noun + "…"), foot(leaveOr(find))];
 			if (data.sourceError || data.saving)
 				return [
 					heading,
 					status("fys-none", data.saving ? "Saving catalog source…" : data.sourceError.message),
 					foot(
-						find,
+						leaveOr(find, true),
 						act("Filters", () => push(filters)),
 					),
 				];
@@ -626,44 +639,41 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					heading,
 					status("fys-none fys-bad", "The list could not be loaded."),
 					node("fys-text fys-about fys-full", data.error.message),
-					foot(act("Retry", data.retry, { go: true }), find),
+					foot(act("Retry", data.retry, { go: true }), leaveOr(find, true)),
 				];
 			if (!data.rows.length)
 				return [
 					heading,
+					home && add(node("fys-rows"), homeRow()),
 					status(
 						"fys-none",
 						data.waiting
 							? "Press Search to find " + page.noun + "."
 							: data.hidden
 								? T(data.filtered ? "ease.only_hidden_match" : "ease.only_hidden", { count: data.hidden })
-								: data.filtered
+								: data.filtered && !data.facts.empty
 									? "Nothing matches. Try another search or reset the filters."
-									: "Nothing is available. Refresh to look again.",
+									: text(data.facts.empty) || "Nothing is available. Refresh to look again.",
 					),
 					foot(find, seeAll || (data.filtered ? act("Reset filters", data.reset) : act("Refresh", data.refresh))),
 				];
 			const old = data.offline || !!text(data.facts.fetch_error, 600),
 				said = !old && text(data.facts.notice, 600),
-				size = old || said ? ROWS - 1 : ROWS,
+				size = ROWS - [old || said, home, data.close].filter(Boolean).length,
 				count = Math.max(1, Math.ceil(data.total / size));
 			start = Math.max(0, Math.min(Math.floor(start / size) * size, (count - 1) * size));
 			const from = Math.max(0, start - data.offset);
 			const shown = data.rows.slice(from, from + size).map((item, index) => {
 				const known = page.card(item, view),
 					now = [].concat((page.state && page.state(item, view)) || []).find(Boolean);
-				const e = row(
-					item.name,
-					text(item.description, 120).replace(/\s+/g, " ") || say(view.summary(item)),
-					() => view.open(item),
-					{
-						label: "Details: " + item.name,
-						mark: plugin(item, index, data),
-						maker: madeBy(item),
-						theirs: true,
-						tag: now ? [now.tone === "up" ? "good" : now.tone, now.copy] : [known.tone, known.short],
-					},
-				);
+				const e = row(item.name, view.teaser(item) || say(view.summary(item)), () => view.open(item), {
+					label: "Details: " + item.name,
+					mark: plugin(item, index, data),
+					maker: madeBy(item),
+					first: core.storeData.facts.closed(item),
+					theirs: true,
+					tag: now ? [now.tone === "up" ? "good" : now.tone, now.copy] : [known.tone, known.short],
+				});
 				e.dataset.catalogResult = "true";
 				return e;
 			});
@@ -681,6 +691,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 							label: "Read: About this list",
 							mark: tile("", 0, "list"),
 						}),
+					homeRow(),
+					data.close && status("fys-text fys-soft fys-near", T("w.did_you_mean")),
 					...shown,
 				),
 				(both ? full : foot)(
@@ -785,8 +797,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					: mark,
 				lines(
 					item.name,
-					madeBy(item),
-					[!madeBy(item) && say(page.maker), say(view.summary(item))].filter(Boolean).join(" · "),
+					madeBy(item) && "By " + madeBy(item),
+					[!madeBy(item) && say(page.maker), view.headline(item)].filter(Boolean).join(" · "),
 					true,
 				),
 			);
@@ -796,21 +808,18 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				top("", goBack),
 				about,
 				foot(
-					...(main ? [main] : []).concat(extra).map(piece =>
-						act(piece.button, piece.run, {
-							short: piece.short || piece.button,
-							go: piece === main,
-							disabled: piece.disabled,
-							hand: piece.hand,
-							slow: piece.trust,
-						}),
-					),
+					...(main ? [main] : []).concat(extra).map(piece => {
+						const { button: name, short = name, run, trust: slow } = piece;
+						return act(name, run, { ...piece, short, go: piece === main, slow });
+					}),
 					act(T("decks.details"), () => push(more)),
 				),
 			];
 			/* No line of the card is cut off: it wraps, and the description, also under "All details", makes room. Below a
 			   message it has none to give, so the lines between the first reason and the last one, who tried it, go. */
 			screen.after = () => {
+				const under = about.nextSibling;
+				if (under.scrollWidth > under.clientWidth) under.classList.add("fys-full");
 				const lines = [...about.querySelectorAll(".fys-line")],
 					tooTall = () => about.scrollHeight > about.clientHeight + 1;
 				if (lines.some(line => line.lastChild.scrollWidth > line.lastChild.clientWidth))

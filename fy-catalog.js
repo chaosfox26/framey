@@ -5,14 +5,15 @@
 	if (!core || !core.kit || (framey.pages && framey.pages.store)) return;
 	const MISSING = "The Store's files are missing. Update or repair Framey.";
 	const { text, object, copy, tested, cancelPiece } = core.storeView || {};
-	const INSTALLING = "Installing…";
+	const INSTALLING = "Installing…",
+		INSTALLED = "Installed";
 	const ONGOING = "Installation continues when you leave this page.";
 	const FROM_CUSTOM = "This comes from a custom catalog. Framey does not check what is on it.";
 	const KNOWN = ["compatible", "incompatible", "unverified"];
 	const BROWSE_ONLY = "This catalog entry is available for browsing only.";
 	const STORE = "framey";
 	let open = null,
-		wanted = "";
+		wanted = null;
 
 	const updatable = item => item.installed === true && item.update_available === true && item.eligible === true;
 	const jobKey = (item, view) => view.data.identity(item);
@@ -47,6 +48,8 @@
 		],
 		[/^Supports an older/, "It was made for an older Framey.", "Look again when its author has updated it."],
 	];
+	/* What a list says of a plugin that is here, and that it can neither add nor update. */
+	const NOT_FROM_HERE = /^(It came from another list|Framey does not know which list|This name belongs to)/;
 	const FAN = "In that app, tick “Also install or update Fan Control”, then click Install / Update.";
 	const reasons = item => {
 		const said = text(item.reason, 600),
@@ -60,9 +63,11 @@
 			? { copy: text(item.reason, 600) || BROWSE_ONLY, tone: "ask" }
 			: view.data.offline
 				? { copy: view.data.hold || "This is a saved list. Refresh it before installing.", tone: "ask" }
-				: item.eligible !== true && item.installed === true && item.update_available === true
-					? { copy: reasons(item).filter(Boolean).join(" "), tone: "ask" }
-					: null;
+				: item.installed === true && NOT_FROM_HERE.test(text(item.reason))
+					? { copy: text(item.reason), tone: "soft" }
+					: item.eligible !== true && item.installed === true && item.update_available === true
+						? { copy: reasons(item).filter(Boolean).join(" "), tone: "ask" }
+						: null;
 
 	/* What the plugin declares about itself. Never more than that: nobody ran a test here. */
 	const verdict = (item, view) => {
@@ -120,8 +125,8 @@
 			const version = text(item.installed_version, 100);
 			return {
 				tone: "good",
-				label: "Installed",
-				short: "Installed",
+				label: INSTALLED,
+				short: INSTALLED,
 				lines: [["good", version ? "Version " + version + " is on this headset" : "It is on this headset"], test.line],
 			};
 		}
@@ -180,10 +185,10 @@
 			: view.data.offline
 				? view.data.hold || "Refresh this catalog before installing."
 				: item.eligible !== true
-					? text(item.reason, 600) || (item.installed === true ? "Installed" : "Not compatible")
+					? text(item.reason, 600) || (item.installed === true ? INSTALLED : "Not compatible")
 					: updatable(item)
 						? "An update is available."
-						: item.installed === true && "Installed";
+						: item.installed === true && INSTALLED;
 
 	const review = (item, view) => {
 		if (blocked(item, view)) return;
@@ -244,9 +249,16 @@
 		kind: "Framey plugin",
 		maker: "Framey plugin",
 		source: "stable",
+		home: "Back to Framey's own list",
+		homeShort: "Framey's list",
 		sources: [
 			{ id: "stable", label: "Stable", about: "Framey's own list" },
-			{ id: "testing", label: "Testing", short: "Testing", about: "Unfinished ones too. Needs developer mode." },
+			{
+				id: "testing",
+				label: "Testing",
+				short: "Testing",
+				about: "Unfinished plugins. They may not work.",
+			},
 			{ id: "custom", label: "Custom", short: "Custom", about: "Somebody's own list. Framey does not check it." },
 		],
 		sourceList: "sources",
@@ -258,7 +270,7 @@
 			item.read_only !== true && [
 				pending(item, view) && { copy: INSTALLING, tone: "up" },
 				endedBadly(item, view),
-				item.installed === true && { copy: "Installed", tone: "good" },
+				item.installed === true && { copy: INSTALLED, tone: "good" },
 			],
 		notice(item, view) {
 			const job = jobFor(item, view);
@@ -296,9 +308,9 @@
 									: updatable(item)
 										? "Update " + item.name
 										: item.installed === true
-											? "Installed"
+											? INSTALLED
 											: "Install " + item.name,
-								short: updatable(item) ? "Update" : item.installed === true ? "Installed" : "Install",
+								short: updatable(item) ? "Update" : item.installed === true ? INSTALLED : "Install",
 								run: () => review(item, view),
 								primary: true,
 								disabled: blocked(item, view),
@@ -326,7 +338,7 @@
 	};
 	const render = box => {
 		const straight = wanted;
-		wanted = "";
+		wanted = null;
 		leave();
 		if (framey.pages.decky_store) framey.pages.decky_store.leave();
 		if (!core.storeView || !core.storePanel) {
@@ -342,7 +354,7 @@
 			openHome: core.openHome,
 			setPageNavigation: core.setPageNavigation,
 			clearPageNavigation: core.clearPageNavigation,
-			item: straight && { id: straight, name: straight, _catalogSource: "stable", _catalogURL: "" },
+			item: straight,
 			leave: core.singleWindow && core.singleWindow() ? () => framey.open("#home") : null,
 		});
 		return open.dispose;
@@ -356,9 +368,17 @@
 		enumerable: true,
 	});
 	window.addEventListener("pagehide", leave);
-	/* For Framey's other pages: opens this Store straight on one plugin of the official catalog. Back leads home. */
-	core.openInStore = id => {
-		wanted = text(id, 200);
+	/* For Framey's other pages: opens this Store straight on one plugin of Framey's own list, or of the one that
+	   update_news names for it under "lists". Back leads home. */
+	core.openInStore = (id, list) => {
+		const { source, url } = object(list),
+			pid = text(id, 200);
+		wanted = pid && {
+			id: pid,
+			name: pid,
+			_catalogSource: page.sources.some(known => known.id === source) ? source : page.source,
+			_catalogURL: text(url, 2000),
+		};
 		framey.open("#discover");
 	};
 })();

@@ -281,7 +281,6 @@ const createFrameyDeckyBridge = function ({
 		removeEventListener,
 		fetchNoCors,
 		legacyFetchNoCors,
-		askFiles: question => inTurn(() => reach("framey_files", { files: question })), // decky_files.py answers.
 		askStreams: () => inTurn(() => reach("framey_streams", { streams: true })), // decky_streams.py answers.
 		forget,
 		dispose,

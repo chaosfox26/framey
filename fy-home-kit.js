@@ -7,7 +7,7 @@
 	const T = core.word;
 	const PER_PAGE = 4,
 		UNCHANGED = T("h.that_did_not_change");
-	const { icon } = core.tools;
+	const { icon, signs } = core.tools;
 	/* How many letters fit depends on the language and the font, so what is on screen is measured. */
 	const cutOff = e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1;
 
@@ -68,6 +68,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-tight>.fyh-logo{display:none}
 .fyh-tight>.fyh-tab{padding:0 8px;font-size:19px}
 .fyh-tab[aria-selected="true"]::after{content:"";position:absolute;left:13px;right:13px;bottom:6px;height:4px;border-radius:2px;background:linear-gradient(135deg,#5585ff,#d940b8)}
+.fyh-named{flex:1;min-width:0}
+.fyh-named .fyh-sub{font-size:18px;line-height:22px}
 .fyh-icon{width:72px;flex:none;justify-content:center;color:#a9a9bd}
 .fyh-icon svg{width:28px}
 .fyh-globe{width:auto;min-width:72px;gap:8px;padding:0 10px;font-size:19px}
@@ -76,6 +78,16 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-title{flex:1;min-width:0;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fyh-rows{flex:none;padding-top:4px}
 .fyh-row{display:flex;height:84px;align-items:center}
+/* Everything that can be done to a plugin: wide rows, then two buttons on a line. All give way a little when there are many. */
+.fyh-options{flex:1;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(64px,84px);column-gap:8px}
+.fyh-options>.fyh-row{grid-column:1/-1;height:auto}
+.fyh-options .fyh-open{height:100%}
+.fyh-half{width:auto;height:auto;gap:14px;padding:0 8px 0 23px;font-size:20px;line-height:24px;font-weight:600}
+.fyh-half:last-child{grid-column:2}
+.fyh-half svg{width:28px;color:#a9a9bd}
+.fyh-half>div:not(.fyh-track){min-width:0;overflow-wrap:anywhere}
+.fyh-half.fyh-sw{width:auto;height:auto;justify-content:space-between;gap:8px;padding-left:14px;font-size:18px;line-height:22px}
+.fyh-half>.fyh-track{flex:none}
 .fyh-open{flex:1;min-width:0;height:84px;gap:18px;padding:0 11px}
 .fyh-tile{flex:none;width:56px;height:56px;border-radius:17px;display:grid;place-items:center;font-size:26px;font-weight:700;color:#fff}
 .fyh-tile svg{width:36px}
@@ -83,6 +95,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-name,.fyh-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fyh-name{font-size:24px;line-height:31px;font-weight:600}
 .fyh-sub,.fyh-soft{color:#a9a9bd}
+/* On a page of its own the line may take a second one, so that nothing it says is lost. */
+.fyh-head .fyh-sub{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 /* With a maker there are three lines. A long name or maker takes the line of the description, so that it is whole. */
 .fyh-made{max-height:76px;overflow:hidden}
 .fyh-made .fyh-name{font-size:23px;line-height:26px;padding-bottom:6px;margin-bottom:-6px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
@@ -135,6 +149,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-bar[data-part] i{animation:none;transition:width .25s}
 .fyh-field{flex:1;min-width:0;height:64px;box-sizing:border-box;padding:0 22px;border:3px solid transparent;border-radius:22px;outline:0;background:#1d1d2b;color:#fff;font-family:inherit;font-size:24px;font-weight:600}
 .fyh-field:focus{border-color:#5585ff}
+.fyh-by-hand>.fyh-text{margin-top:0;font-size:18px;line-height:24px;-webkit-line-clamp:6}
+.fyh-by-hand>.fyh-field{display:block;width:100%;height:calc(100% - 70px);margin:8px 0 4px;padding:14px 18px;resize:none;font-size:21px;font-weight:400;line-height:27px}
 .fyh-late{animation:fyh-late .1s .25s both}
 @keyframes fyh-late{from{opacity:0}}
 .fyh-none{padding:36px 14px;font-size:22px;color:#a9a9bd}
@@ -150,6 +166,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		parent.append(...kids.filter(Boolean));
 		return parent;
 	};
+	/* Beside a question about trust or rights: the maker's name first, so that no plugin hides behind another one. */
+	const trustedName = x => text(core.trustedName(x.id), 160) || text(x.name, 80) || x.id;
 	/* Colours step through Framey's ring from top to bottom. Grey means off. */
 	const RING = ["#4f79ea", "#7565dd", "#9b52cc", "#bb41b0"];
 	const tile = (item, index, grey) => {
@@ -158,7 +176,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		e.style.background = grey ? "#33334a" : RING[index % 4];
 		if (grey) e.style.color = "#a9a9bd";
 		if (item.icon) e.append(icon(item.icon, 2.2));
-		else e.textContent = (text(item.name) || "?").slice(0, 1).toUpperCase();
+		else e.textContent = signs(text(item.name) || "?")[0].toUpperCase();
 		if (!item.icon && item.id && core.pictures)
 			core.pictures.dress(e, {
 				id: item.id,
@@ -170,12 +188,14 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		return e;
 	};
 
+	/* Whose it is. On a card, what must not be lost there stands before it: the line below is the first to go. */
+	const madeBy = (item, above) => [above, item.maker && T("h.by", { maker: item.maker })].filter(Boolean).join(" · ");
 	/* The lines beside a tile: the name, the maker when it is said, and one more. */
-	const words = (item, sub, tone) =>
+	const words = (item, sub, tone, above) =>
 		add(
-			node("fyh-words" + (item.maker ? " fyh-made" : "")),
+			node("fyh-words" + (above || item.maker ? " fyh-made" : "")),
 			node("fyh-name", item.name),
-			item.maker && node("fyh-maker", T("h.by", { maker: item.maker })),
+			(above || item.maker) && node("fyh-maker", madeBy(item, above)),
 			sub && node("fyh-sub " + (tone ? "fyh-" + tone : ""), sub),
 		);
 
@@ -257,7 +277,9 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		/* In other languages the names of tabs and buttons can be longer. A row that is too wide gets smaller letters. */
 		const tighten = () =>
 			box.querySelectorAll(".fyh-top,.fyh-foot").forEach(e => {
-				if (e.scrollWidth > e.clientWidth) e.classList.add("fyh-tight");
+				/* A text in it gives way before the row itself is too wide. */
+				if ([e, ...e.querySelectorAll(".fyh-said")].some(x => x.scrollWidth > x.clientWidth))
+					e.classList.add("fyh-tight");
 			});
 		const show = (nodes, back = null) => {
 			left();
@@ -275,7 +297,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			core.kit?.fillLines(box, ".fyh-maker");
 			if (!had || box.contains(had)) return;
 			const same = name => e => e.getAttribute(name) === had.getAttribute(name);
-			const again = controls().filter(same("aria-label")).find(same("role"));
+			/* Never to a red button: the key that opened a question with the same word would answer it as well. */
+			const again = controls().find(e => same("aria-label")(e) && same("role")(e) && !e.classList.contains("fyh-stop"));
 			if (again) again.focus({ preventScroll: true });
 			else focusFirst();
 		};
@@ -343,10 +366,10 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 				node("fyh-row" + (item.off ? " fyh-off" : "")),
 				button(
 					"fyh-open" + (item.byHand ? " fyh-hand" : ""),
-					[item.name, item.maker && T("h.by", { maker: item.maker }), item.sub, item.tag].filter(Boolean).join(", "),
+					[item.name, madeBy(item, item.above), item.sub, item.tag].filter(Boolean).join(", "),
 					run,
 					tile(item, index, item.off || item.plain),
-					words(item, item.sub, item.tone),
+					words(item, item.sub, item.tone, item.above),
 					item.tag && node("fyh-tag fyh-" + (item.tagTone || "soft"), item.tag),
 				),
 				extra,
@@ -411,12 +434,47 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 					top(back, title),
 					add(node("fyh-about"), node("fyh-long", page)),
 					foot(
-						pager(at, pieces.length, to => reader(title, value, back, more, to)),
+						/* In a narrow window the buttons need the room of "1 of 3". */
+						pager(
+							at,
+							pieces.length,
+							to => reader(title, value, back, more, to),
+							more && box.clientWidth > 0 && box.clientWidth < 500,
+						),
 						more && more(),
 					),
 				],
 				back,
 			);
+		};
+		/* Copies a text and says whether that worked. Where it does not, the whole text stands in one field, already
+		   selected, and back leads from there. Unless the person has gone on meanwhile. */
+		const copy = async (value, back) => {
+			const at = turn;
+			try {
+				await window.navigator.clipboard.writeText(value);
+				return true;
+			} catch (error) {
+				if (alive(at)) byHand(value, back);
+				return false;
+			}
+		};
+		const byHand = (value, back) => {
+			const field = document.createElement("textarea");
+			field.className = "fyh-field";
+			field.dataset.fy = "";
+			field.readOnly = true;
+			field.value = value;
+			field.setAttribute("aria-label", T("hv.copy_it_yourself"));
+			show(
+				[
+					top(back, T("hv.copy_it_yourself")),
+					add(node("fyh-about fyh-by-hand"), node("fyh-text fyh-soft", T("hv.the_text_is_selected")), field),
+				],
+				back,
+			);
+			field.focus({ preventScroll: true });
+			field.select();
 		};
 		const working = (title, item, index, line, back) => {
 			const bar = node("fyh-bar"),
@@ -456,9 +514,12 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		};
 		const reportProblem = (error, code, plugin) => {
 			if (typeof core.report !== "function") return framey.open("#settings:support");
+			/* A report leaves the headset, so it has the maker's name, never the person's own one. */
+			const maker = plugin && text(plugin.maker_name, 120);
+			if (maker && plugin.why) error = T("hp.update_failed_for", { name: maker, why: plugin.why });
 			const context = { error: text(error, 600), code };
 			if (plugin)
-				context.plugin = { name: text(plugin.name, 120), version: text(plugin.version, 120), source: "local" };
+				context.plugin = { name: maker || text(plugin.name, 120), version: text(plugin.version, 120), source: "local" };
 			return core.report(context);
 		};
 		const problem = (title, message, back, again, plugin, code = "home_action_failed") => {
@@ -573,6 +634,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			card,
 			pager,
 			reader,
+			copy,
 			working,
 			wait,
 			report: reportProblem,
@@ -601,6 +663,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		call,
 		node,
 		add,
+		trustedName,
 		make,
 	});
 })();

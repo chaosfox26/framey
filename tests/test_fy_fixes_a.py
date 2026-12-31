@@ -39,7 +39,7 @@ def token_of(fy, pid):
 
 class Base(unittest.IsolatedAsyncioTestCase):
     async def start(self, plugins=("a", "b"), prefs=None):
-        loader = H.Loader(prefs=prefs)
+        loader = H.Loader(prefs, H.repo_files_and("fy_reach.py", "fy_picked.py", "fy_choose.py"))
         self.addAsyncCleanup(loader.close)
         for pid in plugins:
             loader.plugin(pid, {"api": 1}, main="window.RAN_%s=1" % pid, backend=BACKEND % False)
@@ -152,6 +152,7 @@ class AuthorizationTests(Base):
         loader = await self.start()
         fy = loader.fy
         net, files, store, targets, browser, steam, manager = (fy.use(m) for m in ("fy_net", "fy_files", "fy_store", "fy_targets", "fy_browser", "fy_steam", "fy_decky_runtime"))
+        choosing, kept = fy.use("fy_choose"), fy.use("fy_picked")
         places, messages, pictures, home = (fy.use(m) for m in ("fy_steam_places", "fy_steam_messages", "fy_pictures", "fy_home_ask"))
         from test_fy_decky_runtime import payload
 
@@ -172,11 +173,12 @@ class AuthorizationTests(Base):
 
         def spy(name, result=None):
             async def run(*a, **k):
-                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "steam_open", "steam_notify", "decky_icon", "home_state", "decky_code_issue", "decky_code_touch", "decky_code_revoke", "decky_room") else a[0] if name == "fetch" else a[1])
+                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "steam_open", "steam_notify", "decky_icon", "home_state", "decky_code_issue", "decky_code_touch", "decky_code_revoke", "decky_room", *PICKS) else a[0] if name == "fetch" else a[1])
                 return result
 
             return run
 
+        PICKS = {"files_choose": choosing, "files_own": kept, "files_read": kept, "files_write": kept}
         real_dirs, real_locale, real_log = files.plugin_dirs, store.read_locale, store.Log
         files.plugin_dirs = lambda host, pid: (seen.setdefault("dirs", []).append(pid), real_dirs(host, pid))[1]
         store.read_locale = lambda path, lang: (seen.setdefault("locale", []).append(pathlib.Path(path).name), real_locale(path, lang))[1]
@@ -197,6 +199,7 @@ class AuthorizationTests(Base):
             ("decky_code_touch", {"token": "a" * 64}, mock.patch.object(code, "decky_code_touch", spy("decky_code_touch", {"renewed": True, "ttl": 600}))),
             ("decky_code_revoke", {"token": "a" * 64}, mock.patch.object(code, "decky_code_revoke", spy("decky_code_revoke", {"revoked": True}))),
             ("files_list", {"root": "data"}, None),
+            *((name, {"root": "picked-0"}, mock.patch.dict(part.METHODS, {name: spy(name, {"picked": []})})) for name, part in PICKS.items()),
             ("resource", {"root": "data", "path": "x"}, None),
             ("locale", {"lang": "en"}, None),
             ("log", {"level": "info", "msg": "hello"}, None),

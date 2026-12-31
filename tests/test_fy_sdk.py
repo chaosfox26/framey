@@ -27,7 +27,7 @@ POSIX = os.name == "posix"
 POSIX_ONLY = "POSIX only; run on Linux: python3 -I -m unittest discover -s tests -p test_fy_sdk.py"
 CONTRACT_MEMBERS = {
     "PLUGIN", "API", "runtime", "dirs", "settings", "log", "events", "fetch", "resource_url",
-    "resource_revoke", "list_dir", "steam_notify", "migrate", "companion", "compat", "FrameyApiError",
+    "resource_revoke", "list_dir", "picked", "steam_notify", "migrate", "companion", "compat", "FrameyApiError",
 }
 
 
@@ -545,6 +545,15 @@ class ResourceAndFilesTest(Base):
         self.run_async(self.api.list_dir("home", "Downloads", hidden=True, dirs_only=False, exts=("mp3", "ogg")))
         self.assertEqual(self.rpc.calls[0], ("files", {"root": "home", "path": ""}))
         self.assertEqual(self.rpc.calls[1], ("files", {"root": "home", "path": "Downloads", "hidden": True, "dirs_only": False, "exts": ["mp3", "ogg"]}))
+
+    def test_picked_asks_for_what_the_person_picked(self):
+        mine = [{"root": "picked-0", "path": "/made/up", "name": "up", "write": False, "here": True}]
+        self.rpc.replies["files"] = {"picked": mine}
+        self.assertEqual(self.run_async(self.api.picked()), mine)
+        self.assertEqual(self.rpc.calls[0], ("files", {"picked": True}))
+        self.rpc.replies["files"] = {"picked": None}
+        with self.assertRaises(fy_sdk.FrameyApiError):
+            self.run_async(self.api.picked())
 
     def test_list_dir_rejects_unknown_options_and_maps_errors(self):
         with self.assertRaises(TypeError):

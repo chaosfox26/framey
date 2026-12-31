@@ -1,16 +1,26 @@
 /* The Plugins page: the list, and everything that can be done to one plugin.
-   Front door: open(page, message), find(id, message, tone), menu(id), added(id), arrived(id, message) and leftBehind(left). */
+   Front door: open(page, message), find(id, message, tone), menu(id), added(id), arrived(id, message), leftBehind(left)
+   and takeOff(id, from, back), which is Remove for the Store. */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { PER_PAGE, UNCHANGED, add, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
-	const T = core.word;
+	const { PER_PAGE, UNCHANGED, add, call, failure, fit, list, node, obj, plain, text, trustedName } = core.homeKit;
+	const T = core.word,
+		{ icon } = core.tools;
 	/* These two are carried by key and only become a word on the screen: the plugin's page asks which of them it was. */
 	const STARTED = "hp.started",
 		RESTARTED = "hp.restarted";
 	/* The service says this at the beginning of why a helper waits, as decky_runtime/early.py writes it. */
 	const WAITS = "Its helper waits for room";
+	/* Two pictures that only this page needs, drawn like the others. */
+	const drawn = path => {
+		const e = icon("plugin");
+		e.firstChild.setAttribute("d", path);
+		return e;
+	};
+	const pinIcon = () => drawn("M8 4h8M10 4v6l-3 4h10l-3-4V4M12 14v6"),
+		penIcon = () => drawn("M4 20l1-5L16 4l4 4L9 19l-5 1M14 6l4 4");
 	const spoken = message => (message === STARTED || message === RESTARTED ? T(message) : message);
 	const settingsStayed = reply => Array.isArray(reply.purge_failed) && reply.purge_failed.length > 0;
 	core.homePages = core.homePages || {};
@@ -19,6 +29,7 @@
 			act,
 			about,
 			alive,
+			button,
 			card,
 			carry,
 			failedOn,
@@ -96,6 +107,18 @@
 			news = {},
 			checked = ui.checked;
 		const deckyList = x => obj(news.decky)[x.id];
+		/* The list that updates it, when that is not Framey's own or one of Decky's. */
+		const otherList = x => obj(news.lists)[x.id];
+		/* Which list it came from, for its card, when that is not Framey's own. */
+		const LISTS = {
+			testing: "rights.from_test_list",
+			decky_stable: "rights.from_decky_stable",
+			decky_testing: "rights.from_decky_testing",
+		};
+		const cameFrom = x => {
+			const where = otherList(x) || deckyList(x);
+			return where ? T(LISTS[where.source || where] || "rights.from_own_list") : "";
+		};
 		const fromStore = x => !!deckyList(x) || (Array.isArray(news.store) && news.store.includes(x.id));
 		/* What the daily look found. What was found by hand in this window is newer, so that comes first. */
 		const isReady = x =>
@@ -144,6 +167,20 @@
 		/* A plugin is only said to be turned on or off once the list says the same. */
 		const stuck = (id, on) => (data.plugins.some(x => x.id === id && x.enabled !== on) ? UNCHANGED : "");
 		const hidden = id => Array.isArray(data.state.hidden) && data.state.hidden.includes(id);
+		const pinned = id => Array.isArray(data.state.pinned) && data.state.pinned.includes(id);
+		/* A quiet mark on the corner of its tile, where it takes no room from the words. */
+		const markPinned = line => {
+			const open = line.firstChild,
+				mark = node("");
+			mark.dataset.pinned = "";
+			mark.style.cssText =
+				"position:absolute;left:50px;top:4px;width:24px;height:24px;border-radius:12px;display:grid;place-items:center;background:#101018;color:#c9c9d8";
+			mark.append(pinIcon());
+			mark.firstChild.style.width = "18px";
+			open.append(mark);
+			open.setAttribute("aria-label", open.getAttribute("aria-label") + ", " + T("hp.pinned"));
+			return line;
+		};
 		const unfinished = id =>
 			data.plugins.some(x => x.id === id && x.pending) ? T("hp.the_update_is_still_waiting") : "";
 		const helperWaits = x => text(x.late, 160).startsWith(WAITS);
@@ -166,7 +203,11 @@
 			if (obj(x.scripts).state === "asked") return { ...item, sub: T("hp.has_a_question_for_you"), tone: "ask" };
 			if (x.waiting) return { ...item, sub: T("hp.needs_starting"), tone: "ask" };
 			if (obj(x.administrator).waits === "app") return { ...item, sub: T("rights.waits"), tone: "ask" };
-			if (isReady(x)) return { ...item, sub: T("hp.update_ready") };
+			if (isReady(x))
+				return {
+					...item,
+					sub: T(obj(otherList(x) || deckyList(x)).url ? "hp.update_from_own_list" : "hp.update_ready"),
+				};
 			if (helperWaits(x)) return { ...item, helper: "waits", sub: T("hp.its_helper_waits_for_room") };
 			if (x.background) return { ...item, helper: "runs", sub: T("hp.keeps_running_in_the_background") };
 			return { ...item, sub: x.version ? T("hp.version", { v: text(x.version, 40) }) : T("hp.on") };
@@ -310,7 +351,7 @@
 									if (good) framey.open(x.id);
 									else manage(x, place);
 								};
-								return row(
+								const line = row(
 									item,
 									place,
 									enter,
@@ -325,6 +366,7 @@
 										),
 									),
 								);
+								return pinned(x.id) ? markPinned(line) : line;
 							}),
 						)
 					: node("fyh-none", lost ? T("hp.your_plugins_come_back_with_their_folder") : T("hp.no_plugins_yet")),
@@ -344,7 +386,9 @@
 				? core.openInDeckyStore
 					? core.openInDeckyStore(x.id, deckyList(x))
 					: framey.open("#decky-store")
-				: ui.pages.store.open(0, "", false, x.id);
+				: otherList(x) && core.openInStore
+					? core.openInStore(x.id, otherList(x))
+					: ui.pages.store.open(0, "", false, x.id);
 		const handed = targets => "fyh-go" + (targets.some(deckyList) ? " fyh-hand" : "");
 		/* A window that was closed before the end did not hear how it ended. The service keeps that for the next one. */
 		const heard = id => id && call("update_news", { heard: id });
@@ -445,11 +489,8 @@
 				back,
 			);
 		};
-		/* For a plugin that asks for devices at home: which it may use, and taking them back. */
-		const devicesOf = (x, back) =>
-			ui.pages.devices &&
-			Object.keys(obj(x.home)).length > 0 &&
-			act(T("hp.devices_at_home"), () => ui.pages.devices.manage(x, back));
+		/* What a plugin asked for, devices at home, files or folders, in words; nothing when it asked for none. */
+		const usesDevices = x => ui.pages.devices?.label(x);
 		const manage = (x, index, message, tone) => {
 			remember({ tab: "plugins", plugin: x.id });
 			const item = describe(x),
@@ -561,13 +602,16 @@
 						iconButton("more", T("hp.more_for", item), () => options(x, index), ""),
 					),
 					about(
-						item,
+						/* Beside the switch for administrator rights its maker's name stands first. */
+						switchCard ? { ...item, name: trustedName(x) } : item,
 						index,
 						x.enabled && !x.fail && sure.status === "bad"
 							? x.version && T("hp.version", { v: text(x.version, 40) })
-							: x.supported && !item.tone
-								? [item.sub, T("rights.supported")].join(" · ")
-								: item.sub,
+							: item.tone
+								? item.sub
+								: [item.sub, x.archived && T("facts.closed"), x.supported && T("rights.supported"), cameFrom(x)]
+										.filter(Boolean)
+										.join(" · "),
 						x.enabled && !x.fail && sure.status === "bad" ? "soft" : item.tone,
 						word && node("fyh-text fyh-" + (tone || "soft"), word),
 						/* A plugin that stopped has said so above. The rest is only worth reading if it holds a reason. */
@@ -614,9 +658,17 @@
 					),
 					foot(
 						main,
-						second || devicesOf(x, () => manage(x, index)),
+						second ||
+							(usesDevices(x) &&
+								!x.fail &&
+								act(usesDevices(x), () => ui.pages.devices.manage(x, () => manage(x, index)))),
 						unfit && x.enabled && !sure.wantsNewer && code && code("hp.take_it_back"),
 						x.fail && act(T("h.report"), () => reportProblem(text(x.fail.msg, 600), "plugin_failed", x)),
+						/* A line has room for three. Devices at home is also under the dots, and the log under Help. */
+						x.fail &&
+							!second &&
+							ui.pages.settings?.logs &&
+							act(T("ho.show_the_log"), () => ui.pages.settings.logs(() => manage(x, index), x.id)),
 						concealed && code && code("hp.take_it_back"),
 					),
 				],
@@ -682,6 +734,22 @@
 					failed,
 					T("hp.messages_not_changed", { name }),
 				);
+			/* The list comes next, open where the plugin stands now, so the person sees what the press did. */
+			const on = pinned(x.id),
+				pin = () =>
+					wait(
+						call("mod_order", { id: x.id, pinned: !on }),
+						() => {
+							const done = on ? "hp.no_longer_pinned" : hidden(x.id) ? "hp.pinned_but_hidden" : "hp.pinned_and_first";
+							return refresh(hold(), T(done), "soft").then(there => {
+								const at = there && data.plugins.findIndex(one => one.id === x.id);
+								return there && plugins(Math.floor(Math.max(0, at) / PER_PAGE), T(done), "soft");
+							});
+						},
+						failed,
+						T(on ? "hp.is_still_pinned" : "hp.was_not_pinned", { name }),
+					),
+				pinWords = T(on ? "hp.unpin" : "hp.pin");
 			const update = () => {
 				if (fromStore(x) && ui.pages.store) return inStore(x);
 				const { at } = working(T("h.plugins"), { name }, index, T("hp.updating"), back);
@@ -694,10 +762,54 @@
 					find(x.id, reply.current ? T("hp.already_up_to_date") : T("hp.updated"));
 				});
 			};
+			/* The page comes with the answer, because hardly anybody opens it twice. */
+			const howItWent = () =>
+				wait(
+					call("report_draft", { tried: x.id }),
+					found =>
+						core.homeVerdict
+							? core.homeVerdict(ui, x, () => options(x, index), found)
+							: failed(T("h.that_did_not_work")),
+					failed,
+					T("hv.was_not_made", { name }),
+				);
+			/* The page comes only when it is opened. */
+			const rename = () =>
+				wait(
+					call("mod_name", { page: true }),
+					() =>
+						core.homeRename
+							? core.homeRename(
+									ui,
+									x,
+									() => options(x, index),
+									words => find(x.id, words, "soft"),
+								)
+							: failed(T("h.that_did_not_work")),
+					failed,
+					T("hn.was_not_renamed", { name }),
+				);
+			const made = { name: text(x.maker_name, 80), maker: text(x.maker, 60) };
+			const really = made.name && (made.maker ? T("hn.made", made) : made.name);
+			const title = really ? add(node("fyh-named"), node("fyh-name", name), node("fyh-sub", really)) : name;
+			/* Half as wide as a row, so that everything has its word and a large target, and nothing scrolls. */
+			const half = (picture, label, run, spoken = label) => button("fyh-half", spoken, run, picture, node("", label));
+			const more = () => framey.open("#modules");
+			const messages = () => {
+				const e = toggle(T("hp.messages_in_steam"), !quiet, hush, false, "fyh-half");
+				e.prepend(node("", T("hp.messages_in_steam")));
+				return e;
+			};
+			/* Remove is always the last one, at the bottom right. */
+			const page = rows();
+			page.classList.add("fyh-options");
 			show(
 				[
-					top(back, name),
-					rows(
+					/* Going back takes the row of More tools, which is then the picture beside Close. The dots were there before, so
+					   the second half of a double press must not open it. */
+					top(back, title, x.held && iconButton("sliders", T("hp.more_tools"), more, "fyh-slow")),
+					add(
+						page,
 						row(
 							{
 								name: T("hp.update"),
@@ -734,25 +846,16 @@
 							: row(
 									{ name: T("hp.more_tools"), sub: T("hp.versions_order_and_repair"), icon: "sliders", plain: true },
 									2,
-									() => framey.open("#modules"),
+									more,
 								),
-						row({ name: T("hp.remove"), sub: T("hp.take_it_off_framey"), icon: "bin", plain: true, tone: "" }, 3, () =>
-							remove(x, index),
-						),
-						(x.messages || quiet) &&
-							row(
-								{
-									name: T("hp.messages_in_steam"),
-									sub: quiet ? T("hp.off_for_this_plugin") : T("hp.shown_while_framey_is_closed"),
-									plain: true,
-								},
-								4,
-								hush,
-								toggle(T("hp.messages_in_steam_of", { name }), !quiet, hush),
-							),
+						half(pinIcon(), pinWords, pin),
+						half(penIcon(), T("hn.rename"), rename, T("hn.rename_name", { name })),
+						half(icon("support"), T("hv.how_did_it_go"), howItWent),
+						usesDevices(x) &&
+							half(icon("memory"), usesDevices(x), () => ui.pages.devices.manage(x, () => options(x, index))),
+						(x.messages || quiet) && messages(),
+						half(icon("bin"), T("hp.remove"), () => remove(x, index)),
 					),
-					/* Also empty: it keeps the line at the bottom in its place. A fifth row needs that room itself. */
-					(devicesOf(x) || !(x.messages || quiet)) && foot(devicesOf(x, () => options(x, index))),
 				],
 				back,
 			);
@@ -772,14 +875,15 @@
 		   plugin makes the service load the window again, so the screen is handed over to the next window. */
 		const leftBehind = left => {
 			const name = text(left.name, 80),
+				from = left.from && obj(left.from),
 				warning = text(left.warning, 600);
 			/* Once it was read, no later window needs it. */
 			const done = () => {
 				forgetNews();
-				return openPlugins();
+				return removed(from);
 			};
 			carry("", "", checked, left);
-			remember({ tab: "plugins" });
+			if (!from) remember({ tab: "plugins" });
 			show(
 				[
 					top(done, T("hp.remove")),
@@ -796,8 +900,21 @@
 				done,
 			);
 		};
+		/* A removal that began in a Store ends there. "from" is plain facts, so that the next window can read it too. */
+		const removed = (from, message, tone) => {
+			if (!from || !ui.pages.store) return openPlugins(0, message, tone);
+			if (message && !from.large) carry(message, tone, checked);
+			return ui.pages.store.back(from, message);
+		};
+		const takeOff = (id, from, back) =>
+			refresh(hold()).then(ready => {
+				if (!ready) return;
+				const index = data.plugins.findIndex(x => x.id === id);
+				if (index < 0) return removed(from, T("hp.that_plugin_is_no_longer_installed"));
+				remove(data.plugins[index], index, back, false, from);
+			});
 		/* Keep it comes first, so a double click cannot remove anything. */
-		const remove = (x, index, back = () => options(x, index), purge = false) => {
+		const remove = (x, index, back = () => options(x, index), purge = false, from = null) => {
 			const name = text(x.name, 80) || x.id;
 			const wipe = add(
 				node("fyh-row"),
@@ -806,13 +923,20 @@
 					node("fyh-name", T("hp.delete_its_settings_too")),
 					node("fyh-sub", purge ? T("hp.they_cannot_be_brought_back") : T("hp.kept_in_case_you_add_it_again")),
 				),
-				toggle(T("hp.delete_its_settings_too"), purge, on => remove(x, index, back, on)),
+				toggle(T("hp.delete_its_settings_too"), purge, on => remove(x, index, back, on, from)),
 			);
 			wipe.style.marginTop = "14px";
 			show(
 				[
 					top(back, T("hp.remove")),
-					about({ name }, index, T("hp.remove_this_plugin"), "soft", wipe),
+					about(
+						{ name },
+						index,
+						T("hp.remove_this_plugin"),
+						"soft",
+						wipe,
+						x.id === "fan" && node("fyh-text fyh-soft", T("hp.only_the_app_brings_it_back")),
+					),
 					foot(
 						act(T("hp.keep_it"), back),
 						act(
@@ -822,16 +946,16 @@
 									call("uninstall", { id: x.id, purge }),
 									reply =>
 										text(reply.warning)
-											? leftBehind({ name, version: x.version, warning: reply.warning })
+											? leftBehind({ name, maker_name: x.maker_name, version: x.version, warning: reply.warning, from })
 											: settingsStayed(reply)
-												? openPlugins(0, T("hp.removed_but_settings_stayed"), "bad")
-												: openPlugins(0, T("hp.was_removed", { name })),
+												? removed(from, T("hp.removed_but_settings_stayed"), "bad")
+												: removed(from, T("hp.was_removed", { name })),
 									error =>
 										problem(
 											T("hp.remove"),
 											error,
 											back,
-											() => remove(x, index, back, purge),
+											() => remove(x, index, back, purge, from),
 											x,
 											"plugin_remove_failed",
 										),
@@ -849,6 +973,6 @@
 			);
 		};
 
-		return { open: openPlugins, find, menu, added, arrived, leftBehind };
+		return { open: openPlugins, find, menu, added, arrived, leftBehind, takeOff };
 	};
 })();

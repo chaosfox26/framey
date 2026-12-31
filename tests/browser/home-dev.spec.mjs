@@ -405,6 +405,20 @@ test("opened again, one's own plugin waits for a press", async ({ page }) => {
 	await shot(page, "own-waits");
 });
 
+test("one's own plugin is named with a keyboard, and Enter makes it", async ({ page }) => {
+	await open(page);
+	await into(page, /^A button/);
+	await press(page, "Try it");
+	await press(page, "Make a plugin");
+	const field = page.locator(".fyh-field");
+	await field.fill("");
+	await field.pressSequentially("Kim");
+	await expect(field).toHaveValue("Kim");
+	await field.press("Enter");
+	await expect(page.getByText("It is yours now, and it runs.")).toBeVisible();
+	expect((await backend.call("own_list")).plugins.map(x => x.name)).toEqual(["Kim"]);
+});
+
 test("removing one's own plugin asks first", async ({ page }) => {
 	await open(page);
 	await into(page, /^A button/);

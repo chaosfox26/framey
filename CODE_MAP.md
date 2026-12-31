@@ -46,11 +46,12 @@ Steam's browser pages                       Your user account, one background se
 | `fy_reopen.py` | Opens Framey's window again after a restart that somebody asked for in it, such as an update. | `fy_surface` |
 | `fy_language.py` | Framey's own words in another language: which there are, which one is chosen, and its file. | `fy_config`, `fy_frontend`, `fy_state`, `fy_surface` |
 | `fy_state.py` | Reads, checks, saves and repairs `settings.json`. | `fy_plugins` |
+| `fy_plugin_names.py` | Gives an installed plugin a name of the person's own, or its maker's name back. | `fy_frontend`, `fy_state` |
 | `fy_cdp.py` | The link to Steam's pages: lists them, opens one, and checks that the port belongs to this user. | - |
 | `fy_session.py` | Looks after one Steam page: loads Framey into it, checks it is still there and passes on its requests. | `fy_access`, `fy_backends`, `fy_calls`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_iso`, `fy_jobs`, `fy_old_plugins`, `fy_plugins`, `fy_rescue`, `fy_startup`, `fy_steam_error`, `fy_surface`, `fy_way_in`, `fy_way_out` |
 | `fy_frontend.py` | Puts together the scripts that Framey loads into Steam's pages. | `fy_access`, `fy_calls`, `fy_config`, `fy_decky_runtime`, `fy_language`, `fy_old_plugins`, `fy_plugins`, `fy_session`, `fy_surface`, `fy_way_out` |
 | `fy_access.py` | Decides who may ask what, by the secret token each request carries. | `fy_backends`, `fy_cdp`, `fy_config`, `fy_decky_runtime`, `fy_files`, `fy_old_plugins`, `fy_platform`, `fy_plugins`, `fy_rooms` |
-| `fy_calls.py` | Sends each request to the file that answers it, and lets only one change run at a time. | `framey`, `fy_access`, `fy_admin_window`, `fy_backends`, `fy_browser`, `fy_catalog`, `fy_config`, `fy_decky_runtime`, `fy_dev`, `fy_diag`, `fy_doubt`, `fy_file_install`, `fy_files`, `fy_frontend`, `fy_guest`, `fy_home_ask`, `fy_inside`, `fy_install`, `fy_jobs`, `fy_language`, `fy_maint`, `fy_media`, `fy_net`, `fy_own`, `fy_panel`, `fy_pictures`, `fy_place`, `fy_plugins`, `fy_receipts`, `fy_remote`, `fy_reopen`, `fy_report`, `fy_rescue`, `fy_rooms`, `fy_setup`, `fy_startup`, `fy_state`, `fy_steam`, `fy_steam_messages`, `fy_steam_places`, `fy_store`, `fy_surface`, `fy_switches`, `fy_targets`, `fy_try_build`, `fy_update_news`, `fy_updates`, `fy_way_in` |
+| `fy_calls.py` | Sends each request to the file that answers it, and lets only one change run at a time. | `framey`, `fy_access`, `fy_admin_window`, `fy_backends`, `fy_browser`, `fy_catalog`, `fy_choose`, `fy_config`, `fy_decky_runtime`, `fy_dev`, `fy_diag`, `fy_doubt`, `fy_file_install`, `fy_files`, `fy_frontend`, `fy_guest`, `fy_home_ask`, `fy_inside`, `fy_install`, `fy_jobs`, `fy_language`, `fy_logs`, `fy_maint`, `fy_media`, `fy_net`, `fy_own`, `fy_panel`, `fy_picked`, `fy_pictures`, `fy_place`, `fy_plugin_names`, `fy_plugins`, `fy_receipts`, `fy_remote`, `fy_reopen`, `fy_report`, `fy_rescue`, `fy_rooms`, `fy_setup`, `fy_startup`, `fy_state`, `fy_steam`, `fy_steam_messages`, `fy_steam_places`, `fy_store`, `fy_surface`, `fy_switches`, `fy_targets`, `fy_try_build`, `fy_update_news`, `fy_updates`, `fy_way_in` |
 | `fy_platform.py` | The one place that knows what Framey expects from Steam, SteamVR and SteamOS. | - |
 
 ## When something is broken
@@ -62,7 +63,8 @@ Steam's browser pages                       Your user account, one background se
 | `fy-rescue.js` | Draws that card. | loaded on its own |
 | `fy_way_in.py` | Keeps one visible way to open Framey when a part of Steam it used is gone. | `fy_frontend`, `fy_panel`, `fy_platform`, `fy_surface` |
 | `fy_way_out.py` | Notices that Steam's page breaks again and again once plugins run, and starts without them. | `fy_config`, `fy_frontend`, `fy_platform`, `fy_plugins`, `fy_store`, `fy_surface`, `fy_switches` |
-| `fy_steam_error.py` | Notices that Steam shows an error of its own while plugins have code in that page, and offers a way out. | `fy_access`, `fy_calls`, `fy_config`, `fy_doubt`, `fy_platform`, `fy_plugins`, `fy_store`, `fy_surface`, `fy_way_out` |
+| `fy_steam_error.py` | Notices that Steam shows an error of its own while plugins have code in that page, and offers a way out. | `fy_access`, `fy_calls`, `fy_card_update`, `fy_config`, `fy_doubt`, `fy_platform`, `fy_plugins`, `fy_store`, `fy_surface`, `fy_way_out` |
+| `fy_card_update.py` | Lets the card about an error in Steam mend the plugin it names, by that plugin's ordinary update. | `fy_access`, `fy_backends`, `fy_calls`, `fy_catalog`, `fy_config`, `fy_install`, `fy_plugins`, `fy_store`, `fy_update_base`, `fy_update_batch`, `fy_update_news`, `fy_update_sources`, `fy_update_words` |
 | `fy_unfinished_install.py` | Finishes at the next start what a power cut left half done. | `fy_surface` |
 | `fy_app_lock.py` | The lock that the Framey App holds while it changes files here, so the two never do it at once. Framey works without this part, but then deletes no older copy. | - |
 | `fy_from_first.py` | The released Framey 1.0.1, for people who want back what they had before the new Framey. | - |
@@ -73,7 +75,7 @@ Steam's browser pages                       Your user account, one background se
 
 | File | Job | Uses |
 |---|---|---|
-| `fy_panel.py` | Decides where Framey's window goes and moves it. | `fy_config`, `fy_frontend`, `fy_overlay`, `fy_overlay_browser`, `fy_overlay_helper`, `fy_panel_trouble`, `fy_platform` |
+| `fy_panel.py` | Decides where Framey's window goes and moves it. | `fy_config`, `fy_frontend`, `fy_overlay`, `fy_overlay_browser`, `fy_overlay_helper`, `fy_panel_trouble`, `fy_platform`, `fy_surface` |
 | `fy_panel_trouble.py` | Decides when to stop trying the separate window and open inside Steam instead, and says why. | `fy_platform` |
 | `fy_surface.py` | Knows which window shows Framey now, and sends it messages. | `fy_access`, `fy_cdp`, `fy_config`, `fy_frontend`, `fy_guest`, `fy_plugins`, `fy_rescue`, `fy_session`, `fy_steam_error`, `fy_unfinished_install`, `fy_way_out` |
 | `fy_overlay.py` | The SteamVR calls for Framey's own window. | `fy_platform` |
@@ -87,7 +89,7 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 
 | File | Job | Uses |
 |---|---|---|
-| `fy_plugins.py` | Reads the plugins folder: each plugin's description, source, version and data folders. | `fy_old_plugins`, `fy_pkg`, `fy_store` |
+| `fy_plugins.py` | Reads the plugins folder: each plugin's description, source, version and data folders. | `fy_config`, `fy_old_plugins`, `fy_pkg`, `fy_state`, `fy_store` |
 | `fy_old_plugins.py` | Plugins made for Framey 1.0: says which ones they are, and what 1.0 gave their page and their backend. | `fy_plugins`, `fy_surface` |
 | `fy_backends.py` | The front door to the workers for the rest of Framey: start, call, check and stop. | `fy_access`, `fy_admin`, `fy_calls`, `fy_config`, `fy_decky_runtime`, `fy_frontend`, `fy_pkg`, `fy_plugins`, `fy_rooms`, `fy_startup`, `fy_store`, `fy_supervisor`, `fy_surface` |
 | `fy_admin.py` | Framey's side of plugins with administrator rights: gives them, takes them back, and brings both sides in line at the start. | `fy_admin_entry`, `fy_admin_settings`, `fy_admin_wish`, `fy_backends`, `fy_catalog_feed`, `fy_catalog_format`, `fy_config`, `fy_pkg`, `fy_receipts`, `fy_store`, `fy_update_base`, `fy_update_words` |
@@ -115,7 +117,10 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 | `fy_proto.py` | The one-line JSON messages between Framey and a worker. | - |
 | `fy_sdk.py` | Builds the `framey_api` module that a backend imports. | `fy_store` |
 | `fy_store.py` | Each plugin's folders, saved settings, log and copies of old settings. | - |
-| `fy_files.py` | Lists folders for the file picker, only inside the folders that are allowed. | `fy_config`, `fy_store` |
+| `fy_files.py` | Lists folders for the file picker, only inside the folders that are allowed. | `fy_config`, `fy_picked`, `fy_store` |
+| `fy_reach.py` | What a file or folder that a person picks for a plugin may be, and the way to it on the disk. | - |
+| `fy_picked.py` | Remembers which files and folders a person picked for a plugin, and lets it reach those and nothing else. | `fy_files`, `fy_plugins`, `fy_reach`, `fy_store` |
+| `fy_choose.py` | A plugin asks the person for a file or a folder, and Framey's window lets them look for it. | `fy_access`, `fy_file_install`, `fy_panel`, `fy_picked`, `fy_plugins`, `fy_reach`, `fy_surface` |
 | `fy_media.py` | Turns a plugin's file into a link that its page can show. | `fy_files`, `fy_proto` |
 | `fy_image.py` | Says whether some bytes are a small, plain picture. | - |
 | `fy_pictures.py` | Finds the picture of a plugin: its own icon, or the one a Store shows for it. | `fy_catalog`, `fy_catalog_feed`, `fy_catalog_format`, `fy_files`, `fy_image`, `fy_media`, `fy_net`, `fy_plugins` |
@@ -140,20 +145,21 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 
 | File | Job | Uses |
 |---|---|---|
-| `fy_catalog.py` | Answers the Store page: the list, one plugin's details, and the start of an install. | `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_catalog_install`, `fy_catalog_job`, `fy_catalog_notes`, `fy_decky_runtime`, `fy_pkg`, `fy_plugins` |
-| `fy_catalog_feed.py` | Downloads the Store's list, keeps the last good copy and waits when a server asks for it. | `fy_catalog_format`, `fy_config`, `fy_net`, `fy_pkg`, `fy_receipts`, `fy_store` |
+| `fy_catalog.py` | Answers the Store page: the list, one plugin's details, and the start of an install. | `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_catalog_install`, `fy_catalog_job`, `fy_catalog_notes`, `fy_decky_runtime`, `fy_github`, `fy_pkg`, `fy_plugins`, `fy_receipts` |
+| `fy_catalog_feed.py` | Downloads the Store's list, keeps the last good copy and waits when a server asks for it. | `fy_catalog_format`, `fy_config`, `fy_net`, `fy_pkg`, `fy_receipts`, `fy_search`, `fy_store` |
+| `fy_search.py` | The search that forgives, for lists the service sorts out. | - |
 | `fy_catalog_format.py` | Reads a Store list and refuses anything in it that is not as it should be. | `fy_admin_entry`, `fy_net`, `fy_pkg`, `fy_receipts` |
-| `fy_receipts.py` | Reads what stands beside an installed plugin about the Store it came from, and the rules for such a source. | `fy_admin_entry`, `fy_store` |
+| `fy_receipts.py` | Reads what stands beside an installed plugin about the Store it came from, and the rules for such a source. | `fy_admin_entry`, `fy_catalog_format`, `fy_store` |
 | `fy_catalog_compat.py` | Says in plain words whether a listed plugin suits this Framey and this headset. | `fy_pkg`, `fy_plugins` |
 | `fy_catalog_notes.py` | Tells which plugins somebody really tested on a Steam Frame, and what they found. | `fy_catalog_format`, `fy_pkg` |
 | `fy_catalog_install.py` | Installs one plugin from the Store, or puts everything back the way it was. | `fy_admin`, `fy_backends`, `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_config`, `fy_install`, `fy_pkg`, `fy_receipts`, `fy_store`, `fy_update_keep`, `fy_update_words` |
 | `fy_file_install.py` | Installs a plugin from a ZIP on the headset or behind a web link: says what is inside, and puts it in place. | `fy_catalog`, `fy_catalog_feed`, `fy_catalog_install`, `fy_files`, `fy_install`, `fy_link_file`, `fy_pkg`, `fy_plugins`, `fy_receipts`, `fy_update_base` |
 | `fy_link_file.py` | Fetches the ZIP behind a web link, and holds it while a person looks at what is inside. | `fy_catalog_format`, `fy_catalog_install`, `fy_net`, `fy_plugins` |
 | `fy_catalog_job.py` | Follows a running install: how far it is, and stopping it while that is still safe. | `fy_calls`, `fy_catalog_format`, `fy_pkg` |
-| `fy_install.py` | Puts plugin folders in place, swaps, restores and removes them, so that a power cut breaks nothing. | `fy_admin`, `fy_admin_window`, `fy_backends`, `fy_config`, `fy_devices`, `fy_home_ask`, `fy_net`, `fy_pictures`, `fy_pkg`, `fy_plugins`, `fy_rooms`, `fy_store` |
+| `fy_install.py` | Puts plugin folders in place, swaps, restores and removes them, so that a power cut breaks nothing. | `fy_admin`, `fy_admin_window`, `fy_backends`, `fy_config`, `fy_devices`, `fy_home_ask`, `fy_net`, `fy_picked`, `fy_pictures`, `fy_pkg`, `fy_plugins`, `fy_rooms`, `fy_store` |
 | `fy_pkg.py` | The rules for `plugin.json`, version numbers, ZIP files and helper programs. | - |
 | `fy_fetch.py` | Downloads one file, with a time limit for the whole of it. | `fy_net` |
-| `fy_github.py` | The questions Framey asks GitHub. | - |
+| `fy_github.py` | The questions Framey asks GitHub, and which projects their makers closed. | `fy_maint` |
 | `fy_maint.py` | Asks GitHub whether a plugin's project is still looked after. | `fy_jobs`, `fy_plugins` |
 
 ## Updates
@@ -180,15 +186,17 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 
 | File | Job | Uses |
 |---|---|---|
-| `fy_report.py` | Writes a draft of a problem report. Sends nothing by itself. | `fy_links`, `fy_platform`, `fy_redact` |
+| `fy_report.py` | Writes a draft of a problem report. Sends nothing by itself. | `fy_links`, `fy_platform`, `fy_redact`, `fy_test_report` |
+| `fy_test_report.py` | A report about how a plugin did: the form of a test report from the guide, with the tedious part filled in. | `fy_access`, `fy_admin_window`, `fy_config`, `fy_decky_runtime`, `fy_frontend`, `fy_platform`, `fy_plugins`, `fy_receipts`, `fy_redact`, `fy_redact_words`, `fy_report` |
 | `fy_redact.py` | Hides private details in text before anyone sees it. | `fy_redact_words` |
 | `fy_redact_words.py` | Finds private words in ordinary sentences, such as "password is ...". | - |
 | `fy_diag.py` | A snapshot of how Framey is doing, for developer mode. | `fy_config`, `fy_platform`, `fy_plugins`, `fy_redact`, `fy_surface` |
+| `fy_logs.py` | What Framey and its plugins wrote down, for the Log page: the end of each log, without private things. | `fy_frontend`, `fy_plugins`, `fy_redact` |
 | `fy_dev.py` | Reloads a plugin when its files change, and lists Steam's pages. For developer mode. | `fy_calls`, `fy_config`, `fy_install`, `fy_platform` |
 | `fy_inside.py` | For makers: the switches that look inside Steam's pages. Valve's own menus, React's parts in the console, and React's own tools. | `fy_cdp`, `fy_config`, `fy_frontend`, `fy_platform`, `fy_react_tools`, `fy_steam_page` |
 | `fy_react_tools.py` | For makers: connects React's own tools, a program on their computer, to Steam's page. | `fy_cdp`, `fy_frontend`, `fy_platform`, `fy_steam_page`, `fy_way_out` |
-| `fy_guest.py` | One plugin that runs for real, but beside the installed ones: a card that is being tried, or somebody's own plugin in the test room. | `fy_access`, `fy_backends`, `fy_calls`, `fy_config`, `fy_dev`, `fy_frontend`, `fy_plugins`, `fy_session`, `fy_starters`, `fy_surface` |
-| `fy_own.py` | One's own plugins, from the first press to "It's ready". | `fy_backends`, `fy_config`, `fy_guest`, `fy_install`, `fy_plugins`, `fy_report`, `fy_starters`, `fy_surface` |
+| `fy_guest.py` | One plugin that runs for real, but beside the installed ones: a card that is being tried, or somebody's own plugin in the test room. | `fy_access`, `fy_backends`, `fy_calls`, `fy_config`, `fy_dev`, `fy_frontend`, `fy_install`, `fy_plugins`, `fy_session`, `fy_starters`, `fy_surface` |
+| `fy_own.py` | One's own plugins, from the first press to "It's ready". | `fy_backends`, `fy_config`, `fy_guest`, `fy_install`, `fy_logs`, `fy_plugins`, `fy_report`, `fy_starters`, `fy_surface` |
 | `fy_place.py` | Where in a plugin's own files something went wrong: the file's name and the line. | - |
 | `fy_starters.py` | The cards that show what a plugin can do, and the plugin folder that is made from one. | - |
 
@@ -208,12 +216,15 @@ These run inside Steam's browser pages. "Panel" scripts are joined into one and 
 | `fy-home.js` | The three tabs, Plugins, Store and Settings, and where you were. | panel |
 | `fy-home-kit.js` | The look of the window: rows, buttons, and how one screen follows another. | panel |
 | `fy-home-plugins.js` | The Plugins tab: the list, and everything you can do to one plugin. | panel |
+| `fy-home-rename.js` | The page where a person gives a plugin a name of their own, or its maker's name back. | loaded on its own |
+| `fy-home-verdict.js` | "How did it go?": a person says whether a plugin works, reads the finished report and sends it, or does not. | loaded on its own |
 | `fy-home-store.js` | The Store tab: finding a plugin, seeing whether it suits this headset, and adding it. | panel |
 | `fy-home-file.js` | Adding a plugin that is not in the Store, from a ZIP on the headset or from a web link: choosing it, seeing what is inside, and one press to install. | panel |
 | `fy-home-remote.js` | Remote access in the window: whether it is on, turning it on after a question, and the news when something else did. | panel |
 | `fy-home-rights.js` | The switch "Administrator rights" with its orange warning: on the card, in the Store and above the plugin's own page. | panel |
 | `fy-news.js` | News about updates in the window. | panel |
 | `fy-home-settings.js` | The Settings tab: updates, Decky plugins, advanced pages and help. | panel |
+| `fy-home-logs.js` | The logs of Framey and of each plugin, newest first, with mistakes in red and a button to copy them. | loaded on its own |
 | `fy-language.js` | The page to choose the language of Framey's own words. Framey brings it into the window when it is opened. | loaded on its own |
 | `fy-said.js` | What Framey writes where it is used, in the chosen language: the Store, the frame around a page, what stands in the controls for plugins, and what the service says. | loaded on its own |
 | `fy-guest.js` | The one plugin that is being tried, on the window's side: a card, or somebody's own plugin in the test room. | panel |
@@ -251,6 +262,8 @@ These run inside Steam's browser pages. "Panel" scripts are joined into one and 
 | `fy-settings-window.js` | The detailed settings pages as they look in the window. | panel |
 | `fy-settings.js` | The detailed settings pages. | panel |
 | `fy-store-data.js` | What a store lists, which filters are set, and the requests behind them. Draws nothing. | panel |
+| `fy-choose.js` | The page on which a person chooses a file or folder for a plugin. | loaded on its own |
+| `fy-search.js` | The search that forgives, for the lists the window sorts out. | loaded on its own |
 | `fy-store-job.js` | Follows one install, import or check until the person knows how it ended, and can cancel it. | panel |
 | `fy-store-view.js` | Which screen of a store is open, what is on it and what its buttons do. | panel |
 | `fy-store-panel.js` | Draws a store in Steam's own panel, one small step at a time. | panel |
@@ -366,8 +379,7 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/compat/decky-routes.js` | Full pages that a plugin adds. They stay in its frame. | - |
 | `decky_runtime/compat/decky-navigation.js` | Outside web links. | - |
 | `decky_runtime/compat/decky-toasts.js` | Turns Decky's short messages into Framey notifications. | - |
-| `decky_runtime/compat/decky-files.js` | Lets a Decky plugin ask for a file or folder, with Framey's picker. | - |
-| `decky_runtime/compat/decky_files.py` | Lists folders for that picker, inside the plugin's own helper. | - |
+| `decky_runtime/compat/decky-files.js` | Lets a Decky plugin ask for a file or folder, on the page of `fy-choose.js`. | - |
 | `decky_runtime/compat/decky-bridge.js` | Carries a plugin's calls, events and downloads to Framey and back. | - |
 | `decky_runtime/compat/decky-modules.js` | Loads plugins made of several script files. | - |
 | `decky_runtime/compat/decky-assets.js` | Pictures packed in a plugin. | - |
@@ -462,6 +474,8 @@ For makers and for people changing Framey. The headset does not need them.
 | `tools/pretend_steam.py` | Stands in for Steam: two pages, on a free local port, that accept Framey's window and button. | - |
 | `tools/resting.py` | Measures Framey's service while nobody uses it: its window is in Steam, closed and idle. | - |
 | `tools/structure.py` | Checks the shape of the repository: file lengths, the download, shared copies, the core list, and that every test file is one that runs. | `fy_core_layout` |
+| `tools/list_upkeep.py` | Asks GitHub which projects on Framey's list were closed and from which day each copy is, and writes both into the list. | `fy_catalog_format` |
+| `tools/closed_check.py` | Goes slowly through Decky's list and names every plugin that Framey would call no longer looked after. | `fy_github` |
 | `eslint.config.mjs` | Rules for the check on mistakes in page scripts. | - |
 | `playwright.config.mjs` | How the window is tested in a browser. | - |
 | `types/framey.d.ts` | Types for a plugin's page. | - |
@@ -475,13 +489,15 @@ Only the owner writes it. Everyone else asks the owner. The map check fails if a
 
 | What | Owner | Where |
 |---|---|---|
-| Which plugins are off, hidden, quiet, frozen or reordered, and your preferences | `fy_state.py` | `~/.config/framey/settings.json` |
+| Which plugins are off, hidden, quiet, frozen, pinned, renamed or reordered, and your preferences | `fy_state.py` | `~/.config/framey/settings.json` |
 | Store source and saved listing | `fy_catalog_feed.py` | `~/.config/framey/catalog.json` |
 | Saved Store pictures | `fy_pictures.py` | `~/.local/state/framey/.store-pictures` |
 | Drawn icons of Decky plugins | `fy_pictures.py` | `~/.local/state/framey/.decky-icons` |
 | Answers from GitHub about projects | `fy_maint.py` | `~/.config/framey/maint.json` |
 | How often Steam's page broke lately, and which plugins ran well before | `fy_way_out.py` | `~/.config/framey/steam-page.json` |
 | Which plugins the card in Steam removed, until somebody has read it in Framey's window | `fy_steam_error.py` | `~/.config/framey/removed-by-card.json` |
+| Which versions of a plugin were there when Steam's page broke | `fy_card_update.py` | `~/.config/framey/broke-steam.json` |
+| Which plugins the card in Steam has turned off for an update, so that the next start knows them if Framey ends | `fy_card_update.py` | `~/.config/framey/settings.json`, `card_update` |
 | Which helpers of Decky plugins have work of their own, and whose start by itself failed | `decky_runtime/early.py` | `~/.config/framey/decky-early.json` |
 | Whether Decky support is on, and which copy | `fy_decky_manager.py` | `~/.config/framey/decky-runtime.json` |
 | Saved Decky listing | `decky_runtime/catalog.py` | `~/.config/framey/decky-catalog.json` |
@@ -491,6 +507,7 @@ Only the owner writes it. Everyone else asks the owner. The map check fails if a
 | Which Store entry a plugin came from | `fy_catalog_install.py` | `~/framey/plugins/<id>/.catalog.json` |
 | What each card in "Make your own" says and shows | `fy_starters.py` | `starters/index.json` |
 | Which devices at home a plugin may use | `fy_devices.py` | `~/.config/framey/home-devices.json` |
+| Which files and folders a person picked for a plugin | `fy_picked.py` | `~/.config/framey/picked.json` |
 | Plugins that are still being made | `fy_own.py` | `~/framey/plugins/TEST/<id>` |
 | Framey's own words in other languages | `fy_language.py` | `~/framey/words` |
 | Whether developer mode is on, and whether Framey starts without plugins | `fy_switches.py` | `~/.config/framey/developer` and `safe` |

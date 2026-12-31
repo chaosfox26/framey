@@ -705,8 +705,8 @@ t("types/framey.d.ts members exist on a registered api and on Framey", async () 
   check("runtime", api.runtime, iface("FrameyRuntime"));
   const declared = new Set(apiMembers.map(m => m.name));
   Object.keys(api).filter(k => k !== "_clear" && k !== "_diag" && k !== "_n").forEach(k => assert.ok(declared.has(k), "undeclared api." + k));
-  const typeOf = { id: "string", visible: "boolean", shown: "boolean", lang: "string", runtime: "object", steam: "object", compat: "object", events: "object", i18n: "object", home: "object", ui: "object", pages: "object", global: "object" };
-  apiMembers.filter(m => !m.fn).forEach(m => assert.strictEqual(typeof api[m.name], typeOf[m.name], m.name));
+  const typeOf = { id: "string", visible: "boolean", shown: "boolean", lang: "string", runtime: "object", steam: "object", compat: "object", events: "object", i18n: "object", home: "object", files: "object", ui: "object", pages: "object", global: "object" };
+  apiMembers.filter(m => !m.fn && (!m.opt || m.name in api)).forEach(m => assert.strictEqual(typeof api[m.name], typeOf[m.name], m.name));
   assert.deepStrictEqual(Object.keys(api.runtime).sort(), iface("FrameyRuntime").map(m => m.name).sort());
   const diagKeys = Object.keys(F.diag());
   assert.deepStrictEqual(diagKeys.sort(), iface("FrameyDiag").map(m => m.name).sort());

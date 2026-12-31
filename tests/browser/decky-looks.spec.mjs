@@ -148,3 +148,108 @@ test("a page that is longer than the window has a scroll bar in the window's own
 	expect(html).toBe("rgb(115, 139, 158) rgb(14, 20, 27)");
 	expect(body, "parts inside that scroll by themselves follow").toBe(html);
 });
+
+test("a slider stays where it is while it is moved, at every width", async ({ page }) => {
+	const inside = await start(
+		page,
+		[600, 420],
+		`h(window.Controls??=function(){const [watts,setWatts]=R.useState(10),[part,setPart]=R.useState(5);
+			return h("div",null,
+				h(DFL.SliderField,{label:"Power limit of the chip",value:watts,min:3,max:15,step:0.5,showValue:true,valueSuffix:" W",onChange:setWatts}),
+				h(DFL.SliderField,{label:"How strong the light at the front is",value:part,showValue:true,onChange:setPart}))})`,
+	);
+	const values = inside.locator(".fy-decky-value"),
+		rooms = await values.evaluateAll(all => all.map(value => value.dataset.room));
+	expect(rooms).toEqual(["14.5 W", "100"]);
+	/* Every number a person can reach fits into the room that is kept for it. */
+	const wide = await values.evaluateAll(all =>
+		all.map((value, index) => {
+			const width = () => value.getBoundingClientRect().width,
+				before = width(),
+				words = value.textContent;
+			const reached = index
+				? Array.from({ length: 101 }, (_, i) => String(i))
+				: Array.from({ length: 25 }, (_, i) => 3 + i / 2 + " W");
+			const moved = reached.filter(text => ((value.textContent = text), Math.abs(width() - before) > 0.5));
+			value.textContent = words;
+			return moved;
+		}),
+	);
+	expect(wide).toEqual([[], []]);
+	expect(page.problems).toEqual([]);
+});
+
+test("the words beside a button name it for a screen reader", async ({ page }) => {
+	const inside = await start(
+		page,
+		SIZES[0],
+		`h("div",null,...[
+			{label:"Dropbox",children:h("svg",{width:20,height:20})},
+			{description:"Open the settings",children:h("svg",{width:20,height:20})},
+			{label:"Reset",description:"This cannot be undone.",children:"Run"},
+			{label:"Look now",description:"Takes a minute."},
+			{label:"Reset","aria-label":"Its own name",children:"Run"},
+			{children:"Plain"},
+		].map((p,key)=>h(DFL.ButtonItem,{key,onClick(){},...p})))`,
+	);
+	const button = name => inside.getByRole("button", { name, exact: true });
+	for (const name of ["Dropbox", "Open the settings", "Reset Run", "Look now", "Its own name", "Plain"])
+		await expect(button(name), name).toHaveCount(1);
+	await expect(button("Reset Run")).toHaveAccessibleDescription("This cannot be undone.");
+	await expect(button("Look now")).toHaveAccessibleDescription("Takes a minute.");
+	expect(page.problems).toEqual([]);
+});
+
+/* The narrowest is a plugin's page in the smallest window. */
+for (const size of [...SIZES, [300, 420]]) {
+	const name = size.join("x");
+
+	test(`ordinary controls show all their words on ${name}, with nothing overlapping`, async ({ page }) => {
+		const inside = await start(
+			page,
+			size,
+			`h(window.Controls??=function(){const [value,set]=R.useState(95);return h("div",null,
+				h(DFL.SliderField,{label:"Limit",description:"For each game",value,min:5,max:100,step:5,showValue:true,valueSuffix:" W",onChange:set}),
+				h(DFL.SliderField,{label:"The highest speed that the fan may reach at night",value:1500,min:0,max:5000,showValue:true,valueSuffix:" turns a minute",onChange(){}}),
+				h(DFL.ButtonItem,{label:"Delete all saves",description:"This removes them from this headset for good.",onClick(){}},"Run"),
+				h(DFL.ButtonItem,{label:"Look for a newer list of every game in the library",onClick(){}},"Look now"),
+				h(DFL.TextField,{label:"Name"}))})`,
+		);
+		await expect(inside.locator(".fy-decky-value").first()).toHaveText("95 W");
+		await picture(page, "decky-ordinary-" + name);
+		const parts = await inside.locator("main :is(span,input,button,small)").evaluateAll(all =>
+			all
+				.filter(node => !node.querySelector("input"))
+				.map(node => {
+					const { left, top, right, bottom } = node.getBoundingClientRect();
+					const cut = node.scrollWidth > node.clientWidth + 1 && !["INPUT", "SPAN", "SMALL"].includes(node.tagName);
+					return { left, top, right, bottom, cut, what: node.textContent || node.type };
+				}),
+		);
+		expect(parts.length).toBe(14);
+		for (const [index, one] of parts.entries()) {
+			expect(one.left, one.what).toBeGreaterThanOrEqual(0);
+			expect(one.right, one.what).toBeLessThanOrEqual(size[0]);
+			expect(one.cut, one.what).toBe(false);
+			for (const two of parts.slice(index + 1))
+				expect(
+					one.left < two.right - 0.5 &&
+						two.left < one.right - 0.5 &&
+						one.top < two.bottom - 0.5 &&
+						two.top < one.bottom - 0.5,
+					one.what + " / " + two.what,
+				).toBe(false);
+		}
+
+		const slider = inside.getByRole("slider", { name: "Limit" }),
+			before = await slider.boundingBox();
+		await slider.focus();
+		await page.keyboard.press("End");
+		await expect(inside.locator(".fy-decky-value").first()).toHaveText("100 W");
+		expect(await slider.boundingBox(), "The slider stays under the pointer while its number grows").toEqual(before);
+		await page.keyboard.press("Home");
+		await expect(inside.locator(".fy-decky-value").first()).toHaveText("5 W");
+		expect(await slider.boundingBox()).toEqual(before);
+		expect(page.problems).toEqual([]);
+	});
+}

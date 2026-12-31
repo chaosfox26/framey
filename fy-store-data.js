@@ -15,6 +15,45 @@
 		message: text(object(reply).error) || text(object(reply).message) || "No response was received.",
 		code: text(object(reply).code, 80),
 	});
+	/* What a list knows about the upkeep of a plugin, in words, and "" for what it does not know. */
+	const T = (key, vars) => framey.i18n.t("core", key, vars);
+	const DAY = 86400000,
+		SOON = 60, // days: until then "3 weeks ago", later the month,
+		MONTHS = 335; // and its year as well, once the same month comes again.
+	const midnight = at => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate());
+	/* The day a text begins with, as a midnight in UTC, or NaN. With a time of day it is that day in the person's own time. */
+	const dayOf = value => {
+		const [day] = /^\d{4}-\d\d-\d\d(?!\d)/.exec(value) || [],
+			at = Date.parse(day);
+		if (!(at >= 0) || new Date(at).toISOString().slice(0, 10) !== day) return NaN; // There is no 30 February.
+		const exact = value[10] === "T" ? new Date(value) : NaN;
+		return exact > 0 ? midnight(exact) : at;
+	};
+	const facts = Object.freeze({
+		changed(item) {
+			const at = dayOf(text(item.updated, 40)),
+				days = Math.round((midnight(new Date(Date.now())) - at) / DAY),
+				lang = framey.i18n.lang();
+			/* A day in the future is a mistake in the list or a wrong clock. Tomorrow may only be another time zone. */
+			if (!(days >= -1)) return "";
+			if (days >= SOON) {
+				const month = { month: "long", timeZone: "UTC", ...(days > MONTHS && { year: "numeric" }) };
+				return T("facts.changed_in", { month: new Date(at).toLocaleDateString(lang, month) });
+			}
+			const ago = new Intl.RelativeTimeFormat(lang, { numeric: days < 2 ? "auto" : "always" });
+			return T("facts.changed", {
+				when: days < 7 ? ago.format(-Math.max(0, days), "day") : ago.format(-Math.floor(days / 7), "week"),
+			});
+		},
+		/* An old day alone never means this: a plugin can simply be finished. */
+		closed: item => (item.archived === true ? T("facts.closed") : ""),
+		closedMeans: item => (item.archived === true ? T("facts.closed_means") : ""),
+	});
+	/* How well the row at this place fits what was typed: letter for letter, but for signs, or with a typing mistake. */
+	const fits = (found, at) => {
+		const [same, signs] = Array.isArray(found) ? found : [];
+		return at < same ? 0 : at < same + signs ? 1 : 2;
+	};
 	/* Unique [id, name] pairs: the ones the catalog names, then any that only its entries mention. */
 	const choices = (values, items, key) => {
 		const found = new Map();
@@ -136,14 +175,23 @@
 					if (reply.error) error = failure(reply);
 					else {
 						const listed = Array.isArray(reply.rows) ? reply.rows : [],
-							incoming = (sorting ? listed : listed.slice(0, LIMIT)).map(entry).filter(Boolean),
+							fit = new Map(),
+							incoming = (sorting ? listed : listed.slice(0, LIMIT))
+								.map((value, at) => {
+									const item = entry(value);
+									return fit.set(item, fits(reply.found, at)) && item;
+								})
+								.filter(Boolean),
 							found = [...new Map(incoming.map(item => [identity(item), item])).values()];
 						rows = everything ? found : found.filter(item => !hides(item));
+						hidden = found.length - rows.length;
+						/* What was typed exists, but is hidden: then nothing merely similar takes its place. */
+						const sure = item => fit.get(item) < 2;
+						if (hidden && found.some(sure) && !rows.some(sure)) rows = [];
 						if (sorting && rank && form.sort === "name") {
 							const places = new Map(rows.map(item => [item, rank(item)]));
-							rows.sort((a, b) => places.get(a) - places.get(b));
+							rows.sort((a, b) => fit.get(a) - fit.get(b) || places.get(a) - places.get(b));
 						}
-						hidden = found.length - rows.length;
 						if (sorting) facts.total = rows.length;
 						offset = wanted;
 						trail = steps;
@@ -305,6 +353,14 @@
 			);
 		};
 
+		/* For a page that is on show already: whether the maker closed the plugin's project, or null when that is
+		   not known. Nobody waits for it. */
+		const askClosed = item =>
+			call("catalog_details", { id: item.id, ...sourceArgs(item), archived: true }).then(
+				reply => reply.archived,
+				() => null,
+			);
+
 		return Object.freeze({
 			form,
 			get sources() {
@@ -357,6 +413,11 @@
 			get filtered() {
 				return !!(form.query || form.category !== "all");
 			},
+			/* Everything found has a typing mistake forgiven, so the page asks "Did you mean". */
+			get close() {
+				const found = Array.isArray(facts.found) ? facts.found : [];
+				return rows.length > 0 && !found[0] && !found[1] && found[2] > 0;
+			},
 			/* Why nothing can be installed from this list, in the service's words. The Decky Store does not say. */
 			get hold() {
 				return text(object(facts.hold).message, 300);
@@ -395,8 +456,9 @@
 			previous,
 			reach,
 			details,
+			askClosed,
 			drop,
 		});
 	};
-	Object.defineProperty(core, "storeData", { value: Object.freeze({ create, text, object, failure }) });
+	Object.defineProperty(core, "storeData", { value: Object.freeze({ create, text, object, failure, facts }) });
 })();

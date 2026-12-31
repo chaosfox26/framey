@@ -432,11 +432,16 @@ async def hostcall(host, pid, arg, page=False):
         if dirs and getattr(dirs, k, None)
     }
     root = a.get("root")
-    if not isinstance(root, str) or root not in own:
+    picked = fy_files.picked(host, root)
+    if not picked and (not isinstance(root, str) or root not in own):
         raise MediaError("bad_root", "That location is not available")
-    base = Path(os.path.realpath(own[root]))
     try:
-        path = fy_files.safe_join(base, a.get("path", ""))
+        if picked:
+            # Not here: a drive can take its time.
+            base, path = await asyncio.to_thread(picked.place, host, pid, a)
+        else:
+            base = Path(os.path.realpath(own[root]))
+            path = fy_files.safe_join(base, a.get("path", ""))
     except fy_files.FileError as e:
         raise MediaError(e.code, e.message)
     return await get().url_for(

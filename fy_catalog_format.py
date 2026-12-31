@@ -47,6 +47,7 @@ ENTRY_KEYS = frozenset(
         "artifact",
         "administrator",
         "supported",
+        "archived",
         "must_know",
     )
 )
@@ -218,6 +219,9 @@ def _entry(raw):
     for key in ("platform", "api", "framey", "administrator", "supported"):
         if key in raw:
             out[key] = raw[key]
+    # Only something to read, so a wrong value is no reason to leave the plugin out.
+    if raw.get("archived") is True:
+        out["archived"] = True
     if "artifact" in raw:
         artifact = raw["artifact"]
         if (
@@ -304,4 +308,6 @@ def visible(entry, source):
 
 
 def fingerprint(source, entry):
+    """What a person's yes is for. That its project was closed meanwhile changes nothing in the plugin."""
+    entry = {k: v for k, v in entry.items() if k != "archived"}
     return hashlib.sha256(encode_json({"source": source, "entry": entry}).encode()).hexdigest()

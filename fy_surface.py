@@ -194,6 +194,15 @@ async def launcher_width(host):
     return 462
 
 
+def only_framey(host):
+    """Would the menu above the icon hold nothing but Framey itself?"""
+    hidden = host.settings().get("modules", {}).get("hidden", ())
+    return host.safe() or not any(
+        host.enabled(meta["id"]) and not host.waits(meta) and meta["id"] not in hidden
+        for meta in host.manifests()
+    )
+
+
 def start_surface_watches(host):
     for name in ("main", "panel"):
         if name == "panel" and ui_name(host) != "panel":
@@ -429,4 +438,7 @@ async def refresh(host):
     send = ui_sender(host)
     if send:
         await send("Runtime.evaluate", expression=host.WIPE)
+        files = host.MODS.get("fy_choose")
+        if files:
+            files.drawn_anew(host)
         await send.ping()

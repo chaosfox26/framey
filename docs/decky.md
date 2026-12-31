@@ -22,6 +22,17 @@ If a plugin takes more than a second to start or to answer, its page says so. If
 
 **To get another version**, open the plugin in the Decky Store again. Its card offers **Update** when a newer one is out, and any older one is under **All details > Version**. **Update** under **Plugins** brings the newer one too, together with all other updates. If the plugin has another maker than before, or now needs a program from elsewhere that you did not agree to, Framey asks you first. Your settings stay, and Framey keeps the version you had, so that you can go back under **Plugins**. If the new one does not start, the former version and its settings come back by themselves. Other files that the plugin changed do not. A plugin you installed with an older Framey gets the newer Framey's own files by itself; the plugin's files stay as they are.
 
+### Another list of Decky plugins
+
+The Decky Store can show another list than Decky's ordinary one. Press **Filters** there:
+
+- **Decky's test list:** choose **Source > Decky Store Testing**. Its plugins are not finished yet and may not work. You do not need developer mode.
+- **Somebody's own list:** on the second page of **Filters**, press **Custom catalog URL**, type the address and press **Apply source**. The address has to begin with `https://`, be open to everybody on the internet, and lead to a list in the format of Decky's store. Anyone can make such a list, and Framey does not check what is on it.
+
+**Back to Decky's own list** stands on the list's own page, and under **Filters**. Where there is little room it says only **Decky's list**. Your choice stays after a restart, and the title says which list you see, for example **Decky: Testing**. If an address does not answer or has no such list, the page says so.
+
+A plugin is updated only from the list it came from. If that list cannot be reached, the plugin stays as it is. What Framey says about plugins that it has read counts for Decky's ordinary list only. For any other list the card says that nobody has checked the plugin.
+
 Please report problems to [Framey](https://github.com/chaosfox26/framey/issues), not to Decky or the plugin's author.
 
 ## What to expect
@@ -57,7 +68,7 @@ Some Decky plugins ask for administrator rights, with the word `root` in their `
 - **Its settings and data come along** when you turn the switch, however large, as long as there is free space. If they cannot come back, the switch goes off all the same, the plugin goes on with its older ones, and the card says so. The newer ones are kept and count again when you turn the switch on, unless some were changed meanwhile: then those written last count. Links among them come back to you, but are not taken along when you turn the switch on.
 - **Where they lie** while it is on: `/var/lib/framey-admin/room/kept/`. That folder is on the headset's large disk, where SteamOS keeps its own large folders.
 - **The first time** Framey needs your password, once, in the Framey App on your computer.
-- **Only the newest version** in Decky's ordinary store can have the rights. For an older one or a test version the card says so.
+- **Only the newest version** in Decky's ordinary store can have the rights. For an older one, the switch says that it cannot be done. A plugin from Decky's test list or from somebody's own list has no switch, and its card says why.
 
 Nobody has tried these plugins as administrator on a Steam Frame yet. We read them, and the Decky Store says for each what to expect.
 
@@ -82,7 +93,7 @@ These things do not work in any converted plugin today:
 - Working before you first open the plugin. Its page starts when you open it.
 - Steam Deck hardware, such as its fan, power limits and screen settings.
 
-**What is contacted.** Opening the Decky Store reads [its public list](https://plugins.deckbrew.xyz/plugins). The pictures of the plugins you are looking at come from Decky's file server, `cdn.tzatzikiweeb.moe`, and from nowhere else. Installing one, or looking what it needs, downloads that one version, and checks it against the list's SHA-256. Framey says it is Framey, does not send download counts, and waits when the server asks it to slow down.
+**What is contacted.** Opening the Decky Store reads [its public list](https://plugins.deckbrew.xyz/plugins), or the test list (`testing.deckbrew.xyz`) or the address you typed, if you chose that. The daily look for updates asks the lists that your plugins came from. The pictures of the plugins you are looking at come from Decky's file server, `cdn.tzatzikiweeb.moe`, and from nowhere else. Installing one, or looking what it needs, downloads that one version, and checks it against the list's SHA-256. Framey says it is Framey, does not send download counts, and waits when the server asks it to slow down.
 
 ## What works in a converted plugin
 
@@ -101,7 +112,7 @@ For plugin makers. Framey does not include Decky, React or Decky's controls. It 
 | Pictures | PNG files packed in the plugin: 64 of them, 256 KiB each, 512 KiB in all. Others are large files, see the next row | Packed CSS files |
 | Large files | Pictures, sound, films and fonts of any size, from the plugin's own folders, and from public `https` addresses through `getExternalResourceURL` | In a plugin without a Python part, or with several script files. Home-network addresses |
 | Several script files | `.js` files under `dist/`: 64 of them, 2 MiB each, 8 MiB in all | Packages loaded by name, or from the web |
-| Files | `openFilePicker`, with Framey's own picker: your home folder and other drives | Folders of the system |
+| Files | `openFilePicker`: a file or folder anywhere you can read, file types, hidden files, a pattern. With a function as its filter, a file that does not suit is asked for again. A plugin inside Steam brings Framey's window up with the question | Keys, browser profiles, Steam's sign-in files and Framey's own files are not listed |
 | Its own icon | A drawing (`svg`) of plain shapes, once its page has been opened. It then stands in the list of plugins | Pictures and letters as icons, colour gradients, animation |
 | Python | `decky` paths, logger, events, settings; `_main`, `_unload`, `_uninstall` and the other hooks; moving old settings; administrator rights, while their switch is on | |
 
@@ -141,9 +152,11 @@ A real port works better than a converted package, and it does not need Decky su
 | `_main`, `_unload`, `_uninstall`, `_migration` | `startup`, `unload`, `uninstall`, `migrate` |
 | `toaster` | `api.notify` inside Framey, [`api.steam.notify`](plugins.md#messages-in-steam) while Framey is closed |
 | `Navigation` to a game, the library, downloads or settings | [`api.steam.open`](plugins.md#places-in-steam), after a press |
-| `openFilePicker` | `api.pickFile`, `api.pickFolder` |
+| `openFilePicker` | [`api.files.choose`](plugins.md#files-and-folders-anywhere) |
 | `useQuickAccessVisible` | `api.visible`, `api.onVisible` |
 | `plugin.json` flags, `package.json` | Framey's [`plugin.json`](plugins.md#pluginjson) |
+
+When `_main` fails, the error is in the plugin's log and its other functions go on. `_main` runs again the next time the plugin starts.
 
 Two differences to plan for: a backend starts on its first call and stops after two quiet minutes unless you set `keepalive`, and it has administrator rights only if Framey offers a [switch](plugins.md#administrator-rights) for them.
 

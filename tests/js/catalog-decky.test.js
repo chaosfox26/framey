@@ -224,7 +224,10 @@ test("the separate Decky Store page identifies the upstream catalog and offers o
 	const choices = [...c.find("Source").options].map(option => [option.value, option.textContent]);
 	assert.deepEqual(
 		choices,
-		SOURCES.filter(source => source.id.startsWith("decky_")).map(source => [source.id, source.label]),
+		[...SOURCES.filter(source => source.id.startsWith("decky_")), { id: "custom", label: "Custom" }].map(source => [
+			source.id,
+			source.label,
+		]),
 	);
 	assert.equal(c.find("Source").value, "decky_stable");
 	c.noInstall();

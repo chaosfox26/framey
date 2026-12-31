@@ -37,8 +37,10 @@ function createFrameyDeckyCheck({ storeView }) {
 		inspection = inspections.get(key) || blank(version.identity);
 		if (check && check.version === version.identity) attend(item, version, view, check);
 	};
+	/* Framey's Store page calls somebody's own list "custom". The service has another name for one of Decky's kind. */
+	const theirs = arg => (object(arg).source === "custom" ? { ...arg, source: "decky_custom" } : arg);
 	/* The check of this plugin that this window started last. It outlives the page, so a page opened again finds it. */
-	const checkOf = item => storeJob.checked(item._catalogSource, item.id);
+	const checkOf = item => storeJob.checked(theirs({ source: item._catalogSource }).source, item.id);
 	/* The version last looked at stays chosen, or the one being imported. Otherwise start at the newest one. */
 	const selectedVersion = (item, view) => {
 		const version = chosen(item) || versions(item).find(each => each.identity === started) || latest(item);
@@ -135,7 +137,7 @@ function createFrameyDeckyCheck({ storeView }) {
 	const request = (item, version, view) =>
 		Object.assign(
 			{ id: item.id, identity: item.identity, version_identity: version.identity, confirm: true },
-			view.data.sourceArgs(item),
+			theirs(view.data.sourceArgs(item)),
 		);
 	const inspect = (item, version, view) => {
 		if (!onDetails(item, view) || inspectBlocked(version, view)) return;
@@ -178,6 +180,7 @@ function createFrameyDeckyCheck({ storeView }) {
 		onDetails,
 		pickUp,
 		selectedVersion,
+		theirs,
 		versions,
 	});
 }

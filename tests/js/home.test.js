@@ -275,7 +275,7 @@ test("a working plugin is only said to be running, and a stopped one says so onc
 	assert.equal(stopped.said().match(/stopped working|not working/gi).length, 1);
 	assert.match(stopped.said(), /Try again, or send a report\./);
 	assert.doesNotMatch(stopped.said(), /TypeError/);
-	assert.deepEqual(mains(stopped), ["Try again", "Report"]);
+	assert.deepEqual(mains(stopped), ["Try again", "Report", "Show the log"]);
 });
 
 test("the Decky card says what people need to know first", async t => {

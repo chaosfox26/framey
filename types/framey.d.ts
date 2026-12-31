@@ -213,6 +213,7 @@ interface FrameyRuntime {
 
 interface FrameyEventInfo {
   name: string;
+  /** Events lost since the last one that arrived. Your plugin's log names what your backend could not send. */
   dropped: number;
   open: boolean;
   tab: string;
@@ -220,6 +221,7 @@ interface FrameyEventInfo {
 
 type FrameyEventHandler<T = unknown> = (payload: T, info: FrameyEventInfo) => void;
 
+/** A name has 1 to 40 characters: A-Z, a-z, 0-9, dot, dash and underscore. Any other never arrives. */
 interface FrameyEvents {
   on<T = unknown>(name: string, fn: FrameyEventHandler<T>): FrameyUnsubscribe;
   once<T = unknown>(name: string, fn: FrameyEventHandler<T>): FrameyUnsubscribe;
@@ -627,6 +629,68 @@ interface FrameyPickFolderResult extends FrameyPickResult {
   name?: never;
 }
 
+interface FrameyChooseOptions {
+  /** A folder. Without it, a file. */
+  folder?: boolean;
+  /** Several files of one folder. */
+  several?: boolean;
+  /** Also to change it. The page says so while the person chooses. */
+  write?: boolean;
+  types?: string[];
+  hidden?: boolean;
+  /** The `root` of an earlier pick. */
+  start?: string;
+}
+interface FrameyPicked {
+  root: string;
+  /** Empty for a folder. */
+  path: string;
+  name: string;
+}
+interface FrameyKept {
+  root: string;
+  name: string;
+  write: boolean;
+  /** False while it is not there, for example on a card that is out. */
+  here: boolean;
+  files?: string[];
+}
+interface FrameyListed {
+  root: string;
+  path: string;
+  parent: string | null;
+  entries: { name: string; type: "dir" | "file"; size: number | null; mtime: number | null }[];
+  truncated: boolean;
+}
+interface FrameyRead {
+  text?: string;
+  b64?: string;
+  bytes: number;
+  size: number;
+  truncated: boolean;
+}
+interface FrameyFiles {
+  /** The person looks for a file or folder, and what they press is what this plugin may use from then on.
+      `null` means that they left. */
+  choose(options?: FrameyChooseOptions): Promise<FrameyPicked[] | null>;
+  kept(): Promise<FrameyKept[]>;
+  list(
+    root: string,
+    path?: string,
+    options?: { hidden?: boolean; dirs_only?: boolean; exts?: string[]; limit?: number },
+  ): Promise<FrameyListed>;
+  read(
+    root: string,
+    path: string,
+    options?: { from?: number; max_bytes?: number },
+  ): Promise<FrameyRead>;
+  write(
+    root: string,
+    path: string,
+    content: string | { b64: string },
+  ): Promise<{ ok: true; bytes: number }>;
+}
+
 interface FrameyApi {
   readonly id: string;
   readonly runtime: FrameyRuntime;
@@ -681,7 +745,12 @@ interface FrameyApi {
   fetch(url: string, options?: FrameyFetchOptions): Promise<FrameyFetchResult>;
   /** Devices in the person's home network, named under `home` in plugin.json. */
   readonly home: FrameyHome;
-  resource(root: "data" | "runtime", path: string, ttl?: number): Promise<string>;
+  /** `root` may also be one that the person picked. */
+  resource(
+    root: "data" | "runtime" | `picked-${string}`,
+    path: string,
+    ttl?: number,
+  ): Promise<string>;
   revoke(url: string): Promise<boolean>;
   log(level: FrameyLogLevel, msg: string): void;
   readonly ui: FrameyUi;
@@ -691,6 +760,8 @@ interface FrameyApi {
 
   pickFile?(options?: FrameyPickOptions): Promise<FrameyPickFileResult | null>;
   pickFolder?(options?: FrameyPickOptions): Promise<FrameyPickFolderResult | null>;
+  /** Files and folders anywhere, once the person picked them. */
+  readonly files?: FrameyFiles;
 }
 
 type FrameyHomeState =

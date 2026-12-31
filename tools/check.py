@@ -45,6 +45,7 @@ ALLOWED_SKIPS = {
     "Valve's fan controller is not on this machine": "it exists only on a headset",
     "the test guard keeps the real Steam's files closed": "python3 tools/check.py outside reads them",
     "slow: set FAN_BOX=1 on a Steam Frame": "python3 tools/check.py outside runs them there",
+    "slow: set ADMIN_BOX=1 on a Steam Frame": "python3 tools/check.py outside runs them there",
     "the test room's sudo always refuses": "python3 tools/check.py outside runs it on GitHub",
     "in development, as README.md says": "a check of the release; it counts on main and with FRAMEY_RELEASE=1",
 }

@@ -92,6 +92,17 @@ test("what went wrong stands under the warning, and what its own installer set u
 	assert.match(orange(own), /own installer.*Framey looks after/);
 });
 
+test("a plugin that Framey can give none shows the reason and no switch, also when it stopped", async t => {
+	const refused =
+		"It asks for administrator rights. Framey can give those only to plugins from Decky's ordinary list.";
+	for (const more of [{}, { fail: { msg: "Permission denied, made up" } }]) {
+		const env = await card(t, { right: "backend", does: {}, on: false, has: false, refused }, more);
+		assert.equal(toggle(env), undefined);
+		assert.ok(env.said().includes(refused));
+		assert.equal(env.document.querySelector(".fyh-rights"), null, "it is no warning");
+	}
+});
+
 test("a plugin that is off, broken or needs no rights shows no switch", async t => {
 	for (const [administrator, more] of [
 		[off, { enabled: false }],

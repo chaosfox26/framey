@@ -31,6 +31,12 @@ SOURCES = {
         "format": "decky",
     },
 }
+# Somebody's own list, in the same format. Its address comes with each request.
+OWN = "decky_custom"
+
+
+def own_list(url):
+    return {"id": OWN, "label": "Custom", "url": validate_source_url(url), "format": "decky"}
 
 
 def display_text(value, limit, required=False):

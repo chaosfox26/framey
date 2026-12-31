@@ -25,7 +25,7 @@ BUTTONS = {
     "start_plain": ("start_plain", True),
 }
 # These answer an error of Steam's. fy_steam_error knows which plugin it named; the page never says it.
-ABOUT_STEAM = {"steam_again", "suspect_off", "suspect_remove"}
+ABOUT_STEAM = {"steam_again", "suspect_off", "suspect_remove", "suspect_update"}
 # Done and Later: they put the card away in every window. They change nothing else, so they wait for nothing.
 AWAY = {"card_done", "card_later"}
 # Only a Framey that runs has plugins to do without. The card can turn them off, never on.

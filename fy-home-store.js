@@ -1,6 +1,6 @@
 /* The Store page: finding a plugin, seeing whether it suits this headset, and adding it.
-   Front door: open(page), resume(id) for an install that began before this window was opened, and install(…), which
-   fy-home-file.js uses as well. */
+   Front door: open(page), resume(id) for an install that began before this window was opened, install(…), which
+   fy-home-file.js uses as well, and back(from, message) for when a removal that began in a Store is over. */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
@@ -12,6 +12,8 @@
 	   because Framey may have been closed and opened again since that request. */
 	let teller = null;
 	core.homePages.store = ui => {
+		/* Without fy-store-data.js there are no words about its upkeep, and the rest of the page works. */
+		const { facts = {} } = core.storeData || {};
 		const {
 			about,
 			act,
@@ -51,7 +53,7 @@
 				framey.pages.decky_store &&
 				row({ name: T("decks.name"), sub: T("decks.sub"), icon: "layers" }, FIRST, () => framey.open("#decky-store"));
 		/* With an id, the newest entry of that plugin is shown, with the message on its page. */
-		const openStore = (page = 0, message, refresh = false, id = "") => {
+		const openStore = (page = 0, message, refresh = false, id = "", typed = "") => {
 			const at = loading("store");
 			return call("catalog_list", ask({ refresh })).then(reply => {
 				if (!alive(at)) return;
@@ -69,7 +71,8 @@
 				}
 				if (!id && refresh && reply.no_connection === true) return shop(page, T("ht.no_connection"), "ask", true);
 				if (!id) return shop(page, message);
-				details(store.rows[place], place, () => shop(pageWith(place)), message);
+				const words = text(typed, 80);
+				details(store.rows[place], place, words ? searched(words) : () => shop(pageWith(place)), message);
 			});
 		};
 		const offer = x => {
@@ -78,6 +81,7 @@
 					id: x.id,
 					name: text(x.name, 80) || x.id,
 					maker: text(x.maker, 120),
+					above: facts.closed && facts.closed(x),
 					sub: text(x.description, 200),
 					icon: x.id === "fan" ? "fan" : "",
 					version: x.version,
@@ -126,6 +130,17 @@
 		};
 		/* The full Store page: other lists, categories, sorting and everything a plugin declares. */
 		const filters = () => act(T("ht.more_filters"), () => framey.open("#discover"));
+		const names = x => [x.name, x.id, ...(Array.isArray(x.tags) ? x.tags : [])];
+		/* The rows for these words, best first. Until fy-search.js is here, or if it is damaged, only letter for letter. */
+		const seek = typed => {
+			if (core.seek && !store.find) store.find = core.seek(store.rows, x => [names(x), x.description, x.maker]);
+			if (store.find) return store.find(typed);
+			const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
+			const has = x => [...names(x), x.description, x.maker].join(" ").toLowerCase();
+			return { rows: store.rows.filter(x => words.every(w => has(x).includes(w))), close: false };
+		};
+		/* The way back to these finds. It carries the words, so that a removal can come back to them too. */
+		const searched = typed => Object.assign(() => search(typed), { typed });
 		const search = word => {
 			const back = () => shop();
 			const field = document.createElement("input");
@@ -138,19 +153,23 @@
 			const results = node("fyh-rows"),
 				more = node("fyh-foot");
 			const fill = (page = 0) => {
-				const words = field.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-				const hits = store.rows.filter(x => {
-					const all = [x.name, x.description, x.id, ...(Array.isArray(x.tags) ? x.tags : [])].join(" ").toLowerCase();
-					return words.every(w => all.includes(w));
-				});
-				const count = Math.ceil(hits.length / PER_PAGE);
+				const { rows: hits, close } = seek(field.value),
+					/* The line above the finds takes the room of one. */
+					size = close ? PER_PAGE - 1 : PER_PAGE,
+					count = Math.ceil(hits.length / size),
+					maybe = close && node("fyh-text fyh-soft", T("w.did_you_mean"));
+				if (maybe) {
+					maybe.setAttribute("role", "status");
+					/* In line with the tiles below it. */
+					maybe.style.margin = "14px 14px 10px";
+				}
 				const found = hits.length
 					? hits
-							.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)
-							.map((x, i) => row(offer(x), i, () => details(x, i, () => search(field.value))))
+							.slice(page * size, page * size + size)
+							.map((x, i) => row(offer(x), i, () => details(x, i, searched(field.value))))
 					: [node("fyh-none", T("ht.nothing_matches"))];
 				keepFocus(() => {
-					results.replaceChildren(...found);
+					results.replaceChildren(...[maybe, ...found].filter(Boolean));
 					more.replaceChildren(...[filters(), pager(page, count, fill)].filter(Boolean));
 				});
 			};
@@ -158,6 +177,13 @@
 			show([top(back, field), results, more], back);
 			fill();
 			field.focus({ preventScroll: true });
+			/* Fetched once, and read in before the first letter comes. */
+			if (!core.seek)
+				call("asset", { name: "search" }).then(() => {
+					if (!core.seek || !field.isConnected) return;
+					if (field.value.trim()) fill();
+					else seek("");
+				});
 		};
 		const details = (x, index, back, message) => {
 			const item = offer(x),
@@ -181,12 +207,19 @@
 				main = act(x.installed ? T("ht.update") : T("ht.install"), () => install(x, index, again), "fyh-go fyh-slow");
 			else if (sure.wantsNewer) main = update();
 			else if (x.installed) main = act(T("ht.manage"), () => ui.pages.plugins.find(x.id), "fyh-go");
+			const from = { page: pageWith(index), entry: x.id, typed: back.typed },
+				remove =
+					x.installed && ui.pages.plugins && act(T("hp.remove"), () => ui.pages.plugins.takeOff(x.id, from, again));
+			/* On the left, where "Keep it" comes next. The keys still begin at the main button. */
+			if (remove) remove.style.order = "-1";
 			const why = held
 					? held
 					: !x.installed && x.eligible !== true && sure.status !== "bad"
 						? plain(text(x.reason, 300))
 						: "",
-				says = story && node("fyh-text", story);
+				says = story && node("fyh-text", story),
+				/* Not a word of blame: what it may mean that nobody looks after it stands below the whole description. */
+				whole = [story, facts.closedMeans && facts.closedMeans(x)].filter(Boolean).join("\n\n");
 			show(
 				[
 					top(back, T("h.store")),
@@ -198,6 +231,8 @@
 								? T(x.installed ? "ht.version_installed" : "ht.version", { v: text(x.version, 40) })
 								: x.installed && T("ht.installed"),
 							x.supported === true && T("rights.supported"),
+							facts.changed && facts.changed(x),
+							facts.closed && facts.closed(x),
 						]
 							.filter(Boolean)
 							.join(" · "),
@@ -211,17 +246,20 @@
 					),
 					foot(
 						main,
+						remove,
 						story.length > 90
-							? act(T("ht.read_more"), () => reader(item.name, story, again, everything))
+							? act(T("ht.read_more"), () => reader(item.name, whole, again, everything))
 							: everything(),
 					),
 				],
 				back,
 			);
-			/* The orange words are read whole. They say what it does, so the description gives them its room. */
-			const room = mark && says && says.parentNode,
-				full = () => room.scrollHeight > room.clientHeight;
-			if (room && full()) {
+			/* What stands under the name is read whole, and so are the orange words. They say what it does, so the
+			   description gives them its room. */
+			const page = document.querySelector(".fyh-about"),
+				full = () => page.scrollHeight > page.clientHeight;
+			page.querySelector(".fyh-sub")?.style.setProperty("-webkit-line-clamp", "3");
+			if (says && full()) {
 				says.style.webkitLineClamp = 1;
 				if (full()) says.remove();
 			}
@@ -393,6 +431,17 @@
 				});
 			});
 
-		return { open: openStore, resume, install };
+		/* The service loads the window again after a removal, so the next one has to find this place as well. */
+		const back = (from, message) => {
+			if (from.large && core.storeView) {
+				if (message) tell(message);
+				return core.storeView.removal.back();
+			}
+			const { page = 0, entry, typed } = from;
+			remember({ tab: "store", page, entry, typed });
+			return openStore(page, message, false, entry, typed);
+		};
+
+		return { open: openStore, resume, install, back };
 	};
 })();

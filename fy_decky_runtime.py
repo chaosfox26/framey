@@ -10,6 +10,7 @@ import re
 import weakref
 
 import fy_decky_rules as rules
+import fy_plugins
 
 # Others ask for these here. A test that replaces one must do so in fy_decky_rules, where it is used.
 METADATA_URL, RuntimeError = rules.METADATA_URL, rules.RuntimeError
@@ -253,7 +254,7 @@ async def _scripts(host, arg=None):
     rooms = host.use("fy_rooms")
     if not rooms:
         return {"error": "The part for plugins inside Steam is missing"}
-    said = await rooms.scripts_answer(host, pid, meta["name"], answer)
+    said = await rooms.scripts_answer(host, pid, fy_plugins.trusted_name(host, meta), answer)
     if said.pop("again", False):
         await host.reload(pid)
         await host.page_reload(pid)

@@ -169,7 +169,7 @@ t("a custom catalog is saved before it is shown, and a problem saving it is said
 	await c.click("Filters");
 	await c.click("Source");
 	await c.click("Custom");
-	assert.match(c.text(), /Enter a custom catalog URL/);
+	assert.match(c.text(), /It needs an address\./);
 	await c.click("Custom catalog URL");
 	c.type("https://example.com/list.json");
 	await c.click("Apply source");

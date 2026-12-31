@@ -132,8 +132,15 @@ export const open = async page => {
 			const { source } = await backend.call("fixture_guest");
 			await page.evaluate(loadGuest, [reply, source]).catch(() => {});
 		}
-		const control = method === "asset" && /^\w+$/.test(arg.name) && `fy-ui-${arg.name}.js`,
-			wanted = control || (method === "language_list" && arg.page && "fy-language.js");
+		const control =
+				method === "asset" &&
+				/^\w+$/.test(arg.name) &&
+				({ search: "fy-search.js", choose: "fy-choose.js" }[arg.name] || `fy-ui-${arg.name}.js`),
+			language = method === "language_list" && arg?.page && "fy-language.js",
+			logs = method === "log_list" && arg?.page && "fy-home-logs.js",
+			rename = method === "mod_name" && arg?.page && "fy-home-rename.js",
+			verdict = method === "report_draft" && arg.tried && !arg.went && "fy-home-verdict.js",
+			wanted = control || (plugin === "_core" && (language || logs || rename || verdict));
 		if (wanted) {
 			const text = readFileSync(resolve(root, wanted), "utf8");
 			await page

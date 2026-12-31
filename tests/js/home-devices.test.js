@@ -403,6 +403,46 @@ test("a plugin with a Python program of its own: the page says what this questio
 	}
 });
 
+/* What a person picked, as files_kept of fy_picked.py says it. */
+const PICKED = [
+	{ root: "picked-1", name: "Pictures", where: "~/Pictures", write: true, here: true },
+	{ root: "picked-2", name: "CARD", where: "/made/up/CARD", write: false, here: false },
+	{ root: "picked-3", name: "Music", where: "~/Music", write: false, here: true, files: ["a\u202egnp.exe"] },
+	{ root: "picked-4", name: "Films", where: "~/Films", write: false, here: true, files: ["a.mkv", "b.mkv"] },
+];
+test("files and folders a person picked stand in the same place, and are taken back the same way", async t => {
+	const env = await begin(t, {
+		list: [plugin("switch", "Lamp Switch", { picked: true, has_backend: true })],
+		files_kept: { picked: PICKED },
+		files_drop: { ok: true },
+	});
+	await more(env);
+	await env.press("Files and folders");
+	assert.equal(asked(env, "home_list").length, 0, "it never asked for a device");
+	assert.match(env.said(), /To read and change · ~\/Pictures/);
+	assert.match(env.said(), /Only to read · Not there now/);
+	assert.match(env.said(), /a\ufffdgnp\.exe/, "a sign that turns the reading direction is not followed");
+	assert.match(env.said(), /Python program can open files without asking/);
+	await env.press("Next page");
+	assert.match(env.said(), /2 files in Films/);
+	env.replies.files_kept = { picked: PICKED.slice(0, 3) };
+	await env.hand("Remove 2 files in Films");
+	assert.deepEqual(asked(env, "files_drop"), [{ id: "switch", root: "picked-4" }]);
+	assert.match(env.said(), /Pictures/, "that page is empty now, so the one before it is shown");
+	assert.match(env.said(), /Removed/);
+});
+
+test("devices and folders of one plugin stand on one page", async t => {
+	const env = await begin(t, {
+		list: [plugin("switch", "Lamp Switch", { picked: true, home: { lamp: { label: "your lamp" } } })],
+		home_list: { devices: [{ key: "lamp", name: LAMP.name, address: LAMP.address, label: "your lamp" }] },
+		files_kept: { picked: PICKED.slice(0, 1) },
+	});
+	await more(env);
+	await env.press("What it may use");
+	assert.match(env.said(), /Living room lamp.*Pictures/);
+});
+
 test("a plugin that names no device has no such line", async t => {
 	const env = await begin(t, { list: [plugin("switch", "Lamp Switch")] });
 	await more(env);

@@ -19,6 +19,7 @@ from check_runner import Job, is_headset
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FAN = ROOT / "modules/fan"
+ADMINISTRATOR = ROOT / "modules/administrator"
 STEAM = pathlib.Path.home() / ".local/share/Steam/steamui/library.js"
 UNITTEST = (sys.executable, "-B", "-m", "unittest", "discover", "-v", "-s", "tests")
 ASKS_NO_PASSWORD = """
@@ -54,6 +55,25 @@ TESTS = (
             *UNITTEST,
             "-p",
             "test_every_failure.py",
+        ),
+        1800,
+    ),
+    Outside(
+        "outside/administrator/test_sealed_headset",
+        "It starts a real systemd in a sealed box of its own (modules/administrator/tests/box.py), "
+        "as Fan Control's test does.",
+        "a Steam Frame, and the administrator's part in modules/administrator",
+        lambda: is_headset() and (ADMINISTRATOR / "tests/box.py").is_file(),
+        (
+            "env",
+            "-C",
+            str(ADMINISTRATOR),
+            "-u",
+            "LD_PRELOAD",
+            "ADMIN_BOX=1",
+            *UNITTEST,
+            "-p",
+            "test_sealed_headset.py",
         ),
         1800,
     ),

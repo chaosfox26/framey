@@ -188,7 +188,7 @@ class Manager(unittest.IsolatedAsyncioTestCase):
             s = await runtime.set_enabled(self.host, True)
             self.assertFalse(s["enabled"], s)
 
-    async def test_corrupt_state_denies_decky_only_and_keeps_bytes(self):
+    async def test_damaged_state_denies_decky_only_until_it_is_turned_on_and_keeps_the_bytes(self):
         self.host.CONF.parent.mkdir(parents=True)
         p = self.host.CONF.parent / "decky-runtime.json"
         p.write_bytes(b"{BAD")
@@ -196,10 +196,22 @@ class Manager(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(s["enabled"])
         self.assertEqual(s["phase"], "error")
         self.assertTrue(runtime.allowed(self.host, {"id": "native"}))
+        await runtime.resume(self.host)
+        self.assertFalse(runtime.status(self.host)["enabled"])
+        self.assertEqual((p.read_bytes(), self.host.downloads), (b"{BAD", []))
         s = await runtime.set_enabled(self.host, True)
-        self.assertFalse(s["enabled"])
-        self.assertEqual(p.read_bytes(), b"{BAD")
-        self.assertEqual(self.host.downloads, [])
+        self.assertTrue(s["enabled"], s)
+        self.assertEqual(p.with_name("decky-runtime.json.damaged").read_bytes(), b"{BAD")
+        self.assertIn(b'"enabled":true', p.read_bytes().replace(b" ", b""))
+
+    async def test_a_state_that_is_no_ordinary_file_is_never_replaced(self):
+        self.host.CONF.parent.mkdir(parents=True)
+        p, other = (self.host.CONF.parent / name for name in ("decky-runtime.json", "elsewhere"))
+        other.write_bytes(b"{BAD")
+        p.symlink_to(other)
+        self.assertFalse((await runtime.set_enabled(self.host, True))["enabled"])
+        self.assertTrue(p.is_symlink())
+        self.assertEqual((other.read_bytes(), self.host.downloads), (b"{BAD", []))
 
     async def test_concurrent_enable_downloads_only_once(self):
         results = await asyncio.gather(

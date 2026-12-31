@@ -48,6 +48,21 @@ Then we answer in your request, with one of three things: **yes**, **yes, once t
 
 Your card shows the name of your GitHub account and what you wrote about the plugin. It says "Tested on Steam Frame" only when somebody has run exactly this version in a headset and [written down what they saw](review-a-plugin.md#a-test-report). That can be you. People see it after their next update of Framey.
 
+### Let Framey write it
+
+Anybody who tried a plugin can tell how it went, and Framey fills in the tedious part. Pick the plugin, press **More** (the dots) and then **How did it go?**. Add a line of your own if you like, press **It works**, **Partly** or **It doesn't**, and read the finished text. It is in English, so that every maker can read it. It has the five lines of [a test report](review-a-plugin.md#a-test-report), and below them what a maker would ask first:
+
+- **In my words:** the line you wrote, if you did.
+- **Came from:** the list or the link, with the exact commit or package.
+- **Decky support:** whether it is on, and whether this plugin uses it.
+- **Administrator rights:** whether the switch is on, for a plugin that has one.
+- **Other plugins that are on:** how many. Their names only if you say so, and never the name of one that came from a file.
+- **Last errors:** up to three different ones of this plugin, or none if you leave them out.
+
+**Nothing is sent by itself.** Framey says where the report goes before you begin: to our page on GitHub for a plugin from the Store or from Decky's, and to its maker's page for one that you installed from a link. **Open on GitHub** opens that page with the text in it, and you send it there. For any other plugin, **Copy** the text and pass it on. If Copy does not work, the text stands in a field, already selected.
+
+Framey leaves out folders, addresses, serial numbers, accounts, and the names of the games on your headset where it recognises them. A game with an everyday name, such as "Home", is left out only where it is written as a name, because otherwise every sentence would have holes. Framey cannot know every name, so do read the text first.
+
 **Being listed does not mean "safe".** It means that somebody has read this version. We can miss things.
 
 ## Administrator rights

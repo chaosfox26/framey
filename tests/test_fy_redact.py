@@ -10,7 +10,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import fy_redact
 
 STEAM_ID = "76561190000000001"
+SK = "sk" + "-q1w2e3r4t5y6u7i8o9p0"
+DASHES = "-" * 5  # A real-looking key in one piece would stop the privacy check.
 JWT = "eyJ0eXAi.eyJzdWIi.c2lnbmF0"
+ORANGE, PLAIN = "\x1b[33m", "\x1b[0m"  # How a program colours a word in a terminal.
 
 # what a log line says, and the part nobody else may see
 PRIVATE = (
@@ -111,6 +114,81 @@ PRIVATE = (
     ("Serial No: AB1C2-00112233", "00112233"),
     ("serial: AB1C2-00112233", "00112233"),
     ("x" * 90 + "q1w2e3" + "x" * 90 + "@example.com", "q1w2e3"),
+    ("GET http://sams-pc:8123/api/states", "sams-pc"),
+    ("lost ws://sams-pc/api", "sams-pc"),
+    ("GET http://sams-pc.fritz.box/x", "sams-pc"),
+    ("sams-pc.fritz.box refused", "sams-pc"),
+    ("sams-pc.home.arpa refused", "sams-pc"),
+    ("hostname: sams-pc", "sams-pc"),
+    ('{"host_name": "sams-pc"}', "sams-pc"),
+    ("machine_id=0123456789abcdef0123456789abcdef", "0123456789abcdef"),
+    ("device-id: 0123456789abcdef", "0123456789abcdef"),
+    ("using basic c2FtOmh1bnRlcg==", "c2FtOmh1bnRlcg"),
+    ("key is " + SK, "q1w2e3r4"),
+    ("sent " + SK + " along", "q1w2e3r4"),
+    ("serial AB1C200112233 connected", "AB1C200112233"),
+    ("https://chat.example.com/api/webhooks/123456789012345678/q1w2e3r4t5y6u7i8o9p0", "q1w2e3r4"),
+    (
+        "https://chat.example.com/api/webhooks/123456789012345678/q1w2e3r4t5y6u7i8o9p0",
+        "123456789012345678",
+    ),
+    ("https://example.com/x?access=q1w2e3&pass=hunter2", "hunter2"),
+    ("https://example.com/x?access=q1w2e3&pass=hunter2", "q1w2e3"),
+    ("https://example.com/x?v=q1w2e3r4t5y6u7i8", "q1w2e3r4"),
+    ("mail sam%40example.com", "sam%40"),
+    ("open %2Fhome%2Fsam%2Fnotes.txt", "sam"),
+    (
+        DASHES + "BEGIN PRIVATE KEY" + DASHES + " MIIq1w2e3 " + DASHES + "END PRIVATE KEY" + DASHES,
+        "MIIq1w2e3",
+    ),
+    *(
+        (around % private, private)
+        for around in (
+            ORANGE + "%s" + PLAIN,
+            "\x1b[38;5;214m%s\x1b[m",
+            "\x1b(B\x1b[1;31m%s",
+            "\x1b(B%s",
+            "\x9b33m%s",
+            "\\x1b[33m%s\\x1b[0m",  # Written out, as Python shows it inside a quoted text.
+            "\\u001b[1;31m%s",
+            "a\\t%s",
+            "a\\n%s",
+            "a\\\\r\\\\n%s",
+        )
+        for private in (
+            "192.168.1.5",
+            "gh" + "p_" + "q1w2e3r4" * 4,
+            JWT,
+            SK,
+            "02:00:5e:10:00:01",
+            "livingroom.lan",
+            "sam@example.com",
+            "STEAM_0:1:1234567",
+        )
+    ),
+    (ORANGE + "token" + PLAIN + "=" + ORANGE + "q1w2e3r4" + PLAIN, "q1w2e3r4"),
+    (ORANGE + "Bearer q1w2e3r4" + PLAIN, "q1w2e3r4"),
+    ("http://" + ORANGE + "my-nas" + PLAIN + ":8123", "my-nas"),
+    ("Cannot connect to host my-nas:8123 ssl:default [Connect call failed]", "my-nas"),
+    ("Cannot connect to host my_nas.fritz.box:443 ssl:default", "my_nas"),
+    ("HTTPConnectionPool(host='my-nas', port=8123): Max retries exceeded", "my-nas"),
+    ("Failed to resolve 'my-nas' ([Errno -2] Name or service not known)", "my-nas"),
+    ("Connection to my-nas timed out. (connect timeout=5)", "my-nas"),
+    ("Error: getaddrinfo ENOTFOUND my-nas", "my-nas"),
+    ("no answer: ENOTFOUND my-nas.", "my-nas"),
+    ("Error: getaddrinfo EAI_AGAIN my-nas:8123", "my-nas"),
+    ("connect ECONNREFUSED my-nas:8123", "my-nas"),
+    ("curl: (6) Could not resolve host: my-nas", "my-nas"),
+    ("curl: (7) Failed to connect to my-nas port 8123 after 3 ms", "my-nas"),
+    ("ssh: Could not resolve hostname my-nas: Name or service not known", "my-nas"),
+    ("connecting to my-nas:8123", "my-nas"),
+    ("Host: my-nas:8123", "my-nas"),
+    ('{\\"access_token\\": \\"q1w2e3r4\\"}', "q1w2e3r4"),
+    ('{\\\\\\"api_key\\\\\\":\\\\\\"q1w2e3r4\\\\\\"}', "q1w2e3r4"),
+    ('{\\"sessionid\\": \\"q1w2e3\\", \\"a\\": 1}', "q1w2e3"),
+    ('{\\"steamid\\": \\"1234567\\"}', "1234567"),
+    ('{\\"machine_id\\": \\"0123456789abcdef\\"}', "0123456789abcdef"),
+    ('{\\"persona\\": \\"Sample Doe\\"}', "Doe"),
 )
 # text for other people: names and parts of paths that a log on the device may keep
 PUBLIC = (
@@ -148,6 +226,26 @@ USEFUL = (
     "listening on 127.0.0.1:8080",
     "started at 12:30:45",
     "app 1234567 opened",
+    "GET http://localhost:8080/json returned 404",
+    "GET https://api.example.com/v1/apps?appid=1234567&page=2",
+    "https://github.com/example/lamp/archive/0123456789abcdef0123456789abcdef01234567.zip",
+    "steam://rungameid/1234567",
+    "basic settings loaded",
+    'File "plugins/lamp/backend.py", line 12, in call',
+    "at render (main.js:120:14)",
+    "Cannot connect to host api.example.com:443 ssl:default [Name or service not known]",
+    "Cannot connect to host localhost:8080 ssl:default [Connect call failed ('127.0.0.1', 8080)]",
+    "HTTPSConnectionPool(host='api.example.com', port=443): Max retries exceeded",
+    "Error: getaddrinfo ENOTFOUND api.example.com",
+    "connect ECONNREFUSED 127.0.0.1:8080",
+    "curl: (6) Could not resolve host: api.example.com",
+    "Failed to connect to the server",
+    "Failed to resolve 'lodash' from main.js",
+    "could not resolve dependencies",
+    "cannot resolve hostname for this",
+    "Error main:12 is missing",
+    "connected to 3 plugins: all well",
+    'answer {\\"state\\": \\"ready\\", \\"count\\": 3}',
 )
 
 
@@ -190,13 +288,43 @@ class RedactTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(fy_redact.readable(text), text)
 
+    def test_a_long_line_ends_between_words_so_that_no_half_secret_is_left(self):
+        for before in range(1940, 2002, 3):
+            text = "x" * before + " ghp_" + "q1w2e3r4" * 6
+            self.assertNotIn("q1w2", fy_redact.readable(text, limit=3000), before)
+
+    def test_a_long_line_without_a_space_is_not_lost_without_a_word(self):
+        for text, left in (
+            ('ERROR {"a":1,' + '"b":2,' * 5000, "ERROR [rest left out]"),
+            ('{"a":1,' + '"b":2,' * 500, "[rest left out]"),
+        ):
+            self.assertEqual(fy_redact.readable(text), left)
+        long = fy_redact.readable("word " * 900)
+        self.assertTrue(long.endswith("word [rest left out]"), long[-40:])
+        self.assertLessEqual(len(long), 300)
+
+    def test_the_signs_for_colours_leave_nothing_behind(self):
+        for name in ("readable", "strict"):
+            clean = getattr(fy_redact, name)
+            for text in (
+                ORANGE + "WARNING" + PLAIN + " slow",
+                "\x1b[1;38;5;214mWARNING\x1b[m slow",
+            ):
+                self.assertEqual(clean(text), "WARNING slow", name)
+
+    def test_a_longer_line_can_be_asked_for(self):
+        self.assertEqual(len(fy_redact.readable("word " * 100)), 300)
+        self.assertEqual(len(fy_redact.readable("word " * 100, limit=400)), 400)
+
     def test_no_text_can_hold_framey_up(self):
         code = (
             "import sys, time; sys.path.insert(0, sys.argv[1]); import fy_redact as r\n"
             "units = ['[a](', chr(0xfdfa), chr(0xfdfa) + '@', chr(0xfdfa) + '/', 'a.', '/', '.', '%2525',\n"
             "  'token', 'token ', 'user ', 'called ', 'is ', 'removed] ', 'userdata/', 'session-', 'a', 'a ',\n"
             "  'x@example.com ', '1:', '::', '[a]', '!', 'http://a ', '-----BEGIN ', 'friend code ',\n"
-            "  'a.local ', '. ', '/ ', '/a b', 'serial' + ' ' * 39000]\n"
+            "  'a.local ', '. ', 'http://', 'http://a/', '%40', 'a%40', 'serial A', 'hostname', 'basic ', 'a-', 'sk-',\n"
+            "  '%2Fhome%2F', '-' * 5 + 'BEGIN PRIVATE KEY' + '-' * 5, '/ ', '/a b', 'serial' + ' ' * 39000,\n"
+            "  'host ', 'host a', 'host=', 'connect to a', 'resolve host ', 'token' + chr(92), chr(92), chr(27) + '[', chr(27) + '[0m']\n"
             "for unit in units:\n"
             "    text = (unit * (40000 // len(unit) + 1))[:40000]\n"
             "    for clean in (r.readable, lambda t: r.strict(t, 10000, multiline=True)):\n"

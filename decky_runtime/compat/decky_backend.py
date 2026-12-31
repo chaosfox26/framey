@@ -40,6 +40,10 @@ _PLAIN_EVENT = re.compile(r"[a-z0-9_.-]{1,40}\Z")
 _RAN_OUT = re.compile(r"\bMemoryError\b|can't start new thread|Cannot allocate memory")
 
 
+def _ran_out(error):
+    return bool(_RAN_OUT.search("".join(traceback.format_exception(error))))
+
+
 def _settings_number(value):
     number = float(value)
     if not math.isfinite(number):
@@ -280,9 +284,10 @@ class DeckyBackend:
         ):
             raise TypeError("Framey-owned patch registry and flag rules modules are required")
         self._person = _Person(account)
-        self._home = self.person_home = self._person.home()
+        self._home = self._person.home()
         self._plugin = None
         self._main_task = None
+        self._main_ending = False  # A stop has told _main to end.
         self._main_again = False  # It ran out of memory: the next call starts it once more.
         self._saved_modules = {}
         self._local_names = set()
@@ -474,7 +479,9 @@ class DeckyBackend:
         for name, value in constants.items():
             setattr(module, name, value)
             os.environ[name] = value
-        module.logger = self.logger or logging.getLogger("framey.decky." + metadata["name"])
+        if self.logger is None:
+            self.logger = logging.getLogger("framey.decky." + metadata["name"])
+        module.logger = self.logger
         self._prepare_programs(module.logger)
         module.emit = self._emit
         module.migrate_settings = self._migrate
@@ -531,9 +538,32 @@ class DeckyBackend:
             return await result
         return result
 
+    async def _run_main(self):
+        """The plugin's _main, beside its calls: when it fails, the log says so and the calls go on.
+
+        Two failures are not for the log alone. Framey makes room when it hears that memory ran out,
+        and a failure that a stop has caused belongs to that stop.
+        """
+        try:
+            await self._invoke("_main")
+        except asyncio.CancelledError:
+            if self._main_ending:
+                raise
+            self.logger.info("The plugin's background part (_main) was cancelled.")
+        except Exception as error:
+            if self._main_ending or _ran_out(error):
+                raise
+            # A long trace is cut off at its end, so the error itself comes first.
+            self.logger.error(
+                "The plugin's background part (_main) stopped: %s: %s. Its other functions go on.",
+                type(error).__name__,
+                error,
+                exc_info=True,
+            )
+
     async def _start_main(self):
         self._main_again = False
-        self._main_task = asyncio.create_task(self._invoke("_main"))
+        self._main_task = asyncio.create_task(self._run_main())
         # Let immediate initialization complete without awaiting a long-running loop.
         await asyncio.sleep(0)
         self._check_main()
@@ -545,7 +575,7 @@ class DeckyBackend:
             try:
                 self._main_task.result()
             except BaseException as error:
-                if _RAN_OUT.search("".join(traceback.format_exception(error))):
+                if _ran_out(error):
                     # Framey makes room each time it hears this, so say it once for each failure.
                     # Letting go of the task also frees what the failed _main still held.
                     self._main_task, self._main_again = None, True
@@ -674,6 +704,7 @@ class DeckyBackend:
             if task is not None:
                 cancelling = not task.done()
                 if cancelling:
+                    self._main_ending = True
                     task.cancel()
                 try:
                     await task

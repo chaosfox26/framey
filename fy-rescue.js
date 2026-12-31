@@ -72,6 +72,7 @@
 	);
 	const buttons = add(card, "div", "", "");
 	const question = add(card, "div", "", "display:none");
+	question.dataset.part = "question"; // fy_steam_error.py asks whether it is open, and lets the card stay as it is.
 	const status = add(card, "div", "", "margin:14px 0 0;color:#aab2cc;");
 	status.dataset.part = "status";
 	status.setAttribute("role", "status");
@@ -140,22 +141,37 @@
 			card.remove();
 		});
 	const show = () => void (document.body || document.documentElement).appendChild(card);
+	if (steam && steam.busy) {
+		later(T("Hide"), QUIET); // The service brings the card back when it is done.
+		return show();
+	}
 	if (steam) {
-		const named = steam.name && !steam.done;
+		const named = steam.name && !["off", "removed"].includes(steam.done);
+		/* A newer version of that plugin: its number, or "" while nobody has looked. */
+		const newer = typeof steam.update === "string";
+		const update = css => {
+			const name = steam.update ? T("Update to {version}", { version: steam.update }) : T("Update it");
+			byHand(buttons, name, css, "suspect_update", "null", T("Turning it off, then updating it."));
+		};
+		if (newer && !steam.over) update(FILLED);
 		if (steam.over) later(T("Done"), FILLED);
 		else {
-			if (named) byHand(buttons, T("Turn off {name}", steam), FILLED, "suspect_off", "null", T("Turning it off."));
-			else if (options.plain) plain(FILLED);
-			byHand(buttons, T("Try again"), QUIET, "steam_again", "null", T("Trying again."));
+			const first = newer ? QUIET : FILLED;
+			if (named) byHand(buttons, T("Turn off {name}", steam), first, "suspect_off", "null", T("Turning it off."));
+			else if (options.plain) plain(first);
+			/* After an update that failed it would read as if it tried the update again. That button is there too. */
+			if (!newer || !steam.done) byHand(buttons, T("Try again"), QUIET, "steam_again", "null", T("Trying again."));
 		}
-		if (steam.name && steam.done !== "removed") {
+		if (newer && steam.over) update(QUIET);
+		/* Beside an update there is no room for it in a small window. It comes once the plugin is off. */
+		if (steam.name && steam.done !== "removed" && !(newer && !steam.done)) {
 			/* The name is in the question. On this button too, a long one would make the card too tall for a small window. */
 			const remove = () => ask(T("Remove {name}? Its settings are kept.", steam));
 			add(buttons, "button", T("Remove it"), QUIET).addEventListener("click", remove);
 			byHand(question, T("Remove"), QUIET, "suspect_remove", "null", T("Removing it."));
 			cancel();
 		}
-		if (named && options.plain) plain(QUIET);
+		if (named && !steam.over && options.plain) plain(QUIET);
 		if (!steam.over) later(T("Later"), QUIET);
 		return show();
 	}

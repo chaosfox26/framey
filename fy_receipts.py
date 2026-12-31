@@ -15,6 +15,7 @@ REPO = re.compile(
     r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\Z"
 )
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
+FRAMEYS = {"source": "stable"}
 
 
 class CatalogError(ValueError):
@@ -75,20 +76,26 @@ def _receipt(path):
 
 
 def read_decky_receipt(path):
-    """Which of Decky's lists an imported plugin came from, its package's checksum, and what was known when somebody
-    agreed to it: its author and its administrator right, or "", and the checksums of the programs that were fetched
+    """Which of Decky's lists an imported plugin came from ("list", as the Store is asked for it), its package's checksum,
+    and what was known when somebody agreed to it: its author and its administrator right, or "", and the checksums of the programs that were fetched
     for it. Or None."""
     raw = _receipt(path) or {}
     source, digest = raw.get("source", {}).get("id"), raw.get("hash")
     if (
         (raw.get("format"), raw.get("id")) != ("decky", Path(path).name)
-        or source not in ("decky_stable", "decky_testing")
+        or source not in ("decky_stable", "decky_testing", "decky_custom")
         or not isinstance(digest, str)
     ):
         return None
+    where = {"source": source}
+    if source == "decky_custom":
+        where = {**list_of({"source": "custom", "url": raw["source"].get("url")}), "source": source}
+        if "url" not in where:
+            return None
     author, programs, right = raw.get("author"), raw.get("programs"), raw.get("administrator")
     return {
         "source": source,
+        "list": where,
         "hash": digest,
         "author": author if isinstance(author, str) else "",
         "administrator": right if isinstance(right, str) else "",
@@ -96,9 +103,26 @@ def read_decky_receipt(path):
     }
 
 
+def list_of(raw):
+    """The list a receipt names, as the Store is asked for it: {"source"}, and {"url"} for somebody's own one.
+    Framey's own list when it names none, as earlier versions did, or none that can be."""
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("source") == "custom":
+        # Only here, so that a window that opens does not load this for the plugins of Framey's own list.
+        from fy_catalog_format import validate_source_url
+
+        try:
+            return {"source": "custom", "url": validate_source_url(raw.get("url"))}
+        except (CatalogError, TypeError, AttributeError):
+            return dict(FRAMEYS)
+    return {"source": "testing"} if raw.get("source") == "testing" else dict(FRAMEYS)
+
+
 def read_receipt(path):
-    """Which entry of Framey's own Store a plugin came from, or None. "administrator" and "supported" as that entry
-    said them; "" and False when it did not, or when this Framey cannot read it."""
+    """Which entry of Framey's own Store a plugin came from, or None. "list" is the only one that may update it,
+    and "named" is False when the receipt does not say which that is.
+    "administrator" and "supported" as that entry said them; "" and False when it did not, or when this Framey
+    cannot read it."""
     raw = _receipt(path)
     if raw is None:
         return None
@@ -111,6 +135,7 @@ def read_receipt(path):
             or not COMMIT.fullmatch(src["commit"])
         ):
             return None
+        where = list_of(raw.get("list"))
         return {
             "id": raw["id"],
             "source": {
@@ -120,6 +145,8 @@ def read_receipt(path):
             },
             "administrator": _wants(raw.get("administrator", "")),
             "supported": raw.get("supported") is True,
+            "list": where,
+            "named": raw.get("list") == where,
         }
     except (CatalogError, KeyError, TypeError):
         return None

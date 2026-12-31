@@ -10,6 +10,7 @@ import time
 import weakref
 
 import fy_platform
+import fy_plugins
 from fy_steam_page import Allowance, Refused, ask
 
 TITLE_MAX, BODY_MAX = 80, 200
@@ -70,7 +71,7 @@ def _words(host, pid, arg):
     body = _plain(arg.get("body"), "body", BODY_MAX)
     if not title and not body:
         raise Refused("invalid_arguments", "A message needs a title or a body")
-    names = [m.get("name") for m in host.manifests() if m.get("id") == pid]
+    names = [fy_plugins.shown_name(host, m) for m in host.manifests() if m.get("id") == pid]
     name = _plain(names[0] if names and isinstance(names[0], str) else "", "name", NAME_MAX) or pid
     between = " " if title.endswith((".", "!", "?", ":")) else ": "
     # The name is free text, so "Steam" is possible: Framey's own words say where a message is from.

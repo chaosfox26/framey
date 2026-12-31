@@ -3,7 +3,7 @@
 That part keeps a checked copy of such a plugin and runs its helper. Framey asks it by the plugin's ID alone,
 through a door that only this account can open. A plugin without its rights runs as every other one does.
 
-Front door: asks and has for what a plugin wants and what it has, give and take_back for its switch, moves_along,
+Front door: asks, refused and has for what a plugin wants, cannot have and has, give and take_back for its switch, moves_along,
 fetch and swap for an update, concerns and leaves for its removal, before_start for its start, settle_at_start for
 the start of Framey, and settle after going back.
 """
@@ -30,7 +30,7 @@ from fy_admin_entry import BACKEND, SERVICE
 from fy_catalog_feed import finish
 from fy_catalog_feed import settle as finished
 from fy_pkg import right
-from fy_receipts import CatalogError, read_receipt
+from fy_receipts import CatalogError, read_decky_receipt, read_receipt
 
 DOOR = "/run/framey-admin.sock"
 HELPERS = "/run/framey-admin/"
@@ -43,6 +43,7 @@ MISSING = (
     "Framey needs your password once for this. On your computer, get the newest Framey App from "
     "github.com/chaosfox26/framey-app, press Install / Update and enter it."
 )
+ONLY_ORDINARY = "It asks for administrator rights. Framey can give those only to plugins from Decky's ordinary list."
 CLOSED = "its part with administrator rights is not there. Restart the headset"
 WORDS = {
     "offline": "The Store could not be reached. Check the Wi-Fi and try again.",
@@ -76,6 +77,14 @@ def asks(host, pid):
     # Installed in another way than by the Store. The same name says that it is the same plugin.
     listed = _own_list(str(host.ROOT)).get(pid, {})
     return listed.get("administrator", "") if listed.get("name") == meta.get("name") else ""
+
+
+def refused(host, pid):
+    """Why this plugin cannot have the rights it wants, or "". The part fetches Decky plugins from their ordinary list
+    alone. One that has them already keeps its switch, so that they can be taken away."""
+    receipt = read_decky_receipt(Path(host.PLUGINS) / pid)
+    elsewhere = receipt and receipt["source"] != "decky_stable"
+    return ONLY_ORDINARY if elsewhere and asks(host, pid) and not has(host, pid) else ""
 
 
 @functools.lru_cache(maxsize=1)

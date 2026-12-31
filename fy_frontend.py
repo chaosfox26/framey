@@ -140,6 +140,10 @@ async def send_part(host, file):
 async def send_family(host, name):
     if name in FAMILIES:
         await send_part(host, f"fy-ui-{name}.js")
+    elif name == "search":  # For the pages with a search field, before somebody types.
+        await send_part(host, "fy-search.js")
+    elif name == "choose":  # For a plugin that asks for a file or folder.
+        await send_part(host, "fy-choose.js")
 
 
 def other_language(host):

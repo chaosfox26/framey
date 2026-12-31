@@ -56,6 +56,15 @@ class TryTests(GuestCase):
         await self.fy.backend(ID, "save", 70)
         self.assertEqual(await self.fy.backend(ID, "read", None), {"level": 70})
 
+    async def test_what_was_picked_for_it_is_forgotten(self):
+        await self.window()
+        await self.loader.core("try_start", "slider")
+        picked = self.fy.host.use("fy_picked").of(self.fy.host)
+        picked.add(ID, str(self.loader.home), None, False)
+        self.assertTrue(picked.listed(ID))
+        await self.loader.core("try_stop")
+        self.assertFalse(picked.listed(ID))
+
     async def test_nothing_is_left_once_it_stops(self):
         await self.window()
         await self.loader.core("try_start", "slider")

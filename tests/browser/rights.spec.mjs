@@ -141,6 +141,52 @@ for (const [code, words] of [
 		}
 	});
 
+	test(`a plugin that can have none shows the reason instead, and which list it came from, ${code}`, async ({
+		page,
+	}) => {
+		const refused =
+			"It asks for administrator rights. Framey can give those only to plugins from Decky's ordinary list.";
+		await start(page, null);
+		const news = instead.update_news || (() => backend.call("update_news"));
+		for (const [name, where, key, english] of [
+			["test", "decky_testing", "rights.from_decky_testing", "Decky's test list"],
+			[
+				"own",
+				{ source: "decky_custom", url: "https://example.com/plugins" },
+				"rights.from_own_list",
+				"Somebody's own list",
+			],
+		]) {
+			instead.update_news = async arg => ({ ...(await news(arg)), decky: { clock: where } });
+			instead.list = async () =>
+				(await backend.call("list")).map(x =>
+					x.id === "clock"
+						? { ...x, name: "Made-Up Lamp", version: "2.1.0", administrator: { right: "backend", does: {}, refused } }
+						: x,
+				);
+			await press(page, new RegExp("^" + w("h.plugins", "Plugins")));
+			await page.getByRole("button", { name: /^Made-Up Lamp/ }).click();
+			await page.locator(".fy-panel .fy-hd").nth(1).click();
+			await page.locator(".fyh-back").click();
+			await expect(page.getByText(words ? german.said[refused] : refused)).toBeVisible();
+			await expect(page.getByText(w(key, english))).toBeVisible();
+			await expect(page.locator(".fyh-rights")).toHaveCount(0);
+			await fits(page);
+			await shot(page, `refused-${name}-536-${code}`);
+			/* fits() measures the usual size only. In the smaller window the words have to be whole. */
+			await page.setViewportSize({ width: 510, height: 515 });
+			for (const line of [page.getByText(words ? german.said[refused] : refused), page.getByText(w(key, english))]) {
+				await expect(line).toBeInViewport({ ratio: 1 });
+				expect(await line.evaluate(e => e.scrollWidth - e.clientWidth + e.scrollHeight - e.clientHeight)).toBeLessThan(
+					2,
+				);
+			}
+			await shot(page, `refused-${name}-488-${code}`);
+			await page.setViewportSize({ width: 800, height: 720 });
+			await page.locator(".fyh-back").click();
+		}
+	});
+
 	test(`the Store shows the orange mark before the install, ${code}`, async ({ page }) => {
 		await start(page, state());
 		instead.catalog_list = async () => ({ rows: [store], total: 1, origin: "network" });

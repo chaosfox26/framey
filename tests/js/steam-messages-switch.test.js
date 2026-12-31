@@ -11,11 +11,10 @@ const toChoices = async env => {
 };
 const plain = value => JSON.parse(JSON.stringify(value));
 
-test("a plugin that never sent one keeps its four choices", async t => {
+test("a plugin that never sent one has no switch for them", async t => {
 	const env = await open(t);
 	await toChoices(env);
-	assert.equal(env.find(/^Messages in Steam/), undefined);
-	assert.equal(env.find(/messages in Steam/, "switch"), undefined);
+	assert.equal(env.find(/messages in Steam/i, "switch"), undefined);
 });
 
 test("once it has sent one, its messages can be turned off and on again", async t => {
@@ -25,13 +24,12 @@ test("once it has sent one, its messages can be turned off and on again", async 
 		mod_quiet: arg => state(arg.quiet ? [arg.id] : []),
 	});
 	await toChoices(env);
-	const shown = () => env.find("Night Clock, messages in Steam", "switch").getAttribute("aria-checked");
+	const shown = () => env.find("Messages in Steam", "switch").getAttribute("aria-checked");
 	assert.equal(shown(), "true");
-	await env.press("Night Clock, messages in Steam", "switch");
+	await env.press("Messages in Steam", "switch");
 	assert.deepEqual(plain(env.sent("mod_quiet").at(-1).arg), { id: "clock", quiet: true });
 	assert.equal(shown(), "false");
-	assert.match(env.said(), /Off for this plugin/);
-	await env.press(/^Messages in Steam/);
+	await env.press("Messages in Steam", "switch");
 	assert.deepEqual(plain(env.sent("mod_quiet").at(-1).arg), { id: "clock", quiet: false });
 	assert.equal(shown(), "true");
 });
@@ -42,7 +40,7 @@ test("one that is off can still be turned on after a restart, and a failure says
 		mod_quiet: { error: "could not save state: the made-up disk is full" },
 	});
 	await toChoices(env);
-	await env.press("Night Clock, messages in Steam", "switch");
+	await env.press("Messages in Steam", "switch");
 	assert.match(env.said(), /disk is full/);
 });
 

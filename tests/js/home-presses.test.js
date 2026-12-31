@@ -38,6 +38,17 @@ test("a red button takes no press by pointer in its first half second", async t 
 	assert.deepEqual(await clock(env, red, () => env.sent("uninstall").length), [0, 0, 1]);
 });
 
+test("so does More tools, which opens where the dots were", async t => {
+	const env = await open(t, { list: [plugin("lamp", "Desk Lamp", { held: true })] });
+	env.load("fy-page-kit.js");
+	still(env);
+	await env.press(/^Desk Lamp/);
+	await env.press("More for Desk Lamp");
+	let opened = 0;
+	env.window.Framey.open = () => opened++;
+	assert.deepEqual(await clock(env, env.find("More tools"), () => opened), [0, 0, 1]);
+});
+
 test("so does the yes to a plugin that works inside Steam", async t => {
 	const ask = { title: "Desk Lamp", yes: "Yes, turn it on", no: "Not now", answer: "your games", out: [] };
 	const env = await open(t, {

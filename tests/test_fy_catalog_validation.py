@@ -281,12 +281,6 @@ class CatalogConfirmation(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("error", result)
         self.assert_no_install()
 
-    async def test_testing_source_requires_developer_mode(self):
-        result = await self.catalog.list({"source": "testing", "refresh": True})
-        self.assertEqual(result["code"], "dev_off")
-        self.assertEqual(self.calls, [])
-        self.assert_no_install()
-
 
 if __name__ == "__main__":
     unittest.main()

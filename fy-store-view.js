@@ -5,7 +5,7 @@
  *
  * A screen is a list of pieces, and every piece has the label of the section it belongs to:
  *   { label, copy, tone, heading, mark }                   words
- *   { label, button, run, primary, disabled, report }      a button
+ *   { label, button, run, primary, disabled, report }      a button; "first" puts it on the left in the window
  *   { label, choice, options, value, pick }                a menu
  *   { label, input, type, value, max, edit }               a text field
  */
@@ -13,11 +13,12 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.storeData || !core.storeJob || core.storeView) return;
-	const { text, object } = core.storeData;
+	const { text, object, facts } = core.storeData;
 	const T = (key, vars) => framey.i18n.t("core", key, vars);
 	const REPORT = "Report to Framey";
 	const CUSTOM =
 		"A catalog is a list of plugins that anyone can make. Framey does not check what is on it. A plugin can do anything you can do on this headset, so only use the address of someone you trust.";
+	const FILTERS = "Filters";
 	const RISK =
 		"This plugin can do anything you can do on this headset. Install it only if you trust where it comes from.";
 	/* The same where there is little room. */
@@ -88,6 +89,56 @@
 			.filter(Boolean)
 			.join(" · ");
 
+	/* The same line on a plugin's own page, where the day of its last change says more than its category. */
+	const headline = item =>
+		[
+			item.channel !== "stable" && text(item.channel, 100),
+			item.version && "v" + text(item.version, 100),
+			facts.changed(item) || text(item.category, 100),
+			facts.closed(item),
+		]
+			.filter(Boolean)
+			.join(" · ");
+
+	/* And below its name in the list. */
+	const teaser = item => text(item.description, 120).replace(/\s+/g, " ");
+
+	/*
+	 * Remove asks its question under Plugins, where every plugin is removed, and leads back to the same place here. The
+	 * service loads the window again once a plugin is gone, so the place is kept where the next window finds it.
+	 * asked() gives the plugin that the question is about, once. back() opens the Store it came from.
+	 */
+	const LEAVING = "fyStoreRemove",
+		WAY_BACK = 20000,
+		ROUTES = { framey: "#discover", decky: "#decky-store" };
+	const { session, safe } = core.tools;
+	const leaving = () => object(safe(() => JSON.parse(session(LEAVING) || "{}"), "core.storage_failed"));
+	const keep = value => session(LEAVING, value ? JSON.stringify(value) : "");
+	const recent = at => Date.now() - at >= 0 && Date.now() - at < WAY_BACK;
+	const removal = Object.freeze({
+		ask(id, place) {
+			keep({ id, place, asks: true, at: Date.now() });
+			framey.open("#home");
+		},
+		asked() {
+			const now = leaving();
+			if (now.asks !== true) return "";
+			keep({ ...now, asks: false });
+			/* A window that never came must not ask much later, when nobody knows why. */
+			return recent(now.at) ? text(now.id, 200) : "";
+		},
+		back() {
+			const now = leaving();
+			keep({ ...now, asks: false, at: Date.now() });
+			framey.open(ROUTES[object(now.place).store] || "#home");
+		},
+		place(store) {
+			const { place, at } = leaving();
+			return object(place).store === store && recent(at) ? place : null;
+		},
+		over: () => keep(null),
+	});
+
 	let active = null;
 	const open = (page, env) => {
 		if (active) active.dispose();
@@ -110,7 +161,7 @@
 		const alive = () => !dead && active === handle && box.isConnected && (!env.alive || env.alive());
 		/* Only Framey's own window has a place for it. The page says which entries it does not expect to work. */
 		const windowed = env.singleWindow && env.singleWindow() && core.storeWindow;
-		const data = core.storeData.create({
+		const store = core.storeData.create({
 			hides: windowed && page.hides && (item => page.hides(item, view)),
 			rank: page.rank && (item => page.rank(item, view)),
 			page,
@@ -121,6 +172,18 @@
 				draw.show({ fresh });
 			},
 		});
+		/* The window hands an address over only with Apply source, so typing one there also chooses that list. */
+		const typesOwn = windowed && page.sources.some(source => source.id === "custom");
+		const data = typesOwn
+			? Object.create(store, {
+					editURL: {
+						value(url) {
+							store.form.source = "custom";
+							store.editURL(url);
+						},
+					},
+				})
+			: store;
 		const go = name => {
 			const fresh = at !== name;
 			at = name;
@@ -170,6 +233,7 @@
 
 		const back = guard(() => {
 			data.drop();
+			removal.over();
 			/* Opened straight on one plugin: go back to where the person came from. */
 			if (direct && env.leave) return env.leave();
 			if (direct || unlisted) data.start(unlisted);
@@ -195,11 +259,20 @@
 					reviewed = typeof selected.identity === "string" && !!selected.identity;
 				}
 				if (at === "details") draw.show({});
+				if (reply.entry && reply.entry.ask_archived === true) lookAfter(reply.entry);
 			});
 		};
+		/* Asked once, when the page is there already. Without an answer it stays as it is. */
+		const lookAfter = item =>
+			data.askClosed(item).then(closed => {
+				if (typeof closed !== "boolean" || closed === !!item.archived || !alive()) return;
+				item.archived = closed;
+				if (selected === item && at === "details") draw.show({});
+			});
 		/* Nothing is installed from the details screen. The person always reads what will happen first. */
 		const review = next => {
 			if (at !== "details") return;
+			removal.over();
 			const fresh = go("confirm");
 			plan = next;
 			draw.show({ fresh, focus: "Cancel" });
@@ -245,9 +318,19 @@
 			...copy("About Decky", page.about && page.about()),
 		];
 		const about = id => text(object(page.sources.find(source => source.id === id)).about, 200);
+		/* The one press back to the store's ordinary list, its first, while another one is in use. */
+		const homeward = () =>
+			page.home && data.form.source !== page.sources[0].id
+				? {
+						label: FILTERS,
+						button: page.home,
+						short: page.homeShort,
+						run: guard(() => data.filter("source", page.sources[0].id)),
+					}
+				: null;
 		const filterPieces = () => {
 			const choice = (name, key, options) => ({
-				label: "Filters",
+				label: FILTERS,
 				choice: name,
 				options,
 				value: data.form[key],
@@ -267,7 +350,7 @@
 					["relevance", "Relevance"],
 				]),
 				data.sorts && {
-					label: "Filters",
+					label: FILTERS,
 					choice: T("ease.show"),
 					options: [
 						["some", T("ease.what_may_work"), T("ease.what_is_hidden")],
@@ -276,10 +359,11 @@
 					value: data.everything ? "all" : "some",
 					pick: value => alive() && data.showAll(value === "all"),
 				},
-				...(data.form.source === "custom"
+				/* Four rows fit on a page of the window. With the test list in use, the fourth is the way back. */
+				...(data.form.source === "custom" || (typesOwn && !homeward())
 					? [
 							{
-								label: "Filters",
+								label: FILTERS,
 								input: "Custom catalog URL",
 								type: "url",
 								about: CUSTOM,
@@ -291,16 +375,17 @@
 									draw.say("saving", "Apply the source to use this catalog URL.");
 								},
 							},
-							{ label: "Filters", button: "Apply source", run: guard(data.saveSource), disabled: data.saving },
+							{ label: FILTERS, button: "Apply source", run: guard(data.saveSource), disabled: data.saving },
 						]
 					: []),
-				...copy("Filters", data.form.source === "custom" && CUSTOM),
-				...copy("Filters", data.saving && "Saving catalog source…", "soft", { mark: "saving" }),
+				homeward(),
+				...copy(FILTERS, data.form.source === "custom" ? CUSTOM : homeward() && about(data.form.source)),
+				...copy(FILTERS, data.saving && "Saving catalog source…", "soft", { mark: "saving" }),
 				...(failed
 					? [
 							...copy("Source", failed.message, "bad", { mark: "failed" }),
-							{ label: "Filters", button: "Retry source", run: guard(data.saveSource) },
-							reportPiece("Filters", null, failed.message, failed.code),
+							{ label: FILTERS, button: "Retry source", run: guard(data.saveSource) },
+							reportPiece(FILTERS, null, failed.message, failed.code),
 						]
 					: []),
 			].filter(Boolean);
@@ -317,6 +402,18 @@
 				from.path && "Path: " + text(from.path, 1000),
 				text(item.homepage, 2000),
 			]);
+		};
+		/* Not while it is being installed or updated. Beside another button of the page it stands under "All details". */
+		const withRemove = (item, pieces) => {
+			const { state } = object(core.storeJob.latest(page.store, item.id, item.installed === true));
+			if (!manage || item.installed !== true || (state && state.pending)) return pieces;
+			const crowded =
+				!!detailError || pieces.some(piece => piece.button && !piece.primary && !piece.report && !piece.aside);
+			const run = guard(() => removal.ask(item.id, { ...seat.place(), direct }));
+			return [
+				...pieces,
+				{ label: "Installation", button: "Remove " + item.name, short: "Remove", run, first: true, aside: crowded },
+			];
 		};
 		const detailPieces = () => {
 			const item = selected;
@@ -335,6 +432,8 @@
 					page.kind,
 					summary(item),
 					(item.maker || item.author) && "By " + text(item.maker || item.author, 200),
+					facts.changed(item),
+					facts.closedMeans(item),
 				]),
 				...page.lead(item, view),
 				...(detailError
@@ -345,7 +444,7 @@
 					: []),
 				...copy("Compatibility", page.compat(item, view)),
 				...testPieces(item),
-				...page.details(item, view),
+				...withRemove(item, page.details(item, view)),
 				...copy("Description", text(item.description, 12000) || "No description is available.", "text"),
 				...copy("Tags", Array.isArray(item.tags) && list(item.tags.slice(0, 40)).join(" · ")),
 				...sourcePieces(item),
@@ -384,10 +483,13 @@
 			provenance,
 			catalogPieces,
 			filterPieces,
+			homeward,
 			detailPieces,
 			confirmPieces,
 			reportPiece,
 			summary,
+			headline,
+			teaser,
 			open: item => {
 				if (alive()) return openItem(item);
 			},
@@ -488,7 +590,8 @@
 		if (!screens) throw new Error("The Store's screens are missing. Update or repair Framey.");
 		draw = screens.create(view, env);
 		core.storeJob.show(seat);
-		const place = core.storeJob.arrive(page.store, direct && env.item.id);
+		const place =
+			core.storeJob.arrive(page.store, direct && env.item.id) || (direct ? null : removal.place(page.store));
 		if (place) {
 			data.restore(object(place.list));
 			draw.start = place.start;
@@ -497,6 +600,7 @@
 		if (direct) openItem(env.item);
 		else if (place && place.at === "details" && text(item.id) && mayReturn(item)) {
 			unlisted = true;
+			direct = place.direct === true;
 			openItem({
 				id: text(item.id, 200),
 				name: text(item.name, 200),
@@ -516,6 +620,7 @@
 			tested,
 			cancelPiece,
 			job: core.storeJob,
+			removal,
 			RISK,
 			RISK_BRIEF,
 			/* The question shows plan.fetches by itself. Decky support is updated separately and asks for this mark. */

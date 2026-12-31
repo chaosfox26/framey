@@ -8,6 +8,10 @@ SCOPED = frozenset(
     (
         "fetch",
         "files_list",
+        "files_choose",
+        "files_own",
+        "files_read",
+        "files_write",
         "resource",
         "log",
         "locale",
@@ -198,6 +202,7 @@ def page_root_ok(host, a):
     return (
         root is None
         or root == "data"
+        or m.picked(host, root) is not None  # It looks by itself whether this plugin may.
         or root in set(m.roots(host.HOME, None, host.pref("file_roots", []))) - {"home", "media"}
     )
 

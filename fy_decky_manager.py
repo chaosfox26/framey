@@ -65,10 +65,7 @@ class Manager:
         self.calls = set()
         self.enabled, self.error, self.blocked = False, None, False
         try:
-            rules.owned_folder(Path(host.HOME))
-            for parent in reversed((self.path.parent, *self.path.parent.parents)):
-                if os.path.lexists(parent):
-                    rules.need(stat.S_ISDIR(parent.lstat().st_mode), "state_parent_alias")
+            self.check_place()
             self.data = rules.read_state(self.path)
         except (OSError, rules.RuntimeError) as error:
             self.data, self.blocked = rules.empty_state(), True
@@ -128,6 +125,27 @@ class Manager:
             phase=self.phase,
             error=dict(self.error) if self.error else None,
         )
+
+    def check_place(self):
+        rules.owned_folder(Path(self.host().HOME))
+        for parent in reversed((self.path.parent, *self.path.parent.parents)):
+            if os.path.lexists(parent):
+                rules.need(stat.S_ISDIR(parent.lstat().st_mode), "state_parent_alias")
+
+    def begin_again(self):
+        """Somebody turns Decky support on although its file was damaged: put that aside and begin empty."""
+        try:
+            self.check_place()
+            # An alias or an unreadable file stays as it is.
+            rules.read_file(self.path, rules.STATE_MAX)
+            try:
+                data = rules.read_state(self.path)
+            except rules.RuntimeError:
+                os.replace(self.path, self.path.with_name(self.path.name + ".damaged"))
+                data = rules.empty_state()
+        except (OSError, rules.RuntimeError):
+            return
+        self.data, self.blocked, self.error = data, False, None
 
     def save(self):
         rules.need(not self.blocked, "state_unreadable")
@@ -320,6 +338,8 @@ class Manager:
                 self.error = self.detail(cleanup)
 
     async def enable(self, *, download):
+        if self.blocked and download:
+            self.begin_again()
         ticket = generation = self.data["generation"]
         async with self.installing:
             if self.enabled:

@@ -232,24 +232,25 @@ test("dialog containers preserve native refs styles and disabled secondary butto
 	expect(await page.evaluate(() => window.events)).toEqual([]);
 });
 
-// Unsupported host contexts fail before opening anything, and repeated modal creation has a fixed ownership bound.
+// A parent outside the page fails before opening anything, wishes are only noted, and repeated modal creation has a fixed ownership bound.
 test("dialog contexts fail explicitly and disposal closes bounded nested handles without callbacks", async ({
 	page,
 }) => {
 	const realm = await prepare(
 		page,
 		prefix +
-			`owner.failures=[];function open(){for(const attempt of [()=>DFL.showModal(h(DFL.ConfirmModal),window.parent),()=>DFL.showModal(h(DFL.ConfirmModal),undefined,{browserContext:{}}),()=>DFL.showModal(h(DFL.ConfirmModal),undefined,{bForcePopOut:true}),()=>DFL.showModal(h(DFL.ConfirmModal),undefined,{fnOnClose:()=>{}})]){try{attempt();}catch(e){owner.failures.push(e.message);}}for(let i=0;i<9;i++){try{const result=DFL.showModal(h(DFL.ConfirmModal,{strTitle:'Bounded '+i,onCancel:()=>owner.events.push('cancel'),closeModal:()=>owner.events.push('close')}));result.ClosedPromise.then(()=>owner.closedCount++);}catch(e){owner.failures.push(e.message);}}}export default()=>({content:h('button',{onClick:open},'Open bounded'),onDismount(){owner.dismounts++;}});`,
+			`owner.failures=[];owner.told=0;function open(){for(const attempt of [()=>DFL.showModal(h(DFL.ConfirmModal),window.parent),()=>DFL.showModal(h(DFL.ConfirmModal),undefined,{browserContext:{},bForcePopOut:true,popupWidth:900,fnOnClose:()=>owner.told++}).Close()]){try{attempt();}catch(e){owner.failures.push(e.message);}}for(let i=0;i<9;i++){try{const result=DFL.showModal(h(DFL.ConfirmModal,{strTitle:'Bounded '+i,onCancel:()=>owner.events.push('cancel'),closeModal:()=>owner.events.push('close')}));result.ClosedPromise.then(()=>owner.closedCount++);}catch(e){owner.failures.push(e.message);}}}export default()=>({content:h('button',{onClick:open},'Open bounded'),onDismount(){owner.dismounts++;}});`,
 	);
 	await realm.getByRole("button", { name: "Open bounded" }).click();
 	expect((await page.evaluate(() => window.host.status())).dialogCount).toBe(8);
-	expect(await page.evaluate(() => window.failures.length)).toBe(5);
+	expect(await page.evaluate(() => window.failures.length)).toBe(2);
+	expect(await page.evaluate(() => window.told)).toBe(1);
 	expect((await page.evaluate(() => window.host.status())).unsupported).toEqual(
 		expect.arrayContaining([
 			"dialogs.externalParent",
 			"dialogs.browserContext",
 			"dialogs.bForcePopOut",
-			"dialogs.fnOnClose",
+			"dialogs.popupWidth",
 			"dialogs.limit",
 		]),
 	);

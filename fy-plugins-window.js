@@ -62,6 +62,7 @@
 			if (checked.state === "current") return [T("m.current"), GREY];
 			return [m.version ? T("w.version", { v: m.version }) : T("w.on"), GREY];
 		};
+		const isPinned = m => (page.data.st.pinned || []).includes(m.id);
 		/* Every value Framey holds, one per line, for a bug report or a curious person. */
 		const lines = (value, path = "") =>
 			value && typeof value === "object" && Object.keys(value).length
@@ -78,28 +79,39 @@
 			const { RING, dress } = privateApi.pictures;
 			const e = document.createElement("span");
 			e.setAttribute("aria-hidden", "true");
-			e.textContent = String(m.name || m.id)
-				.slice(0, 1)
-				.toUpperCase();
+			e.textContent = privateApi.tools.signs(String(m.name || m.id))[0].toUpperCase();
 			e.style.background = m.enabled ? RING[place % RING.length] : "#33334a";
 			if (!m.enabled) e.style.color = "#a9a9bd";
 			return dress(e, { id: m.id, version: m.version, icon: m.icon, off: !m.enabled });
 		};
+		/* All names a plugin can be found by here. */
+		const names = m => [m.name, m.maker_name, m.id];
+		/* The plugins for these words, best first. What has them letter for letter stands first, as it always did. */
+		/* Until fy-search.js is here, or if it is damaged, there is only that. */
+		const find = term => {
+			const same = mods.filter(m => names(m).join(" ").toLocaleLowerCase().includes(term));
+			if (!term || !privateApi.seek) return { found: same, close: false };
+			const { rows, close } = privateApi.seek(mods, m => [names(m), ""])(term);
+			return { found: [...new Set([...same, ...rows])], close };
+		};
+		let asked = false;
 		const list = () => {
 			const field = document.createElement("input");
 			const update = Object.values(page.checked).some(x => obj(x).state === "update");
 			const paint = typed => {
 				const term = query.trim().toLocaleLowerCase();
-				const found = mods.filter(m => [m.name, m.id].join(" ").toLocaleLowerCase().includes(term));
+				const { found, close } = find(term);
 				const notes = [
 					page.data.st.safe && col(WARN, T("w.safe")),
 					dmg(k, page.data.ss, page.back),
 					tools.skipped() > 0 && col(WARN, T("m.dropped", { count: tools.skipped() })),
 				];
 				const results = [
+					close && col(GREY, T("w.did_you_mean")),
 					...found.map((m, place) => {
 						const [text, color] = state(m);
-						return row(m.name || m.id, text, () => open(m.id), {
+						const said = isPinned(m) ? T("w.pinned") + " · " + text : text;
+						return row(m.name || m.id, said, () => open(m.id), {
 							color,
 							mark: tile(m, place),
 							extra: toggle(m, T("w.switch", { name: m.name })),
@@ -124,10 +136,21 @@
 				);
 				tools.shown();
 			};
+			/* The search that forgives is fetched once, when somebody is about to type. */
+			const bring = () => {
+				if (asked || privateApi.seek) return;
+				asked = true;
+				Promise.resolve(privateApi.call("asset", { name: "search" })).then(
+					() => privateApi.seek && field.isConnected && query.trim() && paint(true),
+					() => (asked = false),
+				);
+			};
 			field.placeholder = T("w.search");
 			field.value = query;
+			field.onfocus = bring;
 			field.oninput = () => {
 				const at = field.selectionStart;
+				bring();
 				query = field.value;
 				paint(true);
 				if (document.activeElement === field) return;
@@ -135,6 +158,7 @@
 				field.setSelectionRange(at, at);
 			};
 			paint();
+			if (query.trim()) bring();
 		};
 		const open = id => {
 			selected = id;
@@ -227,21 +251,32 @@
 				frozen = !!obj(st.frozen)[m.id],
 				hidden = st.hidden.includes(m.id),
 				at = mods.indexOf(m),
+				pinned = isPinned(m),
+				/* Pinned ones move among themselves, and so do the others. */
+				group = mods.filter(x => isPinned(x) === pinned),
+				step = group.indexOf(m),
 				last = page.last && page.last.id === m.id ? obj(page.last.result) : {},
 				chip = (window.FY_RUNTIME || {}).platform;
 			const helpers = (Array.isArray(m.companions) ? m.companions : []).filter(
 				c => c && typeof c.name === "string" && (!c.platform || !chip || c.platform === chip),
 			);
 			const again = () => options(m);
+			const top = !pinned && group.length < mods.length ? "w.first_unpinned" : "w.first",
+				bottom = pinned && group.length < mods.length ? "w.last_pinned" : "w.last";
 			/* At the end of the list the row stays, so one press too many cannot land on the opposite one. */
 			const move = (label, delta, end) =>
-				row(label, end ? T(delta < 0 ? "w.first" : "w.last") : "", () =>
+				row(label, end ? T(delta < 0 ? top : bottom) : "", () =>
 					end ? undefined : quick("mod_order", { id: m.id, delta }),
 				);
-			const own = st.sort !== "name" && mods.length > 1;
+			const own = (pinned || st.sort !== "name") && group.length > 1;
 			const rows = [
 				last.error && col(BAD, String(last.error)),
-				own && col(GREY, T("w.place", { n: at + 1, count: mods.length })),
+				(own || pinned) && col(GREY, T("w.place", { n: at + 1, count: mods.length })),
+				row(
+					T(pinned ? "m.unpin" : "m.pin"),
+					T(pinned ? "w.unpin_sub" : hidden ? "w.pin_hidden_sub" : "w.pin_sub"),
+					() => quick("mod_order", { id: m.id, pinned: !pinned }),
+				),
 				row(T(hidden ? "m.show" : "m.hide"), T(hidden ? "w.show_sub" : "w.hide_sub"), () =>
 					quick("mod_hide", { id: m.id, hidden: !hidden }),
 				),
@@ -249,8 +284,8 @@
 					quick("mod_freeze", { id: m.id, frozen: !frozen }),
 				),
 				messages(m),
-				own && move(T("m.up"), -1, at === 0),
-				own && move(T("m.down"), 1, at === mods.length - 1),
+				own && move(T("m.up"), -1, step === 0),
+				own && move(T("m.down"), 1, step === group.length - 1),
 				row(T("m.repair"), T("w.repair_sub"), () => repairAsk(m)),
 				upkeep && row(T("w.upkeep"), T("w.upkeep_sub"), () => upkeep.details(m)),
 				...helpers.map(c => row(T("m.comp_btn", { name: c.name }), "", () => companion(m, c))),

@@ -300,12 +300,8 @@ class DeckyCatalogFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.fetcher.calls), 2)
         self.assertEqual(self.archives.calls, [])
 
-    async def test_testing_source_requires_developer_mode_and_uses_a_separate_cache(self):
+    async def test_testing_source_needs_no_developer_mode_and_uses_a_separate_cache(self):
         stable = await self.catalog.list()
-        denied = await self.catalog.list({"source": "decky_testing"})
-        self.assertEqual(denied.get("code"), "dev_off")
-        self.assertEqual(len(self.fetcher.calls), 1)
-        self.host.state["prefs"]["dev"]["enabled"] = True
         self.fetcher.routes[TESTING_URL] = [upstream_plugin(9, "Testing Module", "Preview catalog", ["preview"], "2026-09-01T00:00:00Z")]
         testing = await self.catalog.list({"source": "decky_testing"})
         self.assertEqual(self.ids(testing), ["decky-9"])

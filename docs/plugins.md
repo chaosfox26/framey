@@ -155,6 +155,7 @@ const api = Framey.register({
 | `api.global.mount(id, opts)` | Elements in the corner, overlay or top bar zones. |
 | `api.target(name)` | Injected CSS or JavaScript, see [Injection targets](#injection-targets). |
 | `api.pickFile(opts?)`, `api.pickFolder(opts?)` | File and folder chooser. |
+| `api.files` | Files and folders anywhere, once the person picked them, see [Files and folders anywhere](#files-and-folders-anywhere). |
 | `api.log(level, msg)` | Writes to the loader log (`debug`, `info`, `warning`, `error`). At most 5 lines per second. |
 
 Keep diagnostic messages short and specific. Do not log credentials, tokens, full URLs, personal identifiers or private paths; raw exception text and plugin payloads can contain these details. Use a fixed description of the failed operation unless you have explicitly sanitized the data. Logs are not automatically suitable for a public issue. Contain callback failures so other listeners and cleanup can continue, and use bounded diagnostics rather than repeated popups.
@@ -178,8 +179,8 @@ The page has no storage API. Keep saved state in the backend (`framey_api.settin
 The backend calls `framey_api.events.emit(name, payload)`. The page receives it with `api.events.on(name, (payload, info) => ...)`. `info` is `{name, dropped, open, tab}`; `dropped` counts events lost since the last delivery. `on` and `once` return a function that unsubscribes.
 
 - Names match `[A-Za-z0-9_.-]{1,40}`, and `Status` and `status` are two different names. A name with a slash or a space never arrives. Payloads are JSON of at most 768 KiB, as large as an answer to a call.
-- An event that is not sent says why, once for each name, in your plugin's log. `emit` then returns `False`; it never raises. Listening for a name that can never arrive also puts a line there, once for each name.
-- Up to 100 events a second are sent on. What comes faster waits and arrives in order: up to 500 events, or 2 MB. Only what comes beyond that is dropped and counted, and your plugin's log says so once.
+- An event that is not sent says why in your plugin's log: a wrong name or wrong data once for each name. `emit` then returns `False`; it never raises. Listening for a name that can never arrive also puts a line there, once for each name.
+- Up to 100 events and 1 MB a second are sent on. What comes faster waits and arrives in order: up to 500 events, or 2 MB. Only what comes beyond that is dropped and counted. A line in your plugin's log then says how many and names the first, about a second later and at most once a minute. What was dropped after that line is in the next one, or in one written when the plugin ends.
 - While no page is open, nobody hears events, and none is kept for later. Let a page ask for the present state when it opens.
 - A page holds at most 64 subscriptions.
 - Only events from your own backend reach `api.events`. Loader events (update results, progress) are never delivered to plugins.
@@ -251,9 +252,43 @@ The roots offered to a page are your plugin's data folder (named `data`) and the
 
 If no root is available the chooser says so. `exts` limits files to the listed extensions (up to 16). `file_roots` takes up to 8 absolute folders under `/home/`, `/run/media/` or `/mnt/`; the home folder itself cannot be a root, but folders inside it can.
 
+### Files and folders anywhere
+
+`api.files.choose` lets the person look through their own files and pick. **What they press is what your plugin may use from then on.** There is no second question, and choosing the same folder again gives the same entry.
+
+```js
+const got = await api.files.choose({ folder: true, write: true });
+if (got) {
+  const [music] = got; // { root: "picked-…", path: "", name: "Music" }
+  const { entries } = await api.files.list(music.root, "", { exts: ["mp3"] });
+  await api.files.write(music.root, "playlist.txt", entries.map(x => x.name).join("\n"));
+}
+```
+
+| Option | Meaning |
+|---|---|
+| `folder` | `true` for a folder. Without it, a file |
+| `several` | `true` for several files of one folder, up to 200 |
+| `write` | `true` if you want to change it. The page says so while the person chooses |
+| `types` | Only files whose names end so: `["png", "jpg"]`, up to 64. The person can show the others |
+| `hidden` | `true` shows hidden files at once |
+| `start` | The `root` of an earlier pick. Without it, the folder used last |
+
+- It resolves to a list, or to `null` when the person left. It is refused with `not_shown` when your page is not on the screen, with `replaced` when you ask again meanwhile, and with `busy` while another plugin's question is on the screen.
+- Ask when somebody presses your button. For one second after the person left, asking again gives `null` at once, so that nobody is kept on that page.
+- The part of your plugin that runs inside Steam (`"steam"` in `plugin.json`) can ask too. Framey's window comes up with the question and goes away afterwards. That needs a press in Steam just before. Without one it happens only while no game is in front, and only once; then you get `not_shown` until the person has pressed or picked something.
+- `api.files.kept()` gives what your plugin has: `[{root, name, write, here, files?}]`. `here: false` means not there now, for example a card that is out, or another card with the same name. The entry works again when it is back.
+- `api.files.list(root, path, {hidden, dirs_only, exts, limit})` answers like `fy.list_dir`. `limit` is 500 if you do not say, and at most 10,000.
+- `api.files.read(root, path, {from, max_bytes})` gives `{text}` or `{b64}` with `{bytes, size, truncated}`, up to 512 KiB at a time. Go on with `from` plus `bytes`. Pictures, sound and films go through [`api.resource`](#media) with the same `root`.
+- `api.files.write(root, path, text)` or `(root, path, {b64})` writes the whole file: the old one or the new one, never half. Its folder must be there. One message holds 256 KiB.
+- For a picked file, `path` is its name. Files beside it stay closed.
+- Refusals have a `code`: `not_picked` (also after it was taken back), `not_there`, `only_read`, `system`, `private`, `denied` (also for a file that the person made read-only), `bad_path`, `not_file`, `not_dir`, `no_room`, `not_written` (the file is as it was), `bad_data`, and `too_large` for a message over 256 KiB. `not_saved` means that Framey could not keep the pick, so there is none.
+
+You never learn where the folder lies. Your `backend.py` does, with `await fy.picked()`. What belongs to the system can be picked for reading only, and the whole home folder too. Keys, browser profiles, Steam's sign-in files and Framey's own files stay closed, also inside a picked folder. The person takes a pick back on your plugin's page, under More.
+
 ### Media
 
-`api.resource("data" | "runtime", "sub/file.png", ttl?)` resolves to a URL for `<img>`, `<audio>` or `<video>`. Only these types are served: png, jpg, jpeg, webp, gif, svg, mp3, ogg, wav, mp4, webm, json and txt. The path is relative and may not contain `..`.
+`api.resource("data" | "runtime" | root, "sub/file.png", ttl?)`, where `root` is one [the person picked](#files-and-folders-anywhere), resolves to a URL for `<img>`, `<audio>` or `<video>`. Only these types are served: png, jpg, jpeg, webp, gif, svg, mp3, ogg, wav, mp4, webm, json and txt. The path is relative and may not contain `..`.
 
 - Page calls return files up to 1 MiB (1,048,576 bytes) inline as a `data:` URL. A backend's `fy.resource_url` returns the inline form only up to 589,440 bytes, because its reply is capped at 768 KiB (786,432 bytes) and base64 adds a third; larger files get a token URL.
 - Larger files are served by the loader on `127.0.0.1` under a token. The token lasts `ttl` seconds (default 600, at most 3600); call `api.revoke(url)` to end it early. Asking again for the same file gives the same URL and restarts its time.
@@ -597,6 +632,7 @@ Optional functions in `backend.py`. A hook receives its argument only if it decl
 | `fy.events.emit(name, payload)` | Sends an event to the page (see [Events](#events)). Returns `False` when dropped. |
 | `await fy.fetch(url, method=, headers=, body=, timeout=, max_bytes=, dest=)` | Same rules as the page, plus `dest="data:<name>"` or `dest="runtime:<name>"` to save the body to a file (up to 20 MB per file, 64 MB per destination folder). Raises `FrameyApiError(code, message)`. |
 | `await fy.resource_url(root, path, ttl=)`, `await fy.resource_revoke(url)` | URLs for files under `data`, `config` or `runtime`. |
+| `await fy.picked()` | What the person picked for this plugin: `[{root, path, name, write, here, files?}]`. `path` is the real one, for `open()`. |
 | `await fy.list_dir(root, path="", hidden=, dirs_only=, exts=)` | Lists a folder under `data`, `config`, `media` (`/run/media/<user>`) or a `file_roots` folder. The reply's top-level `roots` is a list of `{id, label}` and does not show `media`; `media` can still be listed by name. |
 | `await fy.steam_notify(title, body="")` | A message shown by Steam, also while Framey is closed, see [Messages in Steam](#messages-in-steam). Raises `FrameyApiError(code, message)`. |
 | `fy.companion(name)` | Path of an installed companion, see [Companions](#companions). |
@@ -771,7 +807,7 @@ Framey is failure containment, not a security sandbox. Treat any installed plugi
 - Backends get no privileges (`no_new_privs`) and a limited environment, but are not isolated from the user's files. They run with the same user ID and have no seccomp, landlock or bwrap restriction. A child process that calls `setsid` escapes the process-group kill.
 - Page code of all plugins shares one JavaScript realm with the loader's page code. Framey keeps tokens in closures and freezes plugin objects, which stops accidents, not a hostile plugin. The `trusted_input` gate is not a security boundary.
 - The loader runs `sudo` only for a `privileged.helper` under `/etc/` of a package that was verified against the root-owned `allowed_signers` file. Ordinary plugins never get `sudo`.
-- Page fetches and downloads refuse non-public addresses and non-HTTPS links, except to a [device at home](#devices-at-home) that the person allowed. Python backends are not held to this: they reach the home network without asking. File access from pages is limited to the plugin's data folder and `file_roots`.
+- Page fetches and downloads refuse non-public addresses and non-HTTPS links, except to a [device at home](#devices-at-home) that the person allowed. Python backends are not held to this: they reach the home network without asking. File access from pages is limited to the plugin's data folder, `file_roots` and [what the person picked](#files-and-folders-anywhere).
 - Plugin injection into `main` and `bar` (see [Injection targets](#injection-targets)) can change Steam's own page.
 - If a plugin gets in the way, turn on **Settings > Advanced > Start without plugins**, press Framey's icon five times within ten seconds for a card that offers the same, or create the empty file `~/.config/framey/safe`: Framey then starts without plugins (safe mode) so you can disable or remove them.
 

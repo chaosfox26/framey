@@ -119,7 +119,7 @@ def answers(fn):
 def read_request(arg, most):
     """Check a page's search, filter and position before any download starts."""
     request = {
-        "query": clean_text(arg.get("query", ""), 120, "search query").casefold(),
+        "query": clean_text(arg.get("query", ""), 120, "search query"),
         "category": arg.get("category", "all"),
         "sort": arg.get("sort", "name"),
         "offset": arg.get("offset", 0),
@@ -143,23 +143,34 @@ def read_request(arg, most):
 
 
 def select_rows(rows, request, words):
-    """Return one page of matching rows and the counts to show with it."""
+    """Return one page of matching rows and the counts to show with it.
+
+    words(row) gives its name, its description, its maker and whatever else is searched. "found" counts the rows by how well they
+    fit, in the order they stand here: see fy_search.
+    """
     query, category = request["query"], request["category"]
     offset, limit = request["offset"], request["limit"]
-    found = [
-        row
-        for row in rows
-        if (category == "all" or row["category"] == category)
-        and all(word in " ".join(words(row)).casefold() for word in query.split())
-    ]
+    found = [row for row in rows if category == "all" or row["category"] == category]
     if request["sort"] == "updated":
         found.sort(key=lambda x: (x["updated"], x["name"].casefold()), reverse=True)
     elif request["sort"] == "relevance" and query:
-        found.sort(key=lambda x: (query not in x["name"].casefold(), x["name"].casefold(), x["id"]))
+        whole = query.casefold()
+        found.sort(key=lambda x: (whole not in x["name"].casefold(), x["name"].casefold(), x["id"]))
     else:
         found.sort(key=lambda x: (x["name"].casefold(), x["id"]))
+
+    def texts(row):
+        name, story, maker, *more = words(row)
+        return (name, *more), story, maker
+
+    fits = [len(found), 0, 0]
+    if query:
+        import fy_search  # Here, because the part with administrator rights has this file and never searches.
+
+        found, fits = fy_search.seek(found, query, texts)
     return found[offset : offset + limit], {
         "total": len(found),
+        "found": fits,
         "offset": offset,
         "limit": limit,
         "categories": sorted({row["category"] for row in rows}),

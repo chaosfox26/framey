@@ -107,6 +107,61 @@ def manifest(host, d):
     return m
 
 
+def _given_names(host):
+    """The names that the person gave. None without the part that checks them, or without readable settings."""
+    try:
+        return host.settings()["modules"]["names"] if host.use("fy_state") else {}
+    except Exception:
+        return {}
+
+
+def own_names(host, metas=None):
+    """{id: name} for the plugins that the person gave a name of their own, as it is shown. For what names a plugin on
+    this headset. `manifest` gives the maker's name, and so logs, reports, the Store and the plugin itself have that."""
+    if not _given_names(host):
+        return {}
+    rows = [(m["id"], m.get("name")) for m in metas or host.manifests()]
+    return host.use("fy_state").shown_names(rows, host.settings())
+
+
+def maker_name(meta):
+    return meta.get("name") or meta["id"]
+
+
+def shown_name(host, meta):
+    return own_names(host).get(meta["id"]) or maker_name(meta)
+
+
+def trusted_name(host, meta):
+    """For questions about trust, rights and installing: the maker's name first, so no plugin hides behind another.
+    One that calls itself what the person calls another plugin has its id beside it."""
+    if not _given_names(host):
+        return maker_name(meta)
+    row = (meta["id"], meta.get("name"))
+    said = host.use("fy_state").trusted_names([row], host.settings())
+    return said.get(meta["id"]) or maker_name(meta)
+
+
+OWN_FIELDS = ("own_name", "maker_name")  # Only Framey says these, never a plugin.json.
+
+
+def list_row(host, meta, own):
+    """A plugin as Framey's window lists it. `own` is what own_names gave. Only a plugin with a name of the person's own
+    has the fields that say so, and who made it."""
+    row = {k: v for k, v in meta.items() if k not in OWN_FIELDS}
+    if meta["id"] not in own:
+        return row
+    author, source = meta.get("author"), meta.get("source")
+    project = host.gh(source) if isinstance(source, str) else None
+    return {
+        **row,
+        "name": own[meta["id"]],
+        "own_name": _given_names(host)[meta["id"]],
+        "maker_name": maker_name(meta),
+        "maker": author if isinstance(author, str) and author else project[0] if project else "",
+    }
+
+
 def for_1_0(host, meta):
     """Whether this plugin was made for Framey 1.0. `manifest` has asked fy_old_plugins, which owns the rule."""
     return bool(meta) and meta.get("_framey_1_0") is True

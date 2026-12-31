@@ -75,7 +75,9 @@
 		if (plugin && typeof plugin === "object") {
 			const metadata = {};
 			for (const key of ["name", "version"]) {
-				if (typeof plugin[key] === "string") metadata[key] = plugin[key].slice(0, 120);
+				/* A report leaves the headset, so it has the maker's name, never the person's own one. */
+				const value = (key === "name" && plugin.maker_name) || plugin[key];
+				if (typeof value === "string") metadata[key] = value.slice(0, 120);
 			}
 			if (Object.keys(metadata).length) {
 				metadata.source = ["decky_stable", "decky_testing", "framey", "local"].includes(plugin.source)

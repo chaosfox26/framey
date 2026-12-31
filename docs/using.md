@@ -27,16 +27,24 @@ Each plugin has a switch to turn it on or off. Pick a plugin to see its card, wh
 | Won't work on this headset | It needs something this headset does not have. The card says what. |
 | Not checked on Frame | Its maker did not say what it needs. |
 
-**More** (the dots) has the rest:
+**Pin to the top** puts the plugins you use most first, in the list and in the launcher, whatever order you chose for the others. Pick the plugin, then **More** (the dots), then **Pin to the top**; there is a small pin on its picture then. **Unpin** is in the same place and puts it back where it was. Several pinned plugins stand in the order you pinned them, and **More tools** can move them. A hidden plugin can be pinned too: it comes first in the list and stays hidden from the launcher. A plugin you remove keeps its pin if you keep its settings.
+
+**More** (the dots) has the rest, always in this order:
 
 | Button | What it does |
 |---|---|
 | Update | Gets the newest version. |
 | Restart | Stops and starts just this plugin. Try it first when something is odd. |
 | More tools | Versions, order, hiding, freezing and repair. |
-| Go back a version | Undoes the last update. It takes the place of **More tools** while the older version is still kept. |
+| Go back a version | Undoes the last update. It takes the place of **More tools** while the older version is still kept. **More tools** is then the picture with the sliders at the top. |
+| Pin to the top | Puts this plugin first. |
+| Rename | Gives it a name of your own. |
+| How did it go? | Tells its maker, or our list, whether it works for you. Framey writes the report, you read it first, and [nothing is sent by itself](get-listed.md#let-framey-write-it). |
+| Devices at home | The devices in your home network that this plugin may use, and a way to take that back. It is here for a plugin that asks for them. |
 | Messages in Steam | Turns off the messages this plugin shows while Framey is closed. The switch is here once the plugin has sent one, and always in **More tools** under **More options**. |
-| Remove | Takes it off. Its settings are kept unless you also choose **Delete its settings too**. A plugin can tidy up after itself only while it is on. If it had something to tidy up and could not, Framey says so. |
+| Remove | Takes it off. Its settings are kept unless you also choose **Delete its settings too**. A plugin can tidy up after itself only while it is on. If it had something to tidy up and could not, Framey says so. The plugin's page in the Store has this button too. |
+
+**A name of your own.** Press the dots and then **Rename**. Type the name you like and press **Save**. **Maker's name** takes it back with one press, and so does an empty name. Your name then stands in the list, on the plugin's card and page, in its messages and in updates, and the dots still show what its maker calls it. When Framey asks whether you trust a plugin, the maker's name comes first and yours beside it. The Store, reports and logs only use the maker's. If two plugins would have the same name, the second shows its maker's name too. A plugin you remove keeps your name for it if you keep its settings.
 
 **Administrator rights.** A few plugins can do more with them, for example Battery Limit, which pauses the charging. The switch for that is on the plugin's card and above its page. It is off at first, and the orange words beside it say what the plugin does with it: it can change the system. Some plugins from the Decky Store have the switch too, and with it on they can do everything on this headset. Turn it off, and that stops at once. The first time, Framey needs your password: open the newest Framey App on your computer once and press **Install / Update**. Then the switch goes on by itself, and you are not asked again.
 
@@ -80,18 +88,36 @@ Good to know:
 - The list comes from this project on GitHub and is refreshed when it is more than a day old. **Saved list** means you are seeing an older copy: press **Refresh** before installing. If the newest list cannot be read, you can install from the older copy for 30 days; the plugin itself still needs a connection. If **Refresh** cannot reach the list, the first Store page says **No connection**. You can still look at the plugins; installing has to wait until it is back.
 - If GitHub refuses, or asks Framey to slow down, the Store waits before it asks again: 15 minutes, or as long as GitHub says, up to 7 days. **Refresh** cannot shorten that.
 - A card shows the plugin's picture when it has one, and who made it. Pictures are loaded only for the cards you are looking at, and kept on the headset, 24 MB at most. In the Decky Store, open a plugin and press its picture to see it large.
+- A plugin's page says when it last changed. **No longer looked after** means that its maker has closed the project on GitHub. It may simply be finished, or have moved, and you can still install it. An old date alone never means that. For a plugin from Framey's own list, its page under Plugins says so too. For Decky's plugins Framey recognises the project by the maker's and the plugin's name. Whenever it cannot be sure, it says nothing, for example when the maker has another project with that name that goes on.
+- An installed plugin has **Remove** on its page in the Store as well, in the Decky Store too. It asks the same question as under **Plugins**, and then you are back on that page, where you can install it again. Only Fan Control comes back through the Framey app on your computer; the question says so.
 - Being listed is not a safety check. It means the plugin is pinned to one exact copy, so what you install is what was listed.
 - Hello and Starter are examples for people making plugins.
 - **Fan Control** is part of Framey, but the Store cannot install it. It controls cooling and needs the headset's password once, so the [Framey App](https://github.com/chaosfox26/framey-app) installs it, from a signed release.
-- A plugin from the Store is updated from the Store's list, not from its project. **Versions** and **Repair** do not apply to it.
+- A plugin from the Store is updated from the list it came from, not from its project, whatever list the full Store shows at the moment. **Versions** and **Repair** do not apply to it.
 - A plugin is called tested on a Steam Frame only when somebody recorded a test of that exact version. Today there are no such records.
-- **Search > More filters** opens the full Store, with categories, sorting and other lists. **All details** opens it too. Pick the plugin there to see its permissions and tags. A list from a custom address can be made by anyone, and Framey does not check what is on it.
+- **Search** forgives. Capitals, accents, spaces, dashes and points do not matter: `css loader`, `CSSLoader` and `css-loader` find the same. The words can stand in any order, and the beginning of a word is enough. One typing mistake in a word of five letters or more is fine, and two in one of nine or more. In the Store a maker's name finds their plugins too, if it is spelled right. What fits exactly stands first. If there is only something similar, the page says **Nothing here is called exactly that. Did you mean:** above it. Every search for plugins follows these rules: on the first Store page, in the full Store with all its lists, and for your own plugins in Plugin tools.
+- **Search > More filters** opens the full Store, with categories, sorting and other lists. **All details** opens it too. Pick the plugin there to see its permissions and tags.
 
-For plugins made for Decky Loader, see [Decky plugins](decky.md).
+### Another list
+
+The full Store can show another list than Framey's own. Open it with **Search > More filters**, then press **Filters**:
+
+- **The test list:** choose **Source > Testing**. It also has plugins that are not finished yet, and they may not work. You do not need developer mode.
+- **A list of your own:** press **Custom catalog URL**, type its address and press **Apply source**. The address has to begin with `https://` and be open to everybody on the internet. Anyone can make such a list, and Framey does not check what is on it. It cannot offer a plugin that has the ID or the name of one on Framey's own list, such as Battery Limit or Fan Control.
+
+Your choice stays after a restart, and the title says which list you see, for example **Store: Testing**. To go back, press **Back to Framey's own list**. It stands on the list's own page, and under **Filters**. Where there is little room it says only **Framey's list**. If an address does not answer or has no plugin list, the page says so. The first Store page always shows Framey's own list, whatever you choose here.
+
+**A plugin stays with its list.** Framey remembers which list each plugin came from and updates it only from there, so no other list can replace it. Under **Plugins**, the plugin's card names the list when it is not Framey's own. A plugin that you installed with an older Framey counts as one from Framey's own list; if it came from another one, remove it and install it again from there. If a list cannot be reached, its plugins stay as they are, and all others are updated as usual. To take a plugin from another list, open its page there, press **Remove** and install it from there.
+
+Framey gives administrator rights only to plugins on its own list and on Decky's ordinary one, not to those from anybody else's list.
+
+For plugins made for Decky Loader, see [Decky plugins](decky.md). The Decky Store has [the same choice of lists](decky.md#another-list-of-decky-plugins).
 
 ## Updates
 
 **Plugins.** Press **Check for updates** at the bottom of the Plugins tab, then **Update 3**, or however many there are: one press updates all of them, wherever they came from. If one cannot be updated, the others still are, and the page says which one and why. Framey unpacks and checks the new version before it touches the old one. If the new one will not start, the old one is put back.
+
+When Steam shows an error and Framey names a plugin for it, the card in Steam can bring the update too, see [When something goes wrong](#when-something-goes-wrong). For that, Framey looks once for a newer version of that plugin, unless you turned the daily look off. A frozen plugin stays as it is.
 
 **Framey.** Go to **Settings > Updates**. The new version is tried before it replaces yours, then Framey restarts. Your Framey from before is kept, so you can go back to it. To read what is new, open **Versions and notes** there. To undo an update, choose **Roll back** on that page. If no copy of a newer version is kept, the page offers **Use Framey 1.0.1**, the version from before the new Framey. Your plugins and settings stay. Plugins made for the new Framey do not work there, nor does the page of the new Fan Control, so choose Stock in Fan Control first. Only the Framey App brings the new Framey back.
 
@@ -129,7 +155,7 @@ This is about Framey only. **Plugin test versions**, below it on the same page, 
 | Advanced > Start without plugins | See [When something goes wrong](#when-something-goes-wrong). |
 | Advanced > Developer mode | More tools for people who make plugins. While it is on, **Developer tools** is right under it. It also lets every plugin use simple web links (http), where others on the way can read or change what comes through, and opens the Steam pages listed in its file to them. You do not need it to make a plugin. |
 | Advanced > More settings | News about updates, and what the two switches do. |
-| Help | Write a problem report, or see Framey's status. |
+| Help | Write a problem report, see Framey's status, or read and copy the **Logs**: what Framey and each plugin wrote down. |
 
 **Upkeep** shows one of these for each plugin: Archived, Unmaintained (declared), Recent activity, No recent activity, or Unknown. It is information only. An old project is not necessarily an abandoned one, and Framey never blocks a plugin because of it.
 
@@ -137,10 +163,12 @@ This is about Framey only. **Plugin test versions**, below it on the same page, 
 
 | Problem | Try |
 |---|---|
-| A plugin stopped | Open its card, read the message, press **Try again**. |
+| A plugin stopped | Open its card and press **Try again**. **Show the log** there says why it stopped. |
 | A plugin misbehaves after an update | **More > Go back a version**. |
 | Everything is odd | **Settings > Help > Status**, then **Reload modules**. This restarts all plugins. |
 | A card in Steam offers **Repair Framey** | Part of Framey is damaged, and the card says which. **Repair Framey** downloads the newest released Framey, which can be a different version from yours. **Use previous version** goes back to the copy you had, and **Use Framey 1.0.1** to the version from before the new Framey. Your plugins and settings are kept either way. |
+| A card in Steam says **Steam ran into an error** | A plugin may be the cause, and the card names it when Framey can tell. **Update to 2.0.0**, or whichever number is the newest, is there when that plugin has a newer version. It says **Update it** when the maker changed files but not the number. Framey turns the plugin off at once, updates it and turns it on again. If the update fails, or the new version has a question for you, the plugin stays off and the card says why. The same files that were there when Steam broke are not offered again. **Turn off** and **Start without plugins** work without an update. If a plugin cannot be turned off, for example because the storage is full, **Remove it** takes the place of the update. |
+| "Clock is off" when Framey opens | Framey turned that plugin off because of an error in Steam, and its update was not done: it failed, or Framey ended before, for example because the headset was switched off. The message says which, and comes back until you close it or use the plugin's switch. In the Plugins tab, open the plugin: **Turn on** is there, and **More** has **Update** and **Remove**. If the new version had already arrived, Framey turns the plugin on by itself. |
 | Framey does not react | Press its icon five times within ten seconds. A card in Steam then offers **Start without plugins**, because a plugin may be in the way. |
 | Framey opened inside Steam, not in its own window | Framey says why. It tries its own window again by itself, when you press the icon later. |
 | No icon on the bar | Wait a minute. If Steam's bar has changed, the icon moves to a free spot, or Framey opens inside Steam. Either way it says so. Otherwise restart the headset, then read the log, below. |
@@ -156,7 +184,11 @@ touch ~/.config/framey/safe
 systemctl --user restart framey.service
 ```
 
-**The log:**
+**The logs.** **Settings > Help > Logs** shows what Framey and each of your plugins wrote down. A plugin that stopped also has the button **Show the log** on its card. The newest lines come first, mistakes are red and warnings are orange, and **Mistakes only** leaves out the rest. **Copy** takes the lines in the order they were written, with a first line that says which versions you have, so you can paste them for somebody who helps. If copying does not work, the text stands in a field, already selected.
+
+Framey hides the private things it finds: names of home folders, passwords and keys, mail addresses, account numbers, and addresses in your home network. It cannot find everything, so look through the text before you send it. Copying sends nothing.
+
+If the window does not open, this shows Framey's own log over SSH or in a terminal. Nothing is hidden there:
 
 ```sh
 journalctl --user -u framey.service -n 100 --no-pager
@@ -172,12 +204,13 @@ Your settings are in `~/.config/framey/`.
 
 | File | Who writes it | What it is |
 |---|---|---|
-| `settings.json` | Framey | Which plugins are on, their order, your choices |
+| `settings.json` | Framey | Which plugins are on, their order, which are pinned, your choices, and which plugins are still off after an update from the card in Steam |
 | `plugins/<id>/` | The plugin | That plugin's settings |
 | `catalog.json`, `decky-catalog.json` | Framey | Saved store lists |
 | `maint.json` | Framey | Saved upkeep answers |
 | `decky-runtime.json` | Framey | Whether Decky support is on |
 | `loader.json` | You | Extra settings, below |
+| `broke-steam.json` | Framey | Which versions of a plugin were there when Steam showed an error, so that the card does not offer the same files again |
 | `developer` | You, or the switch | If this file exists, developer mode is on. It can be empty. Turned off in the window, a file with something in it is kept as `developer.off`. |
 | `ran-a-minute` | Framey | Shows that the new Framey has worked here, so it never goes back to 1.0.1 by itself |
 | `safe` | You, or the switch | If this file exists, Framey starts without plugins |
@@ -272,7 +305,7 @@ Folders called `~/framey.kept-` and eight more characters are older copies that 
 ## Privacy and safety
 
 - **Plugins are trusted code.** A plugin can read your files and change what Steam shows. Framey keeps a crash in one plugin from stopping the others. That is not a sandbox, and it does not stop a harmful plugin.
-- **Who Framey talks to.** GitHub, for the Store, updates and upkeep checks. Decky's public store, when you open it, and in the daily look for updates while Decky plugins are on and you have one from there. The pictures on Store cards come from the same places: GitHub (`raw.githubusercontent.com`) for Framey's list, and Decky's own file server (`cdn.tzatzikiweeb.moe`) for Decky's. They see your IP address, that Framey asks, and which file was asked for, so also which cards you looked at. Nothing else is sent, and a picture is not asked for again while it is saved on the headset. Framey collects no statistics about you.
+- **Who Framey talks to.** GitHub, for the Store, updates and upkeep checks. Decky's public store, when you open it, and in the daily look for updates while Decky plugins are on and you have one from there. The pictures on Store cards come from the same places: GitHub (`raw.githubusercontent.com`) for Framey's list, and Decky's own file server (`cdn.tzatzikiweeb.moe`) for Decky's. When you open the page of a plugin from Decky's store or from another list, Framey asks GitHub whether its maker has closed the project. That question names the maker or the project. The answer is kept for a day, so within that day the same question is not asked again, unless 60 other makers or projects were asked about meanwhile. Without an answer, Framey asks again when you open such a page at least 15 minutes later, or after a restart. For Framey's own list it never asks. They see your IP address, that Framey asks, and which file was asked for, so also which cards you looked at. Nothing else is sent, and a picture is not asked for again while it is saved on the headset. Framey collects no statistics about you.
 - **Reports and diagnostics** hide the private details Framey recognises. Read them before you share them.
 - **Steam's debug port** (`127.0.0.1:8080`) is how Framey reaches Steam. Framey does not open it.
 

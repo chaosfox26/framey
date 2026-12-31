@@ -57,6 +57,8 @@ class Case(CardCase):
         self.fy.use("fy_targets").get(self.fy)
         self.main = await self.attach("main", SteamPage())
         self.bar = await self.attach("bar", SteamPage())
+        # Framey's scripts are there whenever it asks. Otherwise a test that takes 15 seconds gets a card about damage.
+        self.main.probe = self.bar.probe = "object"
         await self.look()
 
     async def puts_code(self, *pids, page="main", kind="js"):
@@ -392,7 +394,9 @@ class ButtonTests(Case):
                 self.assertTrue(self.card(self.own)["steam"]["over"])
                 self.press(getattr(self, page), "card_done", self.card()["token"])
                 for each in (self.main, self.own):
-                    self.assertTrue(await H.settle(lambda each=each: self.card(each) == {"close": 1}))
+                    self.assertTrue(
+                        await H.settle(lambda each=each: self.card(each) == {"close": 1})
+                    )
                 await self.fy.show_card(None)  # Framey's window loads again.
                 self.assertEqual(self.card(self.own), {"close": 1})
                 await self.look(3)
@@ -558,7 +562,9 @@ class RemovedTests(Case):
         await asyncio.sleep(0.1)
         said = [e[2] for e in page.events()[before:] if e[1] == "notice"]
         for note in [it["note"] for it in said if reads]:
-            page.bind(id=0, gen="g", plugin="_core", method="note_read", arg=note, t=self.fy.CORE_TOK)
+            page.bind(
+                id=0, gen="g", plugin="_core", method="note_read", arg=note, t=self.fy.CORE_TOK
+            )
         await asyncio.sleep(0.05)
         await self.fy.panel(False)
         return said

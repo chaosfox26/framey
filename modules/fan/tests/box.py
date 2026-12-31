@@ -68,7 +68,7 @@ def definitions():
     ]
     acts = [n for n in tree.body if isinstance(n, ast.If) and re.search("--stock|STARTING", ast.unparse(n.test))]
     # All that a request does, from reading it to the last line. The lock is left out.
-    first = next(i for i, n in enumerate(tree.body) if "parse()" in ast.unparse(n) and isinstance(n, ast.Assign))
+    first = next(i for i, n in enumerate(tree.body) if "parse()" in ast.unparse(n) and isinstance(n, ast.Try))
     early = [n for n in acts if n in tree.body[:first]]
     return "\n".join(ast.unparse(ast.Module(body=part, type_ignores=[])) for part in (keep, [*early])) + STEPS + (
         ast.unparse(ast.Module(body=tree.body[first:], type_ignores=[]))
@@ -543,6 +543,35 @@ def app_install(h):
         version=version.read_text().strip() if version.exists() else "",
         path=h.do("systemctl", "is-active", "frame-fan.path").stdout.strip(),
     )
+
+
+def presses_in_a_row(h):
+    """The system part as installed, so that the page's file is followed by systemd itself."""
+    ask_for(COOL)
+    app_install(h)
+    h.settle("ours --run")
+    full = {"points": [[t, 98] for t in (40, 50, 60, 70, 80, 90)]}
+    stock, seen = {"stock": True}, {}
+    for name, choices in {
+        "another profile": (COOLER, full),
+        "a profile after Valve's own": (stock, COOL),
+        "Valve's own after a profile": (COOLER, stock),
+        "three": (COOL, COOLER, full),
+        "back to the first": (COOLER, full, COOLER),
+        "slowly, each during the switch before": (COOL, stock, COOLER),
+    }.items():
+        h.log.clear()
+        h.began = time.monotonic()
+        for choice in choices:
+            ask_for(choice)
+            time.sleep(3.5 if "slowly" in name else 1.2)
+        for _ in range(60):  # Until nothing is being switched any more.
+            time.sleep(0.5)
+            if h.do("systemctl", "is-active", "frame-fan.service").stdout.strip() == "inactive":
+                break
+        applied = json.loads((OURS / "fan/applied.json").read_text())
+        seen[name] = {"right": applied == choices[-1], "applied": applied, "who": controllers(), "low_alone": h.seen()["low_alone"]}
+    return {"seen": seen}
 
 
 def app_moves_on_from_101(h):

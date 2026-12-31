@@ -159,6 +159,61 @@ const createFrameyDeckyControls = function ({
 			p.children ?? p.label,
 		),
 	);
+	/* A button with its words beside it, and not inside a label: a press on the words is no press on the button.
+	 * A plugin may fill them in later, so what it names decides here, and the button stays the same one. */
+	const ButtonItem = R.forwardRef((p, ref) => {
+		let id = "";
+		try {
+			id = R.useId();
+		} catch {
+			// Some bundles ask a control what it draws while nothing is being drawn.
+		}
+		if (!("label" in p) && !("description" in p)) return h(button, { ...p, ref });
+		const beside = p.label && p.children != null,
+			named = p["aria-label"] || p["aria-labelledby"],
+			own = p.id ?? id + "button";
+		// For a screen reader the words beside a button belong to it: it may show only a picture.
+		const words = {};
+		if (id && !named && beside) words["aria-labelledby"] = id + "label " + own;
+		else if (id && !named && p.description && p.children != null) words["aria-labelledby"] = own + " " + id + "about";
+		if (id && p.description && (named || beside || p.children == null)) words["aria-describedby"] = id + "about";
+		return h(
+			"div",
+			{ className: "fy-decky-field" },
+			beside ? h("span", { id: id ? id + "label" : undefined }, p.label) : null,
+			h(button, { ...words, ...p, id: id ? own : p.id, description: undefined, ref }),
+			p.description ? h("small", { id: id ? id + "about" : undefined }, p.description) : null,
+		);
+	});
+	/* Keeps what a person types while the plugin gives no value. A value that is taken away again leaves it empty. */
+	const TextInput = ({ multiline, value, defaultValue, ...p }) => {
+		const given = R.useRef(false);
+		if (value != null) given.current = true;
+		return h(multiline ? "textarea" : "input", {
+			...p,
+			...(given.current ? { value: value ?? "" } : { defaultValue }),
+		});
+	};
+	/* The value of a slider in words, or nothing when it has none. 0.1 + 0.2 is written 0.3. */
+	const inWords = (value, suffix) =>
+		value == null || !Number.isFinite(Number(value)) ? undefined : Number(Number(value).toFixed(6)) + (suffix ?? "");
+	/* A slider with its value before it, which has room for the longest one: nothing moves while somebody drags.
+	 * The value is no `output`: the label around both would then name that and not the slider. */
+	const withValue = (p, slider) => {
+		const text = inWords(p.value, p.valueSuffix),
+			[least, most, step] = [p.min ?? 0, p.max ?? 100, p.step ?? 1].map(Number), // As the browser takes them.
+			room = [most, least, least + step, most - step]
+				.map(value => inWords(value, p.valueSuffix) ?? "")
+				.reduce((longest, words) => (words.length > longest.length ? words : longest));
+		return h(
+			"span",
+			{ className: "fy-decky-slider" },
+			text === undefined
+				? null
+				: h("span", { className: "fy-decky-value", "aria-hidden": true, "data-room": room }, text),
+			h("input", { ...slider, "aria-valuetext": text }),
+		);
+	};
 	const dropdown = p => {
 		const ref = useControl(p); // Up here, because a hook has to run at every drawing, with a label or without.
 		const values = p.rgOptions || p.options || [];
@@ -232,7 +287,7 @@ const createFrameyDeckyControls = function ({
 		Dropdown: dropdown,
 		DropdownItem: dropdown,
 		Button: button,
-		ButtonItem: button,
+		ButtonItem,
 		DialogButton: button,
 		DialogButtonPrimary: button,
 		DialogButtonSecondary: button,
@@ -258,9 +313,11 @@ const createFrameyDeckyControls = function ({
 			label(
 				"TextField",
 				p,
-				h(p.multiline ? "textarea" : "input", {
+				h(TextInput, {
+					multiline: p.multiline,
 					type: p.bIsPassword ? "password" : p.type || "text",
-					value: p.value ?? "",
+					value: p.value,
+					defaultValue: p.defaultValue,
 					disabled: p.disabled,
 					placeholder: p.placeholder,
 					onChange: p.onChange,
@@ -269,20 +326,18 @@ const createFrameyDeckyControls = function ({
 					onKeyDown: p.onKeyDown,
 				}),
 			),
-		SliderField: p =>
-			label(
-				"SliderField",
-				p,
-				h("input", {
-					type: "range",
-					min: p.min,
-					max: p.max,
-					step: p.step,
-					value: p.value,
-					disabled: p.disabled,
-					onChange: event => p.onChange?.(Number(event.target.value)),
-				}),
-			),
+		SliderField: p => {
+			const slider = {
+				type: "range",
+				min: p.min,
+				max: p.max,
+				step: p.step,
+				value: p.value,
+				disabled: p.disabled,
+				onChange: event => p.onChange?.(Number(event.target.value)),
+			};
+			return label("SliderField", p, p.showValue ? withValue(p, slider) : h("input", slider));
+		},
 		// Native timer conversion applies unchanged. Owned timer cleanup deliberately
 		// leaves outstanding/post-disposal waits pending, without retry-triggering rejections.
 		sleep: milliseconds => new realm.Promise(fulfil => realm.setTimeout(fulfil, milliseconds)),

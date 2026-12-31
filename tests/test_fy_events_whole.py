@@ -106,12 +106,28 @@ class OwnEvents(SupCase):
         self.assertLess(sent, 20000)
         got = await Taker(self.sup.events).until(sent)
         self.assertEqual([event["payload"]["i"] for event in got], list(range(sent)))
-        self.assertEqual(sum(event["dropped"] for event in got), 20000 - sent, "the page hears how many are missing")
+        self.assertEqual(
+            sum(event["dropped"] for event in got),
+            20000 - sent,
+            "the page hears how many are missing",
+        )
         (log,) = self.host.HOME.rglob("plugin.log")
         self.assertEqual(log.read_text().count("was not sent"), 1)
+        self.assertIn(" %d events were dropped" % (20000 - sent), log.read_text())
+
+    async def test_a_flood_right_before_the_end_is_still_said(self):
+        self.reg("a", "emit_flood")
+        sent = await self.sup.call("a", "flood", 2000)
+        await self.sup.stop("a", "test")
+        (log,) = self.host.HOME.rglob("plugin.log")
+        self.assertIn(" %d events were dropped" % (2000 - sent), log.read_text())
 
     async def test_the_limits_of_both_sides_are_the_same(self):
         self.assertEqual(fy_sdk.EVENT_MAX, fy_proto.EVENT_MAX)
+        self.assertEqual(
+            (fy_sdk.EVENTS_A_SECOND, fy_sdk.EVENT_BYTES_A_SECOND),
+            (fy_worker.EMIT_RATE, fy_worker.EMIT_BYTES),
+        )
 
     async def test_what_nobody_takes_does_not_fill_the_service(self):
         hub = self.sup.events
@@ -132,7 +148,9 @@ class OutboxTests(unittest.IsolatedAsyncioTestCase):
         self.sent = []
 
     def outbox(self, loop=None):
-        return fy_worker.Outbox(loop, threading.RLock(), lambda data: self.sent.append(fy_proto.decode(data)) or True)
+        return fy_worker.Outbox(
+            loop, threading.RLock(), lambda data: self.sent.append(fy_proto.decode(data)) or True
+        )
 
     def got(self):
         return [one["payload"] for one in self.sent]
@@ -167,7 +185,9 @@ class OutboxTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_threads_may_emit_too(self):
         box = self.outbox(asyncio.get_running_loop())
-        self.assertTrue(await asyncio.to_thread(lambda: all(box.put("e", number) for number in range(6))))
+        self.assertTrue(
+            await asyncio.to_thread(lambda: all(box.put("e", number) for number in range(6)))
+        )
         await asyncio.sleep(1.3)
         self.assertEqual(self.got(), list(range(6)))
 

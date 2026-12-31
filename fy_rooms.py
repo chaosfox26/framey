@@ -10,6 +10,8 @@ import importlib
 import weakref
 from pathlib import Path, PurePosixPath
 
+import fy_plugins
+
 DECKY, FRAMEY = "decky", "framey"
 DAMAGED = "A part of Framey that Decky plugins need is damaged. Repair Framey to get it back."
 # What a damaged file of ours ends in.
@@ -144,7 +146,7 @@ async def question(host, meta, answer=None):
     try:
         if not _kind(host, kind):
             return None
-        plugin = await _look(host, meta["id"], meta["name"], kind)
+        plugin = await _look(host, meta["id"], fy_plugins.trusted_name(host, meta), kind)
         return rooms(host).ask(plugin, answer) if plugin else None
     except BROKEN as problem:
         _damaged(host, problem)

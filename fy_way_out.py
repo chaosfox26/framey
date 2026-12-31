@@ -20,9 +20,11 @@ import json
 import time
 import typing
 
-# False: only count, and log what would have been done. Plugins stay on. True after headset check 2
-# in design/way-out.md has shown that an ordinary start counts nothing, and before the release.
-ACTS = False
+import fy_plugins
+
+# False: only count, and log what would have been done. Plugins stay on. True since a restart of a real
+# headset on 30 December 2026 counted nothing.
+ACTS = True
 TRIES = 3
 GOOD_AFTER = (
     120  # Seconds. SteamOS counts Steam ending within this time too, and resets it after five.
@@ -230,12 +232,13 @@ def decide(host, s):
     if s.bad < TRIES or host.safe():
         return
     if not ACTS:
-        who = ", ".join(suspect(host, s).values()) or "nobody"
+        pid = whom(host, list(s.running))[1]
+        who = pid and fy_plugins.maker_name(host.manifest(host.PLUGINS / pid) or {"id": pid})
         s.bad = 0  # As if it had acted, so the log says it once for each time.
         save(host, s)
         host.log(
             "Steam's page broke %d times in a row. Framey would start without plugins now and name"
-            " %s. It only counts for now, so plugins stay on" % (TRIES, who)
+            " %s. It only counts for now, so plugins stay on" % (TRIES, who or "nobody")
         )
         return
     switches = host.use("fy_switches")
@@ -268,7 +271,8 @@ def suspect(host, s):
 
 
 def name(host, pid):
-    return " ".join(str((host.manifest(host.PLUGINS / pid) or {}).get("name") or pid).split())[:40]
+    meta = host.manifest(host.PLUGINS / pid)
+    return " ".join(str(fy_plugins.shown_name(host, meta) if meta else pid).split())[:40]
 
 
 async def restart(host):

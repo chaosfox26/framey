@@ -189,6 +189,8 @@ class SteamVRReturnsCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.loader = H.Loader()
         self.addAsyncCleanup(self.loader.close)
+        # With nothing to choose from, the button opens the window and not the menu (test_fy_panel_one_tile).
+        self.loader.plugin("a", {"api": 1}, main="")
         fy = self.fy = self.loader.fy
         self.world = World(fy)
         world = self.world

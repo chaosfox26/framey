@@ -429,7 +429,7 @@ class Store(StoreCase):
     async def test_strange_questions_get_no_picture(self):
         await self.catalog.list({"source": "stable"})
         for arg in (None, {}, {"source": "stable"}, {"source": [], "id": "x"}, {"source": "other", "id": "x"},
-                    {"source": "testing", "id": "native-module"}, {"source": "stable", "id": {}}):
+                    {"source": "custom", "id": "native-module"}, {"source": "stable", "id": {}}):
             with self.subTest(arg=arg):
                 self.assertEqual(await self.pictures.picture(arg), {"none": "none"})
         self.assertEqual(self.server.asked, [])

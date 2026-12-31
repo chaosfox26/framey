@@ -4,6 +4,7 @@
  * content while hidden, unmount on page removal/visibility removal/root disposal.
  * A page's `route` is its address in Steam; here the page is opened by its title alone.
  * There is no Steam router, route reporting, class discovery, or external link handling.
+ * A setting Framey does not know is noted for the report, and the menu is drawn without it.
  */
 const createFrameyDeckySidebar = function (options) {
 	"use strict";
@@ -12,17 +13,23 @@ const createFrameyDeckySidebar = function (options) {
 		throw new TypeError("Independent Framey view runtime required");
 	const h = R.createElement,
 		unavailable = new Set();
-	function unsupported(name) {
+	/* Named once, because a menu is drawn many times. */
+	function note(name) {
 		const key = "SidebarNavigation." + name;
-		unavailable.add(key);
-		onUnsupported?.(key);
-		throw new Error("Framey sidebar: unsupported " + key);
+		if (!unavailable.has(key)) {
+			unavailable.add(key);
+			onUnsupported?.(key);
+		}
+		return key;
 	}
-	function allowed(props, keys, name) {
-		for (const key of Object.keys(props)) if (!keys.includes(key)) unsupported(name + key);
+	function unsupported(name) {
+		throw new Error("Framey sidebar: unsupported " + note(name));
+	}
+	function noteUnknown(props, keys, name) {
+		for (const key of Object.keys(props)) if (!keys.includes(key)) note(name + key);
 	}
 	function normalize(props) {
-		allowed(props, ["title", "showTitle", "pages", "page", "onPageRequested"], "props.");
+		noteUnknown(props, ["title", "showTitle", "pages", "page", "onPageRequested"], "props.");
 		if (!Array.isArray(props.pages)) unsupported("pages");
 		if (props.showTitle !== undefined && typeof props.showTitle !== "boolean") unsupported("showTitle");
 		if (props.page !== undefined && typeof props.page !== "string") unsupported("page");
@@ -33,7 +40,11 @@ const createFrameyDeckySidebar = function (options) {
 			.map((page, index) => {
 				if (page === "separator") return { separator: true, id: "separator:" + index };
 				if (!page || typeof page !== "object" || Array.isArray(page)) return unsupported("pages.item");
-				allowed(page, ["title", "content", "icon", "visible", "hideTitle", "identifier", "padding", "route"], "pages.");
+				noteUnknown(
+					page,
+					["title", "content", "icon", "visible", "hideTitle", "identifier", "padding", "route"],
+					"pages.",
+				);
 				if (page.title == null || typeof page.title === "boolean") unsupported("pages.title");
 				if (page.visible !== undefined && typeof page.visible !== "boolean") unsupported("pages.visible");
 				if (page.hideTitle !== undefined && typeof page.hideTitle !== "boolean") unsupported("pages.hideTitle");

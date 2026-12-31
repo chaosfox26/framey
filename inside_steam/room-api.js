@@ -1,14 +1,16 @@
 /* Framey, as one plugin's room can reach it: its helper, events, downloads, links and messages. The other end is
  * calls.py in Framey's service, which decides what is allowed.
  *
- * createFrameyRoomApi({ id, key, world, send }) -> { api, hear, show, close }
+ * createFrameyRoomApi({ id, key, world, send, pressed }) -> { api, hear, show, close }
  *   api        -> what decky-host.js asks for, under the names it has in Framey's window
  *   send(text) -> puts one message on the line. It holds the key of this opening, which nobody else is told.
+ *   pressed()  -> has the person just pressed something in Steam? (steam-windows.js)
  *   hear(text) -> an answer or an event has come
  *   show(on)   -> the plugin's panel can be seen, or no longer
  *   close()    -> nothing goes out or comes in any more, and whoever waits is not told */
-const createFrameyRoomApi = function ({ id, key, world, send }) {
+const createFrameyRoomApi = function ({ id, key, world, send, pressed = () => false }) {
 	const LONGEST = 256 * 1024, // One message, as in Framey's window.
+		JUST = 5000, // So long, in ms, a press counts: as long as the browser counts one.
 		AT_ONCE = 64,
 		MESSAGE = 8000; // How long Steam shows one, in ms.
 	const waiting = new Map(),
@@ -16,11 +18,19 @@ const createFrameyRoomApi = function ({ id, key, world, send }) {
 		watchers = new Set();
 	const { JSON, Promise, Error } = world;
 	let number = 0,
-		closed = false;
+		closed = false,
+		press = -JUST;
+	/* Many plugins ask their helper something first and for a file after that. A controller's press can only be seen in
+	 * its own moment, so each question looks. Not by the clock of the day, which somebody can set back. */
+	const justPressed = () => {
+		if (pressed()) press = performance.now();
+		return performance.now() - press < JUST;
+	};
 	const refusal = (code, words) => Object.assign(new Error(words), { code });
 
 	function ask(what) {
 		if (closed) return Promise.reject(refusal("disposed", "The plugin is closed"));
+		justPressed();
 		if (waiting.size >= AT_ONCE)
 			return Promise.reject(refusal("busy", "This plugin waits for " + AT_ONCE + " answers already"));
 		const text = JSON.stringify({ ...what, k: key, n: ++number });
@@ -53,6 +63,11 @@ const createFrameyRoomApi = function ({ id, key, world, send }) {
 			),
 		fetch: (url, how) => framey("fetch", { ...how, url }),
 		openURL: url => framey("open_url", { url }),
+		/* The question stands in Framey's window, which comes up for it (fy_choose.py). */
+		files: {
+			choose: what =>
+				framey("files_choose", { ...what, inside: true, pressed: justPressed() }).then(back => back.picked),
+		},
 		/* Steam shows it. It has no buttons there, and Steam does not say when it was pressed. */
 		notify({ title, body, onclose }) {
 			const timer = world.setTimeout(onclose, MESSAGE);

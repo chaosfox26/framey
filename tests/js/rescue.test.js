@@ -374,6 +374,42 @@ test("an error of Steam's names the plugin, and says nothing about a repair of F
 		],
 	);
 });
+test("a newer version of that plugin is the first choice, with its number once that is known", () => {
+	const p = page();
+	p.run(steam({ update: "" }));
+	assert.deepStrictEqual(names(p), ["Update it", "Turn off Clock", "Try again", PLAIN, "Later"]);
+	assert.deepStrictEqual(filled(p), ["Update it"]);
+	p.run(steam({ update: "2.0.0" }, { mark: "second" }));
+	assert.deepStrictEqual(filled(p), ["Update to 2.0.0"]);
+	p.button("Update to 2.0.0").click();
+	assert.deepStrictEqual(p.calls, [], "a script pressed it, not a person");
+	p.press("Update to 2.0.0");
+	assert(p.card().textContent.includes("Turning it off, then updating it."));
+	assert.deepStrictEqual(p.calls, [
+		{ gen: "rescue", id: 1, plugin: "_core", method: "suspect_update", arg: null, t: "made-up" },
+	]);
+});
+test("while it is updated the card can only be hidden, and afterwards it offers what is left to do", () => {
+	const p = page();
+	p.run(steam({ done: "off", busy: true }));
+	assert.deepStrictEqual(names(p), ["Hide"]);
+	p.press("Hide");
+	assert.strictEqual(p.card(), null);
+	assert.deepStrictEqual(
+		p.calls.map(c => c.method),
+		["card_later"],
+	);
+	p.run(steam({ done: "updated", over: true }, { mark: "updated" }));
+	assert.deepStrictEqual(names(p), ["Done", "Remove it", ...REMOVE]);
+	p.run(steam({ done: "updated" }, { mark: "still there" }));
+	assert.deepStrictEqual(filled(p), ["Turn off Clock"]);
+	p.run(steam({ done: "off", over: true, update: "2.0.0" }, { mark: "failed" }));
+	assert.deepStrictEqual(names(p), ["Done", "Update to 2.0.0", "Remove it", ...REMOVE]);
+	assert.deepStrictEqual(filled(p), ["Done"]);
+	p.run(steam({ done: "off", update: "2.0.0" }, { mark: "failed, and the error is still there" }));
+	assert.deepStrictEqual(names(p), ["Update to 2.0.0", PLAIN, "Remove it", "Later", ...REMOVE]);
+	assert.deepStrictEqual(filled(p), ["Update to 2.0.0"]);
+});
 test("removing asks first", () => {
 	const p = page();
 	p.run(STEAM);
@@ -390,6 +426,20 @@ test("removing asks first", () => {
 		p.calls.map(c => c.method),
 		["suspect_remove"],
 	);
+});
+test("Framey can ask whether that question is open, so that it does not draw the card anew under it", () => {
+	const python = fs.readFileSync(path.join(__dirname, "../../fy_steam_error.py"), "utf8");
+	const lines = python.match(/\nQUESTION = \(\n([^]*?)\n\)/)[1].split("\n");
+	const script = lines.map(line => line.trim().slice(1, -1).replaceAll('\\"', '"')).join("");
+	const p = page(),
+		open = () => p.window.eval(script);
+	assert.strictEqual(open(), false, "no card");
+	p.run(STEAM);
+	assert.strictEqual(open(), false);
+	p.press("Remove it");
+	assert.strictEqual(open(), true);
+	p.press("Cancel");
+	assert.strictEqual(open(), false);
 });
 test("without a name, starting without plugins is the filled button, and nothing can be removed", () => {
 	const p = page();

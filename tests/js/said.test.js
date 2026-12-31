@@ -64,6 +64,24 @@ test("what a question says before an update is German to its end", t => {
 	for (const [english, chosen] of Object.entries(say)) assert.equal(K.say(english), chosen);
 });
 
+test("why a plugin is still off after an update from the card in Steam is German to its end", t => {
+	const { K } = boot(t);
+	const now = " On the Plugins page you can update it, turn it on or remove it.",
+		jetzt = " Auf der Seite Plugins kannst du es aktualisieren, einschalten oder entfernen.";
+	const say = {
+		"Clock stays off, because it could not be updated: Framey could not reach GitHub. Check the headset's internet connection, then try again.":
+			"Clock bleibt aus, weil es nicht aktualisiert werden konnte: " +
+			german.said["Framey could not reach GitHub. Check the headset's internet connection, then try again."],
+		"Clock stays off, because it could not be updated: This plugin is frozen. Unfreeze it first.":
+			"Clock bleibt aus, weil es nicht aktualisiert werden konnte: " +
+			german.said["This plugin is frozen. Unfreeze it first."],
+		"Clock stays off, because its new version does not start.":
+			"Clock bleibt aus, weil seine neue Version nicht startet.",
+		"It was turned off because of an error in Steam.": "Es wurde wegen eines Fehlers in Steam ausgeschaltet.",
+	};
+	for (const [english, chosen] of Object.entries(say)) assert.equal(K.say(english + now), chosen + jetzt);
+});
+
 test("a sentence that only begins like a button is not torn apart", t => {
 	const { K } = boot(t);
 	for (const words of [

@@ -47,6 +47,7 @@ _TYPES = {
     "hide": (_I, (_H,)),
     "visible": (c.c_bool, (_H,)),
     "coordinates": (_I, (_H, _I, Vector2, _P(Matrix34))),
+    "mouse_scale": (_I, (_H, _P(Vector2))),
     "dashboard": (c.c_bool, ()),
 }
 _SIGNATURES = {name: (fy_platform.OVERLAY_SLOTS[name], *types) for name, types in _TYPES.items()}
@@ -307,6 +308,15 @@ class NativeOverlay:
                 self._result_of("Native panel operation failed")
             return {"ok": False, "error": self.error}
 
+    def _counts(self, target):
+        """How far a window counts across and up. Steam's count their pixels, others from 0 to 1."""
+        scale = Vector2()
+        if self._api["mouse_scale"](target, c.byref(scale)):
+            return 1.0, 1.0
+        across, up = scale.v
+        usable = all(math.isfinite(v) and v > 0 for v in (across, up))
+        return (across, up) if usable else (1.0, 1.0)
+
     def _position(self, target_key, anchor, build_pose):
         if (
             not isinstance(target_key, bytes)
@@ -323,7 +333,8 @@ class NativeOverlay:
             width, pose = c.c_float(), Matrix34()
             if self._api["width"](target, c.byref(width)):
                 raise _Failure("Target panel size is unavailable", "steam_window_unavailable")
-            coordinates = Vector2((c.c_float * 2)(*anchor))
+            across, up = self._counts(target)
+            coordinates = Vector2((c.c_float * 2)(anchor[0] * across, anchor[1] * up))
             if self._api["coordinates"](target, STANDING, coordinates, c.byref(pose)):
                 raise _Failure("Target panel pose is unavailable", "steam_window_unavailable")
             own_width, positioned = build_pose(pose, width.value)

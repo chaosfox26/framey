@@ -225,7 +225,7 @@ for (const width of [850, 320])
 		});
 	});
 
-test("a page may name its route, and unknown shapes reject instead of simulating Steam behavior", async ({ page }) => {
+test("a page may name its route, unknown settings are noted, and broken pages still reject", async ({ page }) => {
 	await prepare(page);
 	const results = await page.evaluate(() => {
 		const R = window.view.React;
@@ -264,10 +264,16 @@ test("a page may name its route, and unknown shapes reject instead of simulating
 			}
 		});
 	});
-	const [routed, ...unknown] = results;
+	const [routed, linked, twice, invalid, unreported] = results;
 	expect(routed, "many plugins write the address of a page beside it").toBe("accepted");
-	for (const value of unknown) expect(value).toMatch(/unsupported/);
-	expect(await page.evaluate(() => window.missing.length)).toBe(4);
+	for (const value of [linked, unreported]) expect(value, "the menu is drawn without it").toBe("accepted");
+	for (const value of [twice, invalid]) expect(value).toMatch(/unsupported/);
+	expect(await page.evaluate(() => window.missing)).toEqual([
+		"SidebarNavigation.pages.link",
+		"SidebarNavigation.pages.identifier",
+		"SidebarNavigation.pages",
+		"SidebarNavigation.props.disableRouteReporting",
+	]);
 });
 
 test("unvisited tabs reference empty hidden panels without eagerly mounting their content", async ({ page }) => {

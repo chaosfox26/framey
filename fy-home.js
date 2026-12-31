@@ -127,6 +127,13 @@
 		const land = () => {
 			if (ui.pages.devices && ui.pages.devices.wanted()) return ui.pages.devices.open();
 			if (news.left && ui.pages.plugins) return ui.pages.plugins.leftBehind(obj(news.left));
+			/* Remove was pressed in the larger Store. */
+			const { removal } = core.storeView || {},
+				leaving = removal && ui.pages.plugins && removal.asked();
+			if (leaving) {
+				ui.loading("plugins");
+				return ui.pages.plugins.takeOff(leaving, { large: true }, removal.back);
+			}
 			if ((wanted || past.added) && ui.pages.plugins) {
 				ui.loading("plugins");
 				/* The dots on a plugin's page lead to its list, unless there is something to say about it first. */
@@ -135,6 +142,8 @@
 			}
 			if (past.arrived && ui.pages.plugins) return ui.pages.plugins.arrived(past.arrived, news.message);
 			if (past.tab === "dev" && ui.pages.dev) return ui.pages.dev.open(past);
+			if (past.tab === "store" && past.entry && ui.pages.store)
+				return ui.pages.store.open(past.page, news.message, false, past.entry, past.typed);
 			if (past.tab === "store") return tab("store", past.page);
 			if (past.tab === "settings") return tab("settings", past.section, past.page);
 			return tab("plugins", past.page, news.message, news.tone);

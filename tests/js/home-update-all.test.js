@@ -142,3 +142,38 @@ test("only a person's own press updates a Decky plugin, because its yes for Stea
 	await settle();
 	assert.equal(sent(own, "batch_apply").length, 1);
 });
+
+test("a plugin from another list is named so, and its own update opens that list", async t => {
+	const own = { source: "custom", url: "https://example.com/list.json" };
+	const env = await start(t, [], {
+		list: LIST.map(x => ({ ...x, page: "loaded" })),
+		update_news: { ...NEWS, store: ["clock", "lamp"], lists: { lamp: own } },
+	});
+	const opened = [];
+	env.window.Framey._k(TOK).openInStore = (id, list) => opened.push([id, { ...list }]);
+	assert.match(env.said(), /Update from somebody's own list/);
+	await env.press(/^Desk Lamp/);
+	await env.press(/^More for/);
+	await env.press(/^Update/);
+	assert.deepEqual(opened, [["lamp", own]]);
+});
+
+test("a card says which list its plugin came from, unless that is Framey's own", async t => {
+	const own = { source: "custom", url: "https://example.com/list.json" };
+	for (const [news, said] of [
+		[{ lists: { lamp: own } }, "Somebody's own list"],
+		[{ lists: { lamp: { source: "testing" } } }, "Framey's test list"],
+		[{ decky: { lamp: "decky_stable" } }, "Decky's list"],
+		[{ decky: { lamp: "decky_testing" } }, "Decky's test list"],
+		[{ decky: { lamp: { ...own, source: "decky_custom" } } }, "Somebody's own list"],
+		[{}, ""],
+	]) {
+		const env = await start(t, [], {
+			list: LIST.map(x => ({ ...x, page: "loaded" })),
+			update_news: { ...NEWS, plugins: [], store: ["clock", "lamp"], decky: {}, lists: {}, ...news },
+		});
+		await env.press(/^Desk Lamp/);
+		if (said) assert.ok(env.said().includes(" · " + said), said);
+		else assert.doesNotMatch(env.said(), / · .* list/);
+	}
+});

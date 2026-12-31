@@ -45,7 +45,10 @@
 					),
 					T("ho.your_plugin_was_not_made"),
 				);
-			field.onkeydown = ev => ev.key === "Enter" && __trusted(ev, true) && go();
+			/* In braces: a handler that gives back false makes the browser drop the letter. */
+			field.onkeydown = ev => {
+				if (ev.key === "Enter" && __trusted(ev, true)) go();
+			};
 			show(
 				[
 					top(back, T("ho.make_a_plugin")),

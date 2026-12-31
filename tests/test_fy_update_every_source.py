@@ -79,10 +79,13 @@ class EverySource(InstallBase):
 
     async def test_three_sources_with_one_press(self):
         rows, reply = await self.update()
-        self.assertEqual([(x["state"], x["to"]) for x in rows.values()], [("ok", "2.0.0")] * 3, rows)
+        self.assertEqual(
+            [(x["state"], x["to"]) for x in rows.values()], [("ok", "2.0.0")] * 3, rows
+        )
         self.assertEqual((reply["ok"], reply["failed"]), (3, 0))
         self.assertEqual(
-            self.asked("catalog_install"), [{"id": "lamp", "identity": NEW, "confirm": True}]
+            self.asked("catalog_install"),
+            [{"id": "lamp", "source": "stable", "identity": NEW, "confirm": True, "update": True}],
         )
         self.assertEqual(
             self.asked("catalog_import"),
@@ -140,7 +143,9 @@ class EverySource(InstallBase):
         self.sent.clear()
         rows, reply = await self.update("decky-31", "night")
         self.assertEqual([x["state"] for x in rows.values()], ["ask", "ok"])
-        self.assertEqual(rows["decky-31"]["reason"], "Its maker is now Someone. It was Somebody Else.")
+        self.assertEqual(
+            rows["decky-31"]["reason"], "Its maker is now Someone. It was Somebody Else."
+        )
         self.assertEqual((reply["ok"], reply["failed"]), (1, 0))
         self.assertEqual(self.asked("catalog_import"), [])
 
@@ -181,7 +186,9 @@ class EverySource(InstallBase):
         self.host.state["disabled"] = ["decky-31"]
         rows, _ = await self.update()
         self.assertEqual([x["state"] for x in rows.values()], ["ok", "skipped", "skipped"])
-        self.assertEqual((rows["lamp"]["reason"], rows["decky-31"]["reason"]), ("frozen", "disabled"))
+        self.assertEqual(
+            (rows["lamp"]["reason"], rows["decky-31"]["reason"]), ("frozen", "disabled")
+        )
         self.assertEqual(self.sent, [])
 
     async def test_without_the_part_for_the_stores_the_others_are_updated(self):
@@ -210,7 +217,9 @@ class EverySource(InstallBase):
         self.answers["catalog_install", "lamp"] = {"error": "The made-up reason.", "code": "x"}
         await self.up.METHODS["batch_apply"](self.host, {"ids": ["lamp"]})
         self.assertNotIn("batch", await news(self.host, None), "nobody asked for it")
-        reply = await self.up.METHODS["batch_apply"](self.host, {"ids": ["lamp", "night"], "keep": True})
+        reply = await self.up.METHODS["batch_apply"](
+            self.host, {"ids": ["lamp", "night"], "keep": True}
+        )
         late = (await news(self.host, None))["batch"]
         self.assertEqual((late["id"], late["results"]), (reply["batch"], reply["results"]))
         self.assertIn("batch", await news(self.host, {"heard": "another"}))

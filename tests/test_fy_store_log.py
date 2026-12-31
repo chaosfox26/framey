@@ -53,6 +53,19 @@ class LogTest(Base):
         log.error("d")
         self.assertEqual(stream.getvalue(), "[demo] c 1\n[demo] d\n")
 
+    def test_a_flood_of_other_lines_does_not_push_out_an_error(self):
+        log = self.make(per_second=3)
+        for number in range(9):
+            log.warning("line %d", number)
+            log.error("error %d", number)
+        got = [line.split("Z ")[1] for line in self.lines()]
+        self.assertEqual(sum(line.startswith("WARNING") for line in got), 3)
+        self.assertEqual(got[-1], "ERROR error 2", "errors have the same limit of their own")
+        self.assertEqual((len(got), log.dropped), (6, 12))
+        self.clock[0] += 1
+        log.info("a new second")
+        self.assertEqual(len(self.lines()), 7)
+
     def test_bad_format_and_odd_values_never_raise(self):
         log = self.make()
         log.info("%d", "notanumber")

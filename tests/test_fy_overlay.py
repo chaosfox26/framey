@@ -36,6 +36,7 @@ class Runtime:
         self.calls = []
         self.writes = []
         self.width = 1.28
+        self.scale = (1.0, 1.0)  # SteamVR's own default. Steam sets the pixels of its page.
         self.pose = matrix()
         self.handles = {fo.OWN_KEY: 201, fo.STEAM_KEY: 101}
         self.keys = {201: fo.OWN_KEY, 101: fo.STEAM_KEY}
@@ -63,6 +64,7 @@ class Runtime:
             (42, c.c_int32, (c.c_uint64,), self.hide),
             (43, c.c_bool, (c.c_uint64,), self.is_visible),
             (44, c.c_int32, (c.c_uint64, c.c_int32, fo.Vector2, c.POINTER(fo.Matrix34)), self.coordinates),
+            (49, c.c_int32, (c.c_uint64, c.POINTER(fo.Vector2)), self.mouse_scale),
             (66, c.c_bool, (), self.dashboard),
         )
         for index, result, args, fn in specs:
@@ -114,6 +116,11 @@ class Runtime:
         self.calls.append(("coordinates", handle, origin, tuple(center.v)))
         c.memmove(pose, c.byref(self.pose), c.sizeof(self.pose))
         return self.errors.get("coordinates", 0)
+
+    def mouse_scale(self, handle, scale):
+        self.calls.append(("mouse_scale", handle))
+        scale[0].v[:] = self.scale
+        return self.errors.get("mouse_scale", 0)
 
     def set_width(self, handle, width):
         self.writes.append(("set_width", handle, width))
@@ -279,6 +286,25 @@ class NativeOverlayTests(unittest.TestCase):
         self.runtime.keys[401] = b"valve.steam.gamepadui.bar"
         self.assertTrue(self.native.position_above_bar(0.75)["ok"])
         self.assertIn(("coordinates", 401, 1, (0.75, 1.0)), self.runtime.calls)
+
+    def test_places_are_counted_in_the_pixels_of_steams_window(self):
+        """Steam's bar counts 1800 x 120 on a headset. Until 30 December 2026 Framey asked for the
+        point (0.5, 1.0), the first pixel in the corner, so its menu was not above the icon."""
+        self.runtime.handles[b"valve.steam.gamepadui.bar"] = 401
+        self.runtime.keys[401] = b"valve.steam.gamepadui.bar"
+        self.runtime.scale = (1800.0, 120.0)
+        self.assertTrue(self.native.position_above_bar(0.75)["ok"])
+        self.assertIn(("coordinates", 401, 1, (1350.0, 120.0)), self.runtime.calls)
+        self.runtime.scale = (1920.0, 1080.0)
+        self.assertTrue(self.native.position_right()["ok"])
+        self.assertIn(("coordinates", 101, 1, (960.0, 540.0)), self.runtime.calls)
+
+    def test_a_window_that_does_not_say_how_it_counts_is_taken_as_usual(self):
+        for scale, error in (((1920.0, 1080.0), 1), ((0.0, 0.0), 0), ((float("nan"), 1.0), 0)):
+            self.runtime.scale, self.runtime.errors["mouse_scale"] = scale, error
+            self.runtime.calls.clear()
+            self.assertTrue(self.native.position_right()["ok"])
+            self.assertIn(("coordinates", 101, 1, (0.5, 0.5)), self.runtime.calls)
 
     def test_a_page_above_the_bar_keeps_its_shape_and_the_same_gap(self):
         self.runtime.handles[b"valve.steam.gamepadui.bar"] = 401

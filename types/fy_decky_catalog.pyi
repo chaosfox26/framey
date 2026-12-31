@@ -18,7 +18,7 @@ class _CatalogError(TypedDict):
     code: str
 
 class _DeckySource(TypedDict):
-    id: Literal["decky_stable", "decky_testing"]
+    id: Literal["decky_stable", "decky_testing", "decky_custom"]
     label: str
     url: str
     format: Literal["decky"]
@@ -78,7 +78,8 @@ class _AssessmentReply(TypedDict):
     assessment: _ArchiveAssessment
 
 class _AssessmentSource(TypedDict, total=False):
-    source: Literal["decky_stable", "decky_testing"]
+    source: Literal["decky_stable", "decky_testing", "decky_custom"]
+    url: str
     refresh: bool
 
 class _AssessmentRequest(_AssessmentSource):

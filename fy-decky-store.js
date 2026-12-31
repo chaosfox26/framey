@@ -151,8 +151,15 @@
 		return state.dispose;
 	};
 	/* For Framey's other pages: opens this Store straight on one plugin of one of Decky's lists. Back leads home. */
+	/* source: the name of one, or for somebody's own list what the service calls it, with its "url". */
 	privateApi.openInDeckyStore = (id, source) => {
-		wanted = { id: text(id, 200), name: text(id, 200), _catalogSource: text(source, 40), _catalogURL: "" };
+		const url = text(object(source).url, 2000);
+		wanted = {
+			id: text(id, 200),
+			name: text(id, 200),
+			_catalogSource: url ? "custom" : text(source, 40),
+			_catalogURL: url,
+		};
 		framey.open("#decky-store");
 	};
 	Object.defineProperty(framey.pages, "decky_store", {

@@ -180,6 +180,7 @@ const __FY = (() => {
 			"catalog_import",
 			"admin_on",
 			"admin_off",
+			"files_choose",
 			"decky_runtime_enable",
 			"decky_runtime_remove",
 		]);
@@ -355,6 +356,9 @@ const __FY = (() => {
 		next: "m9 5 7 7-7 7",
 		close: "M6 6l12 12M18 6L6 18",
 		plus: "M12 5v14M5 12h14",
+		up: "M12 20V5M6 11l6-6 6 6",
+		folder: "M3 6h6l2 3h10v10H3Z",
+		file: "M6 3h8l4 4v14H6Z M14 3v4h4",
 		link: "M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1",
 		more: "M5 12v.1M12 12v.1M19 12v.1",
 		good: "M5 13l4 4 10-10",
@@ -394,6 +398,8 @@ const __FY = (() => {
 		);
 		return svg;
 	};
+	const SIGNS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+	const signs = words => Array.from(SIGNS.segment(words), x => x.segment);
 	const dispose = only => {
 		if (ended()) return;
 		if (!only) closing = true;
@@ -425,7 +431,7 @@ const __FY = (() => {
 		/* Backends of plugins made for 1.0 can be called from here, for as long as it takes. No other one can. */
 		call(plugin, method, arg) {
 			if (plugin === "_core")
-				return K.tells(method) ? K.call(method) : PromiseConstructor.resolve({ error: "not authorized" });
+				return K.tells(method) ? K.call(method).then(K.told) : PromiseConstructor.resolve({ error: "not authorized" });
 			const key = K.keyOf(plugin);
 			return send(plugin, method, arg, key, plugin, key && NEVER);
 		},
@@ -511,6 +517,7 @@ const __FY = (() => {
 			el,
 			tile,
 			icon,
+			signs,
 			press,
 			stamp,
 			safe,

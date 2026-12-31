@@ -184,3 +184,148 @@ withBoth(test, "a group in a menu shows its name, and its items work", async (t,
 	assert.equal(e.find("[role=menu]"), null);
 	assert.deepEqual(e.failures, []);
 });
+
+/* Types like a person: the page hears of it, and React does not take it for its own change. */
+const type = (e, node, value) => {
+	const { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), "value");
+	e.act(() => {
+		set.call(node, value);
+		node.dispatchEvent(new e.realm.Event("input", { bubbles: true }));
+	});
+};
+const again = `const [n,set]=R.useState(0);window.again=()=>set(n+1);`;
+
+withBoth(test, "a side menu opens with settings Framey does not know, and names each of them once", async (t, create) => {
+	const e = await openPlugin(
+		t,
+		create,
+		panel(
+			`${again}return h(DFL.SidebarNavigation,{disableRouteReporting:true,somethingNew:1,pages:[{title:"First",content:h("p",null,"Text "+n)},{title:"Site",link:"https://example.com",content:null}]})`,
+		),
+	);
+	assert.deepEqual(e.failures, []);
+	e.act(() => e.realm.again());
+	assert.equal(e.find("[role=tabpanel] p").textContent, "Text 1");
+	e.click(e.all("[role=tab]")[1]);
+	assert.equal(e.all("[role=tab]")[1].getAttribute("aria-selected"), "true");
+	assert.deepEqual(e.host.status().unsupported.filter(name => name.startsWith("SidebarNavigation.")).sort(), [
+		"SidebarNavigation.pages.link",
+		"SidebarNavigation.props.disableRouteReporting",
+		"SidebarNavigation.props.somethingNew",
+	]);
+});
+
+for (const multiline of [false, true])
+	withBoth(
+		test,
+		`a ${multiline ? "large " : ""}text field without a value keeps what was typed when its page is drawn again`,
+		async (t, create) => {
+			const e = await openPlugin(
+				t,
+				create,
+				panel(
+					`${again}return h("div",null,"Drawn "+n,h(DFL.TextField,{label:"Name",multiline:${multiline},onChange:window.again}),h(DFL.TextField,{label:"Address",multiline:${multiline},defaultValue:"example.com"}))`,
+				),
+			);
+			const [name, address] = e.all("input,textarea");
+			assert.equal(name.value, "");
+			assert.equal(address.value, "example.com");
+			type(e, name, "a");
+			type(e, name, "ab");
+			type(e, address, "example.org");
+			e.act(() => e.realm.again());
+			assert.match(e.text(), /Drawn 3/);
+			assert.deepEqual([name.value, address.value], ["ab", "example.org"]);
+			assert.deepEqual(e.all("input,textarea"), [name, address]);
+			assert.deepEqual(e.warnings, []);
+		},
+	);
+
+withBoth(test, "a text field with a value shows that value, also when the plugin empties it", async (t, create) => {
+	const e = await openPlugin(
+		t,
+		create,
+		panel(
+			`const [value,set]=R.useState();window.give=set;return h(DFL.TextField,{value,onChange:event=>set(event.target.value.toUpperCase())})`,
+		),
+	);
+	const field = e.find("input");
+	type(e, field, "ab");
+	assert.equal(field.value, "AB");
+	e.act(() => e.realm.give("Example"));
+	assert.equal(field.value, "Example");
+	e.act(() => e.realm.give(undefined));
+	assert.equal(field.value, "");
+});
+
+withBoth(test, "a slider shows its value, its unit and its explanation", async (t, create) => {
+	const e = await openPlugin(
+		t,
+		create,
+		panel(
+			`const [value,set]=R.useState(15);window.give=set;return h(DFL.SliderField,{label:"Limit",description:"For each game",value,min:5,max:50,step:5,showValue:true,valueSuffix:" W",onChange:set})`,
+		),
+	);
+	const slider = e.find("input[type=range]"),
+		shown = () => e.find(".fy-decky-value").textContent;
+	assert.equal(shown(), "15 W");
+	assert.equal(slider.getAttribute("aria-valuetext"), "15 W");
+	assert.equal(e.find("label").control, slider, "The label names the slider, not its number");
+	assert.equal(e.find("label > span").textContent, "Limit");
+	assert.equal(e.find("small").textContent, "For each game");
+	type(e, slider, "20");
+	assert.equal(shown(), "20 W");
+	e.act(() => e.realm.give(0.1 + 0.2));
+	assert.equal(shown(), "0.3 W");
+	e.act(() => e.realm.give(undefined));
+	assert.equal(e.find(".fy-decky-value"), null, "No number is made up");
+});
+
+withBoth(test, "a slider shows no number unless the plugin asks for it", async (t, create) => {
+	const e = await openPlugin(
+		t,
+		create,
+		panel(`h(DFL.SliderField,{label:"Limit",value:15,min:0,max:50,valueSuffix:" W",onChange(){}})`),
+	);
+	assert.equal(e.text(), "Limit");
+	assert.equal(e.find("input").hasAttribute("aria-valuetext"), false);
+});
+
+withBoth(test, "a button shows its label and its explanation, and only the button can be pressed", async (t, create) => {
+	const e = await openPlugin(
+		t,
+		create,
+		panel(
+			`const [description,set]=R.useState();return h(DFL.ButtonItem,{label:"Delete all saves",description,onClick:()=>{window.said.push("run");set("Done")}},"Run")`,
+			"window.said=[]",
+		),
+	);
+	const button = e.find("button");
+	assert.equal(button.textContent, "Run");
+	assert.equal(e.text(), "Delete all savesRun");
+	e.click(e.find(".fy-decky-field > span"));
+	assert.deepEqual([...e.realm.said], []);
+	e.click(button);
+	assert.deepEqual([...e.realm.said], ["run"]);
+	assert.equal(e.find("small").textContent, "Done");
+	assert.equal(e.find("button"), button, "The button stays the same one while its explanation comes and goes");
+	assert.equal(button.title, "");
+	assert.deepEqual(e.host.status().unsupported, []);
+});
+
+withBoth(test, "a button with nothing beside it stays a plain button", async (t, create) => {
+	const e = await openPlugin(
+		t,
+		create,
+		panel(
+			`h("main",null,h(DFL.ButtonItem,{onClick(){}},"Plain"),h(DFL.ButtonItem,{label:"Named",onClick(){}}),h(DFL.DialogButton,{label:"Words",description:"Hint"},"Dialog"))`,
+		),
+	);
+	assert.deepEqual(
+		e.all("button").map(node => node.textContent),
+		["Plain", "Named", "Dialog"],
+	);
+	assert.equal(e.all("button")[0].parentElement.tagName, "MAIN");
+	assert.equal(e.text(), "PlainNamedDialog", "No words are shown twice");
+	assert.equal(e.all("button")[2].title, "Hint");
+});

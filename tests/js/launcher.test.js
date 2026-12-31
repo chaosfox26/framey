@@ -30,6 +30,20 @@ test("ordinary compact opening is a launcher rather than the full navigation pan
   assert.equal(e.FY.openLauncher, undefined);
 });
 
+test("a tile shows whole signs, also a flag, a family, and beside a second one that begins alike", t => {
+  const e = boot(t);
+  for (const id of ["a", "b", "c", "d"]) plugin(e, id);
+  e.K.openLauncher();
+  const names = { a: "🌙 Night", b: "🇯🇵 Map", c: "👩‍👩‍👧 Home", d: "🌙 Lamp" };
+  e.answer(e.sent("state_get").at(-1), { order: ["a", "b", "c", "d"], hidden: [], names });
+  const shown = {};
+  for (let batch = 0; batch < 3; batch++) {
+    e.buttons().filter(n => names[n.dataset.fyLaunch]).forEach(n => (shown[n.dataset.fyLaunch] = n.querySelector(".fy-launcher-mark").textContent));
+    e.button("Next shortcuts")?.click();
+  }
+  assert.deepEqual(shown, { a: "🌙N", b: "🇯🇵", c: "👩‍👩‍👧", d: "🌙L" });
+});
+
 test("paged launcher grows with ordered plugin menus and preserves core destinations", t => {
   const e = boot(t);
   for (let i = 0; i < 9; i++) {

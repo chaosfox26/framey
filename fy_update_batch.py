@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import secrets
 
+import fy_plugins
 from fy_update_base import (
     STAGES,
     disabled_in,
@@ -60,6 +61,7 @@ class Batch:
         host = self.host
         s = host.settings()
         ms = {m["id"]: m for m in host.manifests()}
+        own = fy_plugins.own_names(host, ms.values())
         if ids is None:
             order = sorted(ms)
         elif isinstance(ids, list) and len(ids) <= BATCH_MAX and all(valid_id(x) for x in ids):
@@ -85,7 +87,7 @@ class Batch:
                 continue
             row = {
                 "id": pid,
-                "name": m.get("name", pid),
+                "name": own.get(pid) or m.get("name", pid),
                 "from": m.get("version", ""),
                 "to": "",
                 "eligible": False,
@@ -147,12 +149,13 @@ class Batch:
             )
         s = host.settings()
         ms = {m["id"]: m for m in host.manifests()}
+        own = fy_plugins.own_names(host, ms.values())
         results, order, sources = [], list(dict.fromkeys(ids)), self._sources()
         for place, pid in enumerate(order, 1):
             m = ms.get(pid)
             row = {
                 "id": pid,
-                "name": m.get("name", pid) if m else pid,
+                "name": own.get(pid) or m.get("name", pid) if m else pid,
                 "state": "failed",
                 "from": m.get("version", "") if m else "",
                 "to": "",

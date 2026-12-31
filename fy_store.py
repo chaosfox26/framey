@@ -276,7 +276,7 @@ class Log:
         self._lock = threading.Lock()
         self._clock = time.monotonic
         self._start = None
-        self._count = 0
+        self._count = {True: 0, False: 0}
         self._closed = False
 
     def debug(self, msg, *args):
@@ -309,11 +309,12 @@ class Log:
             now = self._clock()
             if self._start is None or not 0 <= now - self._start < 1.0:
                 self._start = now
-                self._count = 0
-            if self._count >= self.per_second:
+                self._count = {True: 0, False: 0}
+            is_error = level == "ERROR"
+            if self._count[is_error] >= self.per_second:
                 self.dropped += 1
                 return
-            self._count += 1
+            self._count[is_error] += 1
             from datetime import datetime, timezone
 
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

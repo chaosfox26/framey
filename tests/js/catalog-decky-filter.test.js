@@ -67,6 +67,17 @@ t("what will hardly work is left out at first, and one press shows it", async ()
 	assert.doesNotMatch(c.text(), /hidden/);
 });
 
+t("no merely similar plugin takes the place of the one that was typed and is hidden", async () => {
+	const similar = await show([NEVER, GOOD], { extra: { found: [1, 0, 1] } });
+	assert.deepEqual(names(similar), []);
+	assert.match(similar.text(), /1 hidden|1 plugin is hidden/);
+	assert.doesNotMatch(similar.text(), /Did you mean/);
+	const both = await show([NEVER, GOOD], { extra: { found: [2, 0, 0] } });
+	assert.deepEqual(names(both), ["Volume Mixer"], "another exact one stays");
+	const none = await show([NEVER, GOOD], { extra: { found: [0, 0, 2] } });
+	assert.deepEqual(names(none), ["Volume Mixer"], "nothing exact was hidden, so the similar one may stand there");
+});
+
 t("what waits for Framey is on the list with its reason, and what works stands first", async () => {
 	const c = await show([RIGHTS, TRIED, WAITS, NEW, GOOD]);
 	assert.deepEqual(names(c), ["SSH Switch", "Volume Mixer", "Simple Timer", "Night Lamp"]);
@@ -78,6 +89,13 @@ t("what waits for Framey is on the list with its reason, and what works stands f
 	await c.click("Back");
 	await c.click("Next page");
 	assert.deepEqual(names(c), ["Steamback"]);
+});
+
+t("a search keeps what fits exactly in front, whatever works better", async () => {
+	const found = { extra: { found: [1, 1, 1] }, all: true };
+	assert.deepEqual(names(await show([NEVER, LATER, GOOD], found)), ["Fantastic", "Wine Cellar", "Volume Mixer"]);
+	const only = { extra: { found: [0, 0, 3] }, all: true };
+	assert.deepEqual(names(await show([NEVER, LATER, GOOD], only)), ["Volume Mixer", "Wine Cellar", "Fantastic"]);
 });
 
 t("another order the person chose is left as it is", async () => {

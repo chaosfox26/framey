@@ -328,6 +328,14 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls("host", "route")[-1][2], "#launcher")
         self.assertEqual(self.host.surface, "panel")
 
+    async def test_a_question_opens_the_whole_window_at_once_and_not_the_strip(self):
+        self.host.PANEL = False
+        result = await self.controller.toggle_launcher(whole=True)
+        self.assertEqual((result["mode"], result["visible"]), ("window", True))
+        self.assertEqual([x[3]["tab"] for x in self.calls("host", "switch")], ["#home"])
+        self.next_target = {"ok": True, "target": "steam"}
+        self.assertTrue((await self.controller.target())["ok"])
+
     async def test_launcher_rejects_invalid_anchor_before_any_action(self):
         for value in (True, -1, 2, "0.5", float("nan"), None):
             result = await self.controller.toggle_launcher(value)

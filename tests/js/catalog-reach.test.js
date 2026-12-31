@@ -55,7 +55,8 @@ t("Testing, a custom address, category and sort are two steps from the first scr
 	assert.equal(c.last("catalog_list").sort, "updated");
 	await c.click("Filters");
 	await c.click("Source");
-	assert.match(c.text(), /Needs developer mode/, "says what Testing needs before it is chosen");
+	assert.match(c.text(), /Unfinished plugins/, "says what Testing is before it is chosen");
+	assert.doesNotMatch(c.text(), /developer mode/);
 	await c.click("Testing");
 	assert.equal(c.last("catalog_sources").source, "testing");
 	assert.equal(c.last("catalog_list").source, "testing");
@@ -63,6 +64,134 @@ t("Testing, a custom address, category and sort are two steps from the first scr
 	await c.click("Source");
 	await c.click("Custom");
 	assert.ok(c.has("Custom catalog URL"));
+});
+
+t("an own list takes one screen: its address, without choosing Custom first", async () => {
+	const url = "https://example.com/list.json";
+	const c = boot();
+	await c.open();
+	await c.click("Filters");
+	await c.click("Custom catalog URL");
+	assert.match(c.text(), /Framey does not check what is on it/);
+	c.type(url);
+	await c.click("Apply source");
+	const { source, url: sent } = c.last("catalog_sources");
+	assert.deepEqual([source, sent], ["custom", url]);
+	assert.deepEqual([c.last("catalog_list").source, c.last("catalog_list").url], ["custom", url]);
+	assert.match(c.text(), /Store: Custom/);
+});
+
+t("looking at the address screen and going back changes nothing", async () => {
+	const c = boot();
+	await c.open();
+	await c.click("Filters");
+	await c.click("Custom catalog URL");
+	c.type("https://example.com/list.json");
+	await c.click("Back");
+	await c.click("Back");
+	assert.equal(c.sent("catalog_sources").length, 1);
+	assert.doesNotMatch(c.text(), /Store: Custom/);
+	assert.ok(c.has("Details: Module first"));
+});
+
+t("one press under Filters leads from another list back to Framey's own", async () => {
+	const c = boot(false, { catalog_sources: arg => ({ source: { id: arg.source || "testing" } }) });
+	await c.open();
+	assert.match(c.text(), /Store: Testing/);
+	await c.click("Filters");
+	await c.click("Back to Framey's own list");
+	assert.equal(c.last("catalog_sources").source, "stable");
+	assert.equal(c.last("catalog_list").source, "stable");
+	assert.doesNotMatch(c.text(), /Store: Testing/);
+	await c.click("Filters");
+	assert.ok(!c.has("Back to Framey's own list"), "nothing to go back from");
+});
+
+t("an own address that gave no list says why, and the way back is there", async () => {
+	const c = boot(false, {
+		catalog_sources: arg => ({ source: { id: arg.source || "custom" }, custom_url: "https://example.com/list.json" }),
+		catalog_list: arg => (arg.source === "custom" ? { error: "Example address silent", code: "no_answer" } : rowsFrom(arg, 4)),
+	});
+	await c.open();
+	assert.match(c.text(), /Store: Custom.*Example address silent/s);
+	await c.click("Filters");
+	const rows = await menuRows(c);
+	assert.ok(rows.includes("Back to Framey's own list"), rows.join(" | "));
+	await c.click("Back to Framey's own list");
+	assert.ok(c.has("Details: Entry 0"));
+});
+
+t("the way back to Framey's own list stands on the page itself, also when the list failed", async () => {
+	for (const broken of [false, true]) {
+		const c = boot(false, {
+			catalog_sources: arg => ({ source: { id: arg.source || "testing" } }),
+			catalog_list: arg => (broken && arg.source === "testing" ? { error: "Silent" } : rowsFrom(arg, 9)),
+		});
+		await c.open();
+		await c.click("Back to Framey's own list");
+		assert.equal(c.last("catalog_list").source, "stable");
+		assert.ok(!c.has("Back to Framey's own list") && c.has("Details: Entry 3"));
+	}
+});
+
+t("the way back is also there while a list loads, when it is empty and when nothing matches", async () => {
+	const late = wait(),
+		custom = "https://example.com/list.json";
+	let rows = () => late.reply;
+	const c = boot(false, {
+		catalog_sources: arg => ({ source: { id: arg.source || "custom" }, custom_url: custom }),
+		catalog_list: arg => (arg.source === "custom" ? rows() : rowsFrom(arg, 4)),
+	});
+	await c.open();
+	assert.match(c.text(), /Loading/);
+	assert.ok(c.has("Back to Framey's own list"), "while it loads");
+	late.answer({ rows: [], total: 0, origin: "downloaded", empty: "" });
+	await settle();
+	assert.match(c.text(), /Nothing is available/);
+	assert.ok(c.has("Back to Framey's own list") && c.has("Search"), "an empty list");
+	rows = () => ({ rows: [], total: 0, origin: "downloaded", empty: "Example: none is finished." });
+	await c.click("Refresh");
+	assert.match(c.text(), /Example: none is finished/);
+	rows = () => ({ rows: [], total: 0, origin: "downloaded", empty: "" });
+	await c.click("Search");
+	c.type("nothing like it");
+	await c.press("Enter");
+	assert.match(c.text(), /Nothing matches/);
+	assert.ok(c.has("Reset filters") && c.has("Search"), "another search is still offered");
+	await c.click("Back to Framey's own list");
+	assert.equal(c.last("catalog_list").source, "stable");
+	assert.ok(!c.has("Back to Framey's own list"));
+});
+
+t("a plugin from another list says so, and Framey's other pages can open that list on it", async () => {
+	const said = "It came from another list and is updated from there. To take it from this one, remove it under Plugins first.";
+	const url = "https://example.com/list.json";
+	const here = entry("first", { installed: true, eligible: false, reason: said, update_available: false });
+	const c = boot(false, {
+		catalog_details: arg => ({
+			origin: "downloaded",
+			entry:
+				arg.source === "custom"
+					? { ...here, eligible: true, reason: "", update_available: true }
+					: here,
+		}),
+	});
+	await c.open();
+	await c.click("Details: Module first");
+	assert.match(c.text(), /It came from another list and is updated from there/);
+	assert.ok(!c.has("Update Module first"));
+	c.w.Framey.open = () => {};
+	c.w.__S.K.openInStore("first", { source: "custom", url });
+	await c.open();
+	assert.deepEqual([c.last("catalog_details").source, c.last("catalog_details").url], ["custom", url]);
+	await c.click("Update Module first");
+	assert.match(c.text(), /This comes from a custom catalog\. Framey does not check what is on it\./);
+	await c.click("Install");
+	const { source, url: sent } = c.last("catalog_install");
+	assert.deepEqual([source, sent], ["custom", url]);
+	c.w.__S.K.openInStore("first");
+	await c.open();
+	assert.equal(c.last("catalog_details").source, "stable");
 });
 
 t("the custom catalog screen says plainly what it means", async () => {

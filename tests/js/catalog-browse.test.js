@@ -282,6 +282,15 @@ test("Refresh asks for a fresh response while preserving the current browse filt
 	assert.equal(c.sent("catalog_install").length, 0);
 });
 
+test("only forgiven typing mistakes are announced in the small panel too", async () => {
+	const c = boot({ catalog_list: listing([entry("lamp", "Night Lamp")], { found: [0, 0, 1] }) });
+	await c.open();
+	assert.match(c.text(), /Nothing here is called exactly that\. Did you mean:/);
+	c.R.catalog_list = listing([entry("lamp", "Night Lamp")], { found: [0, 1, 0] });
+	await c.click("Refresh");
+	assert.doesNotMatch(c.text(), /Did you mean/);
+});
+
 test("Reset filters clears query, category and sort and shows the unfiltered response", async () => {
 	const c = boot();
 	await c.open();

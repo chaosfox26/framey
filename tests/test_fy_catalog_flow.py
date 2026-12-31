@@ -219,7 +219,7 @@ class CatalogFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(details["source"], page["source"])
         self.assertEqual(len(self.fetcher.calls), 1)
 
-    async def test_details_apply_native_visibility_and_developer_gating(self):
+    async def test_details_show_unfinished_entries_only_on_the_test_list(self):
         for pid in ("testflight", "preview"):
             with self.subTest(pid=pid):
                 for source in ("stable", "custom"):
@@ -228,9 +228,6 @@ class CatalogFlow(unittest.IsolatedAsyncioTestCase):
                         arg["url"] = CUSTOM_URL
                     hidden = await self.catalog.details(arg)
                     self.assertEqual(hidden, {"error": "Module is not in this catalog", "code": "not_found"})
-                denied = await self.catalog.details({"id": pid, "source": "testing"})
-                self.assertEqual(denied["code"], "dev_off")
-        self.host.state["prefs"]["dev"]["enabled"] = True
         for pid in ("testflight", "preview"):
             details = await self.catalog.details({"id": pid, "source": "testing"})
             self.assertEqual(details["entry"]["id"], pid)
@@ -332,11 +329,7 @@ class CatalogFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored["origin"], "cache")
         self.assertEqual(len(self.fetcher.calls), 2)
 
-    async def test_testing_source_requires_developer_mode_and_includes_previews(self):
-        denied = await self.catalog.list({"source": "testing"})
-        self.assertEqual(denied.get("code"), "dev_off")
-        self.assertEqual(self.fetcher.calls, [])
-        self.host.state["prefs"]["dev"]["enabled"] = True
+    async def test_testing_source_includes_previews_without_developer_mode(self):
         testing = await self.catalog.list({"source": "testing"})
         self.assertIn("testflight", self.ids(testing))
         self.assertIn("preview", self.ids(testing))

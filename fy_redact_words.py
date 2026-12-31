@@ -26,7 +26,7 @@ ANNOUNCE = re.compile(
 # nuisance, a shown name is a leak. So add a word only when nobody could be called that.
 # "friends:", "logged in as:", "account (steam):"
 BETWEEN = r"s?(?: (?:is|as|id|\(steam\)|(?P<aside>\([^()]{1,20}\))))?"
-LABEL = re.compile(START + NAMES + r")" + BETWEEN + r"[\"']?\s{0,20}[:=]")
+LABEL = re.compile(START + NAMES + r")" + BETWEEN + r"(?:\\{0,8}[\"'])?\s{0,20}[:=]")
 STAYS = re.compile(
     r"(?i)(?:[^\w<\[]|<(?:hidden|user)>|\[(?:private (?:detail|field|parameter|key)|email|link"
     r"|path|token|address|authentication|encoded text) removed\]|(?:http \d{3}|true|false|none|null|undefined"

@@ -60,21 +60,16 @@ ${TRAY} .fy-launcher{display:flex}
 	};
 	/* Tiles have no names under them, so two that would look the same get a second letter that tells them apart. */
 	const WAYS = [
-		name => name.slice(0, 1),
-		name => name.slice(0, 2),
-		name =>
-			name.slice(0, 1) +
-			name
-				.split(/[\s/]+/)
-				.at(-1)
-				.slice(0, 1)
-				.toUpperCase(),
-		name => name.slice(0, 1) + name.slice(-1),
+		all => all.slice(0, 1),
+		all => all.slice(0, 2),
+		all => [all[0], (all[all.findLastIndex(sign => /[\s/]/.test(sign)) + 1] || "").toUpperCase()],
+		all => [all[0], all.at(-1)],
 	];
 	const letters = (item, items) => {
-		const way = WAYS.find(as => !items.some(other => other !== item && as(other.text) === as(item.text))) || WAYS[1];
-		const found = way(item.text);
-		return found.slice(0, 1).toUpperCase() + found.slice(1);
+		const said = (as, { text }) => as(core.tools.signs(text)).join("");
+		const way = WAYS.find(as => !items.some(other => other !== item && said(as, other) === said(as, item))) || WAYS[1];
+		const [first, ...rest] = way(core.tools.signs(item.text));
+		return first.toUpperCase() + rest.join("");
 	};
 	/* A tile has the same colour here as in the plugin list, so a plugin is recognised in both places. */
 	const mark = (item, items) => {

@@ -35,6 +35,7 @@ NO_PAGE = {
 }
 BUSY_NAME = "Another plugin is called %s. Change the name of one of the two first."
 NO_LOG = "Nothing has been written yet."
+NOT_READ = "The log cannot be read, because a part of Framey is missing."
 # How a plugin gets into the Store. The release changes experimental to main, as in fy_catalog.py.
 GUIDE = "https://github.com/chaosfox26/framey/blob/experimental/docs/get-listed.md"
 
@@ -181,11 +182,14 @@ async def own_watch(host, on):
 async def own_log(host, pid):
     if not _find(host, pid):
         return {"error": GONE, "code": "gone"}
+    reader = host.use("fy_logs")
+    if not reader:
+        return {"error": NOT_READ, "code": "not_read"}
     logs = host.dirs(PREFIX + pid).logs
     parts = []
-    for name in ("worker.err", "plugin.log"):
+    for name in reader.FILES.values():
         try:
-            words = (logs / name).read_bytes()[-LOG_MAX // 2 :].decode("utf-8", "replace").strip()
+            words = reader.end(logs / name, LOG_MAX // 2).strip()
         except OSError:
             continue
         if words:

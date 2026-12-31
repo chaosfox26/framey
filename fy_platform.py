@@ -106,6 +106,7 @@ OVERLAY_SLOTS = {
     "hide": 42,
     "visible": 43,
     "coordinates": 44,
+    "mouse_scale": 49,
     "dashboard": 66,
 }
 

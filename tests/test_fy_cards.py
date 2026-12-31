@@ -17,8 +17,11 @@ from test_fy_guest import ID, GuestCase
 # Calls that no card shows, each with its reason. A new call needs a card or a line here.
 SAME = "the same as a call that has a card, with a small difference"
 INSIDE = "Framey does it for you, or only an update or an import needs it"
+FILES = "it opens the person's own files; docs/plugins.md shows it"
 STEAM = "it acts in Steam itself; its card comes when it was seen in the headset"
 WITHOUT = {
+    "files": FILES,
+    "fy.picked": FILES,
     "steam.open": STEAM,
     "steam.notify": STEAM,
     "fy.steam_notify": STEAM,

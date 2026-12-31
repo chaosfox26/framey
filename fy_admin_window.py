@@ -76,11 +76,14 @@ def card(host, pid):
 
     "on" is the switch and "has" whether it counts already. "waits" is "app" or "now" in between, and "wrong" says why
     it did not go. "still" is a switch that was turned off and has its rights nevertheless, so "on" stays true. "update"
-    says that only a newer version can have them. "own" is a service that the maker's own installer set up.
+    says that only a newer version can have them. "own" is a service that the maker's own installer set up. "refused" says
+    why it can never have them, and then there is no switch.
     """
     wants = fy_admin.asks(host, pid)
     if not wants:
         return None
+    if why := fy_admin.refused(host, pid):
+        return {**fy_admin_entry.parts(wants), "on": False, "has": False, "refused": why}
     on, wrong = fy_admin_wish.on(host, pid), fy_admin_wish.wrong(host, pid)
     has = bool(fy_admin.has(host, pid))
     still = has and not on
@@ -113,6 +116,7 @@ def pending(host):
         and (host.PLUGINS / pid).exists()
         and fy_admin.asks(host, pid)
         and not fy_admin.has(host, pid)
+        and not fy_admin.refused(host, pid)
     ]
 
 
@@ -171,6 +175,8 @@ async def turn_on(host, pid):
     try:
         if not fy_admin.asks(host, _asked(host, pid)):
             raise CatalogError("bad_arg", "This plugin needs no administrator rights")
+        if why := fy_admin.refused(host, pid):
+            raise CatalogError("administrator_refused", why)
     except CatalogError as error:
         return {"error": error.message, "code": error.code}
     fy_admin_wish.turn(host, pid, True)

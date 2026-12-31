@@ -193,7 +193,18 @@ def link(host, arg):
     }
 
 
+async def how_it_went(host, step, arg):
+    """A report about how a plugin did, and not about a problem of Framey: fy_test_report makes it."""
+    try:
+        return await getattr(host.use("fy_test_report"), step)(host, arg)
+    except Exception as error:
+        host.log("the report about a plugin was not made:", type(error).__name__)
+        return {"error": "This report cannot be made right now.", "code": "unavailable"}
+
+
 async def report_draft(host, arg=None):
+    if isinstance(arg, dict) and "tried" in arg:
+        return await how_it_went(host, "draft", arg)
     try:
         return draft(host, arg)
     except Exception:
@@ -264,6 +275,8 @@ async def browse(host, url):
 
 
 async def report_open(host, arg=None):
+    if isinstance(arg, dict) and "tried" in arg:
+        return await how_it_went(host, "send", arg)
     result = await report_link(host, arg)
     if not result.get("url"):
         return dict(

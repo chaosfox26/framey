@@ -86,6 +86,7 @@ async def _end(host):
     host.GUEST = None
     if guest.temporary:
         host.purge(guest.pid)
+        host.use("fy_install").forget_picked(host, guest.pid)
         shutil.rmtree(guest.temporary, ignore_errors=True)
 
 

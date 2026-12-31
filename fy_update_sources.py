@@ -30,7 +30,7 @@ class Sources:
         self.host, self.record, self.fetched = host, record, set()
 
     def came_from(self, pid):
-        """What stands beside the plugin about its Store, or None. A Decky one names its list in "source"."""
+        """What stands beside the plugin about its Store, or None. "list" is the only one that may update it."""
         folder = self.host.PLUGINS / pid
         return read_decky_receipt(folder) or read_receipt(folder)
 
@@ -38,18 +38,25 @@ class Sources:
         """{"state": "ok" or "current", "to"}, {"state": "skipped" or "ask", "reason"}, or an UpdateError."""
         if "hash" in receipt:
             return await self._decky(pid, receipt)
-        entry = await self._entry("", {"id": pid})
+        where = receipt["list"]
+        entry = await self._entry({"id": pid, **where})
         if not entry.get("update_available"):
             return {"state": "current", "to": entry.get("version", "")}
         if not entry.get("eligible"):
             return {"state": "skipped", "reason": entry.get("reason", "")}
-        chosen = {"id": pid, "identity": entry["identity"], "confirm": True}
+        chosen = {
+            "id": pid,
+            **where,
+            "identity": entry["identity"],
+            "confirm": True,
+            "update": True,
+        }
         await self._done(pid, "catalog_install", chosen)
         return {"state": "ok", "to": entry["version"]}
 
     async def _decky(self, pid, receipt):
-        which = {"id": pid, "source": receipt["source"]}
-        entry = await self._entry(receipt["source"], which)
+        which = {"id": pid, **receipt["list"]}
+        entry = await self._entry(which)
         if not entry.get("update_available"):
             return {"state": "current", "to": entry.get("version", "")}
         version, before, now = entry["versions"][0], receipt["author"], entry.get("author") or ""
@@ -78,10 +85,12 @@ class Sources:
             return {"state": "ask", "reason": ASKS[reply["code"]]}
         return {"state": "ok", "to": version["name"]}
 
-    async def _entry(self, source, which):
-        first = source not in self.fetched
-        self.fetched.add(source)
-        return (await self._ask("catalog_details", {**which, "refresh": first})).get("entry") or {}
+    async def _entry(self, which):
+        where = which["source"], which.get("url")
+        first = where not in self.fetched
+        self.fetched.add(where)
+        asked = {**which, "refresh": first, "update": True}
+        return (await self._ask("catalog_details", asked)).get("entry") or {}
 
     async def _done(self, pid, method, chosen, but=()):
         reply = await self._ask(method, chosen, but)

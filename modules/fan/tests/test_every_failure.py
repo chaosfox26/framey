@@ -64,6 +64,15 @@ class EveryFailure(unittest.TestCase):
         self.controlled_all_along(seen, "valve --run")
         self.assertEqual(seen["reason"], "valve")
 
+    def test_of_quick_presses_the_last_one_counts(self):
+        seen = self.play("presses_in_a_row")["seen"]
+        self.assertEqual(len(seen), 6)
+        for name, end in seen.items():
+            with self.subTest(name):
+                self.assertTrue(end["right"], (end["applied"], self.log))
+                self.assertEqual(end["who"], ["valve --run" if "own after" in name else "ours --run"], self.log)
+                self.never_low(end)
+
     def test_the_chosen_profile_comes_back_by_itself_at_a_start(self):
         ours, valve = "ours --run", "valve --run"
         expected = {

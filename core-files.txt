@@ -12,6 +12,7 @@ framey.py
 fy-api.js
 fy-badge.js
 fy-catalog.js
+fy-choose.js
 fy-decky-store.js
 fy-dev-window.js
 fy-dev.js
@@ -21,12 +22,15 @@ fy-home-dev.js
 fy-home-devices.js
 fy-home-file.js
 fy-home-kit.js
+fy-home-logs.js
 fy-home-own.js
 fy-home-plugins.js
 fy-home-remote.js
+fy-home-rename.js
 fy-home-rights.js
 fy-home-settings.js
 fy-home-store.js
+fy-home-verdict.js
 fy-home.js
 fy-inside.js
 fy-language.js
@@ -47,6 +51,7 @@ fy-registry.js
 fy-report.js
 fy-rescue.js
 fy-said.js
+fy-search.js
 fy-settings-decky.js
 fy-settings-panel.js
 fy-settings-updates.js
@@ -99,6 +104,7 @@ fy_backend_start.py
 fy_backends.py
 fy_browser.py
 fy_calls.py
+fy_card_update.py
 fy_catalog.py
 fy_catalog_compat.py
 fy_catalog_feed.py
@@ -107,6 +113,7 @@ fy_catalog_install.py
 fy_catalog_job.py
 fy_catalog_notes.py
 fy_cdp.py
+fy_choose.py
 fy_config.py
 fy_core_layout.py
 fy_decky_manager.py
@@ -139,6 +146,7 @@ fy_jobs.py
 fy_language.py
 fy_link_file.py
 fy_links.py
+fy_logs.py
 fy_maint.py
 fy_media.py
 fy_names.py
@@ -153,13 +161,16 @@ fy_overlay_helper.py
 fy_own.py
 fy_panel.py
 fy_panel_trouble.py
+fy_picked.py
 fy_pictures.py
 fy_pkg.py
 fy_place.py
 fy_platform.py
+fy_plugin_names.py
 fy_plugins.py
 fy_protected.py
 fy_proto.py
+fy_reach.py
 fy_react_tools.py
 fy_receipts.py
 fy_redact.py
@@ -170,6 +181,7 @@ fy_report.py
 fy_rescue.py
 fy_rooms.py
 fy_sdk.py
+fy_search.py
 fy_session.py
 fy_setup.py
 fy_starters.py
@@ -187,6 +199,7 @@ fy_supervisor.py
 fy_surface.py
 fy_switches.py
 fy_targets.py
+fy_test_report.py
 fy_try_build.py
 fy_unfinished_install.py
 fy_update_apply.py

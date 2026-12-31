@@ -18,7 +18,7 @@ const PARTS = {
   "fy-settings.js": [...PAGE_PARTS, ...SETTINGS_PARTS, "fy-settings.js"],
   "fy-catalog.js": STORE_PARTS,
 };
-const LAZY = { picker: "fy-picker.js", dev: "fy-dev.js" };
+const LAZY = { picker: "fy-picker.js", dev: "fy-dev.js", search: "fy-search.js" };
 /* The families of controls: the service loads one when a page asks for it. */
 ["base", "layer", "choose", "text", "show", "ask", "order", "color", "menu", "sections"].forEach(name => { LAZY[name] = "fy-ui-" + name + ".js"; });
 const nativeLike = f => (typeof f === "function" ? f.bind(null) : f);

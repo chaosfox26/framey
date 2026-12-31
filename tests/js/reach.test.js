@@ -15,7 +15,7 @@ const PAGES = {
 	"#home": {
 		way: [],
 		calls:
-			"list state_get status check enable disable uninstall update retry rollback reload_one mod_quiet batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
+			"list state_get status check enable disable uninstall update retry rollback reload_one mod_quiet mod_name batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
 	},
 	"#modules": {
 		way: ["Settings", "Advanced", "Next page", "Plugin tools"],
@@ -47,6 +47,10 @@ const WALKS = {
 	"add a plugin from a file or a link": { way: ["Settings", "Advanced", "Add a plugin", "From a file"], calls: "file_places" },
 	"turn remote access on": { way: ["Settings", "Advanced", "Next page", "Remote access", "Turn on", "Turn on"], calls: "remote_state remote_on" },
 	"see the languages": { way: ["Settings", "Language"], calls: "language_list" },
+	"read what Framey wrote down": {
+		way: ["Settings", "Help", "Logs", "Framey"],
+		calls: "log_list log_read",
+	},
 	"start without plugins": { way: ["Settings", "Advanced", "Start without plugins", "Turn on"], calls: "start_plain" },
 	"turn developer mode off": { way: ["Settings", "Advanced", "Developer mode", "Turn off"], calls: "dev_mode" },
 	"open the developer tools": { way: ["Settings", "Advanced", "Developer tools", "Run diagnostics"], calls: "dev_status diag" },
@@ -83,6 +87,7 @@ const ELSEWHERE = {
 	"the tile of a plugin": "picture",
 	"the dot on the tile, in home-news.test.js": "update_news",
 	"a plugin that asks for a device at home, in home-devices.test.js": "home_ask home_search home_look home_answer",
+	"a plugin that asks for a file or folder, in home-choose.spec.mjs": "choose_look choose_take choose_leave",
 	"administrator rights of plugins, in home-rights.test.js": "admin_off admin_on admin_state",
 	"the news about remote access, in home-remote.test.js": "remote_seen",
 	"a plugin's own code in Steam's windows, in home-question.test.js": "decky_scripts",
@@ -189,6 +194,14 @@ const ANSWERS = {
 		id === "my-lamp" ? running(env, "test-my-lamp") : { error: "Made-up mistake", file: "main.js", line: 7 },
 	own_fresh: (_, env) => running(env, "test-my-lamp"),
 	own_log: { text: "Made-up line" },
+	/* The service brings the page with this answer, and with nothing but the private object. */
+	log_list: (_, env) => {
+		const family = JSON.parse(fs.readFileSync(path.join(ROOT, "fy_frontend.py"), "utf8").match(/\nFAMILY = (".*")\n/)[1]),
+			page = fs.readFileSync(path.join(ROOT, "fy-home-logs.js"), "utf8");
+		env.window.eval("(" + family.replace("%s", () => page) + ")").call(env.window.__S.K);
+		return { logs: [{ id: "", name: "Framey" }] };
+	},
+	log_read: { about: "Framey", parts: [] },
 	own_line: { text: "made up" },
 };
 const open = () => {

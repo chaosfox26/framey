@@ -8,11 +8,15 @@ from pathlib import Path
 FILE_MAX = 65536
 READ_MAX = 262144
 LIST_MAX = 200
+NAME_MAX = 40
+JOINERS = "\u200c\u200d"
+BLANKS = "\u115f\u1160\u2800\u3164\uffa0"
 ID = re.compile(r"[a-z0-9_-]{1,32}")
 RESERVED = frozenset(("_core", "core"))
 LOCALE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?")
 VERSION = re.compile(r"[0-9A-Za-z.+~_-]{0,40}")
 TARGET = re.compile(r"[a-z0-9_-]{1,24}")
+NOTES_MAX = 16
 ROOT_BASES = ("/home/", "/run/media/", "/mnt/")
 
 
@@ -87,6 +91,17 @@ def _ids(v):
             seen.add(x)
             out.append(x)
     return out, len(out) != len(v)
+
+
+def clean_name(v):
+    spaced = (" " if c.isspace() or c in BLANKS else c for c in v)
+    kept = (c for c in spaced if c.isprintable() or c in JOINERS)
+    return " ".join("".join(kept).split()).strip(JOINERS + " ")
+
+
+def _own_name(v):
+    ok = isinstance(v, str) and 0 < len(v) <= NAME_MAX and v == clean_name(v)
+    return (v, False) if ok else (None, True)
 
 
 def _root_ok(x):
@@ -177,6 +192,24 @@ def _tag_entry(v):
     return (v, False) if isinstance(v, str) and len(v) <= 64 and v.isprintable() else (None, True)
 
 
+def _card_notes(v):
+    v = v if isinstance(v, dict) else {}
+    if isinstance(v.get("id"), str):
+        v = {v["id"]: v}
+    out = {}
+    for pid, x in v.items():
+        was = x.get("was") if isinstance(x, dict) else None
+        marks = [*was, x.get("at", "")] if isinstance(was, list) else [None]
+        whole = len(marks) <= 9 and all(isinstance(m, str) and len(m) <= 16 for m in marks)
+        if _id(pid) and whole and isinstance(x.get("name"), str) and len(out) < NOTES_MAX:
+            out[pid] = {"name": _msg(x["name"])[0], "was": was}
+            why = x.get("why")
+            if isinstance(why, str) and why:
+                why = "".join(c for c in why[:300] if c.isprintable())
+                out[pid].update(why=why, at=marks[-1])
+    return out
+
+
 FROZEN = {"at": (_number, 0), "version": (_ver, "")}
 MSTATE = {
     "ver": (_ver, ""),
@@ -208,8 +241,10 @@ PREFS = {
 }
 MODULES = {
     "order": (_ids, []),
+    "pinned": (_ids, []),
     "sort": (_choice("custom", "name"), "custom"),
     "hidden": (_ids, []),
+    "names": (_map(_own_name), {}),
     "quiet": (_ids, []),
     "frozen": (_map(_entry(FROZEN)), {}),
     "state": (_map(_entry(MSTATE)), {}),
@@ -233,7 +268,7 @@ TOP = {
     "prefs": (_group(PREFS), {}),
     "updates": (_group(UPDATES), {}),
 }
-OWN = tuple(TOP) + ("repaired",)
+OWN = tuple(TOP) + ("repaired", "card_update")
 PREF_F = {
     k: PREFS[k][0]
     for k in (
@@ -261,6 +296,8 @@ def validate(raw):
         return defaults(), True
     s, bad = _apply(TOP, raw)
     s.update({k: v for k, v in raw.items() if k not in OWN})
+    if notes := _card_notes(raw.get("card_update")):
+        s["card_update"] = notes
     return s, bad
 
 
@@ -303,6 +340,8 @@ def load(path):
     try:
         with open(path, "rb") as f:
             data = f.read(READ_MAX + 1)
+        if not data.strip(b"\0\r\n\t "):
+            raise FileNotFoundError
     except FileNotFoundError:
         _UNREADABLE.pop(key, None)
         s = defaults()
@@ -431,10 +470,40 @@ def _names(rows):
     return out
 
 
-def _sort_key(names):
+def _alike(name):
     import unicodedata
 
-    return lambda pid: (unicodedata.normalize("NFC", names[pid]).casefold(), pid)
+    return unicodedata.normalize("NFC", clean_name(name)).casefold()
+
+
+def shown_names(rows, state):
+    makers = _names(rows)
+    own = {p: n for p, n in state["modules"]["names"].items() if p in makers and n != makers[p]}
+    taken = {_alike(n) for p, n in makers.items() if p not in own}
+    out = {}
+    for pid, name in own.items():
+        out[pid] = "%s (%s)" % (name, makers[pid]) if _alike(name) in taken else name
+        taken.add(_alike(name))
+    return out
+
+
+def trusted_names(rows, state):
+    given = state["modules"]["names"]
+    words = {_alike(n) for n in given.values()}
+    out = {}
+    for pid, maker in _names(rows).items():
+        beside = given.get(pid) or (pid if _alike(maker) in words else maker)
+        if beside != maker:
+            out[pid] = "%s (%s)" % (clean_name(maker) or pid, beside)
+    return out
+
+
+def _seen(rows, state):
+    return {**_names(rows), **shown_names(rows, state)}
+
+
+def _sort_key(names):
+    return lambda pid: (_alike(names[pid]), pid)
 
 
 def _custom(names, state):
@@ -444,10 +513,11 @@ def _custom(names, state):
 
 
 def effective_order(rows, state):
-    names = _names(rows)
-    if state["modules"]["sort"] == "name":
-        return sorted(names, key=_sort_key(names))
-    return _custom(names, state)
+    names = _seen(rows, state)
+    by_name = state["modules"]["sort"] == "name"
+    rest = sorted(names, key=_sort_key(names)) if by_name else _custom(names, state)
+    first = [p for p in state["modules"]["pinned"] if p in names]
+    return first + [p for p in rest if p not in first]
 
 
 def _need_id(pid):
@@ -474,16 +544,22 @@ def set_order(state, ids):
 
 def move(state, rows, pid, delta):
     _need_id(pid)
-    names = _names(rows)
+    names = _seen(rows, state)
     if pid not in names:
         raise StateError("module not found", "not_found")
     if not _int(delta, -1, 1) or delta == 0:
         raise StateError("delta must be 1 or -1", "bad_value")
-    cur = _custom(names, state)
-    i = cur.index(pid)
-    j = min(max(i + delta, 0), len(cur) - 1)
+    pinned = state["modules"]["pinned"]
+    is_pinned = pid in pinned
+    cur = list(pinned) if is_pinned else _custom(names, state)
+    near = [p for p in cur if p in names and (p in pinned) == is_pinned]
+    other = near[min(max(near.index(pid) + delta, 0), len(near) - 1)]
+    i, j = cur.index(pid), cur.index(other)
     cur[i], cur[j] = cur[j], cur[i]
-    set_order(state, cur)
+    if is_pinned:
+        state["modules"]["pinned"] = cur
+    else:
+        set_order(state, cur)
 
 
 def set_sort(state, mode):
@@ -509,8 +585,27 @@ def _set_listed(state, name, pid, flag):
         listed.remove(pid)
 
 
+def set_pinned(state, pid, flag):
+    _set_listed(state, "pinned", pid, flag)
+
+
 def set_hidden(state, pid, flag):
     _set_listed(state, "hidden", pid, flag)
+
+
+def set_name(state, pid, name, maker=""):
+    _need_id(pid)
+    clean = clean_name(name) if isinstance(name, str) else None
+    if clean is None or len(clean) > NAME_MAX:
+        raise StateError("A name has at most %d letters." % NAME_MAX, "bad_value")
+    names = state["modules"]["names"]
+    if names.get(pid) == clean:
+        return
+    names.pop(pid, None)
+    if clean and clean != maker:
+        if len(names) >= LIST_MAX:
+            raise StateError("too many names", "too_many")
+        names[pid] = clean
 
 
 def set_quiet(state, pid, flag):
@@ -547,10 +642,10 @@ def set_pref(state, key, value):
 def forget_module(state, pid, keep=False):
     m, u = state["modules"], state["updates"]
     lists = [state["prefs"]["dev"]["hot"]]
-    records = [m["frozen"], u["plugins"], u["seen"]["plugins"]]
+    records = [m["frozen"], u["plugins"], u["seen"]["plugins"], state.get("card_update", {})]
     if not keep:
-        lists += [m["order"], m["hidden"], m["quiet"]]
-        records.append(m["state"])
+        lists += [m["pinned"], m["order"], m["hidden"], m["quiet"]]
+        records += [m["names"], m["state"]]
     for lst in lists:
         while pid in lst:
             lst.remove(pid)
@@ -581,11 +676,14 @@ def _rows(host):
 
 
 def view(host, state):
-    p = state["prefs"]
+    p, rows = state["prefs"], _rows(host)
     return {
-        "order": effective_order(_rows(host), state),
+        "order": effective_order(rows, state),
+        "pinned": list(state["modules"]["pinned"]),
         "sort": state["modules"]["sort"],
         "hidden": list(state["modules"]["hidden"]),
+        "names": shown_names(rows, state),
+        "trusted": trusted_names(rows, state),
         "quiet": list(state["modules"]["quiet"]),
         "frozen": copy.deepcopy(state["modules"]["frozen"]),
         "prefs": copy.deepcopy(p),
@@ -603,6 +701,12 @@ def _m_order(host, s, a):
     a = _obj(a)
     if "ids" in a:
         set_order(s, a["ids"])
+    elif "pinned" in a:
+        if "delta" in a:
+            raise StateError("pinned and delta do not go together", "bad_arg")
+        if a["pinned"] is True and _need_id(a.get("id")) not in _names(_rows(host)):
+            raise StateError("module not found", "not_found")
+        set_pinned(s, a.get("id"), a["pinned"])
     else:
         move(s, _rows(host), a.get("id"), a.get("delta"))
 
@@ -614,6 +718,14 @@ def _m_sort(host, s, a):
 def _m_hide(host, s, a):
     a = _obj(a)
     set_hidden(s, a.get("id"), a.get("hidden"))
+
+
+def _m_name(host, s, a):
+    a = _obj(a)
+    makers = _names(_rows(host))
+    if a.get("id") not in makers:
+        raise StateError("module not found", "not_found")
+    set_name(s, a["id"], a.get("name"), makers[a["id"]])
 
 
 def _m_quiet(host, s, a):
@@ -658,6 +770,7 @@ def _method(fn, write=True):
     return run
 
 
+rename = _method(_m_name)
 METHODS = {
     "state_get": _method(lambda host, s, a: None, False),
     "mod_order": _method(_m_order),

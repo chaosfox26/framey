@@ -15,7 +15,7 @@
 	core.adopt = v => {
 		if (!v || !Array.isArray(v.order) || !Array.isArray(v.hidden)) return;
 		const was = serializeJSON(pageState);
-		pageState = { order: v.order, hidden: v.hidden };
+		pageState = { order: v.order, hidden: v.hidden, names: v.names, trusted: v.trusted };
 		if (isOpen() && serializeJSON(pageState) !== was) {
 			const visible = shown();
 			if (!visible.some(t => key(t) === currentTab)) show(visible[0]);
@@ -370,7 +370,13 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		},
 	};
 	const key = t => t.id || t.short;
+	/* The name that the person gave this plugin, or "". */
+	core.ownName = id => String((pageState.names || {})[id] || "");
+	/* Its name for a question about trust, when that is more than the maker's name alone, or "". The service decides. */
+	core.trustedName = id => String((pageState.trusted || {})[id] || "");
 	const label = t => {
+		const own = !t.plugin && ownerOf(t) && core.ownName(t.id);
+		if (own) return own;
 		const name = String(t.name || t.short || t.id || "").trim() || "?";
 		return ownerOf(t) ? name : core.say(name);
 	};

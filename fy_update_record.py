@@ -1,5 +1,6 @@
 """Remembers what the last update checks found, and tells the badge and the notices."""
 
+import fy_plugins
 from fy_receipts import read_decky_receipt, read_receipt
 from fy_update_base import (
     clean_text,
@@ -253,6 +254,7 @@ class Record:
         if not tag and not plugins:
             return
         names = {m["id"]: m.get("name", m["id"]) for m in host.manifests()}
+        names.update(fy_plugins.own_names(host))
 
         def mark(u):
             seen = u["seen"]

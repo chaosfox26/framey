@@ -381,13 +381,13 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         await first.stop()
         await second.start()
 
-    async def test_import_migration_constructor_and_main_failures_restore_runtime(self):
+    async def test_import_migration_and_constructor_failures_restore_runtime(self):
         # Swallowing any initialization failure hides a broken backend and leaks globals.
         for name, source in {
             "import": "import decky\nraise RuntimeError('broken import')",
             "constructor": "class Plugin:\n def __init__(self): raise RuntimeError('broken constructor')",
             "migration": "class Plugin:\n async def _migration(self): raise RuntimeError('broken migration')",
-            "main": "class Plugin:\n async def _main(self): raise RuntimeError('broken main')",
+            "Plugin class": "class Plugin_:\n pass\ndef __getattr__(name): raise RuntimeError('broken ' + name + ' class')",
         }.items():
             with self.subTest(name=name):
                 root = self.plugin(source, name=name)
@@ -399,21 +399,50 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(dict(os.environ), before_env)
                 self.assertNotIn("decky_plugin", sys.modules)
 
-    async def test_later_main_failure_is_propagated_by_calls_and_stop(self):
+    async def test_a_main_that_fails_is_logged_once_and_the_plugin_goes_on(self):
+        for when in ("at once", "later"):
+            for api_version in (0, 2):
+                with self.subTest(when=when, api_version=api_version):
+                    name = f"{when.replace(' ', '-')}-{api_version}"
+                    root = self.plugin(
+                        f"""
+                        import asyncio
+                        class Plugin:
+                            async def _main(self):
+                                if {when == "later"}:
+                                    await asyncio.sleep(0)
+                                raise RuntimeError('made-up failure')
+                            async def read(self): return 1
+                        """,
+                        name=name,
+                        api_version=api_version,
+                    )
+                    backend, legacy = self.backend(root), api_version == 0
+                    with self.assertLogs("framey.decky." + name, "ERROR") as log:
+                        await backend.start()
+                        await asyncio.sleep(0.01)
+                        self.assertEqual(len(log.output), 1)  # Told without waiting for a call.
+                        for _ in range(2):
+                            self.assertEqual(
+                                await backend.call("read", {} if legacy else [], legacy), 1
+                            )
+                        await backend.stop()
+                    self.assertEqual(len(log.output), 1)
+                    self.assertIn("RuntimeError: made-up failure", log.records[0].getMessage())
+                    self.assertIn("in _main", log.output[0])
+                    self.assertNotIn("decky", sys.modules)
+
+    async def test_a_main_that_fails_while_it_is_being_stopped_is_told_by_stop(self):
         root = self.plugin("""
             import asyncio
             class Plugin:
                 async def _main(self):
-                    await asyncio.sleep(0)
-                    raise RuntimeError('background failure')
-                async def read(self): return 1
+                    try: await asyncio.Event().wait()
+                    finally: raise RuntimeError('made-up failure')
         """)
         backend = self.backend(root)
         await backend.start()
-        await asyncio.sleep(0)
-        with self.assertRaisesRegex(RuntimeError, "background failure"):
-            await backend.call("read", [])
-        with self.assertRaisesRegex(RuntimeError, "background failure"):
+        with self.assertRaisesRegex(RuntimeError, "made-up failure"):
             await backend.stop()
         self.assertNotIn("decky", sys.modules)
 
@@ -701,6 +730,24 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         await self.start_settings(again)
         self.assertEqual(await again.call("get", ["external"]), 7)
 
+    async def test_a_plugin_that_ends_its_own_main_keeps_its_other_calls(self):
+        root = self.plugin("""
+            import asyncio
+            class Plugin:
+                async def _main(self):
+                    self.task = asyncio.current_task()
+                    await asyncio.sleep(60)
+                async def end(self): self.task.cancel()
+                async def ping(self): return "pong"
+        """)
+        backend = self.backend(root)
+        await backend.start()
+        await backend.call("end", [])
+        await asyncio.sleep(0)
+        self.assertEqual(await backend.call("ping", []), "pong")
+        self.assertEqual(await backend.call("ping", []), "pong")
+        await backend.stop()
+
     async def test_shared_settings_rejects_corruption_without_overwriting_it(self):
         # Swallowing invalid JSON or a non-object value would silently discard existing state.
         for index, content in enumerate(['{"broken":', "[1,2]", "null", '{"bad":NaN}']):
@@ -709,7 +756,7 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
                     """
                     from settings import SettingsManager
                     class Plugin:
-                        async def _main(self): self.store = SettingsManager('options')
+                        async def _migration(self): self.store = SettingsManager('options')
                 """,
                     name=f"corrupt-{index}",
                 )

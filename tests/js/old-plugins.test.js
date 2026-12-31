@@ -159,6 +159,24 @@ test("it can ask Framey what is installed, and change nothing", async t => {
 	assert.equal(env.window.no.error, "not authorized");
 });
 
+test("the list it gets is that of 1.0: the maker's names, and nothing about the person's own", async t => {
+	const env = boot(t);
+	env.loadOld("lamp", `Framey.call("_core", "list").then(r => (window.rows = r)); Framey.call("_core", "store").then(r => (window.shop = r));`);
+	await env.settle();
+	const row = { id: "clock", version: "1.0.0", enabled: true };
+	env.answer(env.sent("list")[0], [
+		{ ...row, name: "Bedroom", own_name: "Bedroom", maker_name: "Night Clock", maker: "example-maker" },
+		{ id: "map", name: "Wrist Map", maker: "what its plugin.json says" },
+	]);
+	env.answer(env.sent("store")[0], { error: "No answer" });
+	await env.settle();
+	assert.deepEqual(JSON.parse(JSON.stringify(env.window.rows)), [
+		{ ...row, name: "Night Clock" },
+		{ id: "map", name: "Wrist Map", maker: "what its plugin.json says" },
+	]);
+	assert.equal(env.window.shop.error, "No answer");
+});
+
 test("a page that registers after a wait is taken in too", async t => {
 	const env = boot(t);
 	env.loadOld("lamp", `Promise.resolve().then(() => 0).then(() => 0).then(() => Framey.register({ id: "lamp", render() {} }));`);

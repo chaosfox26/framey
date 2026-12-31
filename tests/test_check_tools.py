@@ -561,6 +561,7 @@ class Outside(Temporary):
             [test.name for test in outside.TESTS],
             [
                 "outside/fan/test_every_failure",
+                "outside/administrator/test_sealed_headset",
                 "outside/test_fy_supervisor_sudo",
                 "outside/test_decky_steam_page",
             ],

@@ -21,6 +21,7 @@ const createFrameyRoom = function ({
 	noted = () => {},
 	door,
 	send,
+	pressed,
 	pages,
 	kinds,
 	layout,
@@ -132,7 +133,7 @@ const createFrameyRoom = function ({
 
 	/* What the plugin finds here is made by its kind: decky-room.js or framey-room.js. */
 	async function start({ key = "", name = id, kind = "decky", ...plugin }) {
-		line = createFrameyRoomApi({ id, key, world: win, send });
+		line = createFrameyRoomApi({ id, key, world: win, send, pressed });
 		const make = kinds[kind];
 		if (!make) throw new Error("Framey does not know this kind of plugin");
 		host = make({

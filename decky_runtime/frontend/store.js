@@ -11,15 +11,26 @@ function createFrameyDeckyStore(context) {
 		throw new Error("This Decky Store needs a different version of Framey. Update Framey, then open it again.");
 	const { copy, text, object, tested, cancelPiece, job: storeJob } = context.storeView;
 	const STORE = "decky";
-	const SOURCES = ["decky_stable", "decky_testing"];
+	const SOURCES = ["decky_stable", "decky_testing", "custom"];
 	const canImport = () => context.importEnabled === true && context.current();
 	/* Each part has its own file, and is given what it asks for. */
 	const { storeView } = context;
 	const report = createFrameyDeckyReport({ storeView, canImport }),
 		check = createFrameyDeckyCheck({ storeView }),
 		expect = createFrameyDeckyExpect({ storeView, check, report, canImport });
-	const { choose, chosen, evidence, inspect, inspectBlocked, latest, onDetails, pickUp, selectedVersion, versions } =
-		check;
+	const {
+		choose,
+		chosen,
+		evidence,
+		inspect,
+		inspectBlocked,
+		latest,
+		onDetails,
+		pickUp,
+		selectedVersion,
+		theirs,
+		versions,
+	} = check;
 	const { card, certain, compat, expected, newerDoesNot, refusal } = expect;
 	const {
 		change,
@@ -41,7 +52,24 @@ function createFrameyDeckyStore(context) {
 			if (typeof context.diagnostic === "function") context.diagnostic("core.storage_failed");
 		}
 	};
-	const remembered = storage(store => store.fyDeckyCatalogSource);
+	/* The page asks and saves as for Framey's lists. The chosen list and the address stay after a restart. */
+	const ownList = () => storage(() => localStorage.fyDeckyOwnList) || "",
+		kept = storage(() => localStorage.fyDeckyCatalogSource),
+		remembered = kept === "custom" && !ownList() ? "" : kept;
+	const call = (name, arg) => {
+		if (name !== "catalog_sources") return context.call(name, theirs(arg));
+		if (!object(arg).source)
+			return context.call(name, arg).then(reply => ({
+				...object(reply),
+				source: null,
+				custom_url: ownList(),
+			}));
+		storage(() => {
+			localStorage.fyDeckyCatalogSource = arg.source;
+			if (arg.url) localStorage.fyDeckyOwnList = arg.url;
+		});
+		return Promise.resolve({});
+	};
 
 	/* Why it cannot be imported, for the page itself. */
 	const why = (item, view) => {
@@ -231,6 +259,7 @@ function createFrameyDeckyStore(context) {
 			];
 		},
 		title: "Decky Store",
+		titleShort: "Decky",
 		noun: "plugins",
 		kind: "Decky plugin",
 		maker: "Decky plugin",
@@ -241,14 +270,13 @@ function createFrameyDeckyStore(context) {
 				id: "decky_testing",
 				label: "Decky Store Testing",
 				short: "Testing",
-				about: "Unfinished ones too. Needs developer mode.",
+				about: "Unfinished plugins. They may not work.",
 			},
+			{ id: "custom", label: "Custom", short: "Custom", about: "Somebody's own list. Framey does not check it." },
 		],
 		sourceList: "decky_sources",
-		remember: source =>
-			storage(store => {
-				store.fyDeckyCatalogSource = source;
-			}),
+		home: "Back to Decky's own list",
+		homeShort: "Decky's list",
 		accept: () => true,
 		/* Left out until the person asks for everything: what the Frame cannot do, and what Framey cannot bring in at all.
 		   Whatever waits for Framey is listed with its reason. A test in the headset counts more than what was read. */
@@ -309,13 +337,14 @@ function createFrameyDeckyStore(context) {
 			const version = item && onDetails(item, view) && chosen(item);
 			return {
 				version: version ? version.name : "",
-				source: item ? item._catalogSource : view.data.form.source,
+				/* A report never names somebody's address, and calls such a plugin one from elsewhere. */
+				source: (item ? item._catalogSource : view.data.form.source).replace("custom", "local"),
 			};
 		},
 	};
 
 	if (frameyDeckyStoreOwner.active) frameyDeckyStoreOwner.active.dispose();
-	const handle = context.storeView.open(page, context);
+	const handle = context.storeView.open(page, { ...context, call });
 	const owner = {
 		dispose() {
 			handle.dispose();

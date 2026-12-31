@@ -231,8 +231,22 @@ def _extra(host):
         return []
 
 
+def picked(host, root):
+    """The part that knows what the person picked for a plugin, if this root is one of its."""
+    if not isinstance(root, str) or not root.startswith("picked-"):
+        return None
+    part = host.use("fy_picked")
+    return part if part and part.is_root(root) else None
+
+
 def _hostcall(host, pid, arg, page):
     a = arg if isinstance(arg, dict) else {}
+    if a.get("picked") is True and not page:  # A plugin's Python asks what it may open by itself.
+        part = host.use("fy_picked")
+        return {"picked": part.own(host, pid, paths=True) if part else []}
+    part = picked(host, a.get("root"))
+    if part:
+        return part.listing(host, pid, a)
     dirs = plugin_dirs(host, pid)
     if page and dirs:
         dirs = types.SimpleNamespace(data=getattr(dirs, "data", None))

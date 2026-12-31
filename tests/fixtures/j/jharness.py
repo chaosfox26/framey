@@ -39,6 +39,12 @@ def repo_files():
     return [REPO / name for name in (*manifest, "LICENSE")]
 
 
+def repo_files_and(*new):
+    """For a part whose files are not in MANIFEST yet: with them, and without telling them twice later."""
+    files = repo_files()
+    return files + [REPO / name for name in new if REPO / name not in files]
+
+
 def full_tree():
     return {f.relative_to(REPO).as_posix(): f.read_text() for f in repo_files()}
 

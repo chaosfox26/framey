@@ -201,7 +201,10 @@
 			field.value = begun;
 			const note = said(message || " ", message ? "bad" : "soft");
 			const next = () => look(who, { at: field.value.trim() }, error => type(who, field.value, back, error));
-			field.onkeydown = ev => ev.key === "Enter" && ev.isTrusted && next();
+			/* In braces: a handler that gives back false makes the browser drop the letter. */
+			field.onkeydown = ev => {
+				if (ev.key === "Enter" && ev.isTrusted) next();
+			};
 			const pad = node("fyh-rows fyh-pad");
 			KEYS.forEach(([key, name = key]) => {
 				const e = button(
@@ -289,52 +292,79 @@
 			);
 		};
 
-		/* What one plugin may use, under More on its page. */
-		const manage = (x, back, message = "") => {
+		/* What one plugin may use, under More on its page: devices at home, and files and folders the person picked. */
+		const asksHome = x => Object.keys(kit.obj(x.home)).length > 0;
+		const label = x =>
+			x.picked
+				? T(asksHome(x) ? "hv.what_it_may_use" : "hv.files_and_folders")
+				: asksHome(x)
+					? T("hv.devices_at_home")
+					: "";
+		const folderOf = f => {
+			const files = Array.isArray(f.files) ? f.files : null,
+				name =
+					files?.length === 1
+						? files[0]
+						: files
+							? T("hv.count_files_in", { count: files.length, name: f.name })
+							: f.name;
+			const where = f.here ? text(f.where, 200) : T("hv.not_there_now");
+			return {
+				name: text(name, 200).replace(/(?!\u200d)[\p{C}]/gu, "\ufffd"),
+				about: T(f.write ? "hv.read_and_change" : "hv.read_only") + " · " + where,
+				forget: ["files_drop", { root: f.root }],
+			};
+		};
+		const deviceOf = d => ({
+			name: text(d.name, 40),
+			about: [text(d.label, 40), text(d.address, 40)].filter(Boolean).join(" · "),
+			forget: ["home_forget", { key: d.key }],
+		});
+		const manage = (x, back, message = "", page = 0) => {
 			const at = ui.hold();
-			const name = brief(x.name) || x.id;
-			return call("home_list", { id: x.id }).then(reply => {
+			const name = brief(x.name) || x.id,
+				title = label(x);
+			const ask = (wanted, method) => (wanted ? call(method, { id: x.id }) : {});
+			return Promise.all([ask(asksHome(x), "home_list"), ask(x.picked, "files_kept")]).then(([home, files]) => {
 				if (!alive(at)) return;
-				const devices = list(reply.devices);
-				const drop = d =>
+				const kept = [...list(home.devices).map(deviceOf), ...list(files.picked).map(folderOf)],
+					pages = Math.max(1, Math.ceil(kept.length / PER_PAGE)),
+					now = Math.min(page, pages - 1),
+					fault = [home, files].find(reply => reply.error);
+				const drop = it =>
 					wait(
-						call("home_forget", { id: x.id, key: d.key }),
-						() => manage(x, back, T("hv.removed")),
-						error => problem(T("hv.devices_at_home"), error, () => manage(x, back)),
-						T("hv.was_not_removed", { name: text(d.name, 40) }),
+						call(it.forget[0], { id: x.id, ...it.forget[1] }),
+						() => manage(x, back, T("hv.removed"), now),
+						error => problem(title, error, () => manage(x, back)),
+						T("hv.was_not_removed", { name: it.name }),
 					);
+				const none = x.picked ? "hv.may_use_nothing" : "hv.may_use_no_device";
+				const own = x.picked ? "hv.its_own_python_program_can_open_files_without" : null;
 				ui.show(
 					[
-						top(back, T("hv.devices_at_home")),
-						node(
-							"fyh-who",
-							reply.error ? failure(reply) : T(devices.length ? "hv.may_use" : "hv.may_use_no_device", { name }),
-						),
+						top(back, title),
+						node("fyh-who", fault ? failure(fault) : T(kept.length ? "hv.may_use" : none, { name })),
 						rows(
-							...devices.map(d =>
+							...kept.slice(now * PER_PAGE, (now + 1) * PER_PAGE).map(it =>
 								add(
 									node("fyh-row fyh-kept"),
-									add(
-										node("fyh-words"),
-										node("fyh-name", text(d.name, 40)),
-										node("fyh-sub", [text(d.label, 40), text(d.address, 40)].filter(Boolean).join(" · ")),
-									),
-									button(
-										"fyh-act",
-										T("hv.remove_name", { name: text(d.name, 40) }),
-										() => drop(d),
-										node("", T("hv.remove")),
-									),
+									add(node("fyh-words"), node("fyh-name", it.name), node("fyh-sub", it.about)),
+									button("fyh-act", T("hv.remove_name", { name: it.name }), () => drop(it), node("", T("hv.remove"))),
 								),
 							),
 						),
-						x.has_backend && node("fyh-who", T("hv.its_own_python_program_can_reach_devices_at_home_without")),
-						message ? foot(said(message)) : node("fyh-rest"),
+						x.has_backend && node("fyh-who", T(own || "hv.its_own_python_program_can_reach_devices_at_home_without")),
+						message || pages > 1
+							? foot(
+									said(message),
+									pager(now, pages, to => manage(x, back, "", to), !!message),
+								)
+							: node("fyh-rest"),
 					],
 					back,
 				);
 			});
 		};
-		return { wanted: () => !!asking && !asking.on, open, manage, now };
+		return { wanted: () => !!asking && !asking.on, open, label, manage, now };
 	};
 })();

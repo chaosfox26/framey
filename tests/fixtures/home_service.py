@@ -6,6 +6,7 @@ import json
 import pathlib
 import shutil
 import sys
+import types
 import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -94,8 +95,44 @@ def example(loader):
     return light
 
 
+def folders(loader, more):
+    """Made-up files of a person, a memory card, and a plugin that asks for them. `more` changes its plugin.json."""
+    loader.plugin("viewer", {"name": "Picture Viewer", **FITS, **more})
+    home, drives = loader.home, loader.base / "drives"
+    card = drives / home.name / "CARD"
+    for name in (
+        "Documents",
+        "Downloads",
+        "Empty",
+        "Music",
+        "Pictures/Holiday by the sea",
+        "Games",
+    ):
+        (home / name).mkdir(parents=True, exist_ok=True)
+    card.mkdir(parents=True, exist_ok=True)
+    for i in range(1, 13):
+        (home / "Pictures" / ("Picture %d.png" % i)).write_bytes(b"x" * 1000 * i)
+    (
+        home / "Pictures/A picture with a very long name that nobody will ever read to its end.jpeg"
+    ).touch()
+    (home / "Pictures/notes.txt").write_text("notes")
+    (home / "Documents/list.txt").write_text("list")
+    (home / "Pictures/.secret.png").write_text("x")
+    (home / ".ssh").mkdir(exist_ok=True)
+    fy = loader.fy
+    fy.use("fy_reach").DRIVES = str(drives)
+    fy.use("fy_choose").is_drive = lambda path: True
+    fy.PANEL = True
+    window = types.SimpleNamespace(coming=lambda pid: False)  # The page of this test.
+    fy.ui_sender = lambda: window
+    fy.use("fy_rooms").hearing = lambda host: ["viewer"]  # It runs inside Steam too.
+    fy.use("fy_panel").get(fy).visible = True
+
+
 async def main():
-    loader = H.Loader()
+    loader = H.Loader(
+        files=H.repo_files_and("fy_reach.py", "fy_picked.py", "fy_choose.py", "fy-choose.js")
+    )
     fy = loader.fy
     fy.PLATFORM = "linux-aarch64"
     loader.plugin("clock", {"name": "Night Clock", **FITS})
@@ -135,11 +172,21 @@ async def main():
 
     fy.notify_page = tell
     fy.events_ready = lambda: asyncio.get_running_loop().create_task(deliver())
+
+    async def later(request):
+        """A plugin's question waits for the person, who needs the service meanwhile."""
+        reply = await fy.core(request["method"], request["arg"])
+        print(json.dumps({"id": request["id"], "reply": reply}), file=out, flush=True)
+
+    waiting = set()
     print(json.dumps({"ready": True}), file=out, flush=True)
     loop = asyncio.get_running_loop()
     try:
         while line := await loop.run_in_executor(None, sys.stdin.readline):
             request = json.loads(line)
+            if request["method"] == "files_choose":
+                waiting.add(asyncio.ensure_future(later(request)))
+                continue
             if request["method"] == "fixture_offline":
                 online, catalog.state, reply = False, None, {}
                 catalog.path.unlink(missing_ok=True)
@@ -160,6 +207,21 @@ async def main():
                 reply = fy.use("fy_catalog").HOLDS
             elif request["method"] == "fixture_home":
                 home(loader, request["arg"])
+                reply = {}
+            elif request["method"] == "fixture_folders":
+                folders(loader, request["arg"])
+                reply = {"home": str(loader.home)}
+            elif request["method"] == "fixture_games":  # a game of Steam, and a file it cannot write
+                game = loader.home / ".local/share/Steam/steamapps/common/Made Up Game"
+                game.mkdir(parents=True)
+                (game / "settings.ini").write_text("made up")
+                (loader.home / "Music").chmod(0o555)
+                reply = {}
+            elif request["method"] == "fixture_many":  # so many files in one folder
+                many = loader.home / "Many"
+                many.mkdir()
+                for i in range(request["arg"]):
+                    (many / ("file %05d.txt" % i)).touch()
                 reply = {}
             elif request["method"] == "fixture_example":
                 light, reply = example(loader), {}

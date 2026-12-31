@@ -40,6 +40,13 @@ class ControlFileTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(sent), 1)
             self.assertIn(source, sent[0])
 
+    async def test_the_search_comes_only_when_it_is_asked_for(self):
+        source = (H.REPO / "fy-search.js").read_text()
+        self.assertNotIn(source, self.fy.main_code()[0][0])
+        sent = await self.ask({"name": "search"})
+        self.assertEqual(len(sent), 1)
+        self.assertIn(source, sent[0])
+
     async def test_the_key_of_the_window_is_not_in_what_is_sent(self):
         for name in self.fy.FAMILIES:
             self.assertNotIn(self.fy.CORE_TOK, "".join(await self.ask({"name": name})))

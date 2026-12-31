@@ -141,8 +141,8 @@ class Service(unittest.IsolatedAsyncioTestCase):
 
         self.catalog = fy_catalog.Catalog(self.host, fetcher=fetcher)
 
-    async def page(self):
-        return await self.catalog.list({"source": "custom", "url": CUSTOM_URL, "refresh": True})
+    async def page(self, source="custom"):
+        return await self.catalog.list({"source": source, "url": CUSTOM_URL, "refresh": True})
 
     async def test_the_log_names_what_was_left_out_once_and_in_one_line(self):
         self.body = document(plugin(), *(plugin(id="bad-%d" % i, kind="new\nkind") for i in range(9)), {"id": "\x1b[2J\n"})
@@ -256,17 +256,17 @@ class Service(unittest.IsolatedAsyncioTestCase):
         self.host.ROOT.joinpath("catalog").mkdir()
         self.host.ROOT.joinpath("catalog/index.json").write_bytes(encoded(document()))
         self.catalog.fetcher = mock.AsyncMock(return_value=b"{")
-        page = await self.page()
+        page = await self.page("stable")
         self.assertEqual((page["origin"], page["hold"]["reason"]), ("bundled", "bundled"))
-        self.assertEqual(await self.install(self.catalog, page["rows"][0]), "stale_catalog")
+        self.assertEqual(await self.install(self.catalog, page["rows"][0], source="stable"), "stale_catalog")
         for reason, stop in (("newer_list", {"schema": 2, "plugins": []}), ("unsupported_catalog", {"schema": 1})):
             with self.subTest(reason):
                 self.catalog.fetcher = mock.AsyncMock(return_value=encoded(stop))
-                page = await self.page()
+                page = await self.page("stable")
                 self.assertEqual((page["origin"], page["hold"]["reason"]), ("bundled", reason), "a refresh would not help")
-                self.assertEqual(await self.install(self.catalog, page["rows"][0]), "stale_catalog")
+                self.assertEqual(await self.install(self.catalog, page["rows"][0], source="stable"), "stale_catalog")
                 self.catalog.fetcher = mock.AsyncMock(side_effect=OSError("offline"))
-                self.assertEqual((await self.page())["hold"]["reason"], reason, "still so without a network")
+                self.assertEqual((await self.page("stable"))["hold"]["reason"], reason, "still so without a network")
 
     async def test_a_list_that_was_cut_off_for_its_size_counts_as_not_read(self):
         row = (await self.page())["rows"][0]
@@ -284,7 +284,7 @@ class Service(unittest.IsolatedAsyncioTestCase):
         self.catalog.path.write_text(json.dumps(saved))
         again = fy_catalog.Catalog(self.host, fetcher=mock.AsyncMock(side_effect=OSError("offline")))
         page = await again.list({"source": "custom", "url": CUSTOM_URL})
-        self.assertEqual(page["origin"], "bundled")
+        self.assertEqual(page["code"], "no_list")
 
 
 if __name__ == "__main__":

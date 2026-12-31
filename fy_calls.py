@@ -3,7 +3,10 @@
 import asyncio
 import contextlib
 import json
+import os
 import time
+
+import fy_plugins
 
 EDIT = ("install", "add", "enable", "disable", "uninstall", "reload", "settings_repair")
 UPDATED = ("update", "rollback", "retry", "ver_install", "repair", "batch_apply")
@@ -31,6 +34,7 @@ RESTARTING = {
 OWNER = {}
 for _mod, _names in (
     ("fy_state", "state_get mod_order mod_sort mod_hide mod_quiet mod_freeze prefs_set"),
+    ("fy_plugin_names", "mod_name"),
     (
         "fy_updates",
         "ver_list ver_install repair notes batch_plan batch_apply loader_check badge autocheck_status companion_fetch",
@@ -40,6 +44,8 @@ for _mod, _names in (
     ("fy_targets", "target_add target_remove"),
     ("fy_net", "fetch"),
     ("fy_files", "files_list"),
+    ("fy_picked", "files_own files_read files_write files_kept files_drop"),
+    ("fy_choose", "files_choose choose_look choose_take choose_leave"),
     ("fy_media", "resource"),
     ("fy_pictures", "picture decky_icon"),
     ("fy_dev", "dev_set dev_status devtools_info"),
@@ -53,6 +59,7 @@ for _mod, _names in (
         "fy_own",
         "own_make own_list own_start own_fresh own_watch own_log own_line own_ready own_guide own_remove",
     ),
+    ("fy_logs", "log_list log_read"),
     ("fy_report", "report_draft report_link report_open"),
     ("fy_browser", "open_url"),
     ("fy_steam", "steam_read"),
@@ -128,6 +135,7 @@ REPAIR = "Framey cannot open. Press Repair Framey on the card in Steam."
 NO_REASON = "render failed"  # What fy-shell.js says of a page that did not open.
 NO_CARD = "Framey cannot open. Repair it with the Framey App."
 AGAIN = "Framey could not open. Press again in a moment."
+SOMEBODY = "It was turned on or off in Framey meanwhile, and that counts."
 DECKY_OFF = "Enable Decky compatibility in Settings; legacy imports may need refreshing"
 
 
@@ -176,8 +184,10 @@ async def report(host, arg):
 def info(host, m):
     pid = m["id"]
     messages = host.MODS.get("fy_steam_messages")  # Not loaded: no plugin has sent one yet.
+    picked = os.path.lexists(host.CONF.parent / "picked.json") and host.use("fy_picked")
     return {
         "messages": bool(messages and messages.asked(host, pid)),
+        "picked": bool(picked and picked.has_any(host, pid)),
         "commit": host.installed(pid)[:7],
         "nosource": host.source(m)[1],
         "pending": host.pending(pid),
@@ -402,16 +412,27 @@ async def show_panel(host, arg):
     await host.panel(a.get("open") is True)
 
 
+async def closed(host, ids):
+    """Which of these plugins, all from Framey's own list, that list calls closed. Nobody is asked."""
+    catalog = host.use("fy_catalog") if ids else None  # Not even loaded without such a plugin.
+    try:
+        return ids & await catalog.closed_here(host) if catalog else set()
+    except Exception as e:  # An extra: the page is there without it.
+        host.log("closed projects cannot be shown:", str(e) or type(e).__name__)
+        return set()
+
+
 async def list_plugins(host, _):
-    off, rows = host.settings()["disabled"], []
+    off, rows, ours = host.settings()["disabled"], [], set()
     # Each may be broken. Then the rows say less, and the list is still there.
     pictures, receipts = host.use("fy_pictures"), host.use("fy_receipts")
     rights = host.use("fy_admin_window")
     rooms, startup, metas = host.use("fy_rooms"), host.use("fy_startup"), host.manifests()
     if startup:
         await startup.wake_decky(host, metas)
+    renamed = fy_plugins.own_names(host, metas)
     for m in metas:
-        row = {**m, "enabled": m["id"] not in off}
+        row = {**fy_plugins.list_row(host, m, renamed), "enabled": m["id"] not in off}
         waits = host.waits(m)  # For the person's yes. Until then it is off.
         if rooms and (host.decky_managed(m) or "steam" in m):
             if waits and row["enabled"]:
@@ -438,11 +459,16 @@ async def list_plugins(host, _):
         row["administrator"] = rights.card(host, m["id"]) if rights else None
         origin = receipts and receipts.read_receipt(host.PLUGINS / m["id"])
         row["supported"] = bool(origin and origin["supported"])
+        if origin and "url" not in origin["list"]:
+            ours.add(m["id"])
         folder = host.PLUGINS / m["id"]
         row["has_page"], row["linked"] = (folder / "main.js").is_file(), folder.is_symlink()
         row["page"] = host.page_state(m["id"])
         row["has_backend"] = (folder / "backend.py").is_file()
         rows.append({**row, **info(host, m)})
+    gone = await closed(host, ours)
+    for row in rows:
+        row["archived"] = row["id"] in gone
     return rows
 
 
@@ -519,13 +545,21 @@ async def plugin_log(host, arg):
     return None
 
 
-async def switch(host, method, pid):
+async def switch(host, method, pid, card=False):
+    """card: not a person's press but that of fy_card_update, which has a note about each plugin that it turns off and on.
+    A person's press takes the note away, so theirs is the last word."""
     if not host.ok_id(pid) or (method == "disable" and not host.manifest(host.PLUGINS / pid)):
         return {"error": "unknown plugin"}
     rooms = host.use("fy_rooms") if method == "disable" else None
     if rooms:
         await rooms.leave(host, pid)  # While it is still on, so that it can save something.
     s = host.settings()
+    notes = s.get("card_update")
+    notes = notes if isinstance(notes, dict) else {}
+    if card and pid not in notes:
+        return {"error": SOMEBODY}
+    if not card:
+        notes.pop(pid, None)
     off = set(s["disabled"])
     off.discard(pid) if method == "enable" else off.add(pid)
     s["disabled"] = sorted(off)
@@ -549,11 +583,12 @@ async def enable(host, arg):
             return ask
         if ask:
             return {"error": ask["elsewhere"], "ask": ask}
-    return await switch(host, "enable", pid)
+    return await switch(host, "enable", pid, a.get("card") is True)
 
 
-async def disable(host, pid):
-    return await switch(host, "disable", pid)
+async def disable(host, arg):
+    a = arg if isinstance(arg, dict) else {"id": arg}
+    return await switch(host, "disable", a.get("id"), a.get("card") is True)
 
 
 async def note_read(host, note):

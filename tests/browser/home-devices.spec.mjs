@@ -174,6 +174,16 @@ test("an address is typed without a keyboard", async ({ page }) => {
 	await expect(page.getByRole("textbox", { name: "Address" })).toHaveValue("192.168.1.99");
 });
 
+test("an address is typed with a keyboard too", async ({ page }) => {
+	await begin(page);
+	await ask(page);
+	await page.getByRole("button", { name: "Type its address" }).click();
+	const field = page.locator(".fyh-field");
+	await field.click();
+	await page.keyboard.type("40");
+	await expect(field).toHaveValue("192.168.1.40");
+});
+
 test("the router gets a stricter question", async ({ page }) => {
 	await begin(page);
 	await ask(page);

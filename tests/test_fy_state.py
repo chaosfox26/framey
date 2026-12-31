@@ -121,7 +121,7 @@ class LoadValidation(TmpCase):
     def test_defaults_shape(self):
         d = fs.defaults()
         self.assertEqual(d["v"], 1)
-        self.assertEqual(d["modules"], {"order": [], "sort": "custom", "hidden": [], "quiet": [], "frozen": {}, "state": {}})
+        self.assertEqual(d["modules"], {"order": [], "pinned": [], "sort": "custom", "hidden": [], "names": {}, "quiet": [], "frozen": {}, "state": {}})
         self.assertEqual(d["prefs"]["workers_max"], 3)
         self.assertEqual(d["prefs"]["channel"], "stable")
         self.assertIs(d["prefs"]["safe"], False)
@@ -129,12 +129,24 @@ class LoadValidation(TmpCase):
         self.assertEqual(d["updates"]["seen"], {"loader": "", "plugins": {}})
 
     def test_whole_file_garbage_gives_defaults_and_repaired(self):
-        for data in (b"", b"not json", b'{"v":1,"updates":{"last":NaN}}', b'{"prefs":{"workers_max":Infinity}}', b"[]", b"7", b"null", b"\xff\xfe\x00", b"[" * 100000 + b"]" * 100000, b'{"a":'):
+        for data in (b"not json", b'{"v":1,"updates":{"last":NaN}}', b'{"prefs":{"workers_max":Infinity}}', b"[]", b"7", b"null", b"\xff\xfe\x00", b"[" * 100000 + b"]" * 100000, b'{"a":'):
             with self.subTest(data=data[:20]):
                 self.write_raw(data)
                 s = fs.load(self.path)
                 self.assertTrue(s["repaired"])
                 self.assertEqual(s["modules"]["order"], [])
+
+    def test_an_empty_file_after_a_power_cut_counts_as_no_file(self):
+        # 1.0.1 could leave one behind and then ran every plugin. There is nothing in it to protect.
+        self.path.unlink(missing_ok=True)
+        missing = fs.load(self.path)
+        for data in (b"", b"\0" * 4096, b"\n"):
+            with self.subTest(data=data[:4]):
+                self.write_raw(data)
+                self.assertEqual(fs.load(self.path), missing)
+                self.assertFalse(fs.broken(self.path))
+                fs.save(self.path, fs.load(self.path))
+                self.assertFalse(self.path.with_suffix(".json.bad").exists())
 
     def test_oversize_file_is_not_trusted(self):
         self.write_raw(b'{"disabled":[' + b'"a",' * 70000 + b'"a"]}')
@@ -294,6 +306,38 @@ class LoadValidation(TmpCase):
         self.assertEqual(on_disk["legacy"], {"x": 1})
         self.assertEqual(on_disk["disabled"], ["a"])
         self.assertEqual(on_disk["v"], 1)
+
+    def test_the_notes_of_the_card_in_steam_are_checked_and_cost_nothing_else(self):
+        clock, lamp = {"name": "Clock", "was": ["aaaaaaa"]}, {"name": "Lamp", "was": [], "why": "Made up.", "at": "bbbbbbb"}
+        both = {"clock": clock, "lamp": lamp}
+        for name, saved, read in (
+            ("as the version before wrote it", {"id": "clock", **clock}, {"clock": clock}),
+            ("several", both, both),
+            ("plugins with names like those of its parts", {"id": clock, "name": lamp}, {"id": clock, "name": lamp}),
+            ("one is damaged", {**both, "lamp": {"name": 1, "was": []}, "../x": lamp}, {"clock": clock}),
+            ("a mark is damaged", {"clock": {**clock, "was": ["aaaaaaa", 1]}}, None),
+            ("damaged", [1], None),
+            ("empty", {}, None),
+        ):
+            with self.subTest(name):
+                self.write_raw({"disabled": ["clock"], "legacy": {"x": 1}, "card_update": saved})
+                s = fs.load(self.path)
+                self.assertEqual(s.get("card_update"), read)
+                self.assertFalse(s["repaired"])
+                fs.save(self.path, s)
+                on_disk = json.loads(self.path.read_text())
+                self.assertEqual(on_disk.get("card_update"), read)
+                self.assertEqual((on_disk["disabled"], on_disk["legacy"]), (["clock"], {"x": 1}))
+
+    def test_the_notes_of_the_card_in_steam_are_few_and_go_with_their_plugin(self):
+        many = {"p-%d" % n: {"name": "x" * 5000, "was": [], "why": "y" * 5000} for n in range(fs.NOTES_MAX + 5)}
+        s = fs.load(self.path)
+        fs.save(self.path, {**s, "card_update": many})
+        s = fs.load(self.path)
+        self.assertEqual(list(s["card_update"]), list(many)[: fs.NOTES_MAX])
+        self.assertLess(self.path.stat().st_size, 16384)
+        fs.forget_module(s, "p-0")
+        self.assertNotIn("p-0", s["card_update"])
 
     def test_roundtrip_is_stable(self):
         s = fs.load(self.path)
@@ -727,7 +771,7 @@ class Methods(TmpCase):
 
     def test_state_get_shape_and_no_write(self):
         r = self.call(self.host, "state_get")
-        self.assertEqual(sorted(r), ["frozen", "hidden", "order", "prefs", "quiet", "safe", "sort"])
+        self.assertEqual(sorted(r), ["frozen", "hidden", "names", "order", "pinned", "prefs", "quiet", "safe", "sort", "trusted"])
         self.assertEqual(r["order"], ["b", "c", "a"])
         self.assertEqual(r["sort"], "custom")
         self.assertIs(r["safe"], False)

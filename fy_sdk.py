@@ -8,6 +8,7 @@ import threading
 import types
 from collections.abc import Mapping
 from pathlib import Path
+from time import monotonic
 
 import fy_store
 
@@ -15,6 +16,8 @@ EVENT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 COMPANION_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 EVENT_MAX = 786432
 EVENT_WORDS_MAX = 20
+EVENTS_A_SECOND, EVENT_BYTES_A_SECOND = 100, 1 << 20
+REFUSED_SOON, REFUSED_AGAIN = 1, 60
 TOKENS_MAX = 32
 API_GENERATION = 1
 
@@ -244,8 +247,45 @@ def build(pid, meta, dirs, runtime, rpc):
             return "too_large", "its data is over the limit of %d KB" % (EVENT_MAX >> 10)
         return None
 
+    refused = {"name": "", "count": 0, "since": 0, "timed": False, "said": float("-inf")}
+
+    def say_refused(ending=False):
+        with said_lock:
+            now, count = monotonic(), refused["count"]
+            refused["timed"] = False
+            if not count or (not ending and now - refused["said"] < REFUSED_AGAIN):
+                return
+            refused["count"], refused["said"] = 0, now
+        log.warning(
+            "Event %s was not sent: too many wait to be sent already, so %d events were dropped. "
+            "Send at most %d a second, and at most %d MB",
+            json.dumps(refused["name"]),
+            count,
+            EVENTS_A_SECOND,
+            EVENT_BYTES_A_SECOND >> 20,
+        )
+
     def accepted(name, sent):
-        return bool(sent) or say_dropped(name, "too many wait to be sent already. Send fewer")
+        if sent:
+            return True
+        with said_lock:
+            now = monotonic()
+            if not refused["count"]:
+                refused["name"], refused["since"] = name, now
+            refused["count"] += 1
+            may_say = now - refused["said"] >= REFUSED_AGAIN
+            due = may_say and now - refused["since"] >= REFUSED_SOON
+            wait = may_say and not due and not refused["timed"]
+            refused["timed"] = refused["timed"] or wait
+        try:
+            later = getattr(rpc, "later", None)
+            if wait and callable(later):
+                later(REFUSED_SOON, say_refused)
+            elif due or wait:
+                say_refused()
+        except Exception:
+            pass
+        return False
 
     def emit(name, payload=None):
         wrong = unfit(name, payload)
@@ -339,6 +379,12 @@ def build(pid, meta, dirs, runtime, rpc):
             raise FrameyApiError("bad_result", "unexpected files reply")
         return r
 
+    async def picked():
+        r = await host("files", {"picked": True})
+        if not isinstance(r, dict) or not isinstance(r.get("picked"), list):
+            raise FrameyApiError("bad_result", "unexpected files reply")
+        return r["picked"]
+
     async def steam_notify(title, body=""):
         return await host("steam_message", {"title": title, "body": body})
 
@@ -413,6 +459,7 @@ def build(pid, meta, dirs, runtime, rpc):
         log=log,
         events=types.SimpleNamespace(emit=emit),
         _emit=emit_in_turn,
+        _last_words=lambda: say_refused(ending=True),
         _busy=getattr(rpc, "busy", None),
         _jobs=getattr(rpc, "jobs", None),
         _programs=getattr(rpc, "programs", None),
@@ -420,6 +467,7 @@ def build(pid, meta, dirs, runtime, rpc):
         resource_url=resource_url,
         resource_revoke=resource_revoke,
         list_dir=list_dir,
+        picked=picked,
         steam_notify=steam_notify,
         migrate=types.SimpleNamespace(
             move=fy_store.migrate_move,

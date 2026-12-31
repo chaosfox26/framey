@@ -630,6 +630,15 @@ def fit_devices(host, pid, meta=None):
                 kept.forget(pid, device["key"])
 
 
+def forget_picked(host, pid):
+    """The next plugin of this name must ask for its files anew, also when the settings of this one are kept."""
+    if os.path.lexists(host.CONF.parent / "picked.json"):
+        part = host.use("fy_picked")
+        if part is None:
+            raise RuntimeError("that part of Framey is missing")
+        part.of(host).forget(pid)
+
+
 def arrived(host, pid, folder=None):
     """A plugin is in its place. `folder`: it replaced one of the same name, and may keep what both ask for."""
     try:
@@ -638,6 +647,13 @@ def arrived(host, pid, folder=None):
         # The plugin still goes in. A device it does not ask for is refused at each request as well.
         why = type(e).__name__
         host.log("plugin", pid, "its devices at home were not looked through:", why)
+    if not folder:
+        try:
+            forget_picked(host, pid)
+        except Exception as e:
+            host.log(
+                "plugin", pid, "what an earlier one could open was not forgotten:", type(e).__name__
+            )
 
 
 async def uninstall(host, arg):
@@ -693,7 +709,16 @@ async def uninstall(host, arg):
             "That still runs, and its own uninstaller removes it" % (pid, own)
         )
     pictures = host.use("fy_pictures")
-    for step in ("answer", "data", "settings", "icon", "devices at home", "administrator switch"):
+    steps = (
+        "answer",
+        "data",
+        "settings",
+        "icon",
+        "devices at home",
+        "files",
+        "administrator switch",
+    )
+    for step in steps:
         try:
             if step == "administrator switch" and rights:
                 rights.gone(host, pid)
@@ -706,6 +731,8 @@ async def uninstall(host, arg):
                     pictures.forget(host, pid)
             elif step == "devices at home":
                 fit_devices(host, pid)
+            elif step == "files":
+                forget_picked(host, pid)
             elif wipe:
                 left = host.purge(pid)["failed"]
         except Exception as e:

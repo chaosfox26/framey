@@ -740,7 +740,7 @@ test("settings save, explain failures and reach every older page and back", asyn
 	for (const name of [/^Plugin tools/, /^Memory/, /^Upkeep checks/, /^More settings/]) await visit(page, name);
 });
 
-test("a plugin that shows messages in Steam has a switch for them, and all five choices fit", async ({ page }) => {
+test("a plugin that shows messages in Steam has a switch for them", async ({ page }) => {
 	await open(page);
 	instead.list = async () => (await backend.call("list")).map(x => ({ ...x, messages: x.id === "timer" }));
 	await press(page, "Store");
@@ -748,7 +748,7 @@ test("a plugin that shows messages in Steam has a switch for them, and all five 
 	await press(page, /^Pocket Timer/);
 	await press(page, "More for Pocket Timer");
 	await shot(page, "messages");
-	const toggle = page.getByRole("switch", { name: "Pocket Timer, messages in Steam" });
+	const toggle = page.getByRole("switch", { name: "Messages in Steam" });
 	await expect(toggle).toHaveAttribute("aria-checked", "true");
 	await toggle.click();
 	await expect(toggle).toHaveAttribute("aria-checked", "false");

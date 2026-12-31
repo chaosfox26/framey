@@ -276,7 +276,7 @@ t("a stale Decky inspection cannot repaint native Store or change either page's 
 	await c.click("Filters");
 	const deckySelect = c.box().querySelector('select[aria-label="Source"]');
 	assert.equal(deckySelect.value, "decky_testing");
-	assert.deepEqual([...deckySelect.options].map(option => option.value).sort(), ["decky_stable", "decky_testing"]);
+	assert.deepEqual([...deckySelect.options].map(option => option.value).sort(), ["custom", "decky_stable", "decky_testing"]);
 	await c.openNative();
 	assert.equal(c.last("catalog_list").arg.source, "stable");
 	await c.click("Filters");

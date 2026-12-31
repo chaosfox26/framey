@@ -1,6 +1,6 @@
 /* The Settings page: updates, Decky plugins, the advanced pages and help.
    Front door: open(section), where section may be "updates", "check" (which also looks for a new Framey), "decky",
-   "advanced" or "help". */
+   "advanced" or "help", and logs(back, id), which shows the log of one plugin, or the list of all. */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
@@ -524,6 +524,15 @@
 				core.homeLanguage(ui, back, found);
 			});
 		};
+		/* All of them, or the one of a plugin. This page also comes with the answer. */
+		const logs = (back, id) => {
+			const here = hold();
+			return call("log_list", { page: true }).then(found => {
+				if (!alive(here)) return;
+				if (found.error || !core.homeLogs) return problem(T("hs.logs"), failure(found), back, () => logs(back, id));
+				core.homeLogs(ui, back, found, id);
+			});
+		};
 		const plainNow = () => obj(data.state).safe === true;
 		const devNow = () => obj(prefs().dev).enabled === true;
 		/* What each switch does, and what it opens, before anybody turns it. */
@@ -613,12 +622,13 @@
 					foot(
 						act(T("hs.report_a_problem"), () => reportProblem("", "settings_support"), "fyh-go"),
 						act(T("hs.status"), () => framey.open("#settings:support")),
+						act(T("hs.logs"), () => logs(help)),
 					),
 				],
 				home,
 			);
 		};
 
-		return { open: openSettings };
+		return { open: openSettings, logs };
 	};
 })();

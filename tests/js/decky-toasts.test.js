@@ -6,6 +6,8 @@ const { test } = require("node:test"),
 	vm = require("node:vm");
 const { compatSource } = require("./decky-compat-source.cjs");
 const { createFrameyViewRuntime } = require("../../decky_runtime/compat/framey-view.js");
+const { createFrameyDeckyToasts } = require("../../decky_runtime/compat/decky-toasts.js");
+const { withBoth, openPlugin } = require("./decky-renderers.cjs");
 const createHarness = (notifyOverride, hostOptions = {}) => {
 	const source = compatSource();
 	const anchor = "\tunregister = api.cleanup(dispose);";
@@ -190,11 +192,13 @@ test("one owner combines two body actions and one top action without nesting", a
 	assert.deepEqual(calls, ["b"]);
 	e.host.dispose();
 });
-test("more than three combined actions rejects before notification creation", () => {
+test("a fourth button is left out and reported, and Open stays", () => {
 	const e = createHarness(),
 		body = e.h("span", null, ...["a", "b", "c"].map(label => e.h("button", { onClick() {} }, label)));
-	assert.throws(() => e.modern.toaster.toast({ body, onClick() {} }), /three actions/);
-	assert.equal(e.messages.length, 0);
+	e.modern.toaster.toast({ body, onClick() {} });
+	assert.equal(e.messages[0].body, "abc");
+	assert.deepEqual(plain(e.messages[0].actions.map(action => action.label)), ["a", "b", "Open"]);
+	assert.equal(e.host.status().unsupported.includes("notifications.body"), true);
 	e.host.dispose();
 });
 test("three body-only actions supported; unknown ID does not consume notification", async () => {
@@ -307,36 +311,91 @@ test("async callback failures are observed exactly once", async () => {
 	assert.equal(e.host.status().errors.filter(x => x === "own async failure").length, 1);
 	e.host.dispose();
 });
-test("structured body rejects non-elements, functions, cycles, nested actions and excessive bounds", () => {
-	const e = createHarness(),
-		cyclic = [];
+test("a body that cannot be shown whole is shown in part and reported; the plugin goes on", () => {
+	const cyclic = ["a ring"];
 	cyclic.push(cyclic);
-	let deep = "x";
-	for (let i = 0; i < 20; i++) deep = e.h("span", null, deep);
-	const values = [
-		{ type: "span", props: { children: "forged" } },
-		e.h(() => {
-			throw Error("never executed");
-		}),
-		cyclic,
-		e.h("a", { onClick() {} }, e.h("button", { onClick() {} }, "nested")),
-		deep,
-		Array(130).fill("x"),
+	let deep = "too deep";
+	const cases = [
+		[() => ({ type: "span", props: { children: "forged" } }), ""],
+		[() => () => "a function", ""],
+		[() => cyclic, "a ring"],
+		[h => h("a", { onClick() {} }, h("button", { onClick() {} }, "nested")), "nested"],
+		[
+			h => {
+				for (let i = 0; i < 20; i++) deep = h("span", null, deep);
+				return ["Before ", deep];
+			},
+			"Before ",
+		],
+		[() => Array(130).fill("x"), "x".repeat(127)],
+		[h => h("a", { href: "https://example.invalid" }, "Read more"), "Read more"],
+		[h => h("a", { href: "javascript:alert(1)" }, "Script"), "Script"],
+		[h => h("span", { onMouseOver() {} }, "hover"), "hover"],
+		[h => h("button", { ref: {} }, "ref"), "ref"],
+		[h => h("span", { dangerouslySetInnerHTML: { __html: "<b>x</b>" } }), ""],
 	];
-	for (const body of values) assert.throws(() => e.modern.toaster.toast({ body }));
-	assert.equal(e.messages.length, 0);
+	for (const [make, words] of cases) {
+		const e = createHarness();
+		e.modern.toaster.toast({ title: "Title", body: make(e.h) });
+		assert.equal(e.messages.length, 1);
+		assert.equal(e.messages[0].body, words);
+		assert.equal(e.messages[0].actions.length, words === "nested" ? 1 : 0);
+		assert.doesNotMatch(JSON.stringify(e.messages), /example\.invalid|javascript|<b>/);
+		assert.equal(e.host.status().unsupported.includes("notifications.body"), true);
+		e.host.dispose();
+	}
+});
+test("a switched-off button in a message cannot be pressed, and its text stays", () => {
+	const e = createHarness(),
+		run = () => assert.fail("a switched-off button was run");
+	for (const type of ["button", () => null]) {
+		e.modern.toaster.toast({ body: ["Working ", e.h(type, { disabled: true, onClick: run }, "Delete all")] });
+		const message = e.messages.at(-1);
+		assert.equal(message.body, "Working Delete all");
+		assert.deepEqual(plain(message.actions), []);
+	}
 	e.host.dispose();
 });
-test("unsupported navigation/render properties fail instead of dropping callbacks", () => {
+test("nothing in a message can stop the plugin, not even what cannot be read", () => {
+	const gone = Proxy.revocable({}, {});
+	gone.revoke();
 	const e = createHarness();
-	for (const body of [
-		e.h("a", { href: "https://example.invalid" }, "URL"),
-		e.h("span", { onMouseOver() {} }, "hover"),
-		e.h("button", { ref: {} }, "ref"),
-		e.h("span", { dangerouslySetInnerHTML: { __html: "x" } }),
-	])
-		assert.throws(() => e.modern.toaster.toast({ body }));
-	assert.equal(e.messages.length, 0);
+	const lazy = { ...e.h("span", null, "x") };
+	Object.defineProperty(lazy, "props", {
+		get() {
+			throw Error("cannot be read");
+		},
+	});
+	for (const body of [lazy, gone.proxy, ["Before ", lazy]]) {
+		e.modern.toaster.toast({ title: "Title", body });
+		assert.equal(e.messages.at(-1).title, "Title");
+	}
+	assert.equal(e.messages.at(-1).body, "Before ");
+	e.modern.toaster.toast({ title: Object.create(null), body: "text" });
+	assert.deepEqual([e.messages.at(-1).title, e.messages.at(-1).body], ["", "text"]);
+	e.modern.toaster.toast({ body: "not ready", onClick: false });
+	assert.deepEqual(plain(e.messages.at(-1).actions), []);
+	assert.deepEqual(
+		plain(e.host.status().unsupported).filter(name => name.startsWith("notifications.")).sort(),
+		["notifications.body", "notifications.onClick", "notifications.title"],
+	);
+	e.host.dispose();
+});
+test("code is not shown as text, and neighbours do not run together", () => {
+	const e = createHarness(),
+		h = e.h,
+		Row = () => null;
+	for (const [body, words] of [
+		[h("div", null, h("style", null, ".x{color:red}"), h("script", null, "run()"), "Saved"), "Saved"],
+		[h("tr", null, h("td", null, 1), h("td", null, 2), h("td", null, 3)), "1\n2\n3"],
+		[[h(Row, null, "Level ", 1), h(Row, null, "2 left")], "Level 1 2 left"],
+		[["Level ", h(Row, null, h(Row, null, "12")), " left"], "Level 12 left"],
+	]) {
+		e.modern.toaster.toast({ body });
+		assert.equal(e.messages.at(-1).body, words);
+	}
+	e.modern.toaster.toast({ body: h(Row) });
+	assert.equal(e.messages.at(-1).title, "Owned toast fixture", "the plugin's name, as there are no words");
 	e.host.dispose();
 });
 test("modern and legacy share same toaster; normal strings numbers and empty values remain usable", () => {
@@ -396,4 +455,117 @@ test("diagnostic callback disposal prevents creating a new notice", () => {
 		/disposed/,
 	);
 	assert.equal(e.messages.length, 0);
+});
+
+/* A plugin whose button sends this message and then goes on with its own work. */
+async function sent(t, create, message, before = "") {
+	const messages = [];
+	const e = await openPlugin(
+		t,
+		create,
+		`(server=>{const h=window.SP_REACT.createElement;window.log=[];${before};
+			return {content:h("button",{onClick(){server.toaster.toast(${message});window.log.push("after")}},"Send")};})`,
+		{
+			api: {
+				id: "decky-example",
+				notify(given) {
+					messages.push(given);
+					return { id: messages.length, dismiss() {} };
+				},
+			},
+		},
+	);
+	e.click(e.find("main button"));
+	assert.deepEqual([...e.realm.log], ["after"]);
+	assert.deepEqual(e.host.status().errors, []);
+	assert.equal(messages.length, 1);
+	return { ...e, message: messages[0], log: e.realm.log };
+}
+const OWN = `function Own(){window.log.push("drawn");return h("b",null,"drawn text")}`;
+
+withBoth(test, "the text of a styled message is shown, one line for each block", async (t, create) => {
+	const e = await sent(
+		t,
+		create,
+		`{title:h("span",{style:{color:"red"}},"Saved"),body:h("div",{style:{display:"flex"},className:"x"},
+			h("div",null,"3 games"),h("ul",null,h("li",{key:1},"One"),h("li",{key:2},"Two ",h("b",null,"new"))))}`,
+	);
+	assert.equal(e.message.title, "Saved");
+	assert.equal(e.message.body, "3 games\nOne\nTwo new");
+	assert.deepEqual(e.host.status().unsupported, ["notifications.body", "notifications.title"]);
+});
+
+withBoth(test, "text given to a plugin's own part is shown without running that part", async (t, create) => {
+	const e = await sent(
+		t,
+		create,
+		`{title:h(Own,null,"Own title"),body:h(window.SP_REACT.Fragment,null,"Now: ",h(Own,{size:2},"half ",()=>1,{no:"element"},"done"))}`,
+		OWN,
+	);
+	assert.equal(e.message.title, "Own title");
+	assert.equal(e.message.body, "Now: half done");
+	assert.deepEqual(e.host.status().unsupported, ["notifications.body", "notifications.title"]);
+});
+
+withBoth(test, "a part without readable text leaves the title, or the plugin's name", async (t, create) => {
+	const titled = await sent(t, create, `{title:"Done",body:h(Own,{text:"hidden"})}`, OWN);
+	assert.deepEqual([titled.message.title, titled.message.body], ["Done", ""]);
+	const bare = await sent(t, create, `{title:h(Own),body:h("div",{style:{}},h(Own))}`, OWN);
+	assert.ok(bare.message.title.trim(), "Framey shows nothing at all without a title or a text");
+	assert.equal(bare.message.body, "");
+});
+
+withBoth(test, "a styled box or an own button that can be pressed becomes a button", async (t, create) => {
+	const box = await sent(t, create, `{body:h("div",{style:{},onClick:()=>window.log.push("box")},"Open the log")}`);
+	assert.deepEqual(plain(box.message.actions), [{ id: "decky-action-0", label: "Open the log" }]);
+	await box.message.onaction("decky-action-0");
+	assert.deepEqual([...box.log], ["after", "box"]);
+	const own = await sent(
+		t,
+		create,
+		`{body:h(DFL.Focusable,{onClick:()=>window.log.push("around")},"Ready ",h(DFL.DialogButton,{onClick:()=>window.log.push("own")},"Start"))}`,
+	);
+	assert.equal(own.message.body, "Ready Start");
+	assert.deepEqual(plain(own.message.actions), [{ id: "decky-action-0", label: "Start" }], "The inner one counts");
+	await own.message.onaction("decky-action-0");
+	assert.deepEqual([...own.log], ["after", "own"]);
+});
+
+withBoth(test, "a press Framey cannot offer is left out, and the message is shown", async (t, create) => {
+	const press = `onClick(){}`;
+	const e = await sent(
+		t,
+		create,
+		`{title:h("a",{${press}},"Title"),body:h("div",{style:{},${press}},h(Own,{${press}}),
+			...["a","b","c","d"].map(key=>h(Own,{key,${press}},key)))}`,
+		OWN,
+	);
+	assert.equal(e.message.title, "Title");
+	assert.equal(e.message.body, "a b c d");
+	assert.deepEqual(
+		plain(e.message.actions).map(action => action.label),
+		["a", "b", "c"],
+	);
+});
+
+test("a message without any text carries the name the toaster was given", () => {
+	const messages = [];
+	const toaster = createFrameyDeckyToasts({
+		api: { id: "decky-example", notify: given => (messages.push(given), { id: 1, dismiss() {} }) },
+		name: "Example",
+		view: () => createFrameyViewRuntime({}),
+		active() {},
+		isDisposed: () => false,
+		own() {},
+		missing() {},
+	});
+	toaster.toast({});
+	toaster.toast({ body: "text" });
+	assert.deepEqual(
+		messages.map(({ title, body }) => [title, body]),
+		[
+			["Example", ""],
+			["", "text"],
+		],
+	);
 });

@@ -100,7 +100,7 @@ async def catalog_dispatch(
 
         if operation == "sources":
             return [dict(source) for source in SOURCES.values()]
-        if operation not in ("list", "details", "assess", "import", "picture"):
+        if operation not in ("list", "details", "assess", "import", "picture", "offered"):
             raise ValueError("Unknown compatibility catalog operation")
         service = _SERVICES.get(host)
         if service is None:
@@ -191,12 +191,6 @@ class _BackendAdapter:
             self._jobs.look()
 
     async def call(self, method, envelope):
-        if type(envelope) is dict and set(envelope) == {"files"}:
-            from .compat import decky_files
-
-            return await asyncio.to_thread(
-                decky_files.answer, envelope["files"], self._bridge.person_home
-            )
         if envelope == {"streams": True}:
             return self._stream_address()
         if type(envelope) is dict and set(envelope) == {"ticket"}:
