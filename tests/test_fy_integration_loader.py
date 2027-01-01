@@ -87,8 +87,8 @@ class ImportTests(unittest.TestCase):
             have = {f.name for f in REPO.iterdir() if f.is_file() and (f.name.startswith("fy_") and f.suffix == ".py" or f.name.startswith("fy-") and f.suffix == ".js")}
             self.assertEqual(have - set(fy.MANIFEST), set())
             self.assertEqual(set(fy.MANIFEST) - have - set(fy.LEGACY), {
-                "catalog/index.json", "catalog/frame-notes.json", "core-files.txt", *("first/%s.txt" % name for name in fy.LEGACY),
-                *(folder + "/" + f.name for folder in ("starters", "inside_steam", "words") for f in (REPO / folder).iterdir() if f.is_file()),
+                "catalog/index.json", "catalog/frame-notes.json", "core-files.txt", "starters/cards.jsonl", *("first/%s.txt" % name for name in fy.LEGACY),
+                *(folder + "/" + f.name for folder in ("inside_steam", "words") for f in (REPO / folder).iterdir() if f.is_file()),
             })
             self.assertIn("fy_decky_runtime.py", fy.MANIFEST)
             self.assertIn("fy-optional.js", fy.MANIFEST)

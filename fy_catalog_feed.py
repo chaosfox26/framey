@@ -10,6 +10,7 @@ import base64
 import inspect
 import re
 import time
+from datetime import date, timedelta
 from pathlib import Path
 
 import fy_net
@@ -122,6 +123,7 @@ def read_request(arg, most):
         "query": clean_text(arg.get("query", ""), 120, "search query"),
         "category": arg.get("category", "all"),
         "sort": arg.get("sort", "name"),
+        "order": arg.get("order", ""),
         "offset": arg.get("offset", 0),
         "limit": arg.get("limit", 50),
     }
@@ -129,7 +131,8 @@ def read_request(arg, most):
     if (
         not isinstance(category, str)
         or (category != "all" and not SLUG.fullmatch(category))
-        or request["sort"] not in ("name", "updated", "relevance")
+        or request["sort"] not in ("name", "updated", "downloads", "relevance")
+        or request["order"] not in ("", "asc", "desc")
     ):
         raise CatalogError("bad_arg", "Catalog filter or sorting is not valid")
     if (
@@ -142,38 +145,79 @@ def read_request(arg, most):
     return request
 
 
+def _used(row):
+    """How often it was downloaded, where its list counts that. Updates are left out: they are the same people again."""
+    return sum(x.get("downloads") or 0 for x in row.get("versions") or ())
+
+
+def _day(value):
+    """Whether this begins with a day that has been, or is tomorrow somewhere. The cards go by the same rule."""
+    found = re.match(r"\d{4}-\d\d-\d\d(?!\d)", value, re.ASCII)
+    try:
+        return bool(found) and date.fromisoformat(found[0]) <= date.today() + timedelta(days=1)
+    except ValueError:  # There is no 30 February.
+        return False
+
+
+def _ordered(rows, request, counted):
+    """The rows as asked for. Without a direction: names from A to Z, days and downloads from the top.
+
+    Rows that are equal stand by name, and those without a day stand last, both ways round.
+    """
+    sort, order, query = request["sort"], request["order"], request["query"]
+    by_name = sorted(rows, key=lambda x: (x["name"].casefold(), x["id"]))
+    if sort == "updated":
+        days = {x["id"]: _day(x["updated"]) for x in by_name}
+        known = [x for x in by_name if days[x["id"]]]
+        known.sort(key=lambda x: x["updated"], reverse=order != "asc")
+        return known + [x for x in by_name if not days[x["id"]]]
+    if sort == "downloads" and counted:
+        return sorted(by_name, key=_used, reverse=order != "asc")
+    if sort == "relevance" and query:
+        whole = query.casefold()
+        return sorted(by_name, key=lambda x: whole not in x["name"].casefold())
+    return by_name[::-1] if sort == "name" and order == "desc" else by_name
+
+
 def select_rows(rows, request, words):
     """Return one page of matching rows and the counts to show with it.
 
     words(row) gives its name, its description, its maker and whatever else is searched. "found" counts the rows by how well they
-    fit, in the order they stand here: see fy_search.
+    fit (see fy_search), and in this order they stand here. Only when a direction was asked for, it holds for all of them, and
+    "fits" says for each row of the page which of the three it is. "counted" says whether this list counts downloads.
     """
     query, category = request["query"], request["category"]
     offset, limit = request["offset"], request["limit"]
-    found = [row for row in rows if category == "all" or row["category"] == category]
-    if request["sort"] == "updated":
-        found.sort(key=lambda x: (x["updated"], x["name"].casefold()), reverse=True)
-    elif request["sort"] == "relevance" and query:
-        whole = query.casefold()
-        found.sort(key=lambda x: (whole not in x["name"].casefold(), x["name"].casefold(), x["id"]))
-    else:
-        found.sort(key=lambda x: (x["name"].casefold(), x["id"]))
+    counted = any(map(_used, rows))
+    found = _ordered(
+        [row for row in rows if category == "all" or row["category"] == category], request, counted
+    )
 
     def texts(row):
         name, story, maker, *more = words(row)
         return (name, *more), story, maker
 
-    fits = [len(found), 0, 0]
+    fits, more = [len(found), 0, 0], {}
     if query:
         import fy_search  # Here, because the part with administrator rights has this file and never searches.
 
         found, fits = fy_search.seek(found, query, texts)
-    return found[offset : offset + limit], {
+        if request["order"]:
+            ways = [way for way, many in enumerate(fits) for _ in range(many)]
+            fit = {row["id"]: way for row, way in zip(found, ways)}
+            found = _ordered(found, request, counted)
+            more["fits"] = [fit[row["id"]] for row in found[offset : offset + limit]]
+    page = found[offset : offset + limit]
+    if counted and request["sort"] == "downloads":
+        more["used"] = [_used(row) for row in page]
+    return page, {
         "total": len(found),
         "found": fits,
         "offset": offset,
         "limit": limit,
         "categories": sorted({row["category"] for row in rows}),
+        "counted": counted,
+        **more,
     }
 
 
@@ -283,23 +327,25 @@ class CatalogFeed:
 
         return await finish(write())
 
-    async def _download(self, url):
+    async def _download(self, url, most=CATALOG_MAX):
         if self.fetcher is not None:
-            return await settle(self.fetcher(url, CATALOG_MAX))
+            return await settle(self.fetcher(url, most))
         reply = await fy_net.fetch_plugin(
             "_core",
             url,
             headers={"Accept": "application/json", "User-Agent": user_agent(self.host)},
             timeout=15,
-            max_bytes=CATALOG_MAX,
+            max_bytes=most,
             allow_http=False,
         )
         access = response_access(reply, self.now(), self.server)
         if access:
             raise access
         if not isinstance(reply, dict) or reply.get("status") != 200:
+            missing = isinstance(reply, dict) and reply.get("status") == 404
             raise CatalogError(
-                "download_failed", "%s did not return a complete catalog" % self.server
+                "not_there" if missing else "download_failed",
+                "%s did not return a complete catalog" % self.server,
             )
         if reply.get("truncated"):
             raise CatalogError("too_large", "%s sent a catalog that is too large" % self.server)

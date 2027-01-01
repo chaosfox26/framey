@@ -32,8 +32,7 @@ JSDEPS = Path(os.environ.get("FRAMEY_JSDOM") or "/nowhere") / "node_modules"
 def browser():
     folders = (
         os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
-        JSDEPS.parent.parent / "pw/browsers",
-        Path.home() / ".cache/ms-playwright",
+        JSDEPS.parent.name == "jsdeps" and JSDEPS.parent.parent / "pw/browsers",
     )
     for folder in filter(None, folders):
         for name in ("headless_shell", "chrome-headless-shell"):
@@ -165,6 +164,10 @@ class Host(types.SimpleNamespace):
 
     __hash__ = object.__hash__
 
+    @staticmethod
+    def payload_max(text):
+        return 256 << 10
+
 
 class StandIn:
     def __init__(self, shape="usual", port=0):
@@ -185,6 +188,8 @@ class StandIn:
                 "--no-first-run",
                 "--no-sandbox",
                 "--disable-popup-blocking",
+                # Otherwise it leaves out new addresses after 200 within 10 seconds, and a fast test stays on its page.
+                "--disable-ipc-flooding-protection",
                 "--disable-background-networking",
                 "--disable-gpu",
                 "--disable-dev-shm-usage",

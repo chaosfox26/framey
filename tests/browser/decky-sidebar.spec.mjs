@@ -4,7 +4,9 @@ import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const helper = resolve(root, "decky_runtime/compat/decky-sidebar.js");
-const runtime = readFileSync(resolve(root, "decky_runtime/compat/framey-view.js"), "utf8");
+const runtime = ["framey-view-props", "framey-view"]
+	.map(name => readFileSync(resolve(root, `decky_runtime/compat/${name}.js`), "utf8"))
+	.join("\n");
 async function prepare(page, props = {}) {
 	expect(existsSync(helper), "Framey must provide its independent sidebar helper").toBe(true);
 	await page.route("**/*", route => route.abort());

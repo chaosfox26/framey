@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "battery",
+  "repository": "https://github.com/EpicGazel/frame-battery",
+  "versions": [
+    {
+      "version": "0.3.4",
+      "commit": "7fa4a395acbd8e4e5d95cdc41f0b13ed0317a9d8",
+      "updated": "2026-12-01",
+      "platform": [
+        "linux-aarch64"
+      ],
+      "administrator": {
+        "service": "root/frame-battery.service",
+        "words": {
+          "@CONFIG@": "~/.config/frame-battery/limit.json"
+        },
+        "does": {
+          "en": "This one pauses charging at the level you choose.",
+          "de": "Dieses hält das Laden bei dem Stand an, den du wählst."
+        }
+      },
+      "must_know": [
+        "administrator"
+      ]
+    }
+  ]
+}

@@ -348,6 +348,20 @@ test("global cleanup cannot reopen a disposed catalog synchronously or from queu
   assert.equal(e.clock.pending(), 0);
 });
 
+test("the window says once for each change which page it shows", t => {
+  const e = cleanup(t, fresh()), F = e.window.Framey;
+  modulePage(e, "a");
+  const told = () => e.sent("window_page").map(call => call.arg);
+  F.open("#modules");
+  F.open("a");
+  F.redraw("a");
+  F.toggle();
+  F.open("a");
+  assert.deepEqual(plain(told()), ["#modules", "a"]);
+  F.open("#modules");
+  assert.equal(told().at(-1), "#modules");
+});
+
 test("an old globally disposed instance permanently blocks navigation, binding and ordinary RPC", async t => {
   const e = cleanup(t, fresh()), F = e.window.Framey, core = e.window.__S.K;
   const proxy = e.window.__bindFramey("a", "tok-a-0000", {});

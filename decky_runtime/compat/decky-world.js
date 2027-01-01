@@ -8,6 +8,7 @@ const createFrameyDeckyWorld = function ({
 	recordError,
 	unsupported,
 	fetchNoCors,
+	door,
 }) {
 	function instrument(realm) {
 		"use strict"; // So that "this" is empty, and not the window of this code, when a plugin names no window.
@@ -108,11 +109,13 @@ const createFrameyDeckyWorld = function ({
 			return url;
 		};
 		realm.fetch = fetchNoCors;
+		const nearby = door()?.socket(realm, () => unsupported("network.WebSocket"));
 		/* Inside Steam this matters for one more reason: a request that waits would hold all of Steam. */
 		for (const name of ["WebSocket", "XMLHttpRequest", "EventSource", "Worker", "SharedWorker"])
 			realm[name] = function () {
 				return unsupported("network." + name);
 			};
+		if (nearby) realm.WebSocket = nearby;
 		realm.open = () => unsupported("window.open");
 		realm.addEventListener("error", event => recordError(event.error || event.message));
 		realm.addEventListener("unhandledrejection", event => recordError(event.reason));

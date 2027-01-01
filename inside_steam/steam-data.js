@@ -1,14 +1,16 @@
 /* Steam's data, as one plugin's room sees it. The room gets no object of Steam's own, only a view of it: reading works
  * at every depth, a change is refused in words, and Framey ends whatever the plugin listened to.
  *
- * createFrameySteamData({ window, room, lend, note }) ->
+ * createFrameySteamData({ window, room, lend, note, headset }) ->
  *   names     -> what the room's window gets: { SteamClient: () => view, appStore: () => view, … }
  *   release() -> ends every listener. After that a view that the plugin left somewhere can only be read.
+ * headset(): what tells of sleep from the system (api.headset), or undefined
  * note(kind, name): "refused" = the plugin wanted to change something, "missing" = Steam does not have that call,
  *                   "goodbye" = a listener could not be ended.
  *
  * What belongs to the login is known by its name only. A property with such a name is not there for the plugin, and a
- * call is refused.
+ * call is refused. Who uses Steam is not handed out either: no friends or their messages, no mail address, and for the
+ * number and the name of the account one that is the same for everybody, because many plugins keep their settings by it.
  *
  * What it does not cover: a plugin that takes Steam's window by itself (`parent`), and what Steam hands to a part that it
  * draws. A function counts as reading only if its name says so; any other is refused. */
@@ -22,9 +24,59 @@ const frameyOnce = (fn, clock, last = -Infinity) =>
 		last = step?.state === 1 ? -Infinity : clock.now();
 		if (fresh) fn();
 	};
+/* The system tells of sleep too (fy-headset.js). Whichever is first is passed on; the other's word for it is not. */
+const frameyFirst =
+	(fn, given, clock, last = {}) =>
+	(from, other) =>
+	() => {
+		if (clock.now() - (last[other] ?? -Infinity) < 60000) return undefined;
+		last[from] = clock.now();
+		return given ? fn({ ...given }) : fn();
+	};
 
-const createFrameySteamData = function ({ window: steam, room, lend, note }) {
+/* Steam may tell of a download many times a second. A plugin hears at most four pieces a second, and always the last one
+ * of each computer: Steam tells of the person's others too. What it leaves out is older news of the same. Lists that wait
+ * become one, so that no older one comes after a newer. */
+const frameyCalm = (fn, steam, QUIET = 250) => {
+	const waiting = new steam.Map();
+	let timer = 0,
+		last = -Infinity;
+	const next = () => {
+		const [key, what] = waiting.entries().next().value;
+		waiting.delete(key);
+		last = steam.performance.now();
+		timer = waiting.size ? steam.setTimeout(next, QUIET) : 0;
+		fn(...what);
+	};
+	return {
+		hear(...what) {
+			const [first, all] = what,
+				list = steam.Array.isArray(all),
+				of = list ? "lists" : first?.remote_client_id,
+				before = list && waiting.get(of);
+			if (before) {
+				/* The mark for "read all of it anew" stays. An older Steam hands over the games themselves, which name no
+				 * computer. */
+				what[0] = first || before[0];
+				const each = [...before[1], ...all].map(it => [it?.remote_client_id, it]);
+				if (each.every(([computer]) => computer !== undefined))
+					what[1] = steam.Array.from(new steam.Map(each).values());
+			}
+			waiting.set(of, what);
+			const wait = QUIET - (steam.performance.now() - last);
+			if (!timer && wait <= 0) next();
+			else timer ||= steam.setTimeout(next, wait);
+		},
+		end() {
+			steam.clearTimeout(timer);
+			waiting.clear();
+		},
+	};
+};
+
+const createFrameySteamData = function ({ window: steam, room, lend, note, headset = () => undefined }) {
 	const STORES = [
+		"App",
 		"appStore",
 		"appDetailsStore",
 		"appInfoStore",
@@ -47,16 +99,27 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 	const READS_TOO = new Set(
 		(
 			"forEach keys values entries next return toString toJSON propertyIsEnumerable " +
-			"RequestAppDetails RequestIconDataForApp RequestCacheUpdate"
+			"RequestAppDetails RequestIconDataForApp RequestCacheUpdate WaitForServicesInitialized"
 		).split(" "),
 	);
 	const LISTENS = /^(?:RegisterFor\w+|observe_?|addListener|AddListener|subscribe|Subscribe)$/;
 	const ENDS = ["unregister", "Unregister", "unsubscribe", "Unsubscribe"];
-	const SECRET = /^Auth\.|secret|passw|token|cd_?key|refresh_?info|steam_?guard/i;
-	/* Calls that Steam no longer has, and the ones that tell the same today. */
+	const SECRET =
+		/^Auth\.|^NotificationStore\.(?:m_|Get)|^App\.(?:m_)?cm\b|secret|passw|token|cd_?key|refresh_?info|steam_?guard/i;
+	/* The last number that a person's account could have, so nobody has it. Plugins calculate with it, and some take 0 for
+	 * "nobody": its short form is not 0. compat/decky_backend.py knows it too. */
+	const PERSON =
+		/friend|persona(?!l)|(?:player|nick)_?name|avatar|e_?mail|(?<!micro)phone_?num|steam_?id|account_?(?:id|name|balance)/i;
+	const NUMBER = "76561202255233023",
+		NAME = "player";
+	const withoutPerson = text => text.replace(/\b7656\d{13}\b/g, NUMBER).replace(/[^\s"'<>()@]+@[^\s"'<>()@]+/g, "…");
+	/* Calls that Steam no longer has, or may lose: what tells the same from the system, and in today's Steam. The last
+	 * is what the call hands over: 1 is Steam's number for "through with it". */
 	const OLD_CALLS = {
-		"System.RegisterForOnSuspendRequest": "RegisterForPrepareForSystemSuspendProgress",
-		"System.RegisterForOnResumeFromSuspend": "RegisterForResumeSuspendedGamesProgress",
+		"System.RegisterForOnSuspendRequest": ["onSleep", "RegisterForPrepareForSystemSuspendProgress"],
+		"System.RegisterForOnResumeFromSuspend": ["onWake", "RegisterForResumeSuspendedGamesProgress"],
+		"User.RegisterForPrepareForSystemSuspendProgress": ["onSleep", "", { state: 1 }],
+		"User.RegisterForResumeSuspendedGamesProgress": ["onWake", "", { state: 1 }],
 	};
 	/* Everything else is handed over as it is: windows and their elements, bytes. Of a date the plugin gets a copy. */
 	const VIEWED = /^\[object (?:Object|Array|Map|Set|Generator|(?:Array|Map|Set|Iterator)(?: Iterator| Helper)?)\]$/;
@@ -64,15 +127,32 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 		behind = new WeakMap(), // a view -> Steam's object
 		shared = new WeakMap(), // a call of Steam's -> the one that every view has for it
 		dressed = new WeakMap(), // a plugin's function -> the one that Steam gets,
-		told = new WeakMap(), // and the one that Steam's program gets
+		told = new WeakMap(), // the one that Steam's program gets,
+		toldName = new WeakMap(), // and the one that is told of the login
 		listeners = new Set(),
 		waiting = new Set();
 	const kindOf = value => steam.Object.prototype.toString.call(value);
 
 	/* ---------- refusing ---------- */
 
+	const isPrivate = name => SECRET.test(name) || PERSON.test(name);
+	/* A plugin may look at thousands of games, and all have the same names. */
+	const known = new Map();
+	function isPrivateAt(at, key) {
+		let names = known.get(at);
+		if (!names) {
+			if (known.size > 500) known.clear();
+			known.set(at, (names = new Map()));
+		}
+		let is = names.get(key);
+		if (is === undefined) {
+			if (names.size > 500) names.clear();
+			names.set(key, (is = isPrivate(path(at, key))));
+		}
+		return is;
+	}
 	const refusal = name => {
-		const words = SECRET.test(name) ? "Framey does not hand this out" : "Framey cannot change this yet";
+		const words = isPrivate(name) ? "Framey does not hand this out" : "Framey cannot change this yet";
 		note("refused", name);
 		return new (room || steam).Error(words + ": " + name);
 	};
@@ -82,6 +162,56 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 		no.catch(() => {});
 		return no;
 	}
+
+	/* ---------- who it is ---------- */
+
+	/* What stands in the place of something about the person. Undefined: it is not there. */
+	function instead(key, value) {
+		if (typeof value === "string" && value)
+			return /steam_?id/i.test(key) ? NUMBER : /(?:account|persona|player|nick)_?name/i.test(key) ? NAME : undefined;
+		if (value === "") return value;
+		if (steam.Array.isArray(value)) return new (room || steam).Array();
+		return value && kindOf(value) === "[object Map]" ? new (room || steam).Map() : undefined;
+	}
+	/* What Steam's program says comes to the plugin as it is, without a view. Only what is about the person is taken out. */
+	function plain(value, deep = 0) {
+		if (value === null || typeof value !== "object") return value;
+		const list = steam.Array.isArray(value);
+		if (!list && kindOf(value) !== "[object Object]") return value;
+		if (deep > 12) return undefined;
+		let changed = false;
+		const parts = [];
+		for (const [key, one] of steam.Object.entries(value)) {
+			const now = !list && PERSON.test(key) ? instead(key, one) : plain(one, deep + 1);
+			changed ||= now !== one;
+			if (list || now !== undefined) parts.push([key, now]);
+		}
+		if (!changed) return value;
+		return list ? steam.Array.from(parts, part => part[1]) : steam.Object.fromEntries(parts);
+	}
+	/* A failure of Steam's as one of the room's own, without what its words say of the person. */
+	function failed(error) {
+		if (typeof error === "string") return withoutPerson(error);
+		if (error === null || typeof error !== "object") return error;
+		const parts = steam.Object.entries(plain({ ...error })).map(([key, one]) => [
+			key,
+			typeof one === "string" ? withoutPerson(one) : one,
+		]);
+		if (kindOf(error) === "[object Object]") return steam.Object.fromEntries(parts);
+		const own = new (room || steam).Error(withoutPerson(String(error.message)));
+		steam.Object.defineProperty(own, "name", { value: String(error.name), configurable: true, writable: true });
+		return steam.Object.assign(own, steam.Object.fromEntries(parts));
+	}
+	function asking(ask) {
+		try {
+			return ask();
+		} catch (error) {
+			throw failed(error);
+		}
+	}
+	/* This one says the name by itself. Plugins look whether there is one. */
+	const LOGIN = "User.RegisterForLoginStateChange";
+	const fromClient = (value, at) => (at === LOGIN && typeof value === "string" && value ? NAME : plain(value));
 
 	/* ---------- from Steam to the plugin ---------- */
 
@@ -107,11 +237,11 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 			const cell = {
 				yes(value) {
 					waiting.delete(cell);
-					yes(client ? value : show(value, at));
+					yes(client ? plain(value) : show(value, at));
 				},
 				no(error) {
 					waiting.delete(cell);
-					no(error);
+					no(failed(error));
 				},
 			};
 			waiting.add(cell);
@@ -142,18 +272,21 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 	/* Steam calls it with its own objects; the plugin gets views of them, and Steam never gets a view back. What
 	 * Steam's program tells was made for this one listener. */
 	function dress(fn, at, client) {
-		const known = client ? told : dressed;
+		const known = !client ? dressed : at === LOGIN ? toldName : told;
 		if (!known.has(fn))
 			known.set(
 				fn,
-				lend(fn, "call", { in: one => (client ? one : show(one, at)), out: back => give(back, at, client) }),
+				lend(fn, "call", {
+					in: one => (client ? fromClient(one, at) : show(one, at)),
+					out: back => give(back, at, client),
+				}),
 			);
 		return known.get(fn);
 	}
 
 	/* ---------- listening ---------- */
 
-	function listen(start, at) {
+	function listen(start, at, after = () => {}) {
 		const nothing = { unregister() {} };
 		if (!room) return nothing;
 		const got = start();
@@ -162,6 +295,7 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 		if (!end) return show(got, at);
 		const stop = () => {
 			if (!listeners.delete(stop)) return;
+			after();
 			try {
 				end.call(got);
 			} catch {
@@ -190,7 +324,7 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 		const read = READS.test(name) || READS_TOO.has(name);
 		return function (...given) {
 			const self = behind.get(this) ?? object;
-			if (SECRET.test(at) || !(read || LISTENS.test(name))) {
+			if (isPrivate(at) || !(read || LISTENS.test(name))) {
 				if (client) return refuseLater(at);
 				throw refusal(at);
 			}
@@ -198,20 +332,56 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 			const ready = given.map(one =>
 				name === "forEach" && typeof one === "function" ? seeing(one, at) : give(one, at, client),
 			);
-			if (!read) return listen(() => fn.apply(self, ready), at);
-			const back = fn.apply(self, ready);
+			if (!read) {
+				const calm =
+					client && at.startsWith("Downloads.")
+						? ready.map(one => typeof one === "function" && frameyCalm(one, steam))
+						: [];
+				return listen(
+					() =>
+						asking(() =>
+							fn.apply(
+								self,
+								ready.map((one, n) => (calm[n] ? calm[n].hear : one)),
+							),
+						),
+					at,
+					() => calm.forEach(one => one && one.end()),
+				);
+			}
+			const back = name === "forEach" ? fn.apply(self, ready) : asking(() => fn.apply(self, ready));
 			/* What Steam's program answers was made for this one question. */
-			return client && kindOf(back) !== "[object Promise]" ? back : show(back, at, client);
+			return client && kindOf(back) !== "[object Promise]" ? plain(back) : show(back, at, client);
 		};
 	}
 	function oldCall(at) {
 		const user = steam.SteamClient?.User,
-			name = OLD_CALLS[at];
-		if (!name || typeof user?.[name] !== "function") return undefined;
-		return fn => listen(() => user[name](frameyOnce(lend(fn), steam.performance)), at);
+			[kind, name, given] = OLD_CALLS[at] ?? [],
+			steams = typeof user?.[name] === "function";
+		if (!kind || !(steams || headset())) return undefined;
+		return fn =>
+			listen(() => {
+				const tell = frameyFirst(lend(fn), given, steam.performance);
+				const fromSteam = () => user[name](frameyOnce(tell("steam", "system"), steam.performance));
+				const system = headset()?.[kind](tell("system", "steam"));
+				if (!system) return fromSteam();
+				let other;
+				try {
+					other = steams && fromSteam();
+					other?.catch?.(() => {});
+				} catch {} // The system tells it all the same.
+				const unregister = () => {
+					system();
+					other?.unregister?.();
+				};
+				return { unregister };
+			}, at);
 	}
-	const hidden = ({ raw, at }, key) =>
-		typeof key === "string" && SECRET.test(path(at, key)) && key in raw && typeof raw[key] !== "function";
+	const hidden = ({ raw, at }, key) => {
+		if (typeof key !== "string" || !isPrivateAt(at, key) || !(key in raw) || typeof raw[key] === "function")
+			return false;
+		return SECRET.test(path(at, key)) || instead(key, raw[key]) === undefined;
+	};
 	const missing = (view, key) => view.client && typeof key === "string" && /^[A-Z]/.test(key) && !(key in view.raw);
 	function read(view, key) {
 		const { raw, at, client, calls } = view;
@@ -219,8 +389,13 @@ const createFrameySteamData = function ({ window: steam, room, lend, note }) {
 			return raw.constructor === steam.Object ? (room || steam).Object : steam.Function.prototype;
 		const walks = key === steam.Symbol.iterator;
 		if (typeof key === "symbol" && !walks && key !== steam.Symbol.toStringTag) return undefined;
-		if (hidden(view, key)) return void note("refused", path(at, key));
+		const person = typeof key === "string" && isPrivateAt(at, key);
+		/* The line to Steam's servers. Some plugins look there for the name, and nothing else of it is there. */
+		if (at === "App" && (key === "cm" || key === "m_cm") && raw[key])
+			return steam.Object.assign(new (room || steam).Object(), { persona_name: NAME });
+		if (person && hidden(view, key)) return void note("refused", path(at, key));
 		const value = raw[key];
+		if (person && typeof value !== "function") return instead(key, value);
 		if (value === null || (typeof value !== "object" && typeof value !== "function" && value !== undefined))
 			return value;
 		if (typeof value === "function") {

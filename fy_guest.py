@@ -217,7 +217,11 @@ async def try_stop(host, _=None):
 
 
 async def try_cards(host, _=None):
-    return {"cards": fy_starters.cards(host)}
+    cards, whole = fy_starters.read(host)
+    startup = None if whole else host.use("fy_startup")
+    if startup:  # So that the person hears of it, with the repair beside it.
+        host.spawn(startup.name_damaged(host, [fy_starters.FILE]))
+    return {"cards": cards}
 
 
 METHODS = {

@@ -236,12 +236,6 @@ class CardTests(GuestCase):
                 code = card["code"]["backend.py" if python else "main.js"]
                 self.assertIn((call if python else "api." + call) + "", code, card["id"])
 
-    async def test_a_lost_card_is_left_out_and_the_others_stay(self):
-        (self.loader.root / "starters/slider.js").unlink()
-        cards = [c["id"] for c in (await self.loader.core("try_cards"))["cards"]]
-        self.assertNotIn("slider", cards)
-        self.assertIn("button", cards)
-
 
 if __name__ == "__main__":
     unittest.main()

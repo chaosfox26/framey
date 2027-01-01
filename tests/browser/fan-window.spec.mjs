@@ -2,7 +2,17 @@ import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
-const bundle = ["inject.js", "fy-registry.js", "fy-shell.js", "fy-launcher.js", "fy-api.js", "fy-ui.js", "fy-pages.js"]
+const bundle = [
+	"inject.js",
+	"fy-registry.js",
+	"fy-shell.js",
+	"fy-launcher.js",
+	"fy-api.js",
+	"fy-move.js",
+	"fy-notes.js",
+	"fy-ui.js",
+	"fy-pages.js",
+]
 	.map(f => readFileSync(resolve(root, f), "utf8"))
 	.join("\n");
 const fanSource = readFileSync(resolve(root, "modules/fan/main.js"), "utf8");

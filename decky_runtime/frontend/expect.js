@@ -1,3 +1,25 @@
+const FRAMEY_DECKY_EXPECT = {
+	should: { tone: "good", label: "Should work on this headset", short: "Should work" },
+	tried: { tone: "ask", label: "Opened in our test room", short: "Opened once" },
+	later: { tone: "ask", label: "Not ready for Framey yet", short: "Not yet" },
+	held: { tone: "ask", label: "Not offered yet", short: "Not yet" },
+	never: { tone: "bad", label: "Won't work on this headset", short: "Won't work" },
+};
+const FRAMEY_DECKY_JUDGED = "Judged by reading it. Nobody has run it here";
+/* The same for a package that came as a file or by a link: {tone, label, lines}, or nothing when nobody has read it and it
+   shows none of the signs either. lacks: the steps that decky_runtime/importer.py saw signs of. */
+function frameyDeckyFile({ hash, name, lacks }) {
+	const known = frameyDeckyExpected(hash, name);
+	if (known) {
+		const { tone, label } = FRAMEY_DECKY_EXPECT[known.status];
+		const [fact, ...facts] = frameyDeckyFacts(hash); // First, because a small window drops what stands last.
+		const lines = [fact, ...known.reasons, ...facts, known.basis || FRAMEY_DECKY_JUDGED].filter(Boolean);
+		return { tone, label, lines };
+	}
+	const missing = lacks.filter(step => FRAMEY_DECKY_STEPS[step] && !FRAMEY_DECKY_BUILT.includes(step));
+	if (!missing.length) return null;
+	return { tone: "ask", label: "Some features may not work", lines: missing.map(step => FRAMEY_DECKY_STEPS[step]) };
+}
 /* What a person may expect of a Decky plugin on this headset, as the lines of its card and its details. */
 function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 	const { text, object, tested } = storeView;
@@ -29,9 +51,13 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 		const version = (onDetails(item, view) && chosen(item)) || latest(item);
 		return version ? [frameyDeckyNote(version.hash), rightsOf(item, version, view)].filter(Boolean) : [];
 	};
+	/* What stays so whatever Framey learns, by package too. */
+	const factsFor = (item, view) => {
+		const version = (onDetails(item, view) && chosen(item)) || latest(item);
+		return version ? frameyDeckyFacts(version.hash) : [];
+	};
 	const NOT_YET = "Framey cannot run such plugins yet";
 	const ASKABLE = [...FRAMEY_DECKY_ASKABLE].map(step => FRAMEY_DECKY_STEPS[step]);
-	const JUDGED = "Judged by reading it. Nobody has run it here";
 	/* What reading the newest package told, or the chosen one on the details page. */
 	const expected = (item, view) => {
 		const version = onDetails(item, view) ? chosen(item) || latest(item) : latest(item);
@@ -47,7 +73,7 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 			strange = flag => flag !== "root" && !FRAMEY_DECKY_HARMLESS.includes(flag),
 			step =
 				list(result.flags).some(strange) || result.has_frontend === false ? "1" : result.steam_door === true ? "D" : "";
-		if (step && !FRAMEY_DECKY_BUILT.includes(step)) return FRAMEY_DECKY_STEPS[step];
+		if (step && !frameyDeckyBuilt(step)) return FRAMEY_DECKY_STEPS[step];
 		return text(object(result.programs).why, 300);
 	};
 	/* Whoever has it knows what works, unless the newer version cannot be brought in. */
@@ -59,13 +85,6 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 	const refusal = ({ status, reasons, basis = NOT_YET }) =>
 		reasons[0] + { never: ".", held: ". Framey does not offer it yet.", later: ". " + basis + "." }[status];
 	const certain = (item, view) => canImport() && object(expected(item, view)).refused === true;
-	const EXPECT = {
-		should: { tone: "good", label: "Should work on this headset", short: "Should work" },
-		tried: { tone: "ask", label: "Opened in our test room", short: "Opened once" },
-		later: { tone: "ask", label: "Not ready for Framey yet", short: "Not yet" },
-		held: { tone: "ask", label: "Not offered yet", short: "Not yet" },
-		never: { tone: "bad", label: "Won't work on this headset", short: "Won't work" },
-	};
 	const compat = (item, view) => {
 		const found = evidence(item, view),
 			here = onDetails(item, view),
@@ -91,10 +110,10 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 			},
 			...(known
 				? [
-						{ copy: EXPECT[known.status].label + ".", tone: "text" },
-						...notesFor(item, view).map(copy => ({ copy, tone: "warn" })),
+						{ copy: FRAMEY_DECKY_EXPECT[known.status].label + ".", tone: "text" },
+						...[...notesFor(item, view), ...factsFor(item, view)].map(copy => ({ copy, tone: "warn" })),
 						...known.reasons,
-						(known.basis || JUDGED) + ".",
+						(known.basis || FRAMEY_DECKY_JUDGED) + ".",
 					]
 				: []),
 			version && "Version " + text(version.name, 200) + " · SHA-256 " + text(version.hash, 12),
@@ -112,6 +131,9 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 			test = tested(item),
 			known = canImport() && !found.wrongChip && expected(item, view),
 			noted = notesFor(item, view).map(note => ["ask", note]),
+			fact = factsFor(item, view)
+				.slice(0, 1)
+				.map(each => ["ask", each]),
 			own = noted.length > 0 && frameyDeckyNote(object((onDetails(item, view) && chosen(item)) || latest(item)).hash),
 			verified = object(item.compatibility).runtime_verified === true;
 		const status = !canImport() || found.wrongChip ? "incompatible" : verified ? "compatible" : "unverified";
@@ -151,16 +173,18 @@ function createFrameyDeckyExpect({ storeView, check, report, canImport }) {
 				],
 			};
 		}
-		if (test.label) return { ...test, lines: [...noted, test.line, ...(found.result ? [chip] : [])] };
+		if (test.label) return { ...test, lines: [...noted, ...fact, test.line, ...(found.result ? [chip] : [])] };
 		if (known && !verified) {
 			/* What limits a plugin that should work is no good news, so it gets no tick. */
 			const tone = known.status === "never" ? "bad" : "ask",
 				[first, ...others] = known.reasons.map(reason => [tone, reason]),
-				/* Its note, the heaviest reason, and its switch: the first two of these are said. */
-				why = [own && noted[0], first, own ? noted[1] : noted[0], ...others].filter(Boolean).slice(0, 2);
+				/* Its note, the heaviest reason, and its switch: the first two of these are said, and whom it tells what. */
+				why = [own && noted[0], first, own ? noted[1] : noted[0], ...others].filter(Boolean).slice(0, 2),
+				shown = why.length ? why : [["good", "Nothing missing was found"]];
+			if (known.status !== "held") shown.splice(own ? 1 : 0, 0, ...fact);
 			return {
-				...EXPECT[known.status],
-				lines: [...(why.length ? why : [["good", "Nothing missing was found"]]), ["ask", known.basis || JUDGED]],
+				...FRAMEY_DECKY_EXPECT[known.status],
+				lines: [...shown, ["ask", known.basis || FRAMEY_DECKY_JUDGED]],
 			};
 		}
 		return Object.assign(said, {

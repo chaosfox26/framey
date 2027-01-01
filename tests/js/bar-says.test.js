@@ -216,11 +216,12 @@ test("on a full bar the reason is still shown, inside the bar", () => {
 });
 
 /* The next Framey's button, in a page where this was left "ago" milliseconds before. */
-const nextButton = ago => {
+const nextButton = (ago, page) => {
   const env = boot();
   const calls = [];
   env.onCall(raw => calls.push(JSON.parse(raw)));
   if (ago !== null) env.window.sessionStorage.fyReopen = env.window.Date.now() - ago;
+  if (page !== undefined) env.window.sessionStorage.fyReopenPage = page;
   env.bar.dispose();
   env.load("bar.js");
   env.asked = () => calls.filter(call => call.method === "toggle" && call.arg.again);
@@ -237,6 +238,18 @@ test("after a restart from its window, Framey is asked once to open again", () =
   } finally {
     env.window.FYBar.dispose();
     env.window.close();
+  }
+});
+test("the page where the person was goes along, once", () => {
+  for (const [page, sent] of [["#home", "#home"], ["", ""], [undefined, ""]]) {
+    const env = nextButton(8000, page);
+    try {
+      assert.equal(env.asked()[0].arg.page, sent);
+      assert.equal(env.window.sessionStorage.fyReopenPage, undefined);
+    } finally {
+      env.window.FYBar.dispose();
+      env.window.close();
+    }
   }
 });
 test("nothing opens by itself after an ordinary start, or long after such a restart", () => {

@@ -5,6 +5,7 @@ import re
 import sys
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "fixtures" / "j"))
@@ -122,12 +123,12 @@ class PagePushTests(Base):
         main, _ = await self.attach(loader, "main")
         bar, _ = await self.attach(loader, "bar")
         main.bind(id=0, plugin="_core", method="panel", arg=True)
-        self.assertTrue(await H.settle(lambda: bar.exprs()[-1] == "window.FYBar&&FYBar.set(true)"))
-        self.assertTrue(await H.settle(lambda: main.exprs()[-1] == "window.Framey&&Framey._panel(true)"))
+        self.assertTrue(await H.settle(lambda: bar.told()[-1] == "window.FYBar&&FYBar.set(true)"))
+        self.assertTrue(await H.settle(lambda: main.told()[-1] == "window.Framey&&Framey._panel(true)"))
         self.assertEqual(main.replies(), [])
         main.bind(id=0, plugin="_core", method="panel", arg="yes")
-        self.assertTrue(await H.settle(lambda: bar.exprs()[-1] == "window.FYBar&&FYBar.set(false)"))
-        self.assertTrue(await H.settle(lambda: main.exprs()[-1] == "window.Framey&&Framey._panel(false)"))
+        self.assertTrue(await H.settle(lambda: bar.told()[-1] == "window.FYBar&&FYBar.set(false)"))
+        self.assertTrue(await H.settle(lambda: main.told()[-1] == "window.Framey&&Framey._panel(false)"))
         self.assertFalse(loader.fy.PANEL)
 
     async def test_progress_and_notice_events_use_the_core_channel(self):
@@ -161,7 +162,7 @@ class PagePushTests(Base):
         self.assertIn((fy.ROOT / "fy-badge.js").read_text(), bar.exprs())
         self.assertLess(bar.exprs().index((fy.ROOT / "fy-badge.js").read_text()), bar.exprs().index("window.FYBar&&FYBar.badge(0)"))
         await fy.upd().record_checked({"a": {"state": "update", "latest": "abc1234"}})
-        self.assertEqual(bar.exprs()[-1], "window.FYBar&&FYBar.badge(1)")
+        self.assertEqual(bar.told()[-1], "window.FYBar&&FYBar.badge(1)")
         self.assertEqual(await loader.core("badge"), {"n": 1, "loader": False})
 
     async def test_a_bar_attached_later_starts_with_the_stored_badge(self):
@@ -181,7 +182,7 @@ class PagePushTests(Base):
         bar, _ = await self.attach(loader, "bar")
         r = await loader.core("check")
         self.assertEqual(r["checked"]["a"]["state"], "update")
-        self.assertEqual(bar.exprs()[-1], "window.FYBar&&FYBar.badge(1)")
+        self.assertEqual(bar.told()[-1], "window.FYBar&&FYBar.badge(1)")
         self.assertEqual(fy.settings()["updates"]["plugins"]["a"], {"latest": "2222222", "state": "update"})
 
     async def test_target_replay_follows_the_plugin_code_on_every_attach(self):
@@ -315,7 +316,7 @@ class HotPathTests(Base):
         self.assertIsNone(loader.fy.updates)
         self.assertNotIn("fy_updates", loader.fy.MODS)
 
-    async def test_an_idle_worker_costs_one_timer_and_nothing_else(self):
+    async def test_an_idle_worker_costs_two_timers_that_come_once_and_nothing_else(self):
         loader = await self.start(manifest={"backend": {"idle": 30}})
         fy = loader.fy
         main, _ = await self.attach(loader, "main")
@@ -328,7 +329,11 @@ class HotPathTests(Base):
         main.bind(id=1, gen="g", plugin="a", method="hi", arg=1)
         self.assertTrue(await H.settle(lambda: main.replies()))
         await asyncio.sleep(0.3)
-        self.assertEqual(len([h for h in loop._scheduled if not h.cancelled()]), before_timers + 1)
+        timers = [h for h in loop._scheduled if not h.cancelled()]
+        ends = sorted(str(h._callback).split()[2] for h in timers if "bound method" in str(h._callback))
+        # Each comes once: this plugin rests, and so does the program that plugins start from.
+        self.assertEqual(ends, ["Ready._unused", "Supervisor._idle"])
+        self.assertEqual(len(timers), before_timers + 2)
         self.assertEqual(fy.TASKS, set())
         tasks = set(asyncio.all_tasks())
         await asyncio.sleep(0.6)
@@ -349,6 +354,31 @@ class HotPathTests(Base):
         self.assertIsNone(sup.status()["a"]["os_pid"])
         await asyncio.sleep(0.1)
         self.assertEqual(fy.TASKS, set())
+
+
+class LongWorkTests(Base):
+    async def test_whoever_waits_for_long_work_takes_no_place_from_framey_or_a_plugin(self):
+        loader = await self.start()
+        fy, end = loader.fy, asyncio.Event()
+
+        async def waits(*_):
+            await end.wait()
+            return {"jobs": []}
+
+        self.enterContext(mock.patch.dict(fy.use("fy_work").METHODS, work=waits))
+        main, _ = await self.attach(loader)
+        token = next(token for token, pid in fy.TOKS.items() if pid == "a")
+        for number in range(40):
+            main.bind(id=100 + number, gen="g", plugin="_core", t=token, method="work", arg={"pid": "a", "do": "jobs"})
+        main.bind(id=1, gen="g", plugin="_core", method="list")
+        main.bind(id=2, gen="g", plugin="a", method="hi", arg=1)
+        self.assertTrue(await H.settle(lambda: len(main.replies()) == 2, 20))
+        answers = {number: said for _, number, said in main.replies()}
+        self.assertEqual([row["id"] for row in answers[1]], ["a"])
+        self.assertEqual(answers[2], {"m": "hi", "a": 1})
+        end.set()
+        self.assertTrue(await H.settle(lambda: len(main.replies()) == 42, 20))
+        self.assertTrue(all(said == {"jobs": []} for _, number, said in main.replies() if number >= 100))
 
 
 class ContainmentTests(Base):

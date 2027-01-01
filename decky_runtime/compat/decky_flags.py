@@ -16,15 +16,21 @@ LIST_MAX = 65536
 HELD = {
     "muradeck": "It changes the picture of the whole screen, to correct a fault of one Steam Deck "
     "screen. Nobody has tried that on this headset",
-    "quick user switcher": "It closes Steam by force and changes its sign-in files. Nobody has "
-    "tried that on this headset",
+    # Tried with made-up files on 31 December 2026: cut off between emptying and writing, the list is empty.
+    "quick user switcher": "To switch, it empties Steam's list of accounts and writes it anew. If the headset "
+    "stops in that moment, everybody on it has to sign in to Steam again",
+    # Its helper starts (steam/injector.py is for it). In a room, steam-data.js refuses CreateBrowserView.
+    "web browser": "It shows websites in a window of Steam's own. Framey cannot give a plugin such a window yet, and "
+    "without it nothing opens",
     "autoflatpaks": "Framey does not run it for now. It needs another look first",
-    "deckyparty file manager": "It opens your whole home folder to everybody on your network. It "
-    "needs another look first",
-    "decky lsfg-vk": "It changes how games draw, with parts made for PCs. Nobody has tried that on "
-    "this headset",
+    "deckyparty file manager": "While it is on, whoever on your network has its password can read, "
+    "change and delete all of your home folder. It needs another look first",
+    "decky lsfg-vk": "It adds pictures between those of a game, with a part made for PCs and the program "
+    "Lossless Scaling. Nobody has tried that on this headset",
     "decky-spoofdpi": "Steam has no internet while its program is not running",
 }
+# These bring new files of their own over those that Framey checked. In Framey they keep the files they have.
+RENEW_THEMSELVES = frozenset(("varta",))
 # "debug" reloads a plugin its author edits. Decky looks only for exactly "root", so "_root"
 # has always meant an ordinary user, and nothing reads the other two.
 HARMLESS = frozenset(("debug", "_debug", "_root", "global-dfl"))
@@ -33,6 +39,14 @@ RIGHT = "backend"  # Its whole backend, as in Decky Loader. The word of fy_admin
 
 def _answer(code, note="", right=""):
     return {"allowed": code in ("ok", "administrator"), "code": code, "note": note, "right": right}
+
+
+def _plain(name):
+    return " ".join(name.split()).casefold() if isinstance(name, str) else ""
+
+
+def renews_itself(name):
+    return _plain(name) in RENEW_THEMSELVES
 
 
 def _quoted(value):
@@ -65,7 +79,7 @@ def decide(flags, sha256="", name=""):
     Returns "allowed", a fixed "code", a "note" for the person (when refused: the reason), and the "right" that
     it asks for, or "".
     """
-    held = HELD.get(" ".join(name.split()).casefold()) if isinstance(name, str) else None
+    held = HELD.get(_plain(name))
     if held:
         return _answer("held", "Not yet: " + held)
     if not isinstance(flags, list) or not all(isinstance(flag, str) for flag in flags):

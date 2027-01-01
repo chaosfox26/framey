@@ -91,10 +91,15 @@ def written():
         *(ROOT / "decky_runtime/frontend").glob("*.js"),
         *(ROOT / "inside_steam").glob("*.py"),
         *(ROOT / "decky_runtime").glob("*.py"),
+        ROOT / "decky_runtime/compat/decky_flags.py",
+        ROOT / "decky_runtime/programs.json",
     ]:
         text = file.read_text(encoding="utf-8")
         if file.suffix == ".js":
             found.append(text.replace('\\"', '"'))
+            continue
+        if file.suffix == ".json":
+            found.append(text)
             continue
         nodes = ast.walk(ast.parse(text))
         found += [

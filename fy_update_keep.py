@@ -1,6 +1,27 @@
 """Keeps a plugin's one earlier copy safe while another version is put in place."""
 
+import contextlib
+
+from fy_receipts import build_of
 from fy_update_words import UpdateError
+
+
+def settings_along(host, pid, **more):
+    """Around the first start of an update: settings that wait for this version come along. See fy_version_settings."""
+    part = host.use("fy_version_settings") if hasattr(host, "use") else None
+    return part.coming(host, pid, **more) if part else contextlib.nullcontext()
+
+
+def settings_reset(host, pid):
+    """The person threw the settings away, and it worked."""
+    if hasattr(host, "use") and (part := host.use("fy_version_settings")):
+        part.reset(host, pid)
+
+
+def standing_still(host, pid):
+    """Around the exchange of its files: its program has ended, so that no start of it meets those of another version."""
+    part = host.use("fy_version_settings") if hasattr(host, "use") else None
+    return part.still(host, pid) if part else contextlib.nullcontext()
 
 
 class KeptCopy:
@@ -45,7 +66,12 @@ class KeptCopy:
             self.old.rename(self.hold)
 
     def release(self):
-        """Call once the new version is fully written: the installed one becomes the copy to keep."""
+        """Call once the new version is fully written: the installed one becomes the copy to keep.
+
+        Not when it is the very same one. It may be damaged, so the earlier copy stays the one to go back to.
+        """
+        if build_of(self.stage) and build_of(self.stage) == build_of(self.dest):
+            return
         if self._folder(self.hold):
             self.owner.remove(self.host, self.spare)
             self.hold.rename(self.spare)

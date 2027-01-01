@@ -1,3 +1,6 @@
+/// <reference path="./framey-ui.d.ts" />
+/// <reference path="./framey-decky.d.ts" />
+
 type FrameyUnsubscribe = () => void;
 type FrameyLogLevel = "debug" | "info" | "warning" | "error";
 type FrameyPageMode = "panel" | "full";
@@ -11,9 +14,7 @@ interface FrameyErrorResult {
 
 type FrameyResult<T> = T | FrameyErrorResult;
 
-interface FrameyApiError extends Error {
-  code?: string;
-}
+type FrameyApiError = Error & { code?: string };
 
 type FrameySteamReadOperation = "visibleApps" | "app" | "focus";
 type FrameySteamSource = "steam-appstore-cache" | "steam-focus-cache";
@@ -56,7 +57,53 @@ interface FrameySteamReadReply<Data, Source extends FrameySteamSource> {
   readonly data: Data;
 }
 
+/** One of Steam's downloads on this headset. */
+interface FrameySteamDownload {
+  readonly appId: number;
+  /** Empty when Steam does not know it. */
+  readonly name: string;
+  /** "later": not in Steam's queue, or planned for a time. "paused": also when all downloads are. */
+  readonly state: "loading" | "paused" | "waiting" | "later" | "done" | "failed";
+  /** How far it is, 0 to 1. */
+  readonly part: number;
+  /** What is loaded, and how much it is, in bytes. */
+  readonly bytes: number;
+  readonly total: number;
+  /** Bytes a second, only of the one that loads. */
+  readonly speed: number;
+  /** Until it is through, or null when Steam does not know. */
+  readonly seconds: number | null;
+  /** When it was done, in seconds since 1970, or null. */
+  readonly ended: number | null;
+  /** Steam's own short English words for what went wrong, often empty. For your log, not for people. */
+  readonly error: string;
+}
+
+interface FrameySteamGame {
+  readonly appId: number;
+  readonly name: string;
+}
+
+/** Listening costs something only while your listener is there. At most four pieces of news a second. */
+interface FrameySteamDownloads {
+  /** Rejects with a code when Steam cannot say. */
+  now(): Promise<readonly FrameySteamDownload[]>;
+  /** The whole list: at once how it is now, and each time something is different. */
+  on(what: "change", fn: (all: readonly FrameySteamDownload[]) => void): FrameyUnsubscribe;
+  /** What happens from now on. Going on after a pause is not "begun". */
+  on(what: "begun" | "done" | "failed", fn: (one: FrameySteamDownload) => void): FrameyUnsubscribe;
+}
+
+/** The games that run on this headset, also those that are not from Steam's store. */
+interface FrameySteamGames {
+  now(): Promise<readonly FrameySteamGame[]>;
+  on(what: "change", fn: (all: readonly FrameySteamGame[]) => void): FrameyUnsubscribe;
+  on(what: "started" | "ended", fn: (one: FrameySteamGame) => void): FrameyUnsubscribe;
+}
+
 interface FrameySteam {
+  readonly downloads: FrameySteamDownloads;
+  readonly games: FrameySteamGames;
   /** Fixed cached reads only. Unavailable, unauthorized and stale reads reject with a code. */
   read(
     operation: "visibleApps",
@@ -71,16 +118,88 @@ interface FrameySteam {
     args?: Readonly<Record<string, never>>,
   ): Promise<FrameySteamReadReply<FrameySteamFocusSnapshot, "steam-focus-cache">>;
   /** Opens a named place, only within five seconds after a press on this plugin. Rejects with a code. */
-  open(place: "library" | "downloads" | "settings"): Promise<FrameySteamOpened>;
-  open(place: "game" | "store", options: { readonly appId: number }): Promise<FrameySteamOpened>;
+  open(place: FrameySteamPlace): Promise<FrameySteamOpened>;
+  open(place: "store", options?: { readonly appId?: number }): Promise<FrameySteamOpened>;
+  open(
+    place: "game" | "achievements" | "controller",
+    options: { readonly appId: number },
+  ): Promise<FrameySteamOpened>;
+  open(
+    place: "properties",
+    options: { readonly appId: number; readonly page?: string },
+  ): Promise<FrameySteamOpened>;
+  open(
+    place: "library" | "settings" | "quick",
+    options?: { readonly page?: string },
+  ): Promise<FrameySteamOpened>;
+  open(place: "collection", options: { readonly id: string }): Promise<FrameySteamOpened>;
+  open(place: "search", options: { readonly text: string }): Promise<FrameySteamOpened>;
   /** One of Steam's own messages, also while Framey is closed. Steam's settings decide whether it is seen. */
   notify(message: FrameySteamMessage): Promise<{ requested: true }>;
 }
 
+/** What the headset says of itself. Null, and false for sleep: it cannot be known here. */
+interface FrameyHeadsetState {
+  /** Whether plugins can hear the headset sleep and wake. */
+  sleep: boolean;
+  plugged: boolean | null;
+  /** 0 to 100, a whole number. */
+  charge: number | null;
+  /** Whether the internet can be reached. */
+  online: boolean | null;
+}
+
+interface FrameyHeadset {
+  /** The headset waits until your function is through, at most 0.8 seconds for all plugins together. */
+  onSleep(fn: () => void | PromiseLike<void>): FrameyUnsubscribe;
+  /** With the seconds it slept, or null when that is not known. */
+  onWake(fn: (slept: number | null) => void | PromiseLike<void>): FrameyUnsubscribe;
+  onPower(fn: (now: Pick<FrameyHeadsetState, "plugged" | "charge">) => void): FrameyUnsubscribe;
+  onNetwork(fn: (online: boolean) => void): FrameyUnsubscribe;
+  /** Never rejects. */
+  state(): Promise<FrameyHeadsetState>;
+}
+
+/** The places that need nothing more than their name. The others are in the overloads of open(). */
+type FrameySteamPlace =
+  | "downloads"
+  | "collections"
+  | "screenshots"
+  | "friends"
+  | "invites"
+  | "menu"
+  | "power"
+  | "back"
+  | "plugin";
+
 interface FrameySteamMessage {
   title?: string;
   body?: string;
+  /** A PNG, JPEG or WebP file in the plugin's folder. Otherwise the plugin's icon. */
+  picture?: string;
+  /** What a press on the message does. Otherwise it opens the plugin's page. */
+  press?: FrameySteamPress;
+  /** Runs on a press while the page that sent the message is there. Otherwise `press` counts. */
+  onPress?: () => void;
+  /** False: none. A number from 1 to 63: another of Steam's sounds. */
+  sound?: boolean | number;
+  /** False: only into Steam's list. */
+  popup?: boolean;
+  /** How long the pop-up stays, in milliseconds, from 1000 to 15000. */
+  duration?: number;
 }
+
+type FrameySteamPress =
+  | boolean
+  | { readonly page: string }
+  | { readonly call: string; readonly arg?: unknown }
+  | {
+      readonly place: string;
+      readonly appId?: number;
+      readonly page?: string;
+      readonly id?: string;
+      readonly text?: string;
+    };
 
 interface FrameySteamOpened {
   /** True when Steam's page went there, false when nothing changed, null when Steam did not say. */
@@ -114,94 +233,6 @@ interface FrameyCompat {
   readonly modules: FrameyCompatModules;
 }
 
-type FrameyCatalogCompatibilityStatus = "compatible" | "incompatible" | "unverified";
-type FrameyDeckyBinaryFormat = "ELF" | "PE" | "Mach-O";
-type FrameyDeckyBinaryArchitecture = "aarch64" | "x86_64" | "x86" | "arm" | "unknown";
-type FrameyDeckyArchiveArchitecture = "unknown" | "mixed" | "aarch64" | "x86_64" | "other";
-type FrameyDeckyArchitectureStatus = "unverified" | "incompatible" | "evidence_only";
-
-interface FrameyDeckyNativeBinary {
-  path: string;
-  format: FrameyDeckyBinaryFormat;
-  architecture: FrameyDeckyBinaryArchitecture;
-}
-
-interface FrameyDeckyCatalogSource {
-  id: "decky_stable" | "decky_testing";
-  label: string;
-  url: string;
-  format: "decky";
-}
-
-/** One program that Framey would fetch from its maker. */
-interface FrameyDeckyProgramNeed {
-  path: string;
-  name: string;
-  host: string;
-  sha256: string;
-  /** How much is downloaded, or null when nobody says it. */
-  bytes: number | null;
-}
-
-interface FrameyDeckyPrograms {
-  why: string;
-  needs: FrameyDeckyProgramNeed[];
-  left: string[];
-  words: string[];
-}
-
-interface FrameyDeckyArchiveAssessment {
-  state: "port_required";
-  status: "incompatible";
-  label: string;
-  architecture: FrameyDeckyArchiveArchitecture;
-  architecture_status: FrameyDeckyArchitectureStatus;
-  root_required: boolean;
-  native_binaries: FrameyDeckyNativeBinary[];
-  native_binary_count: number;
-  native_binaries_truncated: boolean;
-  /** Scripts in the package that may run after an import. */
-  own_scripts: number;
-  /** Whether its helper changes Steam's own pages by itself. Such a package is not imported. */
-  steam_door: boolean;
-  /** Its programs: why the package is refused, what Framey would fetch, what stays off, and the words about it. */
-  programs: FrameyDeckyPrograms;
-  target_platform: string;
-  runtime_verified: false;
-  basis: "static_package_inspection";
-  has_frontend: boolean;
-  has_backend: boolean;
-  flags: string[];
-  dependencies: string[];
-  hardware_assumptions: string[];
-  reasons: string[];
-  warnings: string[];
-  verified_sha256: true;
-  bytes: number;
-  /** All its files together, once unpacked. */
-  unpacked_bytes: number;
-  files: number;
-  not_executed: true;
-}
-
-interface FrameyDeckyAssessmentReply {
-  id: string;
-  format: "decky";
-  read_only: true;
-  version: string;
-  hash: string;
-  source: FrameyDeckyCatalogSource;
-  artifact: string;
-
-  identity: string;
-  version_identity: string;
-  checked_at: number;
-  downloaded_at: number;
-  assessment: FrameyDeckyArchiveAssessment;
-}
-
-type FrameyDeckyAssessmentResult = FrameyResult<FrameyDeckyAssessmentReply>;
-
 interface FrameyRuntime {
   readonly framey: string;
   readonly api: number;
@@ -228,10 +259,7 @@ interface FrameyEvents {
   off<T = unknown>(name: string, fn: FrameyEventHandler<T>): void;
 }
 
-interface FrameyNotifyAction {
-  id: string;
-  label: string;
-}
+type FrameyNotifyAction = { id: string; label: string };
 
 interface FrameyNotifyOptions {
   title?: string;
@@ -254,7 +282,7 @@ interface FrameyApiI18n {
 }
 
 interface FrameyFetchOptions {
-  method?: "GET" | "POST" | "PUT" | "DELETE" | "HEAD";
+  method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
   headers?: Record<string, string>;
   body?: string;
   /** A file or bytes as base64, instead of `body`. */
@@ -262,6 +290,55 @@ interface FrameyFetchOptions {
   max_bytes?: number;
   timeout?: number;
 }
+
+interface FrameyStreamOptions {
+  method?: FrameyFetchOptions["method"];
+  headers?: HeadersInit;
+  /** Of any size. Text, a file, bytes or a form. */
+  body?: BodyInit | null;
+  /** Seconds until the answer begins, 1 to 60. After that only 30 seconds of silence end it. */
+  timeout?: number;
+  signal?: AbortSignal;
+}
+
+interface FrameyDownloadOptions {
+  /** The file's name in your data folder. */
+  to: string;
+  method?: FrameyFetchOptions["method"];
+  headers?: Record<string, string>;
+  body?: string;
+  /** The expected fingerprint. A file with another one never appears. */
+  sha256?: string;
+  onprogress?(news: FrameyDownloadNews): void;
+}
+
+interface FrameyDownloadNews {
+  /** `waiting`: for its turn, or for the connection to come back. `asking`: the person is asked, because the file is over 2 GB. */
+  state: "waiting" | "running" | "asking" | "done";
+  bytes: number;
+  total: number | null;
+  /** From 0 to 1, or null while the size is not known. */
+  part: number | null;
+}
+
+interface FrameyDownload extends Promise<{ root: "data"; path: string; bytes: number }> {
+  /** With `true`, what has arrived stays, and the same download goes on there later. */
+  stop(keep?: boolean): Promise<{ ok: true }>;
+}
+
+/** A function of your Python that runs. It settles with what that gives back, or rejects with an Error that has a `code`. */
+interface FrameyJob<T = unknown> extends Promise<T> {
+  readonly name: string;
+  readonly now: FrameyJobNews | null;
+  /** Hears how far it is, at once and at most four times a second. `part` is from 0 to 1. */
+  progress(fn: (now: FrameyJobNews) => void): FrameyJob<T>;
+  stop(): Promise<void>;
+}
+type FrameyJobNews = {
+  state: "waiting" | "running" | "stopping";
+  part: number | null;
+  text: string;
+};
 
 interface FrameyFetchResult {
   status: number;
@@ -278,12 +355,16 @@ interface FrameyUiButtonOptions {
 
   onclick?: (event: MouseEvent | KeyboardEvent) => void;
   disabled?: boolean;
+  icon?: FrameyUiIcon;
   primary?: boolean;
   css?: string;
 }
 
 interface FrameyUiToggleOptions {
   label: string;
+  /** A line that explains it. */
+  note?: string;
+  icon?: FrameyUiIcon;
   value?: boolean;
   onchange?: (value: boolean) => void;
   disabled?: boolean;
@@ -299,17 +380,20 @@ interface FrameyUiSliderOptions {
   onchange?: (value: number) => void;
   disabled?: boolean;
   format?: (value: number) => string;
+  note?: string;
+  icon?: FrameyUiIcon;
+  /** Places on the rail, with or without a name. A press goes there. */
+  marks?: (number | { value: number; label?: string })[];
+  /** The usual value. An arrow on the slider goes back to it. */
+  reset?: number;
+  /** The person can press the number and type another. */
+  exact?: boolean;
 }
 
 type FrameyUiListId = string | number;
 type FrameyUiListSelection = FrameyUiListId | FrameyUiListId[] | null;
 
-interface FrameyUiListItem {
-  id?: FrameyUiListId;
-  label: string;
-  sub?: string;
-  disabled?: boolean;
-}
+type FrameyUiListItem = { id?: FrameyUiListId; label: string; sub?: string; disabled?: boolean };
 
 interface FrameyUiListOptions {
   items?: FrameyUiListItem[];
@@ -339,10 +423,12 @@ interface FrameyUiControl extends HTMLDivElement {
 
 interface FrameyUiToggle extends FrameyUiControl {
   value: boolean;
+  note: string;
 }
 
 interface FrameyUiSlider extends FrameyUiControl {
   value: number;
+  note: string;
 }
 
 interface FrameyUiList extends HTMLDivElement {
@@ -358,111 +444,6 @@ interface FrameyUiMultiList extends FrameyUiList {
   readonly selected: FrameyUiListId[];
 }
 
-/** An item of a newer control. A plain word is its own id and label. */
-type FrameyUiItem = FrameyUiListId | FrameyUiListItem;
-
-interface FrameyUiDropdownOptions {
-  label?: string;
-  items: FrameyUiItem[];
-  value?: FrameyUiListId | null;
-  placeholder?: string;
-  disabled?: boolean;
-  onchange?: (value: FrameyUiListId) => void;
-}
-
-interface FrameyUiDropdown extends FrameyUiControl {
-  label: string;
-  value: FrameyUiListId | null;
-  items: FrameyUiItem[];
-  placeholder: string;
-}
-
-interface FrameyUiTextCommon {
-  label?: string;
-  placeholder?: string;
-  /** The most letters, or for a number the highest one. */
-  max?: number;
-  disabled?: boolean;
-}
-
-interface FrameyUiTextOptions extends FrameyUiTextCommon {
-  kind?: "text" | "password";
-  value?: string | null;
-  /** More than one makes a field for longer text. */
-  lines?: number;
-  /** Returns what is wrong, in words for the person, or nothing. */
-  check?: (value: string) => string | null | undefined | void;
-  /** While the person types. */
-  oninput?: (value: string) => void;
-  /** Once, when they press Enter or leave the field, and only if it is right. */
-  onchange?: (value: string) => void;
-}
-
-interface FrameyUiNumberOptions extends FrameyUiTextCommon {
-  kind: "number";
-  value?: number | null;
-  min?: number;
-  check?: (value: number | null) => string | null | undefined | void;
-  oninput?: (value: number | null) => void;
-  onchange?: (value: number | null) => void;
-}
-
-interface FrameyUiText<Value = string> extends FrameyUiControl {
-  label: string;
-  value: Value;
-  placeholder: string;
-}
-
-interface FrameyUiProgressOptions {
-  label?: string;
-  /** Nothing, or no number, means: working, no idea how long. */
-  value?: number | null;
-  /** The value when it is done. 100 unless you say otherwise. */
-  max?: number;
-  note?: string;
-}
-
-interface FrameyUiProgress extends HTMLDivElement {
-  label: string;
-  value: number | null;
-  max: number;
-  note: string;
-}
-
-interface FrameyUiSpinner extends HTMLDivElement {
-  label: string;
-}
-
-interface FrameyUiTab {
-  id?: FrameyUiListId;
-  label: string;
-  disabled?: boolean;
-  /** Draws what is inside, each time the tab is opened. */
-  render: (box: HTMLDivElement) => void | Promise<void>;
-}
-
-interface FrameyUiTabsOptions {
-  label?: string;
-  items: FrameyUiTab[];
-  value?: FrameyUiListId;
-  onchange?: (value: FrameyUiListId) => void;
-}
-
-interface FrameyUiTabs extends HTMLDivElement {
-  label: string;
-  value: FrameyUiListId;
-  items: FrameyUiTab[];
-}
-
-interface FrameyUiQuestion {
-  title: string;
-  text?: string;
-  yes?: string;
-  no?: string;
-  /** For what cannot be undone: a red answer, and the focus on the other one. */
-  danger?: boolean;
-}
-
 interface FrameyUiMenuItem {
   id: FrameyUiListId;
   label?: string;
@@ -470,54 +451,15 @@ interface FrameyUiMenuItem {
   disabled?: boolean;
   /** Red words, for what cannot be undone. */
   danger?: boolean;
+  /** More things, which this one opens. */
+  items?: (string | number | FrameyUiMenuItem)[];
 }
 
-interface FrameyUiMenuOptions {
-  title?: string;
-  items: Array<string | number | FrameyUiMenuItem>;
-}
+type FrameyUiMenuOptions = { title?: string; items: Array<string | number | FrameyUiMenuItem> };
 
-interface FrameyUiCheckOptions {
-  label: string;
-  value?: boolean;
-  disabled?: boolean;
-  onchange?: (value: boolean) => void;
-}
+type FrameyUiCheckOptions = FrameyUiToggleOptions;
 
-interface FrameyUiValue extends HTMLDivElement {
-  label: string;
-  value: string | number | null;
-}
-
-interface FrameyUiOrderOptions {
-  label?: string;
-  items: FrameyUiItem[];
-  /** The ids in their order. Ids that are gone are left out, new ones go to the end. */
-  value?: FrameyUiListId[] | null;
-  disabled?: boolean;
-  onchange?: (value: FrameyUiListId[]) => void;
-}
-
-interface FrameyUiOrder extends FrameyUiControl {
-  label: string;
-  value: FrameyUiListId[];
-  items: FrameyUiItem[];
-}
-
-interface FrameyUiColorOptions {
-  label?: string;
-  /** Written as "#5585ff". */
-  value?: string | null;
-  /** Your own colours instead of Framey's, and no mixing: "#5585ff" or {id: "#5585ff", label}. */
-  items?: (string | { id: string; label?: string })[];
-  disabled?: boolean;
-  onchange?: (value: string) => void;
-}
-
-interface FrameyUiColor extends FrameyUiControl {
-  label: string;
-  value: string | null;
-}
+type FrameyUiValue = HTMLDivElement & { label: string; value: string | number | null };
 
 interface FrameyUi {
   button(options: FrameyUiButtonOptions): FrameyUiControl;
@@ -543,6 +485,20 @@ interface FrameyUi {
   value(options?: { label?: string; value?: string | number | null }): FrameyUiValue;
   progress(options?: FrameyUiProgressOptions): FrameyUiProgress;
   spinner(options?: { label?: string }): FrameyUiSpinner;
+  row(options: FrameyUiRowOptions): FrameyUiRow;
+  /** A titled part of a page. A fault in it stays in it. */
+  part(options: FrameyUiPartOptions): FrameyUiPart;
+  picture(options: FrameyUiPictureOptions): FrameyUiPicture;
+  pictures(options: FrameyUiPicturesOptions): FrameyUiPictures;
+  scroll(options: FrameyUiScrollOptions): HTMLDivElement & FrameyUiScrollOptions;
+  /** One line. It moves when it is too long and somebody points at it. */
+  ticker(options: { label: string }): HTMLDivElement & { label: string };
+  hints(options: { items: FrameyUiHint[] }): HTMLDivElement & { items: FrameyUiHint[] };
+  /** A screen on top of the page. What `close(value)` was given, or null. */
+  screen<T = unknown>(options: {
+    title: string;
+    render: (box: HTMLDivElement, close: (value?: T) => void) => void | Promise<void>;
+  }): Promise<T | null>;
   focus(element: HTMLElement | null | undefined): void;
 }
 
@@ -589,18 +545,13 @@ interface FrameyMountOptions {
   zone?: FrameyMountZone;
 }
 
-interface FrameyMountHandle {
-  el: HTMLDivElement;
-  unmount(): void;
-}
+type FrameyMountHandle = { el: HTMLDivElement; unmount(): void };
 
 interface FrameyGlobalZones {
   mount(id: string, options: FrameyMountOptions): FrameyResult<FrameyMountHandle>;
 }
 
-interface FrameyTargetSuccess {
-  ok: true;
-}
+type FrameyTargetSuccess = { ok: true };
 
 interface FrameyTarget {
   css(key: string, text: string): Promise<FrameyResult<FrameyTargetSuccess>>;
@@ -608,12 +559,7 @@ interface FrameyTarget {
   remove(key?: string): Promise<FrameyResult<FrameyTargetSuccess>>;
 }
 
-interface FrameyPickOptions {
-  root?: string;
-  path?: string;
-  exts?: string[];
-  title?: string;
-}
+type FrameyPickOptions = { root?: string; path?: string; exts?: string[]; title?: string };
 
 interface FrameyPickResult {
   root: string;
@@ -662,13 +608,7 @@ interface FrameyListed {
   entries: { name: string; type: "dir" | "file"; size: number | null; mtime: number | null }[];
   truncated: boolean;
 }
-interface FrameyRead {
-  text?: string;
-  b64?: string;
-  bytes: number;
-  size: number;
-  truncated: boolean;
-}
+type FrameyRead = { text?: string; b64?: string; bytes: number; size: number; truncated: boolean };
 interface FrameyFiles {
   /** The person looks for a file or folder, and what they press is what this plugin may use from then on.
       `null` means that they left. */
@@ -701,6 +641,7 @@ interface FrameyApi {
   readonly events: FrameyEvents;
   readonly i18n: FrameyApiI18n;
   readonly steam: FrameySteam;
+  readonly headset: FrameyHeadset;
   readonly compat: FrameyCompat;
   timeout(fn: () => void, ms: number): number;
   interval(fn: () => void, ms: number): number;
@@ -733,6 +674,9 @@ interface FrameyApi {
   cleanup(fn: () => void): FrameyUnsubscribe;
 
   call<T = unknown>(method: string, arg?: unknown, timeoutMs?: number): Promise<FrameyResult<T>>;
+  /** Runs a function of your backend.py, for as long as it takes, also while this page is closed. `jobs` finds those. */
+  run<T = unknown>(name: string, ...args: unknown[]): FrameyJob<T>;
+  jobs(): Promise<FrameyJob[]>;
   raf(fn: (time: number) => void): number;
   notify(options: FrameyNotifyOptions): FrameyNotification;
   onVisible(fn: (visible: boolean) => void): FrameyUnsubscribe;
@@ -743,6 +687,10 @@ interface FrameyApi {
   openURL(url: string): Promise<{ requested: true }>;
   /** Takes `https` addresses, and `home://<key>/<path>` for a device at home that the person let this plugin use. */
   fetch(url: string, options?: FrameyFetchOptions): Promise<FrameyFetchResult>;
+  /** Like `fetch`, but for up to 128 MB (text and JSON 32 MB), as the browser's own Response: `text()`, `json()`, `blob()` or `body`. */
+  stream(url: string, options?: FrameyStreamOptions): Promise<Response>;
+  /** Saves a file of any size in your data folder. It goes on while Framey is closed. */
+  download(url: string, options: FrameyDownloadOptions): FrameyDownload;
   /** Devices in the person's home network, named under `home` in plugin.json. */
   readonly home: FrameyHome;
   /** `root` may also be one that the person picked. */
@@ -802,14 +750,67 @@ interface FrameyInsideSteam {
   }): FrameyTakeBack;
 }
 
+/** Steam's windows on the headset. A name that is not here may be one of Steam's own for a window that is new. */
+type FrameySteamWindow =
+  | "main"
+  | "bar"
+  | "side-menu"
+  | "main-menu"
+  | "menu"
+  | "keyboard"
+  | "notifications"
+  | "volume"
+  | "controllers"
+  | "tooltip"
+  | "footer"
+  | "game"
+  | "shared"
+  | (string & {});
+
+/** What a style or code in one of Steam's windows answers. It never throws. */
+interface FrameyInWindow<T = unknown> {
+  readonly ok: boolean;
+  /** False: Steam has not opened this window now. The style or the code comes when it does. */
+  readonly open?: boolean;
+  readonly value?: T | null;
+  readonly code?:
+    | "no_window"
+    | "asked"
+    | "not_allowed"
+    | "not_now"
+    | "failed"
+    | "bad_code"
+    | "bad_style"
+    | "too_large"
+    | "too_many"
+    | (string & {});
+  readonly error?: string;
+  /** Takes the style out, or calls the way back that the code gave. */
+  remove(): void;
+}
+
+/** Any of Steam's windows, from the plugin's file inside Steam. */
+interface FrameySteamWindows {
+  windows(): Promise<{ name: FrameySteamWindow; open: boolean }[]>;
+  style(window: FrameySteamWindow, css: string): Promise<FrameyInWindow<never>>;
+  /** Needs a yes of its own. If the code gives back a function, Framey calls it when the plugin goes. */
+  run<T = unknown, Given extends unknown[] = unknown[]>(
+    window: FrameySteamWindow,
+    code: string | ((...given: Given) => T | PromiseLike<T>),
+    ...given: Given
+  ): Promise<FrameyInWindow<T>>;
+}
+
 /** The part of the api that is there in Steam's page too. */
-interface FrameyInsideSteamApi {
+interface FrameyInsideSteamApi extends Pick<
+  FrameyApi,
+  "fetch" | "stream" | "openURL" | "run" | "jobs"
+> {
   readonly id: string;
   call<T = unknown>(method: string, arg?: unknown): Promise<FrameyResult<T>>;
-  fetch: FrameyApi["fetch"];
-  openURL: FrameyApi["openURL"];
   readonly events: { on<T = unknown>(name: string, fn: (payload: T) => void): FrameyUnsubscribe };
-  readonly steam: Pick<FrameySteam, "notify">;
+  readonly steam: Pick<FrameySteam, "notify" | "open" | "downloads" | "games"> & FrameySteamWindows;
+  readonly headset: FrameyHeadset;
 }
 
 interface FrameyInsideSteamPlugin {

@@ -1,17 +1,18 @@
 /* The Plugins page: the list, and everything that can be done to one plugin.
-   Front door: open(page, message), find(id, message, tone), menu(id), added(id), arrived(id, message), leftBehind(left)
-   and takeOff(id, from, back), which is Remove for the Store. */
+   Front door: open(page, message), find(id, message, tone), menu(id), added(id), arrived(id, message), leftBehind(left),
+   versions(x, back, where), and takeOff(id, from, back), which is Remove for the Store. */
 (() => {
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { PER_PAGE, UNCHANGED, add, call, failure, fit, list, node, obj, plain, text, trustedName } = core.homeKit;
+	const { cutOff, PER_PAGE, UNCHANGED, add, call, failure, fit, list, node, obj, plain, text, trustedName } =
+		core.homeKit;
 	const T = core.word,
 		{ icon } = core.tools;
 	/* These two are carried by key and only become a word on the screen: the plugin's page asks which of them it was. */
 	const STARTED = "hp.started",
 		RESTARTED = "hp.restarted";
-	/* The service says this at the beginning of why a helper waits, as decky_runtime/early.py writes it. */
+	/* The service says this at the beginning of why a helper waits, as fy_early.py writes it. */
 	const WAITS = "Its helper waits for room";
 	/* Two pictures that only this page needs, drawn like the others. */
 	const drawn = path => {
@@ -58,7 +59,8 @@
 			wait,
 			working,
 		} = ui;
-		const rights = core.homeRights && core.homeRights(ui);
+		const rights = core.homeRights && core.homeRights(ui),
+			goesOn = core.homeBackground && core.homeBackground(ui);
 		const pageOf = id => framey.plugins.find(p => p.id === id && !p.dead);
 		/* On, with nothing wrong. */
 		const well = x =>
@@ -74,38 +76,19 @@
 			well(x) && x.has_page !== false && x.page !== "loaded" && x.page !== "coming" && !pageOf(x.id);
 		/* The service answers before the page has run. Until then the page that is here is the old one, or none. */
 		const isStarting = x => well(x) && x.page === "coming";
-		/* A page has run or failed, or has come later than its script. The screen on show is drawn again if it says
-		   anything else now. News that comes while the list is being fetched may be missing in that list. */
-		let onShow = null;
-		const pageNews = new Map();
-		const signs = x => [x.page, !!x.fail, !!pageOf(x.id)].join();
-		const learn = (x, news) => {
-			Object.assign(x, { page: "loaded", fail: news.fail });
-			x.waiting = needsStart(x);
-		};
-		const drawAgain = id => {
-			if (!onShow || !alive(onShow.at) || ui.busy()) return;
-			const { of, draw } = onShow;
-			if (of.some(({ x, was }) => x.id === id && signs(x) !== was)) draw();
-		};
-		const shows = (at, plugins, draw) => {
-			onShow = { at, draw, of: plugins.map(x => ({ x, was: signs(x) })) };
-			return at;
-		};
-		if (core.listen)
-			ui.onClose(
-				core.listen("page", raw => {
-					const news = obj(raw),
-						x = list(data.plugins).find(one => one.id === news.id);
-					pageNews.set(news.id, news);
-					if (x) learn(x, news);
-					drawAgain(news.id);
-				}),
-			);
-		if (core.onRegister) ui.onClose(core.onRegister(page => drawAgain(page.id)));
 		let data = {},
 			news = {},
 			checked = ui.checked;
+		const take = found => {
+			const order = Array.isArray(data.state.order) ? data.state.order : [];
+			const rank = x => (order.includes(x.id) ? order.indexOf(x.id) : order.length);
+			data.plugins = list(found)
+				.filter(x => typeof x.id === "string")
+				.map(x => ({ ...x, paused: data.state.safe === true }))
+				.map(x => ({ ...x, waiting: needsStart(x) }))
+				.sort((a, b) => rank(a) - rank(b));
+		};
+		const { asks: asksForList, has, shows } = ui.follow({ plugins: () => list(data.plugins), take, waits: needsStart });
 		const deckyList = x => obj(news.decky)[x.id];
 		/* The list that updates it, when that is not Framey's own or one of Decky's. */
 		const otherList = x => obj(news.lists)[x.id];
@@ -120,6 +103,21 @@
 			return where ? T(LISTS[where.source || where] || "rights.from_own_list") : "";
 		};
 		const fromStore = x => !!deckyList(x) || (Array.isArray(news.store) && news.store.includes(x.id));
+		const ways =
+			core.homeBack &&
+			core.homeBack(ui, {
+				find: (...all) => find(...all),
+				options: (x, index) => options(x, index),
+				versions: (...all) => versions(...all),
+				restart: (x, failed) =>
+					wait(
+						call("reload_one", x.id),
+						() => find(x.id, RESTARTED),
+						failed,
+						T("hp.did_not_restart", { name: text(x.name, 80) || x.id }),
+					),
+				comes: x => fromStore(x) || !!otherList(x),
+			});
 		/* What the daily look found. What was found by hand in this window is newer, so that comes first. */
 		const isReady = x =>
 			checked[x.id]
@@ -127,7 +125,7 @@
 				: Array.isArray(news.plugins) && news.plugins.includes(x.id);
 		const refresh = (at, message, tone) => {
 			if (message) carry(message, tone, checked);
-			pageNews.clear();
+			asksForList();
 			const asked = ["list", "state_get", "status", "update_news"].map(method => call(method));
 			return Promise.all(asked).then(([found, state, status, latest]) => {
 				if (!alive(at)) return false;
@@ -137,19 +135,12 @@
 					unavailable("plugins", found.error ? failure(found) : T("hp.the_plugin_list_did_not_load"));
 					return false;
 				}
-				const order = Array.isArray(state.order) ? state.order : [];
-				const rank = x => (order.includes(x.id) ? order.indexOf(x.id) : order.length);
 				data = {
 					state,
 					settings: status.settings_state,
 					setup: list(status.setup).filter(one => text(obj(one).text)),
-					plugins: list(found)
-						.filter(x => typeof x.id === "string")
-						.map(x => ({ ...x, paused: state.safe === true }))
-						.map(x => ({ ...x, waiting: needsStart(x) }))
-						.sort((a, b) => rank(a) - rank(b)),
 				};
-				pageNews.forEach((one, id) => data.plugins.filter(x => x.id === id).forEach(x => learn(x, one)));
+				has(found);
 				return true;
 			});
 		};
@@ -202,7 +193,8 @@
 			if (isStarting(x)) return { ...item, sub: T("hp.starting") };
 			if (obj(x.scripts).state === "asked") return { ...item, sub: T("hp.has_a_question_for_you"), tone: "ask" };
 			if (x.waiting) return { ...item, sub: T("hp.needs_starting"), tone: "ask" };
-			if (obj(x.administrator).waits === "app") return { ...item, sub: T("rights.waits"), tone: "ask" };
+			const waits = { app: "rights.waits", setup: "rights.waits_setup" }[obj(x.administrator).waits];
+			if (waits) return { ...item, sub: T(waits), tone: "ask" };
 			if (isReady(x))
 				return {
 					...item,
@@ -233,7 +225,7 @@
 		const question = (ask, index, back, yes, { title = T("hp.turn_on"), no = back } = {}) => {
 			const bare = card({ status: "soft", label: T("hp.if_something_goes_wrong"), lines: spokenLines(ask.out) });
 			bare.classList.add("fyh-bare");
-			return show(
+			const at = show(
 				[
 					top(back, title),
 					about(
@@ -249,6 +241,9 @@
 				],
 				back,
 			);
+			const all = bare.closest(".fyh-about");
+			if (cutOff(all)) all.classList.add("fyh-dense");
+			return at;
 		};
 		/* Whether it may run its own code in Steam's windows: a question of its own, and one press takes the yes back. */
 		const ownCode = (x, index, answer) => {
@@ -378,7 +373,7 @@
 			]);
 			/* A longer message gets the button's room. The button is back on the next screen. */
 			if (message && !waiting.length && main === mostOften) makeRoom(note, main);
-			return shows(at, all, () => plugins(page, message, tone));
+			return shows(at, all, changed => (changed ? plugins(page) : plugins(page, message, tone)));
 		};
 		/* The Store shows what is new in it, and its own button updates it. */
 		const inStore = x =>
@@ -532,9 +527,9 @@
 				/* What Framey's own list says about a Decky plugin whose code was read. It is why somebody comes here first. */
 				noted = text(obj(x.decky_compat).note, 300),
 				/* Why its helper did not start by itself. */
-				late = fine && !starting && !word && text(x.late, 160).slice(item.helper === "waits" ? WAITS.length + 2 : 0),
-				/* A note and more below it leave no room for the list of checks, and nothing in it is bad. */
-				full = noted && (late || x.background) && sure.status === "good",
+				known = item.helper === "waits" || (obj(x.administrator).right && obj(x.works).on), // Two switches need room.
+				late =
+					fine && !starting && !word && core.say(text(x.late, 160).slice(known && helperWaits(x) && WAITS.length + 2)),
 				/* It stays hidden over a reinstall. Without a word, the install looks as if it had failed. */
 				concealed =
 					fine &&
@@ -574,7 +569,8 @@
 			} else if (unfit) {
 				main = x.enabled ? turn(false, "fyh-go") : drop();
 				second = x.enabled && drop();
-			} else if (!x.enabled) main = turn(true, "fyh-go", x.question && T("hp.see_the_question"));
+			} else if (!x.enabled)
+				main = turn(true, "fyh-go", x.question ? T("hp.see_the_question") : x.broke && T("h.try_again"));
 			else if (x.paused) main = act(T("hp.safe_mode_settings"), () => framey.open("#settings:preferences"), "fyh-go");
 			else if (x.fail)
 				main = act(T("h.try_again"), () => go("reload_one", x.id, RESTARTED, T("hp.did_not_restart", item)), "fyh-go");
@@ -582,11 +578,46 @@
 			else if (x.waiting) main = act(T("hp.start"), start, "fyh-go");
 			else if (pageOf(x.id)) main = act(T("hp.open"), () => framey.open(x.id), "fyh-go");
 			else main = turn(false);
+			/* A copy from before the last update is one press away, and so is taking updates again. */
+			const stays = ways && ways.stays(x, data.state.frozen),
+				earlier = ways && ways.earlier(x, failed);
+			if (earlier && x.fail && !second) second = earlier;
+			if (stays && fine && !starting) second = second || act(T("vs.let_it_update"), () => ways.goOn(x, failed));
 			/* A plugin may have stopped because it lacks these rights, so the switch stands there then too. */
 			const mayNeed = x.enabled && !x.pending && !!x.fail && !unfit && obj(x.administrator).right === "backend",
 				showRights = (fine || mayNeed) && !starting && rights,
 				/* It stands above the switch already, so it is not said twice. */
-				switchCard = showRights && rights.card(x, error => again(error, error && "bad"));
+				switchCard = showRights && rights.card(x, error => again(error, error && "bad")),
+				/* May it work without being opened? Only a plugin that wants to has this switch. */
+				background =
+					fine &&
+					!starting &&
+					goesOn &&
+					goesOn.card(
+						x,
+						() => find(x.id),
+						error => again(error, "bad"),
+						late,
+					),
+				/* What went wrong with its rights needs the room, and the note is back when that is mended. */
+				note = noted && !(switchCard && obj(x.administrator).wrong) && node("fyh-text fyh-why fyh-ask", noted),
+				alone = fine && !starting && !background && x.background,
+				runs =
+					alone &&
+					node(
+						"fyh-text fyh-soft",
+						[
+							x.version && T("hp.version", { v: text(x.version, 40) }) + ".",
+							!item.helper && T("hp.it_keeps_running_in_the_background"),
+							T("hp.turn_it_off_to_end_all_of_it"),
+						]
+							.filter(Boolean)
+							.join(" "),
+					),
+				changes = fine && !word && core.homeKit.steamPages(x),
+				waits = late && !background && node("fyh-text fyh-soft fyh-whole", late),
+				asks = asksNow && !word && node("fyh-text fyh-whole", core.say(text(scripts.text, 200))),
+				checks = (!x.fail || unfit) && !starting && !(switchCard && sure.status !== "bad") && card(sure);
 			if (switchCard && obj(x.administrator).update && isReady(x) && fromStore(x) && ui.pages.store)
 				second = act(T("hp.update"), () => inStore(x));
 			if (concealed)
@@ -613,18 +644,17 @@
 										.filter(Boolean)
 										.join(" · "),
 						x.enabled && !x.fail && sure.status === "bad" ? "soft" : item.tone,
+						core.notes?.place(x.id, act), // What it does just now, with Stop.
 						word && node("fyh-text fyh-" + (tone || "soft"), word),
 						/* A plugin that stopped has said so above. The rest is only worth reading if it holds a reason. */
 						switchCard,
-						(!x.fail || unfit) &&
-							!starting &&
-							!(switchCard && sure.status !== "bad") &&
-							card(full ? { ...sure, lines: [] } : sure),
+						checks,
 						obj(x.compat).badge === "name" && !word && node("fyh-text", text(x.compat.msg, 200)),
-						/* What went wrong with its rights needs the room, and the note is back when that is mended. */
-						noted && !(switchCard && obj(x.administrator).wrong) && node("fyh-text fyh-why fyh-ask", noted),
+						note,
+						background,
 						quiet &&
 							!switchCard &&
+							!background &&
 							!x.background && // It says so below, or why it does not.
 							!x.late &&
 							!word &&
@@ -635,26 +665,22 @@
 									? T("hp.this_plugin_has_no_page_and_runs_nothing_by_itself")
 									: T("hp.this_plugin_works_in_the_background"),
 							),
-						fine &&
-							!starting &&
-							x.background &&
-							node(
-								"fyh-text fyh-soft",
-								[
-									x.version && T("hp.version", { v: text(x.version, 40) }) + ".",
-									!item.helper && T("hp.it_keeps_running_in_the_background"),
-									T("hp.turn_it_off_to_end_all_of_it"),
-								]
-									.filter(Boolean)
-									.join(" "),
-							),
-						late && node("fyh-text fyh-soft", late),
-						asksNow && !word && node("fyh-text", core.say(text(scripts.text, 200))),
+						runs,
+						changes,
+						waits,
+						asks,
 						x.waiting && !word && !noted && node("fyh-text", T("hp.press_start_to_load_it")),
 						x.left && !word && node("fyh-text fyh-soft", core.say(text(x.left, 120))),
+						stays && fine && !word && node("fyh-text fyh-soft", T("vs.stays", { v: text(x.version, 60) })),
 						concealed && node("fyh-text", T("hp.it_is_hidden_from_the_launcher_as_you_chose")),
-						x.question && !message && node("fyh-text fyh-why", core.say(text(x.question, 300))),
-						x.fail && node("fyh-text fyh-soft", T("hp.try_again_or_send_a_report")),
+						(x.question || x.broke) && !message && node("fyh-text fyh-why", core.say(text(x.question || x.broke, 300))),
+						text(x.aside) &&
+							!word &&
+							node("fyh-text fyh-soft fyh-whole", T("vs.settings_aside", { where: text(x.aside, 200) })),
+						x.fail &&
+							(ways && ways.clean(x) && !unfit
+								? ways.again(x, 0, () => manage(x, index))
+								: node("fyh-text fyh-soft", T("hp.try_again_or_send_a_report"))),
 					),
 					foot(
 						main,
@@ -670,12 +696,19 @@
 							ui.pages.settings?.logs &&
 							act(T("ho.show_the_log"), () => ui.pages.settings.logs(() => manage(x, index), x.id)),
 						concealed && code && code("hp.take_it_back"),
+						/* Off is what a person makes it after a bad update, so it is there then too. */
+						(fine ? !starting && !stays : !x.enabled) && second !== earlier && earlier,
 					),
 				],
 				back,
 			);
+			ui.wholeLines(x, sure.status, checks, changes, runs, asks, waits, note);
 			if (switchCard) ui.onLeave(rights.follow(x, () => again()));
-			shows(at, [x], () => manage(x, index, message, tone));
+			shows(at, [x], changed => {
+				const now = data.plugins.findIndex(one => one.id === x.id);
+				if (now < 0) return plugins(0, T("hp.that_plugin_is_no_longer_installed"));
+				manage(data.plugins[now], now, ...(changed ? [] : [message, tone]));
+			});
 		};
 		/* After an install: the list, or the plugin itself when it is hidden and that has to be said. */
 		const arrived = (id, message) =>
@@ -712,6 +745,19 @@
 				plugins();
 				if (ui.pages.store) ui.pages.store.resume(id, ui.now());
 			});
+		/* A page whose file comes only when somebody opens it. */
+		const brought = (asked, page, draw, failed, missed) =>
+			wait(asked, found => (core[page] ? draw(core[page], found) : failed(T("h.that_did_not_work"))), failed, missed);
+		/* "where" is the list of a plugin that is not installed. */
+		const versions = (x, back, where, clean = false) => {
+			const failed = failedOn(text(x.name, 80) || x.id, error => find(x.id, error, "bad"), back, x);
+			return brought(
+				call("versions_list", { page: true }),
+				"homeVersions",
+				draw => draw(ui, x, { back, where, failed, clean, goBack: ways && ways.goBack }),
+				failed,
+			);
+		};
 		const options = (x, index) => {
 			const name = text(x.name, 80) || x.id,
 				back = () => manage(x, index),
@@ -750,7 +796,9 @@
 						T(on ? "hp.is_still_pinned" : "hp.was_not_pinned", { name }),
 					),
 				pinWords = T(on ? "hp.unpin" : "hp.pin");
+			const stays = ways && ways.stays(x, data.state.frozen);
 			const update = () => {
+				if (stays) return ways.goOn(x, failed);
 				if (fromStore(x) && ui.pages.store) return inStore(x);
 				const { at } = working(T("h.plugins"), { name }, index, T("hp.updating"), back);
 				return call("update", x.id).then(reply => {
@@ -762,30 +810,20 @@
 					find(x.id, reply.current ? T("hp.already_up_to_date") : T("hp.updated"));
 				});
 			};
-			/* The page comes with the answer, because hardly anybody opens it twice. */
 			const howItWent = () =>
-				wait(
+				brought(
 					call("report_draft", { tried: x.id }),
-					found =>
-						core.homeVerdict
-							? core.homeVerdict(ui, x, () => options(x, index), found)
-							: failed(T("h.that_did_not_work")),
+					"homeVerdict",
+					(draw, found) => draw(ui, x, () => options(x, index), found),
 					failed,
 					T("hv.was_not_made", { name }),
 				);
-			/* The page comes only when it is opened. */
+			const renamed = words => find(x.id, words, "soft");
 			const rename = () =>
-				wait(
+				brought(
 					call("mod_name", { page: true }),
-					() =>
-						core.homeRename
-							? core.homeRename(
-									ui,
-									x,
-									() => options(x, index),
-									words => find(x.id, words, "soft"),
-								)
-							: failed(T("h.that_did_not_work")),
+					"homeRename",
+					draw => draw(ui, x, () => options(x, index), renamed),
 					failed,
 					T("hn.was_not_renamed", { name }),
 				);
@@ -805,49 +843,25 @@
 			page.classList.add("fyh-options");
 			show(
 				[
-					/* Going back takes the row of More tools, which is then the picture beside Close. The dots were there before, so
-					   the second half of a double press must not open it. */
-					top(back, title, x.held && iconButton("sliders", T("hp.more_tools"), more, "fyh-slow")),
+					/* The dots were there before, so the second half of a double press must not open it. */
+					top(back, title, (!x.own_way || x.held) && iconButton("sliders", T("hp.more_tools"), more, "fyh-slow")),
 					add(
 						page,
 						row(
 							{
-								name: T("hp.update"),
-								sub: ready ? T("hp.a_new_version_is_ready") : T("hp.get_the_newest_version"),
+								name: T(stays ? "vs.let_it_update" : "hp.update"),
+								sub: stays
+									? T("vs.stays", { v: text(x.version, 60) })
+									: ready
+										? T("hp.a_new_version_is_ready")
+										: T("hp.get_the_newest_version"),
 								icon: "down",
 								plain: !ready,
 							},
 							0,
 							update,
 						),
-						row({ name: T("hp.restart"), sub: T("hp.if_it_is_acting_up"), icon: "update", plain: true }, 1, () =>
-							wait(call("reload_one", x.id), () => find(x.id, RESTARTED), failed, T("hp.did_not_restart", { name })),
-						),
-						x.held
-							? row(
-									{ name: T("hp.go_back_a_version"), sub: T("hp.undo_the_last_update"), icon: "undo", plain: true },
-									2,
-									() =>
-										confirm(
-											x,
-											index,
-											T("hp.go_back_a_version_question"),
-											T("hp.this_puts_back_the_version_you_had_before_the_last"),
-											T("hp.go_back"),
-											() =>
-												wait(
-													call("rollback", x.id),
-													() => find(x.id, T("hp.the_older_version_is_back")),
-													failed,
-													T("hp.did_not_go_back", { name }),
-												),
-										),
-								)
-							: row(
-									{ name: T("hp.more_tools"), sub: T("hp.versions_order_and_repair"), icon: "sliders", plain: true },
-									2,
-									more,
-								),
+						...(ways ? ways.rows(x, index, failed, half) : []),
 						half(pinIcon(), pinWords, pin),
 						half(penIcon(), T("hn.rename"), rename, T("hn.rename_name", { name })),
 						half(icon("support"), T("hv.how_did_it_go"), howItWent),
@@ -856,17 +870,6 @@
 						(x.messages || quiet) && messages(),
 						half(icon("bin"), T("hp.remove"), () => remove(x, index)),
 					),
-				],
-				back,
-			);
-		};
-		const confirm = (x, index, question, detail, label, run) => {
-			const back = () => options(x, index);
-			show(
-				[
-					top(back, text(x.name, 80) || x.id),
-					about({ name: text(x.name, 80) || x.id }, index, question, "soft", node("fyh-text", detail)),
-					foot(act(T("c.cancel"), back), act(label, run, "fyh-stop")),
 				],
 				back,
 			);
@@ -973,6 +976,6 @@
 			);
 		};
 
-		return { open: openPlugins, find, menu, added, arrived, leftBehind, takeOff };
+		return { open: openPlugins, find, menu, versions, added, arrived, leftBehind, takeOff };
 	};
 })();

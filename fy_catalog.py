@@ -130,6 +130,9 @@ ALL_UNFINISHED = "Every plugin on this list is marked as not finished, so none i
 DECKY_BROKEN = (
     "Decky support is on but not working. Turn it off and on again in Settings, or update Framey."
 )
+DECKY_OLD = (
+    "Your Decky support is older than this Framey. Update it under Settings, then try again."
+)
 DECKY_MISMATCH = (
     "The Decky compatibility package does not match this version of Framey. "
     "Remove it in Settings and turn it on again."
@@ -407,7 +410,12 @@ class Catalog(CatalogFeed):
             return FRAMEYS_KEY
         return hashlib.sha256(encode_json(source).encode()).hexdigest()
 
-    async def _catalog(self, arg):
+    async def fetch(self, url, most):
+        """A small file beside a list. A CatalogError with the code "not_there" when there is none."""
+        return await self._download(url, most)
+
+    async def catalog(self, arg):
+        """The chosen list, and what is known about it."""
         await self._load()
         notice = ""
         if "source" not in arg:
@@ -559,7 +567,7 @@ class Catalog(CatalogFeed):
         own = source["id"] == "custom"
         return {"source": source["id"], **({"url": source["url"]} if own else {})}
 
-    def _row(self, entry, source):
+    def row(self, entry, source):
         decision = fy_catalog_compat.decide(entry, self.host)
         declared = bool(entry.get("platform"))
         own = source["id"] == "custom"
@@ -591,7 +599,7 @@ class Catalog(CatalogFeed):
         if arg.get("source") in DECKY:
             return await self._decky_page("list", arg)
         request = read_request(arg, PLUGIN_MAX)
-        catalog, status = await self._catalog(arg)
+        catalog, status = await self.catalog(arg)
         entries = [x for x in catalog["plugins"] if visible(x, status["source"])]
         page, counts = await asyncio.to_thread(
             select_rows,
@@ -599,7 +607,7 @@ class Catalog(CatalogFeed):
             request,
             lambda x: (x["name"], x["description"], maker_of(x), x["id"], *x["tags"]),
         )
-        rows = await self._with_tests([self._row(x, status["source"]) for x in page])
+        rows = await self._with_tests([self.row(x, status["source"]) for x in page])
         await self._with_closed(rows, status["source"]["id"])
         hides = status["source"]["id"] == "custom" and catalog["plugins"] and not entries
         return {**status, "rows": rows, **counts, "empty": ALL_UNFINISHED if hides else ""}
@@ -608,10 +616,10 @@ class Catalog(CatalogFeed):
         """What one list has now for the plugins that came from it: {id: row}. With refresh it is fetched anew, once."""
         if where["source"] in DECKY:
             return await self._decky_dispatch("offered", {**where, "ids": ids})
-        catalog, status = await self._catalog({**where, "refresh": refresh, "update": True})
+        catalog, status = await self.catalog({**where, "refresh": refresh, "update": True})
         source = status["source"]
         listed = (x for x in catalog["plugins"] if x["id"] in ids and visible(x, source))
-        return {x["id"]: self._row(x, source) for x in listed}
+        return {x["id"]: self.row(x, source) for x in listed}
 
     @answers
     async def details(self, arg):
@@ -623,14 +631,14 @@ class Catalog(CatalogFeed):
         pid = arg.get("id")
         if not isinstance(pid, str) or not fy_pkg.ID.fullmatch(pid):
             raise CatalogError("bad_arg", "Choose a catalog module")
-        catalog, status = await self._catalog(arg)
+        catalog, status = await self.catalog(arg)
         entry = next(
             (x for x in catalog["plugins"] if x["id"] == pid and visible(x, status["source"])),
             None,
         )
         if entry is None:
-            raise CatalogError("not_found", self._not_listed(pid, status))
-        rows = await self._with_tests([self._row(entry, status["source"])])
+            raise CatalogError("not_found", self.not_listed(pid, status))
+        rows = await self._with_tests([self.row(entry, status["source"])])
         await self._with_closed(rows, status["source"]["id"], True)
         return {
             k: status[k]
@@ -647,7 +655,7 @@ class Catalog(CatalogFeed):
             )
         } | {"entry": rows[0]}
 
-    def _not_listed(self, pid, status):
+    def not_listed(self, pid, status):
         """Why the list has no such plugin, for one that is installed and is updated from this very list."""
         receipt = read_receipt(Path(self.host.PLUGINS) / pid)
         read = status["origin"] != "bundled"  # What came with Framey says nothing about today.
@@ -749,9 +757,14 @@ class Catalog(CatalogFeed):
 
     @answers
     async def import_decky(self, arg=None):
+        # Not above: the part for administrator rights brings this file, and needs nothing of that one.
+        import fy_version_back
+
         arg = arg if isinstance(arg, dict) else {}
         with self.jobs.track(arg.get("id"), "import") as job:
+            before = fy_version_back.version_of(self.host, arg.get("id"))
             result = await self._decky_dispatch("import", arg)
+            fy_version_back.stay_if_older(self.host, result.get("ok"), before)
         return {**result, "job": job.number}
 
 
@@ -760,6 +773,11 @@ def _service(host):
     if service is None:
         service = _instances[host] = Catalog(host)
     return service
+
+
+def service(host):
+    """The Store itself, for fy_catalog_versions."""
+    return _service(host)
 
 
 def jobs(host):
@@ -788,6 +806,16 @@ async def offered(host, where, ids, refresh=True):
 async def closed_here(host):
     """For the Plugins page: which plugins of Framey's own list were closed by their makers."""
     return await _service(host).closed_here()
+
+
+async def decky_file(host, operation, arg):
+    """For fy_file_install: Decky support looks at a package that came as a file ("file_look"), or installs it."""
+    try:
+        return await _service(host)._decky_dispatch(operation, arg)
+    except CatalogError:
+        raise
+    except ValueError:  # How an older one answers what it does not know.
+        raise CatalogError("decky_old", DECKY_OLD) from None
 
 
 async def picture_source(host, arg):

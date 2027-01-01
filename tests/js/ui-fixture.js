@@ -6,7 +6,7 @@ const settle = async () => {
 	for (let i = 0; i < 12; i++) await Promise.resolve();
 };
 const page = async (t, render, { serve = true, id = "maker", calls = "Maker" } = {}) => {
-	const env = makeDom({ loadFiles: ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-page-kit.js"] }),
+	const env = makeDom({ loadFiles: ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-page-kit.js"] }),
 		{ window, document } = env;
 	let now = 1000;
 	window.performance.now = () => now;

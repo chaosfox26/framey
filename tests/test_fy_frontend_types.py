@@ -41,7 +41,7 @@ def interface_members(source, name):
 class FrontendTypesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = DECLARATIONS.read_text()
+        cls.source = DECLARATIONS.read_text() + (DECLARATIONS.parent / "framey-decky.d.ts").read_text()
 
     def test_plugin_binding_and_loader_have_distinct_entry_points(self):
         self.assertRegex(self.source, r"declare const Framey: FrameyBinding;")
@@ -166,8 +166,8 @@ try {
     binding: Object.getOwnPropertyNames(binding),
     controls: {
       FrameyUiControl: describe(button, ['disabled']),
-      FrameyUiToggle: describe(toggle, ['value']),
-      FrameyUiSlider: describe(slider, ['value']),
+      FrameyUiToggle: describe(toggle, ['value', 'note']),
+      FrameyUiSlider: describe(slider, ['value', 'note']),
       FrameyUiList: describe(single, ['selected', 'setItems']),
     },
     values: { disabled: button.disabled, toggle: toggle.value, slider: slider.value,
@@ -271,6 +271,9 @@ api.ui.menu({ title: 'This game', items: ['Play', { id: 2, label: 'Remove', dang
 api.ui.menu({ title: 'This game' });
 const sorted = api.ui.order({ items: ['A', 'B'], onchange: ids => ids.join() });
 sorted.value = ['B'];
+api.ui.order({ items: ['A', { id: 2, label: 'B', buttons: [] }], buttons: [{ label: 'Remove', icon: 'bin', onclick: id => id === 2 }] });
+// @ts-expect-error A button in a row is small, so it needs a drawing.
+api.ui.order({ items: ['A'], buttons: [{ label: 'Remove', onclick: () => {} }] });
 const colour = api.ui.color({ value: '#5585ff', items: ['#5585ff', { id: '#ffffff', label: 'White' }] });
 colour.value = null;
 const agreed: boolean = api.ui.check({ label: 'Remember this' }).value;

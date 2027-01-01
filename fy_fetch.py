@@ -8,6 +8,8 @@ import time
 from contextvars import ContextVar
 
 _WAITED_FOR = ContextVar("framey_download", default=None)
+# Seconds for a download that may be large. Without it, what Framey gives a small one.
+PATIENCE = ContextVar("framey_patience", default=0)
 
 
 class Stop:
@@ -81,7 +83,8 @@ def fetch(host, url, headers=None, hosts=None, limit=5_000_000, progress=None, t
     """The body as bytes. With an open file as TO it is written there instead, and TO comes back."""
     import urllib.request
 
-    end, stop = time.monotonic() + host.FETCH_S, Stop()
+    seconds = PATIENCE.get() or host.FETCH_S
+    end, stop = time.monotonic() + seconds, Stop()
     if _WAITED_FOR.get():
         _WAITED_FOR.get().add(stop.cut)
     plain, pinned = tracked(host, end, stop)
@@ -103,13 +106,13 @@ def fetch(host, url, headers=None, hosts=None, limit=5_000_000, progress=None, t
         def https_open(self, req):
             return self.do_open(pinned, req)
 
-    timer = threading.Timer(host.FETCH_S, stop.cut)
+    timer = threading.Timer(seconds, stop.cut)
     timer.daemon = True
     timer.start()
     try:
         request = urllib.request.Request(url, headers=headers or {})
         with urllib.request.build_opener(Https, Open).open(request, timeout=host.FETCH_S) as r:
-            body = read_body(r, end, limit, progress, to)
+            body = read_body(r, end, limit, progress, to, host.FETCH_S)
         if stop.asked.is_set():  # Without a length, the cut looks like the end of the file.
             raise TimeoutError("download too slow")
         return body
@@ -121,7 +124,8 @@ def fetch(host, url, headers=None, hosts=None, limit=5_000_000, progress=None, t
         timer.cancel()
 
 
-def read_body(r, end, limit, progress, to=None):
+def read_body(r, end, limit, progress, to=None, silence=float("inf")):
+    """silence: after so many seconds without a byte it is given up, also when there is time left."""
     parts, n = [], 0
     keep = parts.append if to is None else to.write
     total = r.headers.get("Content-Length")
@@ -131,7 +135,7 @@ def read_body(r, end, limit, progress, to=None):
         if r.isclosed():
             break
         if sock:
-            sock.settimeout(left)
+            sock.settimeout(min(left, silence))
         try:
             chunk = r.read1(65536)
         except (TimeoutError, socket.timeout):

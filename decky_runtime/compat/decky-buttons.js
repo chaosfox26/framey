@@ -1,7 +1,7 @@
-/* What a controller's buttons would do on a plugin's page, for a page that gets no controller events.
- * Steam's own page sends those; Framey's window has a pointer and a keyboard. So the control that is
- * pointed at shows a small button, which lists its actions by name. Escape is the B button, the
- * arrow keys are the direction pad, and focus is focus. */
+/* What a controller's buttons do on a plugin's page. A press of Steam's comes from fy-move.js, the only one that listens
+ * to Steam: A, B, the shoulder buttons and the directions as keys, the others through this page's door,
+ * `document.frameyButtons`. On a keyboard X, Y, M and V are the buttons of those names. For the pointer, the control that
+ * is pointed at shows a small button, which lists its actions by name. */
 const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, listensTo, onError }) {
 	const h = R.createElement,
 		SIZE = 48; // What Framey asks of every target for the pointer.
@@ -13,14 +13,34 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 		{ number: 14, handlers: ["onMenuButton"], words: "onMenuActionDescription", name: "Menu button" },
 		{ number: 2, handlers: ["onCancel", "onCancelButton"], words: "onCancelActionDescription", name: "Back" },
 	];
-	const KEYS = { Escape: 2, ArrowUp: 9, ArrowDown: 10, ArrowLeft: 11, ArrowRight: 12 };
+	const KEYS = {
+			Enter: 1,
+			Escape: 2,
+			PageUp: 5,
+			PageDown: 6,
+			ArrowUp: 9,
+			ArrowDown: 10,
+			ArrowLeft: 11,
+			ArrowRight: 12,
+		},
+		LETTERS = { x: 3, y: 4, v: 13, m: 14 },
+		OK = 1,
+		BACK = 2;
+	const isWay = number => number >= KEYS.ArrowUp && number <= KEYS.ArrowRight;
 	const known = new WeakMap(); // Which element was drawn with which properties.
 	const handler = (p, names) => names.map(name => p[name]).find(value => typeof value === "function");
 
-	/* The controls from an element outwards, nearest first. */
+	/* The words in what a plugin gives to be drawn. decky-controls.js has the same: each of the two stands alone. */
+	const wordsOf = value => {
+		if (typeof value === "string" || typeof value === "number") return String(value);
+		if (Array.isArray(value)) return value.map(wordsOf).join("");
+		return value?.props ? wordsOf(value.props.children) : "";
+	};
+	const MENU = "[data-framey-menu-root]";
+	/* The controls from an element outwards, nearest first. A menu stands for itself: what is behind it hears nothing. */
 	const around = element => {
 		const found = [];
-		for (let node = element; node; node = node.parentElement) {
+		for (let node = element; node && !node.matches(MENU); node = node.parentElement) {
 			const p = known.get(node);
 			if (p && !p.disabled) found.push({ node, p });
 		}
@@ -29,7 +49,9 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 	const run = (fn, event, node) => {
 		Object.defineProperty(event, "currentTarget", { value: node, configurable: true });
 		try {
-			return fn(event);
+			const answer = fn(event);
+			if (typeof answer?.then === "function") realm.Promise.resolve(answer).catch(onError);
+			return answer;
 		} catch (error) {
 			onError(error);
 		}
@@ -50,36 +72,59 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 		return false;
 	};
 	/* A whole press. */
-	const press = (element, number) => {
-		const detail = { button: number, is_repeat: false, source: 0 },
-			arrow = number >= KEYS.ArrowUp && number <= KEYS.ArrowRight,
-			named = arrow ? ["onGamepadDirection"] : BUTTONS.find(each => each.number === number)?.handlers;
+	const press = (element, number, repeat = false) => {
+		const detail = { button: number, is_repeat: repeat, source: 0 },
+			named = isWay(number) ? ["onGamepadDirection"] : BUTTONS.find(each => each.number === number)?.handlers;
 		const done =
 			tell(element, "vgp_onbuttondown", ["onButtonDown"], detail) ||
 			(!!named && tell(element, "vgp_onaction", named, detail));
 		tell(element, "vgp_onbuttonup", ["onButtonUp"], detail);
 		return done;
 	};
-	/* The actions a person can choose here: [{ number, label }]. */
-	const actions = element => {
-		const all = around(element),
-			listens = all.some(({ p }) => handler(p, ["onButtonDown"])),
-			labels = new Map();
+	/* What the buttons but A do here: [{ number, label }], without a label where the plugin gives no words. */
+	const waiting = element => waitingIn(around(element));
+	const waitingIn = all => {
+		const listens = all.some(({ p }) => handler(p, ["onButtonDown"])),
+			labels = new Map(),
+			taken = new Set(), // The buttons that a part further in waits for already,
+			others = new Set(); // and so from here outwards the words are for another action.
+		const name = (number, value) => {
+			const words = wordsOf(value).trim();
+			if (words && !labels.has(number) && !others.has(number)) labels.set(number, words);
+		};
 		for (const { p } of all) {
+			for (const { number, handlers } of BUTTONS)
+				if (handler(p, handlers)) (taken.has(number) ? others : taken).add(number);
 			const map = p.actionDescriptionMap;
-			for (const [number, label] of Object.entries(map && typeof map === "object" ? map : {}))
-				if (typeof label === "string" && label && !labels.has(+number)) labels.set(+number, label);
-			for (const { number, words } of BUTTONS)
-				if (typeof p[words] === "string" && p[words] && !labels.has(number)) labels.set(number, p[words]);
+			for (const [number, value] of Object.entries(map && typeof map === "object" ? map : {})) name(+number, value);
+			for (const { number, words } of BUTTONS) name(number, p[words]);
 		}
-		const found = BUTTONS.filter(({ handlers }) => all.some(({ p }) => handler(p, handlers))).map(
-			({ number, name }) => ({ number, label: labels.get(number) ?? name }),
-		);
-		// A button that only onButtonDown waits for is offered when the plugin says what it does.
+		const found = BUTTONS.filter(({ handlers }) => all.some(({ p }) => handler(p, handlers))).map(({ number }) => ({
+			number,
+			label: labels.get(number),
+		}));
+		// What only onButtonDown waits for is known when the plugin says what it does.
 		if (listens)
 			for (const [number, label] of labels)
-				if (number !== 1 && !found.some(each => each.number === number)) found.push({ number, label });
+				if (number !== OK && !found.some(each => each.number === number)) found.push({ number, label });
 		return found;
+	};
+	/* Each with a name, for a list that a person chooses from. */
+	const byName = found =>
+		found.map(({ number, label }) => ({ number, label: label ?? BUTTONS.find(each => each.number === number).name }));
+	/* The actions a person can choose here: [{ number, label }]. */
+	const actions = element => byName(waiting(element));
+	/* The plugin's words for a press on A. "": it wants none. Null: it says nothing about what A does right here. */
+	const okWords = element => {
+		if (!isPressed(element)) return null;
+		for (const { node, p } of around(element)) {
+			const said = p.onOKActionDescription ?? p.actionDescriptionMap?.[OK];
+			// A plain button inside a part has its own meaning.
+			if (node !== element && element.matches("button,a[href]")) return null;
+			if (said !== undefined && said !== null) return wordsOf(said).trim();
+			if (handler(p, ["onClick", "onActivate", "onOKButton"])) return null;
+		}
+		return null;
 	};
 	const own = p => BUTTONS.some(({ handlers }) => handler(p, handlers)) || !!handler(p, ["onButtonDown"]);
 
@@ -213,7 +258,7 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 		);
 	};
 	const lookAt = element => {
-		if (!menus || more?.contains(element) || element.closest?.("[data-framey-menu-root]")) return;
+		if (!menus || more?.contains(element) || element.closest?.(MENU)) return;
 		const offering = around(element).filter(({ node, p }) => own(p) && actions(node).length);
 		if (more?.getAttribute("aria-expanded") === "true") return; // Its menu is open.
 		// Again for the same control, because the page may have changed. A small one in a crowd may
@@ -223,11 +268,108 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 	};
 
 	const writes = element => element.matches?.("input:not([type=checkbox]),select,textarea,[contenteditable]");
+	/* Whether a letter may mean itself here. A slider has no use for one. */
+	const takesLetters = element => {
+		while (element.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+		return (
+			element.isContentEditable ||
+			element.ownerDocument.designMode === "on" ||
+			element.localName?.includes("-") ||
+			(writes(element) && !element.matches("[type=range],[type=radio],[type=button],[type=color],[type=file]"))
+		);
+	};
+
+	/* What a press does here, as far as the plugin has words for it, A and B included. With `keys` only what a keyboard
+	 * can do from here: in a field a letter types, and Page Up belongs to the field. */
+	const named = (element, keys = false) => {
+		const ok = okWords(element),
+			own = number =>
+				Object.values(LETTERS).includes(number) ? takesLetters(element) : number !== BACK && writes(element),
+			others = waiting(element).filter(({ number, label }) => label && !(keys && own(number)));
+		return ok === null ? others : [{ number: OK, label: ok }, ...others];
+	};
+
+	/* Whether the keys or the stick are used now, and not the pointer. Framey's window says it on its first element
+	 * (fy-move.js). */
+	const byKeys = () => doc.defaultView?.frameElement?.ownerDocument.documentElement.dataset.fyBy === "keys";
+	/* The browser draws no ring for a focus that came with the controller. So this page is told, too, who is at work,
+	 * and decky-frame.js draws it. */
+	const showRing = () => {
+		const root = doc.documentElement;
+		if (byKeys()) root.dataset.fyBy = "keys";
+		else delete root.dataset.fyBy;
+	};
+	let walked = false; // Whether Tab brought the focus here, and the pointer has rested since.
+	/* What a button is meant for: what the pointer is on while it is used, otherwise what has the focus. Tab is the
+	 * browser's own, so fy-move.js does not know of it. */
+	const marked = focused => {
+		if (byKeys() || walked || doc.querySelector(MENU)) return focused;
+		const under = [...doc.querySelectorAll(":hover")].pop();
+		return (under && under === more ? target : under) || focused;
+	};
+	const AGAIN = 500; // So long the same button is still meant for what it was pressed on.
+	let latest = null; // The last press that was no direction: { number, element, when, done }.
+	/* One press as it comes in, from the controller or a key. Says whether the page has dealt with it. */
+	const hear = (element, number, repeat) => {
+		if (isWay(number)) {
+			latest = null;
+			return press(element, number, repeat);
+		}
+		const same = latest?.number === number ? latest : null;
+		if (repeat) return !!same?.done; // Held: it counts once.
+		const when = realm.performance.now(),
+			acts = number !== OK && number !== BACK;
+		// The row it was pressed on is gone, and another one has been marked since. Nobody meant that one yet.
+		if (acts && same && !same.element.isConnected && when - same.when < AGAIN) return true;
+		// A plugin that names a button has dealt with it, though its onButtonDown does not say so.
+		const known = acts && waiting(element).some(each => each.number === number && each.label);
+		const mine = (latest = { number, element, when, done: known });
+		mine.done = press(element, number) || known;
+		return mine.done;
+	};
+	/* The panel and a page of the plugin's own in Steam can be open both. The small button stands where the person is. */
+	const turnTo = page => {
+		if (doc === page) return;
+		more?.remove();
+		more = target = null;
+		doc = page;
+		walked = false;
+	};
+	const watching = new WeakMap(); // For each page, who wants to know when a control on it was drawn anew.
+	const doorOf = page =>
+		Object.freeze({
+			press(number, repeat = false) {
+				turnTo(page);
+				return hear(marked(page.activeElement || page.body), number, repeat);
+			},
+			named,
+			watch(fn) {
+				watching.get(page).add(fn);
+				return () => watching.get(page).delete(fn);
+			},
+		});
 	const start = () => {
-		const listen = (name, fn, capture) => doc.addEventListener(name, fn, capture);
+		const page = doc;
+		const here = fn => event => {
+			turnTo(page);
+			fn(event);
+		};
+		const listen = (name, fn, capture) => page.addEventListener(name, here(fn), capture);
+		// A button of the controller comes as a key, also when the focus stays where a click has put it. Shown only after
+		// the key has gone its way: fy-move.js takes a page that changes under an arrow for one that has used it.
+		listen("keydown", () => realm.setTimeout(() => doc === page && showRing(), 0), true);
 		listen("pointerover", event => onTheWay(event) || lookAt(event.target));
 		doc.documentElement.addEventListener("pointerleave", hide);
 		listen("scroll", hide, true);
+		for (const name of ["pointermove", "pointerdown"])
+			listen(
+				name,
+				() => {
+					walked = false;
+					if (doc.documentElement.dataset.fyBy) showRing();
+				},
+				true,
+			);
 		// What was pressed may have gone, or have other actions now.
 		listen("click", () => realm.setTimeout(() => target && !target.isConnected && hide(), 0));
 		for (const [name, heard] of [
@@ -235,27 +377,36 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 			["focusout", "onGamepadBlur"],
 		])
 			listen(name, event => {
+				if (name === "focusin") showRing();
 				if (more?.contains(event.target)) return;
 				for (const { node, p } of around(event.target)) {
 					if (typeof p[heard] !== "function" || node.contains(event.relatedTarget)) continue;
 					const detail = { button: 0, source: 0 };
 					run(p[heard], new realm.CustomEvent("vgp_" + heard.toLowerCase(), { detail }), node);
 				}
-				if (name === "focusin") lookAt(event.target);
+				if (name !== "focusin") return;
+				walked = event.target.matches(":focus-visible");
+				lookAt(event.target);
 			});
-		listen("keydown", event => {
-			const number = KEYS[event.key];
-			if (!number || event.isComposing || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey)
-				return;
+		const key = event => {
+			const letter = LETTERS[event.key?.toLowerCase()],
+				number = letter ?? KEYS[event.key];
+			// Enter is asked about on its way in: a part that is pressed with it would have used it by then.
+			if (!number || (number === OK) !== (event.eventPhase === 1)) return;
+			if (event.isComposing || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 			// Arrow keys belong to a field that is being written in. Leaving it with Escape is fine.
-			if (number !== KEYS.Escape && writes(event.target)) return;
-			if (!press(event.target, number)) return;
+			if (letter ? takesLetters(event.target) : number !== BACK && writes(event.target)) return;
+			if (!hear(letter ? marked(event.target) : event.target, number, event.repeat)) return;
 			event.preventDefault();
 			event.stopPropagation();
-		});
+		};
+		listen("keydown", key, true);
+		listen("keydown", key);
 		listen("contextmenu", event => {
 			const controls = around(event.target);
-			if (event.defaultPrevented || !menus || controls.some(({ p }) => p.onContextMenu)) return;
+			// The lines of a menu have their own small buttons, see decky-menus.js.
+			if (event.defaultPrevented || !menus || event.target.closest(MENU)) return;
+			if (controls.some(({ p }) => p.onContextMenu)) return;
 			const nearest = controls.find(({ p }) => own(p));
 			if (!nearest || !actions(nearest.node).length) return;
 			event.preventDefault();
@@ -266,15 +417,16 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 	return Object.freeze({
 		/* The plugin is drawn in this page from now on. */
 		open(page) {
-			doc = page;
-			more = target = null;
+			turnTo(page);
+			latest = null;
+			watching.set(page, new Set());
+			Object.defineProperty(page, "frameyButtons", { value: doorOf(page), configurable: true });
 			start();
 		},
-		/* Whether this handler for a controller is called here. A button that nobody names cannot be offered. */
-		hears: (name, p) =>
-			name === "onButtonDown"
-				? !!menus && !!p.actionDescriptionMap
-				: !!menus || !/(Secondary|Options|Menu)Button$/.test(name),
+		/* For a part that offers its actions itself: which there are, by name, and what a choice does. */
+		offers: p => byName(waitingIn([{ p }])),
+		press: (element, number) => element.isConnected && press(element, number),
+		wordsOf,
 		/* A hook: the ref for the control's element, which is the plugin's own ref as well. */
 		useControl(p, ref) {
 			let mine;
@@ -293,6 +445,7 @@ const createFrameyDeckyButtons = function ({ React: R, realm, menus, openMenu, l
 			);
 			R.useLayoutEffect(() => {
 				if (mine.current) known.set(mine.current, p);
+				watching.get(mine.current?.ownerDocument)?.forEach(fn => fn());
 			});
 			return set;
 		},

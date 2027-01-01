@@ -153,8 +153,10 @@ class Loader:
             shutil.copy(f, target)
         (self.root / ".version").write_text(SHA)
         os.utime(self.root / ".version", (1, 1))  # Installed long ago, so no start flushes the real disk.
-        self.env = {k: os.environ.get(k) for k in ("XDG_RUNTIME_DIR",)}
+        self.env = {k: os.environ.get(k) for k in ("XDG_RUNTIME_DIR", "DBUS_SYSTEM_BUS_ADDRESS")}
         os.environ["XDG_RUNTIME_DIR"] = str(self.base / "run")
+        # Never this computer's own: a plugin that hears of sleep would hold it back for a moment.
+        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = "unix:path=" + str(self.base / "run/bus")
         OPEN.append(self)
         use_newest_home()
         self.net = Net()
@@ -247,6 +249,8 @@ class Loader:
             await asyncio.wait_for(fy.down(), 8)
         except Exception:
             pass
+        # A real Framey ends with its program. Here its timers go on, a minute and more, and would make its folder anew.
+        fy.pref, fy.spawn = lambda *a, **k: None, lambda work, *a, **k: work.close()
         OPEN.remove(self)
         use_newest_home()
         for k, v in self.env.items():
@@ -255,6 +259,12 @@ class Loader:
             else:
                 os.environ[k] = v
         remove_tree(self.base)
+
+
+def refusal(description):
+    """The browser's answer to a script with a mistake in it. The error is an object too, and has a handle like any other."""
+    error = {"type": "object", "subtype": "error", "description": description, "objectId": "error"}
+    return {"result": error, "exceptionDetails": {"text": "Uncaught", "exception": error}}
 
 
 class Page:
@@ -288,6 +298,10 @@ class Page:
 
     def exprs(self):
         return [o["params"]["expression"] for o in self.sent if o["method"] == "Runtime.evaluate"]
+
+    def told(self):
+        """The same without Framey's question whether its window is still there, which can come at any moment."""
+        return [text for text in self.exprs() if not text.startswith("typeof window.")]
 
     def live(self):
         fy = getattr(self, "fy", None)

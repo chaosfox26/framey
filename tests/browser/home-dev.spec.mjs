@@ -88,6 +88,8 @@ for (const [card, act, sees] of [
 	["More than one language", () => {}, "Good evening!"],
 	["Where am I?", () => {}, "framey-example"],
 	["Ask Steam", () => {}, "Steam did not answer"],
+	["Good night", () => {}, "Wide awake"],
+	["The charger", () => {}, "71 % left"],
 	["A diary", page => page.getByRole("button", { name: "Write a line" }).click(), "Two lines are in the log"],
 ])
 	test(`${card}: Try it does the real thing, and fits`, async ({ page }) => {

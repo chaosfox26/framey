@@ -307,6 +307,23 @@ t("the activity window is shown on the Modules page", async () => {
   assert.ok(d.text().includes("Counts as recent: the last 365 days"));
 });
 
+t("the list shows at once that somebody else turned a plugin off, and an open details screen is left alone", async () => {
+  const c = boot();
+  await c.open();
+  const states = () => [...c.box.querySelectorAll('[role="switch"]')].map(e => e.getAttribute("aria-checked"));
+  const before = states();
+  assert.ok(before.length && before.every(on => on === "true"), before.join());
+  c.R.list = defaults().list.map(m => (m.id === "a" ? { ...m, enabled: false } : m));
+  c.FY._k(TOK).event("_core", "switched", {}, 0);
+  await settle();
+  assert.deepEqual(states(), before.map((_, i) => String(i > 0)));
+  await c.click("Is Alpha still maintained? Recent activity");
+  const asked = c.sent("list").length;
+  c.FY._k(TOK).event("_core", "switched", {}, 0);
+  await settle();
+  assert.equal(c.sent("list").length, asked);
+});
+
 t("a maint event refreshes the chips on the list, and leaves an open details screen alone", async () => {
   const c = boot({ list: [mod("a", "Alpha")] });
   await c.open();

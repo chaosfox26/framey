@@ -125,6 +125,8 @@ for (const [code, words] of [
 			...Object.fromEntries(Object.entries(all).map(([name, now]) => [name + "-noted", now])),
 			stopped: state(whole),
 		};
+		/* It only catches a hang: each card is opened by hand, and a busy computer takes 2 seconds for one. */
+		test.setTimeout(10_000 + 5000 * Object.keys(states).length);
 		await start(page, state());
 		for (const [name, now] of Object.entries(states)) {
 			const more = {

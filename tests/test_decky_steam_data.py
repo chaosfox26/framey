@@ -16,6 +16,7 @@ STEAM = ROOT / "inside_steam"
 # Made-up, but with the forms that Steam's own have: classes with methods, a list that tells its listeners, a list of
 # its own kind of array, and calls that hand back something to end them with.
 DATA = """(() => {
+    delete window.downloadsStore; // Of another test.
     const ears = steam.ears = {}, did = steam.did = [];
     const hears = name => fn => { (ears[name] ||= new Set()).add(fn); return { unregister() { ears[name].delete(fn); } }; };
     steam.say = (name, ...what) => [...(ears[name] || [])].map(fn => fn(...what));
@@ -62,6 +63,50 @@ DATA = """(() => {
         },
     };
 })()"""
+
+
+# What a plugin gets for the number of the account: the same for everybody, and nobody has it.
+NUMBER = "76561202255233023"
+HEARS = "const hears = name => fn => { (steam.ears[name] ||= new Set()).add(fn); return { unregister() { steam.ears[name].delete(fn); } }; };"
+WHO = (
+    "(() => { %s" % HEARS
+    + """
+    window.App = { m_CurrentUser: { strSteamID: "invented 1", strAccountName: "invented name", strAccountBalance: "invented 3", strEmail: "invented 4", bIsOfflineMode: true } };
+    window.loginStore = { m_strAccountName: "invented name" };
+    window.friendStore = { allFriends: [{ persona: "invented 5" }], m_mapFriends: new Map([[1, "invented 6"]]), m_self: { m_strPlayerName: "invented 7" }, GetFriendState() { return "invented 8"; } };
+    Object.assign(SteamClient.User, {
+        GetSteamID: async () => "invented 1", RegisterForLoginStateChange: hears("login"), RegisterForCurrentUserChanges: hears("user"),
+        GetLoginUsers: async () => [{ accountName: "invented name", personaName: "invented 9", avatarUrl: "invented 10", timestamp: 5 }],
+    });
+    return 1; })()"""
+)
+DOWNLOADS = (
+    "(() => { %s" % HEARS
+    + """
+    const act = name => () => { steam.did.push(name); };
+    SteamClient.Downloads = { RegisterForDownloadItems: hears("items"), RegisterForDownloadOverview: hears("overview"),
+        QueueAppUpdate: act("queue"), PauseAppUpdate: act("pause"), EnableAllDownloads: act("all") };
+    const now = new Map([["0", { update_appid: 700101 }]]);
+    window.downloadsStore = { m_DownloadItems: new Map([["0", [{ appid: 700101 }]]]), m_DownloadOverview: now, get LocalDownloadOverview() { return now.get("0"); } };
+    return 1; })()"""
+)
+MOST_READ = (
+    "(() => { %s" % HEARS
+    + """
+    const C = SteamClient, put = (at, fn) => { const way = at.split("."), last = way.pop(); way.reduce((it, key) => (it[key] ??= {}), C)[last] = fn; };
+    steam.listens = ["GameSessions.RegisterForAppLifetimeNotifications", "GameSessions.RegisterForScreenshotNotification",
+        "Input.RegisterForControllerInputMessages", "System.Display.RegisterForBrightnessChanges"];
+    steam.gives = ["Settings.GetCurrentLanguage", "InstallFolder.GetInstallFolders", "System.Audio.GetDevices", "System.GetSystemInfo"];
+    for (const at of steam.listens) put(at, hears(at));
+    for (const at of steam.gives) put(at, async () => ({ made: at }));
+    appStore.GetAppOverviewByGameID = id => appStore.m_mapApps.get(Number(id));
+    window.appDetailsStore = { GetAppDetails: id => ({ unAppID: id, strLaunchOptions: "-made-up" }) };
+    window.appAchievementProgressCache = { m_achievementProgress: { mapCache: new Map([[700101, { unlocked: 3 }]]) } };
+    Object.defineProperty(collectionStore, "deckDesktopApps", { get: () => ({ apps: appStore.m_mapApps }) });
+    window.settingsStore = { m_ClientSettings: { bigpicture_windowed: true } };
+    window.SteamUIStore = { WindowStore: { SteamUIWindows: [{}] }, get RunningApps() { return [appStore.allApps[1]]; } };
+    return 1; })()"""
+)
 
 
 @unittest.skipIf(standin.missing(), "NOT RUN: " + standin.missing())
@@ -260,6 +305,233 @@ class Data(unittest.TestCase):
         self.assertIn("english", said[4])
         self.assertIn("loginStore.m_strPassword", self.note()["refused"])
 
+    def test_the_person_s_own_record_without_the_line_to_steams_servers(self):
+        """Plugins wait there until Steam is ready, and read who is using it."""
+        self.steam.ask(
+            "window.App = { m_CurrentUser: { strSteamID: 'invented' }, async WaitForServicesInitialized() { return true; },"
+            " m_cm: { name: 'made-up line', persona_name: 'invented name' }, get cm() { return this.m_cm; }, Logoff() { steam.did.push('off'); } }; 1"
+        )
+        said = self.run_plugin(
+            "let no = ''; try { window.App.Logoff(); } catch (error) { no = error.message; }"
+            "return [await App.WaitForServicesInitialized(), App.m_CurrentUser.strSteamID, Object.entries(App.m_cm), Object.entries(App.cm), no]"
+        )
+        name = [["persona_name", "player"]]  # DeckSP starts only when it has one from there.
+        self.assertEqual(
+            said, [True, NUMBER, name, name, "Framey cannot change this yet: App.Logoff"]
+        )
+
+    # ---------- who it is ----------
+
+    def test_who_uses_it_is_handed_out_by_no_way_of_reading(self):
+        self.steam.ask(WHO)
+        said = self.run_plugin(
+            """const me = App.m_CurrentUser, heard = [], told = [];
+            SteamClient.User.RegisterForLoginStateChange((...a) => heard.push(a));
+            SteamClient.User.RegisterForCurrentUserChanges(it => heard.push(it));
+            steam.say("login", "invented name", 4, 1); steam.say("login", "", 0, 1);
+            steam.say("user", { strSteamID: "invented 1", strAccountName: "invented name", nAccountBalance: 3, bIsOfflineMode: false });
+            for (const ask of [() => SteamClient.User.GetSteamID(), () => friendStore.GetFriendState(1)])
+                try { told.push(await ask()); } catch (error) { told.push(error.message); }
+            const users = await SteamClient.User.GetLoginUsers();
+            return { me: { ...me }, name: loginStore.m_strAccountName, users, heard, told, friends: [friendStore.allFriends, friendStore.m_mapFriends.size],
+                all: JSON.stringify([App, loginStore, friendStore, me, users, heard, Object.getOwnPropertyDescriptors(me), Object.values(me)]),
+                number: String(BigInt.asUintN(32, BigInt(me.strSteamID))) };"""
+        )
+        self.assertNotIn("invented", json.dumps(said))
+        self.assertEqual(
+            said["me"], {"strSteamID": NUMBER, "strAccountName": "player", "bIsOfflineMode": True}
+        )
+        self.assertEqual([said["name"], said["number"], said["friends"]], ["player", "4294967295", [[], 0]])
+        self.assertEqual(
+            said["users"], [{"accountName": "player", "personaName": "player", "timestamp": 5}]
+        )
+        self.assertEqual(
+            said["heard"],
+            [
+                ["player", 4, 1],
+                ["", 0, 1],
+                {"strSteamID": NUMBER, "strAccountName": "player", "bIsOfflineMode": False},
+            ],
+        )
+        for words in said["told"]:
+            self.assertIn("Framey does not hand this out", words)
+
+    def test_messages_of_friends_are_not_read(self):
+        self.steam.ask(
+            """(() => { window.NotificationStore = { m_rgNotificationTray: [{ data: { title: "invented 1", body: "invented 2" } }],
+                GetNotificationTray() { return this.m_rgNotificationTray; }, RemoveFromToastsWhere() { steam.did.push("toast"); } };
+            appStore.allApps[0].m_strPlayerName = "invented 3"; return 1; })()"""
+        )
+        said = self.run_plugin(
+            """const told = [NotificationStore.m_rgNotificationTray?.[0].data.title ?? null, appStore.allApps[0].m_strPlayerName];
+            for (const ask of [() => NotificationStore.GetNotificationTray()[0].data.body, () => NotificationStore.RemoveFromToastsWhere()])
+                try { told.push(ask()); } catch (error) { told.push(error.message); }
+            return told;"""
+        )
+        self.assertEqual(
+            said,
+            [
+                None,
+                "player",
+                "Framey does not hand this out: NotificationStore.GetNotificationTray",
+                "Framey cannot change this yet: NotificationStore.RemoveFromToastsWhere",
+            ],
+        )
+
+    def test_a_failure_of_steams_does_not_name_the_person(self):
+        self.steam.ask(
+            """(() => { const said = "no 76561198000000001 made-up@example.invalid here";
+            appStore.GetBroken = () => { throw new TypeError(said); };
+            Object.assign(SteamClient.Apps, { GetBroken: async () => { throw new Error(said); },
+                GetRefused: async () => { throw { result: 2, strSteamID: "invented 1", message: said }; } });
+            return 1; })()"""
+        )
+        said = self.run_plugin(
+            """const told = [];
+            for (const ask of [() => appStore.GetBroken(), () => SteamClient.Apps.GetBroken(), () => SteamClient.Apps.GetRefused()])
+                try { await ask(); } catch (error) { told.push([error.name ?? error.result, error.message, error instanceof Error, JSON.stringify(error)]); }
+            return told;"""
+        )
+        self.assertNotRegex(json.dumps(said), "76561198|@|invented")
+        words = "no %s … here" % NUMBER
+        self.assertEqual(
+            [it[:3] for it in said],
+            [["TypeError", words, True], ["Error", words, True], [2, words, False]],
+        )
+
+    def test_what_only_sounds_like_a_person_is_still_there(self):
+        self.steam.ask(
+            "(() => { window.settingsStore = { m_ClientSettings: { personal_layout: 7, microphone_number: 8 } }; return 1; })()"
+        )
+        self.assertEqual(
+            self.run_plugin(
+                "const s = settingsStore.m_ClientSettings; return [s.personal_layout ?? null, s.microphone_number ?? null]"
+            ),
+            [7, 8],
+        )
+
+    # ---------- downloads ----------
+
+    def test_downloads_are_told_in_steams_own_form_and_at_most_four_times_a_second(self):
+        self.steam.ask(DOWNLOADS)
+        self.run_plugin(
+            "steam.said = []; const { Downloads } = SteamClient;"
+            "steam.ends = [Downloads.RegisterForDownloadOverview(now => steam.said.push(now.remote_client_id + now.overall_percent_complete)),"
+            " Downloads.RegisterForDownloadItems((first, all) => steam.said.push([first, all[0].item_data[0].appid, all.length]))]"
+        )
+        said = self.js(
+            """const began = performance.now(); let n = 0;
+            steam.say("items", true, [{ remote_client_id: "0", item_data: [{ appid: 700101 }] }]);
+            steam.say("items", true, [{ remote_client_id: "0", item_data: [{ appid: 700102 }] }]);
+            steam.say("items", false, [{ remote_client_id: "0", item_data: [{ appid: 700103 }] }]);
+            while (performance.now() - began < 1000) {
+                steam.say("overview", { remote_client_id: "0", overall_percent_complete: ++n });
+                steam.say("overview", { remote_client_id: "5", overall_percent_complete: n });
+                await new Promise(d => setTimeout(d, 10));
+            }
+            const until = performance.now() + 5000;
+            while (!(steam.said.includes("0" + n) && steam.said.includes("5" + n)) && performance.now() < until) await new Promise(d => setTimeout(d, 20));
+            return { took: performance.now() - began, last: n, said: steam.said };"""
+        )
+        items = [it for it in said["said"] if isinstance(it, list)]
+        self.assertEqual(items, [[True, 700101, 1], [True, 700103, 1]])
+        overview = [it for it in said["said"] if isinstance(it, str)]
+        self.assertLessEqual(len(overview), said["took"] / 250 + 1)
+        for computer in "05":  # Whatever was left out, the last word of each computer arrives.
+            self.assertIn(computer + str(said["last"]), overview)
+
+    def test_no_older_list_of_downloads_comes_after_a_newer_one(self):
+        self.steam.ask(DOWNLOADS)
+        self.run_plugin(
+            "steam.said = []; SteamClient.Downloads.RegisterForDownloadItems((first, all) =>"
+            " steam.said.push([first, ...all.map(it => (it.remote_client_id ?? 'old') + ':' + it.n)]));"
+        )
+        said = self.js(
+            """const one = (id, n) => ({ remote_client_id: id, n }), say = (...what) => steam.say("items", ...what);
+            say(true, [one("0", 0), one("5", 0)]);
+            say(false, [one("0", 1)]); say(true, [one("0", 2), one("5", 2)]); say(false, [one("0", 3)]);
+            await new Promise(d => setTimeout(d, 900));
+            say(false, [{ n: 4 }, { n: 5 }]); say(false, [{ n: 6 }, { n: 7 }]); // An older Steam: the games themselves.
+            say(false, [{ n: 8 }, { n: 9 }]);
+            await new Promise(d => setTimeout(d, 900));
+            say(false, [one("0", 10)]); say(false, [one("5", 11)]); say(true, [one("0", 12)]); // Each list is of its own computers.
+            await new Promise(d => setTimeout(d, 900));
+            return steam.said;"""
+        )
+        self.assertEqual(
+            said,
+            [
+                [True, "0:0", "5:0"],
+                [True, "0:3", "5:2"],
+                [False, "old:4", "old:5"],
+                [False, "old:8", "old:9"],
+                [False, "0:10"],
+                [True, "5:11", "0:12"],
+            ],
+        )
+
+    def test_no_download_news_after_the_plugin_ended_it_or_is_gone(self):
+        self.steam.ask(DOWNLOADS)
+        self.run_plugin(
+            "steam.said = []; steam.end = SteamClient.Downloads.RegisterForDownloadOverview(now => steam.said.push(now));"
+        )
+        self.js("for (let n = 0; n < 3; n++) steam.say('overview', { n }); steam.end.unregister()")
+        self.js("await new Promise(d => setTimeout(d, 400))")
+        self.assertEqual(self.js("return [steam.said, steam.ears.overview.size]"), [[{"n": 0}], 0])
+
+    def test_no_download_can_be_changed(self):
+        self.steam.ask(DOWNLOADS)
+        for change in (
+            "QueueAppUpdate(700101)",
+            "PauseAppUpdate(700101)",
+            "EnableAllDownloads(false)",
+        ):
+            said, _ = self.run_plugin("return await SteamClient.Downloads." + change)
+            self.assertIn("Framey cannot change this yet", said)
+        self.assertEqual(self.steam.ask("steam.did"), [])
+        self.assertEqual(
+            self.run_plugin(
+                "return [downloadsStore.m_DownloadItems.get('0')[0].appid, downloadsStore.LocalDownloadOverview.update_appid]"
+            ),
+            [700101, 700101],
+        )
+
+    # ---------- what the 121 plugins of Decky's store ask for ----------
+
+    def test_what_three_or_more_plugins_read_is_there(self):
+        self.steam.ask(MOST_READ)
+        got = self.run_plugin(
+            """const seen = {}, C = SteamClient, on = [];
+            for (const at of steam.listens) { on.push(at.split(".").reduce((it, key) => it[key], C)(it => (seen[at] = it.made))); }
+            for (const at of steam.listens) steam.say(at, { made: at });
+            for (const at of steam.gives) seen[at] = (await at.split(".").reduce((it, key) => it[key], C)()).made;
+            seen.byGame = appStore.GetAppOverviewByGameID("700102").display_name;
+            seen.details = appDetailsStore.GetAppDetails(700101).strLaunchOptions;
+            seen.medals = appAchievementProgressCache.m_achievementProgress.mapCache.get(700101).unlocked;
+            seen.deck = collectionStore.deckDesktopApps.apps.size;
+            seen.settings = settingsStore.m_ClientSettings.bigpicture_windowed;
+            seen.window = SteamUIStore.WindowStore.SteamUIWindows.length;
+            seen.running = SteamUIStore.RunningApps.map(it => it.appid);
+            on.forEach(it => it.unregister()); steam.listens.forEach(at => steam.say(at, { made: "late" }));
+            return seen;"""
+        )
+        listens, gives = self.js("return [steam.listens, steam.gives]")
+        self.assertEqual(
+            {at: got.pop(at) for at in listens + gives}, {at: at for at in listens + gives}
+        )
+        self.assertEqual(
+            got,
+            {
+                "byGame": "Invented Game B",
+                "details": "-made-up",
+                "medals": 3,
+                "deck": 3,
+                "settings": True,
+                "window": 1,
+                "running": [700102],
+            },
+        )
+
     def test_a_name_that_only_begins_like_reading_changes_nothing(self):
         self.steam.ask(
             "appStore.when = new Date(5000); appStore.BSetHidden = () => { steam.did.push('hidden'); };"
@@ -270,7 +542,9 @@ class Data(unittest.TestCase):
             "appStore.when.setTime(1); return [no, appStore.when.getTime(), appStore.when instanceof Date]"
         )
         self.assertEqual(said, [["BSetHidden", "FindAndDelete"], 5000, True])
-        self.assertEqual(self.steam.ask("steam.did.filter(x => ['hidden', 'deleted'].includes(x))"), [])
+        self.assertEqual(
+            self.steam.ask("steam.did.filter(x => ['hidden', 'deleted'].includes(x))"), []
+        )
 
     def test_a_plugin_may_still_change_what_it_was_told_and_what_is_its_own(self):
         self.assertEqual(
@@ -367,24 +641,60 @@ class Data(unittest.TestCase):
         )
         self.assertEqual(self.js("steam.end();" + night + "return steam.said.length"), 5)
 
-    def test_no_stand_in_when_steam_has_the_call_or_lacks_the_new_one(self):
-        self.js(
-            "SteamClient.System.RegisterForOnSuspendRequest = () => 'its own'; delete SteamClient.User.RegisterForResumeSuspendedGamesProgress"
-        )
+    def test_no_stand_in_when_steam_has_the_call(self):
+        self.js("SteamClient.System.RegisterForOnSuspendRequest = () => 'its own'")
         self.assertEqual(
-            self.run_plugin(
-                "return [SteamClient.System.RegisterForOnSuspendRequest(() => {}), typeof SteamClient.System.RegisterForOnResumeFromSuspend]"
-            ),
-            ["its own", "undefined"],
+            self.run_plugin("return SteamClient.System.RegisterForOnSuspendRequest(() => {})"),
+            "its own",
         )
 
+    def from_the_system(self, kind, value="null"):
+        self.js(
+            "const text = JSON.stringify({ event: 'framey headset', payload: { kind: '%s', value: %s, number: 1 } });"
+            "window.__frameyRooms.hear('reader', text)" % (kind, value)
+        )
+
+    def test_sleep_and_wake_come_from_the_system_when_steam_no_longer_tells(self):
+        self.js(
+            "delete SteamClient.User.RegisterForPrepareForSystemSuspendProgress;"
+            "delete SteamClient.User.RegisterForResumeSuspendedGamesProgress"
+        )
+        self.run_plugin(
+            "steam.said = []; const say = (...what) => steam.said.push(what);"
+            "steam.ends = [SteamClient.System.RegisterForOnSuspendRequest((...a) => say('sleep', ...a)),"
+            "SteamClient.System.RegisterForOnResumeFromSuspend((...a) => say('wake', ...a)),"
+            "SteamClient.User.RegisterForPrepareForSystemSuspendProgress(it => say('step', it.state)),"
+            "SteamClient.User.RegisterForResumeSuspendedGamesProgress(it => say('back', it.state))]; return 1"
+        )
+        self.from_the_system("sleep")
+        self.from_the_system("wake", "60")
+        said = [["sleep"], ["step", 1], ["wake"], ["back", 1]]
+        self.assertEqual(self.js("return steam.said"), said)
+        self.js("for (const it of steam.ends) it.unregister()")
+        self.from_the_system("sleep")
+        self.assertEqual(self.js("return steam.said"), said)
+
+    def test_what_both_tell_is_heard_once(self):
+        self.run_plugin(
+            "steam.said = []; SteamClient.System.RegisterForOnSuspendRequest(() => steam.said.push('sleep'));"
+            "SteamClient.System.RegisterForOnResumeFromSuspend(() => steam.said.push('wake')); return 1"
+        )
+        steps = "for (const state of [2, 5, 1]) steam.say('%s', { state })"
+        self.from_the_system("sleep")
+        self.js(steps % "sleep")
+        self.js(steps % "wake")
+        self.from_the_system("wake", "60")
+        self.from_the_system("sleep")
+        self.assertEqual(self.js("return steam.said"), ["sleep", "wake", "sleep"])
 
     def test_whether_the_headset_goes_to_sleep_can_be_read_but_not_held_up(self):
         self.js(
             "window.SuspendResumeStore = { suspending: false, GetSuspendResumeState() { return 3; }, BlockSuspendAction() { steam.did.push('block'); } }"
         )
         self.assertEqual(
-            self.run_plugin("return [SuspendResumeStore.suspending, SuspendResumeStore.GetSuspendResumeState()]"),
+            self.run_plugin(
+                "return [SuspendResumeStore.suspending, SuspendResumeStore.GetSuspendResumeState()]"
+            ),
             [False, 3],
         )
         self.run_plugin("try { SuspendResumeStore.BlockSuspendAction(); } catch {} return 1")

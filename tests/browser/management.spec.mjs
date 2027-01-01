@@ -8,6 +8,8 @@ const files = [
 	"fy-shell.js",
 	"fy-launcher.js",
 	"fy-api.js",
+	"fy-move.js",
+	"fy-notes.js",
 	"fy-ui.js",
 	"fy-pages.js",
 	"fy-strings-en.js",

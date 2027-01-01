@@ -84,6 +84,16 @@ test("without the App's part the same place says what to do, and goes on by itse
 	assert.match(list.said(), /Waits for the Framey App/);
 });
 
+test("with Framey setup on the headset it says where that is, and names no computer", async t => {
+	const waits = { ...off, on: true, waits: "setup" };
+	const env = await card(t, waits);
+	assert.match(orange(env), /password once.*\+ on Steam's bar, then Framey setup.*Update or repair.*by itself/);
+	assert.doesNotMatch(orange(env), /computer|Framey App/);
+	const list = await look(t, { list: [plugin(ID, "Night Shift Clock", { has_page: false, administrator: waits })] });
+	await list.press("Plugins");
+	assert.match(list.said(), /Waits for Framey setup/);
+});
+
 test("what went wrong stands under the warning, and what its own installer set up is said", async t => {
 	const wrong = await card(t, { ...off, wrong: "Its part with administrator rights did not start." });
 	assert.match(orange(wrong), /can change the system/);

@@ -532,7 +532,7 @@ const {chromium}=require('@playwright/test');
         ])
         self.assertEqual(rendered['iframesAfterCleanup'], 0)
 
-    def test_generated_wrapper_sidebar_preserves_local_page_state_and_rejects_routing_props(self):
+    def test_generated_wrapper_sidebar_preserves_local_page_state_and_opens_without_a_route(self):
         node = shutil.which('node')
         if node is None:
             self.skipTest('Node.js is unavailable')
@@ -598,12 +598,11 @@ const fs=require('fs');const{chromium}=require('@playwright/test');
   await page.evaluate(()=>{window.finalRealm=document.querySelector('iframe').contentWindow;
    window.ownedCleanup.forEach(cleanup=>cleanup());});
   const disposed=await page.evaluate(()=>({cleaned:window.finalRealm.cleaned,frames:document.querySelectorAll('iframe').length}));
-  const rejected=await prepare(process.argv[2]);
-  await rejected.waitForFunction(()=>window.ownedRenderError?.includes('SidebarNavigation.props.route'),null,{timeout:3000});
-  const failure=await rejected.evaluate(()=>({unsupported:window.ownedRenderError,
-   plainFailure:document.querySelector('#panel').textContent.includes('This page did not open')}));
-  await rejected.evaluate(()=>window.ownedCleanup.forEach(cleanup=>cleanup()));
-  console.log(JSON.stringify({inactiveHidden,retained,scope,rerendered,disposed,failure}));
+  const routed=await prepare(process.argv[2]);
+  await routed.frameLocator('iframe').getByText('Local text').waitFor({state:'visible',timeout:3000});
+  const without=await routed.evaluate(()=>({unsupported:window.readWrapperStatus().unsupported,error:window.ownedRenderError||null}));
+  await routed.evaluate(()=>window.ownedCleanup.forEach(cleanup=>cleanup()));
+  console.log(JSON.stringify({inactiveHidden,retained,scope,rerendered,disposed,without}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error.name+': '+error.message);process.exitCode=1;});
 '''
@@ -625,8 +624,8 @@ const fs=require('fs');const{chromium}=require('@playwright/test');
         self.assertEqual(rendered['rerendered'], {'count': '0', 'value': '', 'previousCleaned': 1,
                                                  'previousCount': None})
         self.assertEqual(rendered['disposed'], {'cleaned': 1, 'frames': 0})
-        self.assertIn('SidebarNavigation.props.route', rendered['failure']['unsupported'])
-        self.assertTrue(rendered['failure']['plainFailure'])
+        self.assertIn('SidebarNavigation.props.route', rendered['without']['unsupported'])
+        self.assertIsNone(rendered['without']['error'])
 
     def test_generated_wrapper_runs_owned_menu_actions_and_disposes_stale_menu_handlers(self):
         node = shutil.which('node')

@@ -14,7 +14,11 @@ PANEL_JS = (
     "fy-launcher.js",
     "fy-optional.js",
     "fy-api.js",
+    "fy-move.js",
+    "fy-notes.js",
     "fy-steam-asks.js",
+    "fy-steam-news.js",
+    "fy-headset.js",
     "fy-ui.js",
     "fy-pictures.js",
     "fy-pages.js",
@@ -43,6 +47,8 @@ PANEL_JS = (
     "fy-home-file.js",
     "fy-home-remote.js",
     "fy-home-rights.js",
+    "fy-home-back.js",
+    "fy-home-background.js",
     "fy-news.js",
     "fy-home-settings.js",
     "fy-home-devices.js",
@@ -121,7 +127,32 @@ def panel_js(host, parts, names=()):
 
 
 # The controls that are fetched when a page first uses one, each from its own fy-ui-NAME.js.
-FAMILIES = ("base", "layer", "choose", "text", "show", "ask", "order", "color", "menu", "sections")
+FAMILIES = (
+    "base",
+    "layer",
+    "choose",
+    "text",
+    "show",
+    "ask",
+    "order",
+    "color",
+    "menu",
+    "sections",
+    "rows",
+    "look",
+    "screen",
+    "slide",
+)
+# Other files that a page asks for by name, in the order in which they are read. No name may stand in both.
+PARTS = {
+    "stick": ("fy-stick.js",),  # at the first arrow key, or the first of Steam's button events
+    "search": ("fy-search.js",),  # for the pages with a search field, before somebody types
+    "files": ("fy-choose.js",),  # for a plugin that asks for a file or folder
+    # for api.run, and the line on a plugin's page that says what goes on: fy_progress.py
+    "work": ("inside_steam/runs.js", "fy-work.js"),
+    # for api.download and api.stream, and the question of fy_download.py
+    "download": ("inside_steam/runs.js", "fy-work.js", "inside_steam/pieces.js", "fy-download.js"),
+}
 
 WORDS = "fy-strings-en.js"
 SAYS = "fy-said.js"
@@ -130,20 +161,18 @@ SAYS = "fy-said.js"
 FAMILY = "function(){const core=this,__fyt='',__FY={_k:()=>core};\n%s\n}"
 
 
-async def send_part(host, file):
-    """Bring one more file into the window that is open, when it is wanted."""
-    source = js(host, file)
+async def send_part(host, *files):
+    """Bring one more file into the window that is open, when it is wanted. More than one: read as one, in this order."""
+    source = "\n".join(js(host, name) for name in files)
     if source.strip():
-        await host.call_core(host.ui_sender(), FAMILY % source, [])
+        await host.call_core(host.ui_sender(), FAMILY % source, [], part=" ".join(files))
 
 
 async def send_family(host, name):
     if name in FAMILIES:
         await send_part(host, f"fy-ui-{name}.js")
-    elif name == "search":  # For the pages with a search field, before somebody types.
-        await send_part(host, "fy-search.js")
-    elif name == "choose":  # For a plugin that asks for a file or folder.
-        await send_part(host, "fy-choose.js")
+    elif name in PARTS:
+        await send_part(host, *PARTS[name])
 
 
 def other_language(host):
@@ -224,9 +253,9 @@ def absent_parts(host):
     return [f for f in wanted_parts(host) if host.SKIPPED.get(f, "new") == stamp(host, f)]
 
 
-def parse_check(host, name):
-    """A script that only parses one file of the window: it makes a function and never runs it."""
-    return "(function(){" + js(host, name) + "\n})"
+def parse_check(host, text):
+    """A script that only parses this text: it makes a function and never runs it."""
+    return "(function(){" + text + "\n})"
 
 
 def leave_out(host, names):
@@ -316,9 +345,15 @@ def main_code(host, name=None):
 
 def bar_code(host):
     part = host.use("fy_way_out")
+    kept = os.path.lexists(host.CONF.parent / "messages.json") and host.use("fy_message_box")
+    if kept:
+        try:
+            kept.put_back(host)
+        except Exception as error:  # Framey's button comes in any case.
+            host.log("messages could not be put back:", type(error).__name__)
     return [
-        (host.prelude() + bar_words(host) + js(host, "bar.js"), None),
-        (js(host, "fy-badge.js"), None),
+        (host.prelude() + bar_words(host) + js(host, "bar.js"), "#bar.js"),
+        (js(host, "fy-badge.js"), "#fy-badge.js"),
         ("window.FYBar&&FYBar.set(%s)" % json.dumps(host.PANEL), None),
         ("window.FYBar&&FYBar.badge(%d)" % host.badge_n(), None),
         *((script, None) for script in (part.on_icon(host) if part else ())),

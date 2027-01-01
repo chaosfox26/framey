@@ -3,6 +3,8 @@
 Front door: file_places, file_look, link_look and file_install, all for Framey's own window. Of the files on
 the headset only the picked one is opened. Nothing is installed that was not shown first: the reply of a look
 names the exact content, and file_install refuses any other.
+
+A Decky package goes the same way. What it is and how it goes in is known to Decky support alone, so that is asked.
 """
 
 import asyncio
@@ -19,6 +21,7 @@ from pathlib import Path
 
 import fy_catalog
 import fy_files
+import fy_hold
 import fy_pkg
 import fy_plugins
 from fy_catalog_feed import finish
@@ -33,6 +36,7 @@ from fy_catalog_install import (
     swap_in,
 )
 from fy_update_base import RECORDS
+from fy_update_keep import standing_still
 
 # What is offered, in this order: its name in ~/.config/user-dirs.dirs, and the usual folder. Only for this
 # purpose: plugins keep to fy_files.roots, which has none of these.
@@ -46,16 +50,27 @@ NOT_ZIP = "This is not a ZIP file, or it is damaged. Download it again."
 NOT_ZIP_LINK = "This link does not lead to a ZIP file. Copy the link of the download itself."
 NO_LINKS = "Framey's part for web links is missing. Update or reinstall Framey."
 NOT_PLUGIN = "There is no Framey plugin in this file. A plugin's ZIP has a plugin.json in it."
+SEVERAL = (
+    "There is more than one plugin in this ZIP. Framey adds one at a time, each from its own ZIP."
+)
 BAD_NAME = "This plugin has a name in it that Framey cannot use. Only its maker can change that."
 FRAMEY = "This is Framey itself, not a plugin. Framey updates itself under Settings."
-TOO_LARGE = "This file is too large. A plugin may be up to 20 MB, and no file in it over 5 MB."
+TOO_LARGE = (
+    "This file is too large. A plugin may be up to 20 MB, and no file in it over 5 MB. "
+    "One for Decky may be up to 100 MB."
+)
+LARGEST = 100_000_000  # As for a package from the Decky Store.
 # The farthest from its end that a ZIP's list may be named: a comment of 65,536 bytes, and the 22 of the record.
 LOOK_BACK = 65558
 TOO_MANY = "There are too many files in this ZIP for a plugin, so Framey left it alone."
 UNSAFE = "Something in this ZIP is not safe to unpack, so Framey left it alone."
 CHANGED = "The file is not the one you just looked at. Look at it again before installing."
 CONFIRM = "Look at the file before installing it."
-DECKY = "This is a Decky plugin. The Decky Store in Framey adds those."
+DECKY_OFF = "This is a Decky plugin, and Decky support is off. Turn it on to add this one."
+NOT_BUILT = (
+    "This is only the source of a Decky plugin, without its finished page, so it cannot run. "
+    "Look for a ZIP under Releases on its project page."
+)
 PROTECTED = "It needs administrator rights. The Framey app on your computer adds this one."
 LINKED = "This plugin is linked to a folder of yours. Remove the link first."
 PENDING = "An update of this plugin is waiting. Finish it or go back first, under Plugins."
@@ -108,7 +123,7 @@ def _open(host, arg):
         facts = os.fstat(file.fileno())
         if not stat.S_ISREG(facts.st_mode):
             raise CatalogError("not_there", NOT_THERE)
-        if facts.st_size > host.ARCHIVE_MAX:
+        if facts.st_size > LARGEST:
             raise CatalogError("too_large", TOO_LARGE)
         return file, hashlib.file_digest(file, "sha256").hexdigest()
     except BaseException:
@@ -126,25 +141,29 @@ def _json(package, name):
     return found if isinstance(found, dict) else {}
 
 
-def _decky(host, file):
-    """A Decky package: its facts, or None for anything else."""
-    package = host.open_package(file, "plugin.json")
-    if isinstance(package, dict):
+def _decky(file):
+    """A Decky package: what it says about itself, or None for anything else. Its list was checked before."""
+    with zipfile.ZipFile(file) as archive:
+        infos = {i.filename: i for i in archive.infolist() if not i.is_dir()}
+        tops = {name.partition("/")[0] + "/" for name in infos}
+        base = "" if "plugin.json" in infos or len(tops) != 1 else tops.pop()
+        about = _json((archive, infos, base), "plugin.json")
+        version = _json((archive, infos, base), "package.json").get("version")
+    program, page = (base + name in infos for name in ("main.py", "dist/index.js"))
+    if "id" in about and base + "main.js" in infos:  # Framey's own kind, with a mistake in it.
         return None
-    _, infos, base = package
-    if not any(base + name in infos for name in ("main.py", "dist/index.js")):
+    if not (program or page or about.get("name") and "id" not in about and "flags" in about):
         return None
-    name, version = (
-        _json(package, "plugin.json").get("name"),
-        _json(package, "package.json").get("version"),
-    )
+    author = about.get("author")
     return {
         "format": "decky",
-        "name": name[:80] if isinstance(name, str) else "",
-        "version": version[:40] if isinstance(version, str) else "",
-        "eligible": False,
-        "code": "decky",
-        "reason": DECKY,
+        "name": _clean(about.get("name")),
+        "version": _clean(version, 40),
+        "maker": _clean(author, 60) if isinstance(author, str) else "",
+        "page": page,
+        "eligible": page,
+        "code": "" if page else "not_built",
+        "reason": "" if page else NOT_BUILT,
     }
 
 
@@ -175,6 +194,13 @@ def _check_list(host, file):
     raise CatalogError("unsafe", TOO_MANY)
 
 
+def _several(file):
+    """Whether two folders at its top are plugins."""
+    with zipfile.ZipFile(file) as archive:
+        names = [name.split("/") for name in archive.namelist()]
+    return len({x[0] for x in names if len(x) == 2 and x[1] == "plugin.json"}) > 1
+
+
 def _refused(host, file, said):
     """The short verdict of the shared package check, in words for a person."""
     if said == "not a zip":
@@ -185,6 +211,8 @@ def _refused(host, file, said):
         return CatalogError("framey", FRAMEY)
     if "unsafe" in said or "ambiguous" in said:
         return CatalogError("unsafe", UNSAFE)
+    if said == "no plugin.json" and _several(file):
+        return CatalogError("several", SEVERAL)
     if said == "bad plugin id" and _json(host.open_package(file, "plugin.json"), "plugin.json").get(
         "id"
     ):
@@ -202,6 +230,13 @@ def _blocked(host, pid, meta):
         return "protected", PROTECTED
     if fy_pkg.right(meta) or fy_pkg.right(now):
         return "administrator", fy_pkg.RIGHTS_BY_STORE
+    unfit = _in_the_way(host, pid) or host.gate(meta)
+    return ("incompatible", unfit) if isinstance(unfit, str) and unfit else unfit or None
+
+
+def _in_the_way(host, pid):
+    """What about the plugin that is here has to be settled first, as (code, words), or None. For both kinds."""
+    live = host.PLUGINS / pid
     if live.is_symlink():
         return "linked", LINKED
     if host.own_work(live):
@@ -210,10 +245,9 @@ def _blocked(host, pid, meta):
         return "pending", PENDING
     if only_aside(host, pid):
         return "aside", ASIDE
-    if now and frozen(host, pid):
+    if live.is_dir() and frozen(host, pid):
         return "frozen", FROZEN
-    unfit = host.gate(meta)
-    return ("incompatible", unfit) if unfit else None
+    return None
 
 
 def _clean(value, most=80):
@@ -250,15 +284,19 @@ def _read(host, file):
     try:
         _check_list(host, file)
         found = host.vet(file)
+        said = found["error"] if isinstance(found, dict) else ""
+        # Decky support checks all of it once more, by the limits for its packages.
+        decky = _decky(file) if said and "unsafe" not in said and "ambiguous" not in said else None
     except CatalogError:
         raise
     except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, RuntimeError):
+        if file.seek(0, 2) > host.ARCHIVE_MAX:
+            raise CatalogError("too_large", TOO_LARGE) from None
         raise CatalogError("not_a_zip", NOT_ZIP) from None
-    if isinstance(found, dict):
-        decky = _decky(host, file)
-        if decky:
-            return None, decky
-        raise _refused(host, file, found["error"])
+    if decky:
+        return None, decky
+    if said:
+        raise _refused(host, file, said)
     _, infos, base, pid, meta = found
     page, program = (base + name in infos for name in ("main.js", "backend.py"))
     if any(len(part.encode()) > 255 for path in infos for part in path.split("/")):
@@ -306,11 +344,67 @@ async def _look(host, arg):
             if error.code == "not_a_zip" and "link" in arg:
                 raise CatalogError(error.code, NOT_ZIP_LINK) from None
             raise
+        if facts["format"] == "decky" and facts["eligible"]:
+            facts.update(await _look_at_decky(host, file, identity))
     return {**facts, "identity": identity}
 
 
+async def _look_at_decky(host, file, identity):
+    """What Decky support says about this package, or that it is off, and whether it may start by itself for this: it
+    may, unless the person turned it off or removed it. The page of the Decky Store goes by the same rule."""
+    runtime = host.use("fy_decky_runtime")
+    status = await runtime.METHODS["decky_runtime_status"](host, {}) if runtime else {}
+    if not status.get("enabled"):
+        problem = (status.get("error") or {}) if isinstance(status.get("error"), dict) else {}
+        theirs = status.get("installed") and not status.get("resting") or status.get("plugins_wait")
+        return {
+            "eligible": False,
+            "code": "decky_off",
+            "reason": problem.get("message") or DECKY_OFF,
+            "starts": not (theirs or problem),
+        }
+    try:
+        seen = await fy_catalog.decky_file(host, "file_look", {"file": file, "hash": identity})
+    except CatalogError as error:
+        if error.code != "decky_old":
+            raise
+        return {"eligible": False, "code": error.code, "reason": error.message}
+    seen.update(name=_clean(seen["name"]), version=_clean(seen["version"], 40))
+    seen["maker"], seen["replaces"] = _clean(seen["maker"], 60), _clean(seen["replaces"], 150)
+    if not seen["eligible"]:
+        return {**seen, "code": "decky_unfit"}
+    blocked = _in_the_way(host, seen["id"])
+    if blocked:
+        return {**seen, "eligible": False, "code": blocked[0], "reason": blocked[1]}
+    return {**seen, "code": ""}
+
+
 async def _look_at_link(host, arg):
-    return await _look(host, {"link": arg.get("link")})
+    """A page on GitHub is enough. A plugin for Framey is its source. One for Decky has to be built, and its maker puts
+    that on a release."""
+    link, links = arg.get("link"), host.use("fy_link_file")
+    found = links.project(link) if links else None
+    if not found:
+        return await _look(host, {"link": link})
+    source, seen, problem = links.source_of(found), None, None
+    if not found["release"]:
+        try:
+            seen = await _look(host, {"link": source})
+        except CatalogError as error:
+            if error.code == "link_failed":
+                raise
+            problem = error  # The release may have what the source does not show.
+        if seen and seen["format"] != "decky":
+            return seen
+    files = await links.packages(host, found)
+    chosen = links.clear(files, found["repo"])
+    if chosen:
+        return {**await _look(host, {"link": chosen["link"]}), "link": chosen["link"]}
+    if files:
+        return {"format": "choice", "name": found["repo"], "files": files}
+    if problem:
+        raise problem
+    return seen or {**await _look(host, {"link": source}), "link": source}
 
 
 def _swap(host, package, job):
@@ -340,11 +434,25 @@ async def _change(host, package, job):
     job.stage("install")
     with naming_full_storage():
         host.use("fy_install").forget_yes(host, pid)
-        swapped = await asyncio.to_thread(_swap, host, package, job)
+        async with standing_still(host, pid):
+            swapped = await asyncio.to_thread(_swap, host, package, job)
     updated = await start_swapped(host, pid, swapped, job)
     if host.upd():
         host.upd().record.replaced(pid)
     return {"ok": pid, "version": meta.get("version", ""), "updated": updated}
+
+
+async def _install_decky(host, file, identity, pid, programs):
+    """The person chose this very package, so it goes in although the Store has another one, also an older one. Its
+    administrator rights stay behind when the part for them cannot have the same package."""
+    import fy_version_back  # As in fy_catalog.py.
+
+    before = fy_version_back.version_of(host, pid)
+    arg = {"file": file, "hash": identity, "programs": programs}
+    with fy_catalog.jobs(host).track(pid, "import") as job, fy_hold.choosing(pid):
+        done = await fy_catalog.decky_file(host, "file_import", arg)
+    fy_version_back.stay_if_older(host, pid, before)
+    return {**done, "job": job.number}
 
 
 async def _install(host, arg):
@@ -356,8 +464,15 @@ async def _install(host, arg):
         if not hmac.compare_digest(wanted, identity):
             raise CatalogError("changed", CHANGED)
         package, facts = await asyncio.to_thread(_read, host, file)
+        if facts["format"] == "decky" and facts["eligible"]:
+            facts = await _look_at_decky(host, file, identity)
         if not facts["eligible"]:
             raise CatalogError(facts["code"], facts["reason"])
+        if package is None:
+            done = await _install_decky(host, file, identity, facts["id"], arg.get("programs"))
+            if "link" in arg:
+                host.use("fy_link_file").forget(host)
+            return done
         with fy_catalog.jobs(host).track(facts["id"], "install") as job:
             job.listen()
             job.stage("verify")

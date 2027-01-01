@@ -3,7 +3,10 @@
 	const framey = __FY;
 	const privateApi = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!privateApi || !privateApi.windowKit || privateApi.devWindow) return;
-	const { T, col, make, openReport, GREY, BAD, WARN } = privateApi.kit;
+	const { T, col, make, openReport, put, tx, GREY, GOOD, BAD, WARN } = privateApi.kit;
+	/* The service says when a computer came or went, so the page about it never has to ask by itself. */
+	let onVisitor = null;
+	privateApi.listen?.("inspector", () => onVisitor && onVisitor());
 	privateApi.devWindow = (box, tools) => {
 		const { ask, copy, snapshot, cut, contexts, exposures } = tools;
 		const k = make(box);
@@ -38,6 +41,7 @@
 			});
 		};
 		const home = message => {
+			onVisitor = null;
 			show(T("d.title"), [
 				typeof message === "string" && said(message, GREY),
 				status.error && col(BAD, T("d.failed", { error: words(status.error) })),
@@ -45,7 +49,9 @@
 				!status.error && !status.enabled && col(GREY, T("d.off")),
 				port(),
 				status.enabled && row(T("d.hot"), T("d.hot_sub"), () => hot()),
-				row(T("d.targets"), T("d.targets_sub"), targets),
+				row(T("d.look"), T(status.inspector ? "d.look_is_on" : "d.look_sub"), () => look(), {
+					color: status.inspector ? WARN : GREY,
+				}),
 				status.enabled && row(T("d.inside"), T("d.inside_sub"), () => inside()),
 				status.enabled &&
 					privateApi.tryBuild &&
@@ -82,7 +88,57 @@
 			});
 		};
 
+		/* In two lines and large, because it is read in the headset and typed on a computer. */
+		const address = now => {
+			const line = text => tx("font:700 32px/40px 'DejaVu Sans Mono','Noto Sans Mono',monospace", text);
+			const e = put(tx("height:auto;flex-direction:column;align-items:flex-start;padding:2px 14px"));
+			e.append(line(cut(now.address, 40)), line("/" + cut(now.key, 20)));
+			e.className = "fyp-line";
+			return e;
+		};
+		const visitors = now => {
+			if (now.pages > 0) return col(GOOD, T("d.look_now", { count: now.pages }));
+			if (now.wrong) return col(WARN, T("d.look_wrong"));
+			return col(GREY, T(now.seen ? "d.look_seen" : "d.look_nobody"));
+		};
+		/* Steam's pages in the browser of a computer. `on`: what the switch was turned to. */
+		const look = on => {
+			k.hold(true, T("c.loading"));
+			return ask(...(typeof on === "boolean" ? ["inspect_set", { on }] : ["inspect_look"])).then(now => {
+				if (!k.alive()) return;
+				k.hold(false);
+				paintLook(now);
+			});
+		};
+		const paintLook = now => {
+			const on = now.on === true;
+			const until = () =>
+				new Date(Date.now() + now.left * 1000).toLocaleTimeString(privateApi.dates?.(), {
+					hour: "2-digit",
+					minute: "2-digit",
+				});
+			const extra = k.sw(T("d.look_switch"), on, look, { byHand: true });
+			status.inspector = on;
+			show(T("d.look"), [
+				now.error && col(BAD, words(privateApi.say(now.error))),
+				row(T("d.look_switch"), on ? T("d.look_until", { time: until() }) : T("d.hot_off"), () => look(!on), {
+					extra,
+					byHand: true,
+				}),
+				...(on
+					? [col("#fff", T("d.look_type")), address(now), visitors(now), said(T("d.look_done"), WARN)]
+					: [col(WARN, T("d.look_warn")), col(GREY, T("d.look_text")), k.btn(T("d.look_ssh"), targets)]),
+				back(home),
+			]);
+			onVisitor = () => {
+				if (!k.alive()) return (onVisitor = null);
+				const mine = onVisitor;
+				ask("inspect_look").then(news => k.alive() && onVisitor === mine && paintLook(news));
+			};
+		};
+
 		const targets = () => {
+			onVisitor = null;
 			k.hold(true, T("d.finding"));
 			return ask("devtools_info").then(result => {
 				if (!k.alive()) return;
@@ -102,7 +158,7 @@
 								name = cut(target.name || T("d.other"), 80) + (target.title ? ": " + words(target.title) : "");
 							return row(name, address ? T("d.press_copy") : T("d.no_address"), () => copy(address, paint));
 						}),
-						back(home),
+						back(() => look()),
 					]);
 				paint();
 			});
@@ -186,8 +242,9 @@
 		};
 		const reactTools = () =>
 			show(T("d.tools"), [
-				col("#fff", T("d.tools_text")),
+				/* First, so that the button never stands on a page before its warning. */
 				col(WARN, T("d.tools_warn")),
+				col("#fff", T("d.tools_text")),
 				k.btn(T("d.tools_go"), () => inside({ tools: true }), { danger: true, byHand: true }),
 				back(() => inside()),
 			]);

@@ -88,6 +88,34 @@ class NetworkBounds(Base):
         self.assertLess(given[0], 5)
         self.assertGreater(given[1], 15)
 
+    async def test_a_network_that_drops_for_a_moment_does_not_end_the_download(self):
+        """Seen on the headset: both IPv4 addresses were silent for some seconds, IPv6 is not there at all, and almost all the time was left."""
+        given = []
+
+        def opener(scheme, host, ip, port, timeout):
+            given.append((ip, timeout))
+            if ":" in ip:
+                raise OSError("Network is unreachable")
+            if len(given) <= 4:
+                raise TimeoutError("timed out")
+            return local_opener(self.port)(scheme, host, ip, port, timeout)
+
+        there = ["93.184.216.35", PUBLIC, "2606:2800:220:1::1", "2606:2800:220:1::2"]
+        reply = await self.get("/ok", resolver=lambda *_: there, opener_factory=opener, timeout=60)
+        self.assertEqual(reply["status"], 200)
+        self.assertEqual([ip for ip, _ in given], ["93.184.216.35", "2606:2800:220:1::1", PUBLIC, "2606:2800:220:1::2", "93.184.216.35"])
+        self.assertGreater(given[-1][1], 5, "the second turn is long enough for a network that comes back")
+
+    async def test_who_refuses_is_not_asked_again_and_silence_has_an_end(self):
+        def opener(scheme, host, ip, port, timeout):
+            given.append((ip, timeout))
+            raise ConnectionRefusedError() if ip == PUBLIC else TimeoutError("timed out")
+
+        given = []
+        self.assertEqual(await self.code("/ok", resolver=lambda *_: ["93.184.216.35", PUBLIC], opener_factory=opener, timeout=60), "timeout")
+        self.assertEqual([ip for ip, _ in given], ["93.184.216.35", PUBLIC, "93.184.216.35"])
+        self.assertLess(given[-1][1], 15, "nobody waits minutes for a server that is gone")
+
     async def test_addresses_that_all_stay_silent_still_end_on_time(self):
         started = time.monotonic()
         dead = [PUBLIC, "93.184.216.35", "2606:2800:220:1::1"]

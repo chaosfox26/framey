@@ -14,6 +14,12 @@
  * listed(it) -> something drawn, so that it can be looked at: a row that can be walked only once becomes a list, and
  *              what comes later is looked at when it comes
  * checked(it) -> listed, or `instead` when something in it is wrong
+ * lent, made -> the parts by which the rooms draw a plugin's own, and the elements that plugins made themselves
+ * WHOLE, ABOVE, STOOD, mark(it, name, value) -> three marks on an element of such a part. WHOLE: it stands where something of
+ *              Steam's stood. ABOVE: who is told of its mistakes, when that is not who is near.
+ *              STOOD: what Steam had in this place of a list that it keeps
+ * whole(it)  -> marks it as WHOLE, when it is one. Gives it back
+ * holdsSteams(it) -> is there something of Steam's in it? Then that would go with it
  * loaders    -> a part that comes later -> what loads it
  * waits(error) -> is this no error, but React's way to wait for something? */
 const createFrameyMistakes = function ({ React }) {
@@ -37,6 +43,21 @@ const createFrameyMistakes = function ({ React }) {
 	}
 
 	const instead = error => React.createElement(Failed, { error });
+	/* On the element, where React passes it on and the plugin's part does not see it: room-guards.js takes it off. */
+	const WHOLE = Symbol("in the place of something of Steam's"),
+		ABOVE = Symbol("who is told"),
+		STOOD = Symbol("what stood here"),
+		lent = new WeakSet(),
+		made = new WeakSet();
+	const mark = (it, name, value) => {
+		if (it.props[name] !== value) it.props = { ...it.props, [name]: value };
+	};
+	const whole = it => {
+		if (React.isValidElement?.(it) && lent.has(it.type)) mark(it, WHOLE, true);
+		return it;
+	};
+	const isSteams = it => React.isValidElement(it) && !(made.has(it) && (holds(it.type) || lent.has(it.type)));
+	const holdsSteams = it => !!frameyFindParts.inDrawing(it, isSteams);
 
 	const VOID = /^(area|base|br|col|embed|hr|img|input|keygen|link|menuitem|meta|param|source|track|wbr)$/,
 		TAG = /^[a-z_:][^\s<>/]*$/i;
@@ -104,7 +125,32 @@ const createFrameyMistakes = function ({ React }) {
 		}
 		return unreadable(type, props) ?? row(children);
 	}
+	/* React would go round in it for ever, and the page with it. Here a part's children are looked at, whoever's it is. */
+	const LEAVE = {};
+	function isInItself(drawn) {
+		const left = [drawn],
+			around = new Set(), // what the piece stands in
+			done = new Set();
+		while (left.length) {
+			const it = left.pop();
+			if (it === LEAVE) {
+				const one = left.pop();
+				around.delete(one);
+				done.add(one);
+				continue;
+			}
+			if (!isObject(it) || done.has(it) || !(Array.isArray(it) || it.$$typeof)) continue;
+			if (around.has(it)) return true;
+			around.add(it);
+			left.push(it, LEAVE);
+			if (Array.isArray(it)) left.push(...it);
+			else left.push(kindOf(it) === "portal" ? it.children : it.props?.children);
+		}
+		return false;
+	}
 	function fault(drawn) {
+		if (!isObject(drawn)) return null;
+		if (isInItself(drawn)) return no("A part cannot stand inside itself");
 		const left = [drawn];
 		while (left.length) {
 			const it = left.pop();
@@ -158,6 +204,14 @@ const createFrameyMistakes = function ({ React }) {
 	return Object.freeze({
 		Near,
 		OURS,
+		WHOLE,
+		ABOVE,
+		STOOD,
+		mark,
+		lent,
+		made,
+		whole,
+		holdsSteams,
 		instead,
 		wrong,
 		holds,

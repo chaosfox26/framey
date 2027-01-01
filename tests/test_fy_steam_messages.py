@@ -34,6 +34,24 @@ window.NotificationStore = {calls: 0, ProcessNotification(def, notification, sta
 """
 
 
+# As Steam does it, read in its files: into the list first, then the question whether to show it, then the sound.
+LISTS = """
+const old = %s;
+const list = old.map(([frameysPlugin, rtCreated]) => ({eType: 31, notifications: [{frameysPlugin, rtCreated}]}));
+const kinds = {31: {sound: 'usual', eFeature: 0}};
+window.NotificationStore = {
+  GetNotificationTargets: () => kinds,
+  GetNotificationsInTray: () => [list],
+  ProcessNotification(def, notification, state) {
+    def.fnTray(notification, list);
+    const heard = it => typeof kinds[31].sound === 'function' ? kinds[31].sound(def, it) : kinds[31].sound;
+    done.push({list: list.map(it => [it.notifications[0].frameysPlugin, it.notifications[0].rtCreated]),
+      popup: def.showToast, shown: def.toastDurationMS, sound: heard(notification), others: heard({})});
+  },
+};
+"""
+
+
 class MessageHost(Host):
     def __init__(self, world=STEAM, quiet=()):
         super().__init__(world)
@@ -49,9 +67,9 @@ class Shown(unittest.IsolatedAsyncioTestCase):
         own_home(self)
         self.host = MessageHost()
 
-    async def notify(self, title=None, body=None, pid="lamp"):
+    async def notify(self, title=None, body=None, pid="lamp", **more):
         return await messages.METHODS["steam_notify"](
-            self.host, {"pid": pid, "title": title, "body": body}
+            self.host, {"pid": pid, "title": title, "body": body, **more}
         )
 
     def words(self, index=-1):
@@ -75,12 +93,42 @@ class Shown(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.host.links[0].closed)
 
     async def test_the_persons_own_steam_settings_stay_in_charge(self):
-        """No "critical" mark, no copy in Steam's list, and a click tells Steam's servers nothing."""
+        """No "critical" mark, and a click tells Steam's servers nothing."""
         await self.notify("Tea")
         call = self.host.done[0]
         self.assertNotIn("bCritical", call["def"])
-        self.assertNotIn("fnTray", call["def"])
         self.assertIs(call["notification"]["data"]["item"]["read"], True)
+
+    async def test_it_goes_into_steams_list_newest_first_and_a_few_for_each_plugin(self):
+        """Steam puts it there before it asks whether anybody wears the headset, so nothing is lost."""
+        self.host.world = LISTS % json.dumps(
+            [["clock", 10], *(["lamp", at] for at in (9, 8, 7, 6, 5)), [None, 4]]
+        )
+        await self.notify("Tea")
+        listed = self.host.done[-1]["list"]
+        self.assertEqual(
+            [plugin for plugin, _ in listed], ["lamp", "clock", *["lamp"] * 4, None], listed
+        )
+        self.assertEqual([at for _, at in listed[1:]], [10, 9, 8, 7, 6, 4], "the oldest one went")
+
+    async def test_popup_sound_and_time_are_the_makers_and_ordinary_without_a_word(self):
+        self.host.world = LISTS % "[]"
+        for more, popup, shown, sound in (
+            ({}, True, 5000, "usual"),
+            ({"popup": False}, False, 5000, "usual"),
+            ({"sound": False}, True, 5000, 0),
+            ({"sound": 7, "duration": 99999999}, True, 15000, 7),
+            ({"sound": True, "duration": 1}, True, 1000, "usual"),
+        ):
+            with self.subTest(more=more), mock.patch.object(messages.Allowance, "begin"):
+                self.assertEqual(await self.notify("Tea", **more), {"requested": True})
+                got = self.host.done[-1]
+                self.assertEqual(
+                    (got["popup"], got["shown"], got["sound"]), (popup, shown, sound)
+                )
+                self.assertEqual(got["others"], "usual", "other messages of this kind keep theirs")
+        for more in ({"popup": 1.5}, {"sound": 0}, {"sound": "x"}, {"duration": "5"}, {"picture": 5}):
+            self.assertEqual((await self.notify("Tea", **more))["code"], "invalid_arguments", more)
 
     async def test_two_messages_are_two_for_steam(self):
         await self.notify("One")
@@ -230,7 +278,7 @@ class FromPython(unittest.IsolatedAsyncioTestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="fymessage-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.host = MessageHost()
-        self.host.use = lambda name: messages if name == "fy_steam_messages" else None
+        self.host.parts["fy_steam_messages"] = messages
         self.host.hostcalls = {
             "steam_message": fy_backends.hostcall(self.host, "fy_steam_messages")
         }
@@ -254,6 +302,14 @@ class FromPython(unittest.IsolatedAsyncioTestCase):
             asked.await_args.args[2]["words"],
             {"display_name": "Lamp plugin (Framey plugin)", "body": "Tea is ready"},
         )
+
+    async def test_the_same_choices_as_on_the_page(self):
+        with mock.patch.object(messages, "ask", mock.AsyncMock(return_value={"ok": True})) as asked:
+            await self.api.steam_notify("Tea", sound=False, popup=False, duration=2000)
+        sent = asked.await_args.args[2]
+        self.assertEqual((sent["sound"], sent["popup"], sent["shown"]), (0, False, 2000))
+        with self.assertRaises(TypeError):
+            await self.api.steam_notify("Tea", colour="red")
 
     async def test_a_refusal_is_an_error_with_a_code(self):
         self.host.quiet = ["lamp"]

@@ -34,9 +34,7 @@ class ParsingPage(H.Page):
             await super().send(obj)
             return
         self.sent.append(obj)
-        details = {"text": "Uncaught", "exception": {"description": error}}
-        reply = {"id": obj["id"], "result": {"result": {}, "exceptionDetails": details}}
-        self.q.put_nowait(json.dumps(reply))
+        self.q.put_nowait(json.dumps({"id": obj["id"], "result": H.refusal(error)}))
 
     def panels(self):
         return [e for e in self.exprs() if e.startswith("(function(__fyt){")]
@@ -152,6 +150,39 @@ class PanelPartTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('"previous": true', card)
                 self.assertIsNone(self.loaded())
 
+    async def without_the_first_file(self):
+        """Its page, and what was asked to bring the version of before back."""
+        self.spoil(self.fy.PANEL_JS[0])
+        kept = self.loader.root.with_name("framey.bak")
+        kept.mkdir()
+        (kept / self.fy.PANEL_JS[0]).write_text(FIRST)
+        roll = mock.AsyncMock(return_value={"ok": True, "restart": True})
+        with (
+            mock.patch.object(self.fy, "kept_works", return_value=self.kept),
+            mock.patch.object(self.fy.use("fy_rescue"), "ask_framey", roll),
+        ):
+            page = await self.attach()
+            card = lambda: [e for e in page.exprs() if "Framey needs a repair" in e]
+            self.assertTrue(await H.settle(lambda: self.loader.restarts or card()))
+        return card(), [call.args[1] for call in roll.await_args_list]
+
+    async def test_without_the_first_file_the_version_of_before_comes_back_by_itself(self):
+        self.kept = True
+        card, asked = await self.without_the_first_file()
+        self.assertEqual((card, asked, self.loader.restarts), ([], ["loader_roll"], 1))
+        self.assertIn("goes back to its previous version", self.loader.errors.getvalue())
+
+    async def test_without_a_whole_version_of_before_the_card_asks(self):
+        self.kept = False
+        card, asked = await self.without_the_first_file()
+        self.assertEqual((bool(card), asked, self.loader.restarts), (True, [], 0))
+
+    async def test_a_persons_own_working_copy_is_never_replaced(self):
+        self.kept = True
+        (self.loader.root / ".git").mkdir()
+        card, asked = await self.without_the_first_file()
+        self.assertEqual((bool(card), asked, self.loader.restarts), (True, [], 0))
+
     async def test_a_window_that_stays_broken_is_searched_only_once(self):
         session = self.fy.use("fy_session")
         real = session.asyncio
@@ -169,9 +200,13 @@ class PanelPartTests(unittest.IsolatedAsyncioTestCase):
         page = await self.attach()
         cards = lambda: [e for e in page.exprs() if "Framey needs a repair" in e]
         self.assertTrue(await H.settle(cards))
-        searched = page.checks()
-        self.assertLessEqual(len(searched), 1, "nothing works without the first file")
-        self.assertTrue(await H.settle(lambda: len(cards()) > 1))
+        # The others are not asked about: nothing works without the first file. That one is looked at again, and each
+        # time the page is asked about a harmless script too.
+        times = 2 * (1 + self.fy.use("fy_rescue").LOOKS)
+        self.assertTrue(await H.settle(lambda: len(page.checks()) == times))
+        searched, shown = page.checks(), len(cards())
+        self.assertTrue(all(MISTAKE in it or it == "(function(){\n})" for it in searched))
+        self.assertTrue(await H.settle(lambda: len(cards()) > shown + 2))
         self.assertEqual(page.checks(), searched)
 
     async def test_a_healthy_window_is_sent_once_with_no_extra_questions(self):

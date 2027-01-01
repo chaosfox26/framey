@@ -277,6 +277,24 @@ class PrivilegedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((loader.dir / "main.js").read_text(), "OLD")
         self.assertFalse((loader.plugins / ".old-rel").exists())
 
+    async def test_only_the_old_way_goes_back_and_it_takes_the_system_part_along(self):
+        """Fan Control: "Go back" on its page must never exchange the files alone."""
+        loader = await self.start()
+        self.assertEqual((await loader.core("update", "rel"))["ok"], "rel")
+        [row] = await loader.core("list")
+        self.assertEqual((row["held"], row["kept"], row["own_way"]), (True, None, True))
+        self.sudo_log.unlink()
+        reply = await loader.core("versions_back", {"id": "rel"})
+        self.assertEqual(reply.get("code"), "own_way", reply)
+        self.assertEqual((loader.dir / "main.js").read_text(), "NEW")
+        self.assertFalse(self.sudo_log.exists(), "nothing was asked of the helper")
+        found = await loader.core("versions_list", {"id": "rel"})
+        self.assertFalse([x for x in found.get("versions", []) if x["kept"]], found)
+        self.assertEqual(await loader.core("rollback", "rel"), {"ok": "rel"})
+        self.assertEqual([c["argv"][1:] for c in self.sudo_calls()], [["rollback"]])
+        self.assertEqual((loader.marker.read_text(), (loader.dir / "main.js").read_text()), ("1.0.0", "OLD"))
+        self.assertEqual(loader.fy.settings()["modules"]["frozen"], {}, "it takes updates as before")
+
     async def test_sudo_is_never_run_through_a_shell_and_always_gets_the_fixed_environment(self):
         loader = await self.start()
         seen = []

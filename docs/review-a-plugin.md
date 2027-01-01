@@ -60,7 +60,7 @@ One entry in `catalog/index.json`, in one commit that says who read it and when.
 }
 ```
 
-`id` and `version` must be the same as in `plugin.json`, or the Store refuses to install it. `path` is the folder in a larger repository. Before the entry goes out, run `python3 -B tools/list_upkeep.py --write`, which puts in the day of that copy and whether its project was closed, and `python3 tests/test_fy_catalog_released.py`: every released Framey reads this one file.
+`id` and `version` must be the same as in `plugin.json`, or the Store refuses to install it. `path` is the folder in a larger repository. Before the entry goes out, run `python3 -B tools/list_upkeep.py --write`, which puts in the day of that copy and whether its project was closed, and keeps this version for the day when a newer one takes its place ([how that works](../catalog/README.md#older-versions)). Then run `python3 tests/test_fy_catalog_released.py`: every released Framey reads this one file.
 
 ## A test report
 

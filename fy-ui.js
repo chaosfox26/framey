@@ -39,6 +39,9 @@
 		".fy-ls{display:flex;flex-direction:column;gap:6px;overflow:auto}",
 		".fy-o{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:6px 20px}",
 		".fy-o[aria-selected=true]{--fy-fill:#2b3a6e}",
+		".fy-ui-i{flex:none;display:grid;place-items:center;width:28px;height:28px}",
+		".fy-ui-i>*{max-width:100%;max-height:100%}",
+		".fy-c[data-noted]{padding-top:8px;padding-bottom:8px}",
 		".fy-sub{font-size:19px;font-weight:400;color:#a9a9bd}",
 		".fy-o>div{min-width:0;max-width:100%;overflow-wrap:anywhere}",
 		".fy-em{padding:14px;font-size:20px;color:#a9a9bd}",
@@ -109,12 +112,14 @@
 		lock(e, !!v);
 	};
 	const real = (nav, ev) => nav || __trusted(ev);
+	const keyOf = privateApi?.tools?.keyOf || (ev => ev.key);
 	const press = (e, fn, nav) => {
 		e.addEventListener("click", ev => {
 			if (active(e) && !off(e) && real(nav, ev)) fn(ev);
 		});
 		e.addEventListener("keydown", ev => {
-			if (ev.target !== e || (ev.key !== "Enter" && ev.key !== " ")) return;
+			const key = keyOf(ev);
+			if (ev.target !== e || (key !== "Enter" && key !== " ")) return;
 			ev.preventDefault();
 			if (!ev.repeat && active(e) && !off(e) && real(nav, ev)) fn(ev);
 		});
@@ -125,9 +130,40 @@
 		if (t && t.focus) t.focus();
 	};
 
+	/* A drawing in front of a name: one of Framey's by its own name, or an element of the maker's. */
+	const drawing = (id, given) => {
+		if (!given || !(given instanceof Node || privateApi)) return [];
+		const box = mk(id, "fy-ui-i", "");
+		box.setAttribute("aria-hidden", "true");
+		box.append(given instanceof Node ? given : privateApi.tools.icon(String(given)));
+		return [box];
+	};
+	/* The name of a control, with room for a line under it that explains it: e.note. */
+	const named = (id, e, o) => {
+		const name = mk(id, "fy-l", "", txt(o.label)),
+			line = mk(id, "fy-sub", "");
+		Object.defineProperty(e, "note", {
+			get: () => line.textContent,
+			set: x => {
+				line.textContent = txt(x);
+				e.toggleAttribute("data-noted", !!line.textContent);
+				if (line.textContent) {
+					name.append(line);
+					e.setAttribute("aria-description", line.textContent);
+				} else {
+					line.remove();
+					e.removeAttribute("aria-description");
+				}
+			},
+		});
+		if (o.note) e.note = o.note;
+		return name;
+	};
+
 	const button = id => o => {
 		o = o || {};
 		const e = mk(id, "fy-c fy-b" + (o.primary ? " fy-p" : ""), o.css || "", txt(o.label));
+		e.prepend(...drawing(id, o.icon));
 		e.setAttribute("role", "button");
 		e.setAttribute("aria-label", txt(o.label));
 		let disabled = !!o.disabled,
@@ -176,7 +212,7 @@
 		const e = mk(id, "fy-c fy-sw", "");
 		const track = mk(id, "fy-tr", "");
 		track.append(mk(id, "fy-kn", ""));
-		e.append(mk(id, "fy-l", "", txt(o.label)), track);
+		e.append(...drawing(id, o.icon), named(id, e, o), track);
 		e.setAttribute("role", "switch");
 		e.setAttribute("aria-label", txt(o.label));
 		let v = !!o.value;
@@ -199,7 +235,10 @@
 		return e;
 	};
 
-	const slider = id => o => {
+	/* What a slider may have beside its rail. That is in a file of its own, and without it the slider works as ever. */
+	const learns = o => !!privateApi && (Array.isArray(o.marks) || o.reset !== undefined || !!o.exact);
+
+	const slider = (id, alive, called) => o => {
 		o = o || {};
 		const min = num(o.min, 0),
 			max = Math.max(min, num(o.max, 100));
@@ -225,7 +264,7 @@
 		less.setAttribute("aria-hidden", "true");
 		more.setAttribute("aria-hidden", "true");
 		track.append(less, rw, more);
-		e.append(mk(id, "fy-l", "", txt(o.label)), track, val);
+		e.append(...drawing(id, o.icon), named(id, e, o), track, val);
 		e.setAttribute("role", "slider");
 		e.setAttribute("aria-label", txt(o.label));
 		e.setAttribute("aria-valuemin", String(min));
@@ -295,7 +334,7 @@
 		};
 		const keys = new Set(["ArrowRight", "ArrowLeft", "Home", "End", "PageUp", "PageDown"]);
 		e.addEventListener("keydown", ev => {
-			if (!keys.has(ev.key) || ev.target !== e) return;
+			if (!keys.has(keyOf(ev)) || ev.target !== e) return;
 			ev.preventDefault();
 			if (!active(e) || off(e) || !__trusted(ev)) return;
 			const value =
@@ -390,6 +429,20 @@
 		rw.addEventListener("pointerup", end);
 		rw.addEventListener("pointercancel", end);
 		rw.addEventListener("lostpointercapture", end);
+		if (learns(o)) {
+			/* Sets it as the person did: the plugin hears of it. */
+			const put = x => {
+				if (!active(e) || off(e)) return;
+				commit();
+				if (set(x)) invoke(o, "onchange", e, v);
+			};
+			const parts = { rail: rw, value: val, put, min, max };
+			const about = { id, alive, from: called, shared };
+			Promise.all(["base", "slide"].map(fetchFamily)).then(
+				() => alive() && families.get("slide").dress(e, o, parts, families.get("base").tools(about)),
+				() => diagnostic("ui.control_failed"),
+			);
+		}
 		return e;
 	};
 
@@ -466,12 +519,13 @@
 			if (active(e) && i >= 0 && !items[i].disabled) rove(i);
 		});
 		e.addEventListener("keydown", ev => {
-			const d = ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : 0;
+			const key = keyOf(ev),
+				d = key === "ArrowDown" ? 1 : key === "ArrowUp" ? -1 : 0;
 			const i = rows.indexOf(ev.target);
 			if (!active(e) || i < 0) return;
-			if (ev.key === "Home" || ev.key === "End") {
+			if (key === "Home" || key === "End") {
 				const target =
-					ev.key === "Home"
+					key === "Home"
 						? items.findIndex(it => !it.disabled)
 						: items.length - 1 - [...items].reverse().findIndex(it => !it.disabled);
 				if (rows[target]) {
@@ -530,13 +584,9 @@
 					)
 				)
 					return;
-				const side = ev.key === "ArrowLeft" || ev.key === "ArrowRight";
-				const d =
-					ev.key === "ArrowDown" || ev.key === "ArrowRight"
-						? 1
-						: ev.key === "ArrowUp" || ev.key === "ArrowLeft"
-							? -1
-							: 0;
+				const key = keyOf(ev),
+					side = key === "ArrowLeft" || key === "ArrowRight";
+				const d = key === "ArrowDown" || key === "ArrowRight" ? 1 : key === "ArrowUp" || key === "ArrowLeft" ? -1 : 0;
 				const c = [...g.children].find(x => x.contains(ev.target));
 				const keeps = c && (c._fyFocus ? !c._fyPlain : c.getAttribute("role") === "slider");
 				if (!active(g) || !d || !c || (side && keeps)) return;
@@ -565,18 +615,29 @@
 		check: "choose",
 		color: "layer color",
 		dropdown: "layer choose",
+		hints: "rows",
 		menu: "layer menu",
 		sections: "layer sections",
 		order: "layer order",
+		part: "rows",
+		picture: "look",
+		pictures: "layer look",
 		progress: "show",
+		row: "rows",
+		screen: "layer screen",
+		scroll: "look",
 		spinner: "show",
 		tabs: "choose",
 		text: "text",
+		ticker: "rows",
 		value: "show",
 	};
-	/* These two give an answer, not an element. */
-	const ANSWERS = ["ask", "menu"];
-	const SETTABLE = "label value items placeholder disabled kind lines min max check note".split(" ");
+	/* These give an answer, not an element. */
+	const ANSWERS = ["ask", "menu", "screen"];
+	const SETTABLE =
+		"label value items placeholder disabled kind lines min max check note icon end src height busy render text".split(
+			" ",
+		);
 	const families = new Map(),
 		asked = new Map();
 	const fetchFamily = name => {
@@ -601,11 +662,15 @@
 		return given => {
 			const o = own(given),
 				e = mk(id, "fy-w", "", txt(o.label));
-			let changed = null;
+			let changed = null,
+				wanted = null;
 			const start = () => {
 				if (!alive()) return;
 				e.removeAttribute("aria-busy");
 				changed = families.get("base").start(e, name, o, about);
+				/* It was to have the focus before it was there. Not any more when the person went elsewhere. */
+				if (wanted && [wanted, document.body].includes(document.activeElement)) focus(e);
+				wanted = null;
 			};
 			const failed = () => {
 				if (!alive()) return;
@@ -626,7 +691,10 @@
 					},
 				}),
 			);
-			e._fyFocus = () => [...e.querySelectorAll("[tabindex='0'],input,textarea")].find(x => !x.disabled) || null;
+			e._fyFocus = () => {
+				if (!changed) wanted = document.activeElement;
+				return [...e.querySelectorAll("[tabindex='0'],input,textarea")].find(x => !x.disabled) || null;
+			};
 			/* Unlike a list, it has no use for left and right of its own. */
 			e._fyPlain = true;
 			Object.defineProperty(e, "_fyAlive", { value: alive });
@@ -649,7 +717,7 @@
 		const own =
 			factory =>
 			(...args) => {
-				const e = factory(id)(...args);
+				const e = factory(id, alive, from)(...args);
 				Object.defineProperty(e, "_fyAlive", { value: alive });
 				return e;
 			};
@@ -672,6 +740,7 @@
 		active,
 		framey,
 		trusted: __trusted,
+		drawing,
 		namedError,
 		failed: callbackFailed,
 		part: name => families.get(name),

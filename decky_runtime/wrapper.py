@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import zlib
 
@@ -117,22 +118,40 @@ def build_png_asset_map(files, package_name=None):
     return assets, profile
 
 
-def needs_streams(source, report, profile):
-    """Whether the plugin's helper has to serve files that are not in the wrapper itself.
+def with_its_place(source, name):
+    """In Decky a plugin may ask where its script lies, to find a sound beside it. Here its text has no such place, so it
+    gets the address that Decky would say. What is served there is replaced later, as everywhere else in the text."""
+    place = json.dumps(DECKY + name + "/dist/index.js")
+    return re.sub(r"(?<![\w$.])import\.meta\.url(?![\w$])", lambda _: place, source)
 
-    Its page then waits for its helper before it opens, so this is only for plugins that need it.
+
+def needs_streams(source, report, profile):
+    """Whether the page needs an address for files that are not in the wrapper itself. own_files.py serves them.
+
+    The page asks for it before it opens, so this is only for plugins that name such a file.
     """
-    if not report["has_backend"]:
-        return False
     if "getExternalResourceURL" in source:
         return True
-    address = DECKY + report["name"] + "/"
-    left_out = {
-        file["path"].removeprefix("dist/")
-        for file in profile["omitted"]
-        if file["reason"] not in ("invalid_path", "unsupported_path")
-    }
-    return address + "data/" in source or any(address + path in source for path in left_out)
+    for file in profile["included"]:
+        path = file["path"].removeprefix("dist/")
+        source = source.replace(DECKY + report["name"] + "/" + path, "")
+    return DECKY in source
+
+
+def needs_door(source, report):
+    """Whether the page asks a program on this headset. compat/decky_door.py passes that on.
+
+    1337 is Decky itself, and 8080 Steam's own door for developers, which no page gets.
+    """
+    here = r"""(?://|= ?["'`])(?:localhost|127\.0\.0\.1)(?=[:/"'`?#]|$)(?!:(?:1337|8080)\b)"""
+    return report["has_backend"] and re.search(here, source) is not None
+
+
+def _source(files, report):
+    source = files["dist/index.js"].decode("utf-8")
+    # With several files each of them has its own place, and is served from there.
+    several = (report["module_graph"] or {}).get("required") is True
+    return source if several else with_its_place(source, report["name"])
 
 
 def descriptor(main):
@@ -146,8 +165,8 @@ def descriptor(main):
     return value
 
 
-def main_source(files, report, assets, streams=False):
-    source = files["dist/index.js"].decode("utf-8")
+def main_source(files, report, assets, streams=False, door=False):
+    source = _source(files, report)
     descriptor = {
         "v": 1,
         "name": report["name"],
@@ -161,6 +180,8 @@ def main_source(files, report, assets, streams=False):
         descriptor["rpcResultVersion"] = 1
     if streams:
         descriptor["streams"] = True
+    if door:
+        descriptor["door"] = True
     encoded = json.dumps(descriptor, ensure_ascii=True)
     return """// Framey optional runtime wrapper ABI 1, generation 2.
 let mounted;
@@ -256,9 +277,9 @@ def texts(report, files, pid, copied):
             "keepalive": report["has_backend"],
         },
     }
-    source = files["dist/index.js"].decode("utf-8")
+    source = _source(files, report)
     streams = needs_streams(source, report, asset_profile)
-    found = {"main.js": main_source(files, report, assets, streams)}
+    found = {"main.js": main_source(files, report, assets, streams, needs_door(source, report))}
     if report["has_backend"]:
         found["backend.py"] = backend_source()
     # So that a later Framey can tell whether somebody has changed one of these by hand.

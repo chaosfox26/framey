@@ -44,6 +44,7 @@ DIAGNOSTIC_CODES = frozenset(
 SOURCES = {
     "decky_stable": "Decky Store",
     "decky_testing": "Decky Store Testing",
+    "decky_file": "A Decky plugin from a file",
     "decky": "Decky Store",
     "Decky Store": "Decky Store",
     "Decky Store Testing": "Decky Store Testing",

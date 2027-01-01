@@ -11,7 +11,6 @@ from fy_update_base import (
     as_update_error,
     changing,
     clean_text,
-    frozen_in,
     is_link,
     is_pre,
     is_protected,
@@ -133,7 +132,7 @@ class Releases:
             page if isinstance(page, int) and not isinstance(page, bool) and 1 <= page <= 100 else 1
         )
         prot = is_protected(m)
-        frozen = pid in frozen_in(host.settings())
+        frozen = self.ctx.frozen(pid)
         linked = pid != "_loader" and is_link(host.plugin_dir(pid))
         installed = self.ctx.loader_sha() if pid == "_loader" else self.ctx.sha(pid)
         cur = parse_version(curver)

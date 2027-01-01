@@ -16,6 +16,7 @@ import fy_backend_process
 import fy_backend_rules
 import fy_backend_start
 import fy_backend_places
+import fy_backend_talk
 import fy_supervisor
 from fy_supervisor import Supervisor
 
@@ -43,6 +44,19 @@ def end_after(seconds=TEST_LIMIT):
     return loop.call_later(seconds, late)
 
 
+def take_away(folder, limit=5):
+    """Remove a test's folder. A thread of Framey may still be clearing a plugin's temporary files in it, so it is tried
+    again for a moment. What stays all the same is named, and fails the test."""
+    end = time.monotonic() + limit
+    while folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            if time.monotonic() > end:
+                left = sorted(str(it.relative_to(folder)) for it in folder.rglob("*"))
+                raise AssertionError("the folder of this test stays: %s" % left[:20])
+            time.sleep(0.05)
+
+
 class SupCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.addCleanup(end_after().cancel)
@@ -53,7 +67,7 @@ class SupCase(unittest.IsolatedAsyncioTestCase):
         env.start()
         self.addCleanup(env.stop)
         for owner, name, value in (
-            (fy_supervisor, "PING_GRACE", 0.5),
+            (fy_backend_talk, "PING_GRACE", 0.5),
             (fy_backend_process, "TERM_WAIT", 1.0),
             (fy_backend_process, "KILL_WAIT", 1.0),
             (fy_supervisor, "UNLOAD_WAIT", 1.5),
@@ -66,7 +80,7 @@ class SupCase(unittest.IsolatedAsyncioTestCase):
         patcher = mock.patch.dict(fy_backend_rules.LIMITS, FAST_LIMITS)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(shutil.rmtree, self.root, True)
+        self.addCleanup(take_away, self.root)
         self.addAsyncCleanup(self.sup.shutdown, 2.0)
 
     def reg(self, pid, fixture, **backend):

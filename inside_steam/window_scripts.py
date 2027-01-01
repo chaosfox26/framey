@@ -3,13 +3,15 @@
 Such code can reach everything in Steam, the login too, and Framey cannot undo it. So it needs a yes of its own, asked for
 when a plugin first needs it, and taken back at any time. What the code answers goes to that plugin and into no log.
 
-  ask(pid, wants)  a plugin's call: {"success", "result"}, always at once when it may not
+  ask(pid, wants)  a plugin's call: {"success", "result"}, always at once when it may not, and then with a "code"
   state(pid)       "" (never needed), "asked", "yes", "no" or "hold"
-  decide(pid, yes) the person's answer. Raises OSError when it could not be kept
+  decide(pid, yes) the person's answer. Raises OSError when it could not be kept. A no is told to the plugin's room, so that
+                   it can call the ways back (own-windows.js)
   page_lost(breaks) Steam's page went away: whoever ran code just before is put on hold until the person says yes again
 """
 
 import asyncio
+import contextlib
 import json
 import time
 
@@ -21,8 +23,13 @@ WAITS = "Framey is asking whether this plugin may run its own code in Steam's wi
 NOT_ALLOWED = "You have not allowed this plugin to run its own code in Steam's windows"
 
 
-def _no(why):
-    return {"success": False, "result": why}
+TAKEN_BACK = json.dumps(
+    {"event": "framey windows", "payload": "no"}
+)  # Only Framey's own events have a space in the name.
+
+
+def _no(why, code=None):
+    return {"success": False, "result": why, **({"code": code} if code else {})}
 
 
 class WindowScripts:
@@ -44,6 +51,12 @@ class WindowScripts:
     def decide(self, pid, yes):
         self._answers.set_scripts(pid, "yes" if yes else "no")
         self._news(pid)
+        if not yes:
+            self._telling = asyncio.ensure_future(self._tell(pid, TAKEN_BACK))
+
+    async def _tell(self, pid, text):
+        with contextlib.suppress(OSError, ValueError, AttributeError):  # Steam's page may be gone.
+            await (await self._start("hear(%s, %s)" % (json.dumps(pid), json.dumps(text))))
 
     async def ask(self, pid, wants):
         state = self.state(pid)
@@ -51,9 +64,9 @@ class WindowScripts:
             if not state:
                 self._answers.set_scripts(pid, "asked")
                 self._news(pid)
-            return _no(WAITS)
+            return _no(WAITS, "asked")
         if state != "yes" or not self._answers.may_change_pages(pid):
-            return _no(NOT_ALLOWED)
+            return _no(NOT_ALLOWED, "not_allowed")
         title, wait, code = (wants.get(it) for it in ("tab", "wait", "code"))
         if not isinstance(title, str) or not isinstance(code, str) or len(title) > 200:
             return _no("A title and code are needed")

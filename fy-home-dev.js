@@ -26,6 +26,8 @@
 .fyh-code div{min-height:22px}
 .fyh-form{flex:none;display:flex;padding:14px 14px 0}
 .fyh-path{font:18px/26px "DejaVu Sans Mono","Noto Sans Mono",monospace;overflow-wrap:anywhere}
+/* A question about trust gets all the room. */
+.fyh:has(.fyh-bare) .fyh-line-dev{display:none}
 @media(max-height:606px){.fyh-line-dev{display:none}}`;
 	document.head.append(style);
 	core.homeLine = 65;
@@ -97,7 +99,10 @@
 			show(
 				[
 					top(back, T("hd.make_your_own")),
-					node("fyh-hi", mine.length ? T("hd.welcome_back") : T("hd.welcome")),
+					node(
+						"fyh-hi",
+						T(!cards.length ? "hd.the_examples_did_not_load" : mine.length ? "hd.welcome_back" : "hd.welcome"),
+					),
 					rows(
 						...items.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE).map(([item, enter], i) => row(item, i, enter)),
 					),

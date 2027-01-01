@@ -49,9 +49,49 @@
 		closed: item => (item.archived === true ? T("facts.closed") : ""),
 		closedMeans: item => (item.archived === true ? T("facts.closed_means") : ""),
 	});
+	/*
+	 * In which order a list stands: what a person can choose, what the service is asked for, and what was chosen last, kept
+	 * for each Store by itself. "" is how a list stands by itself: the best match for a search, else each Store's own order.
+	 */
+	const ORDERS = new Map([
+		["name", ["name", "asc", "ht.name_up"]],
+		["name-", ["name", "desc", "ht.name_down"]],
+		["updated", ["updated", "desc", "ht.newest"]],
+		["updated-", ["updated", "asc", "ht.oldest"]],
+		["downloads", ["downloads", "desc", "ht.most_used"]],
+		["downloads-", ["downloads", "asc", "ht.least_used"]],
+	]);
+	const orders = Object.freeze({
+		known: value => (ORDERS.has(value) ? value : ""),
+		kept: store => orders.known(core.tools.safe(() => localStorage.getItem("fySort:" + store), "core.storage_failed")),
+		keep: (store, value) =>
+			core.tools.safe(() => localStorage.setItem("fySort:" + store, orders.known(value)), "core.storage_failed"),
+		/* query: what was typed, if anything. */
+		asks(value, query) {
+			const [sort, order] = ORDERS.get(value) || [];
+			return sort ? { sort, order } : { sort: query ? "relevance" : "name" };
+		},
+		/* Pairs of [value, name], two for each kind. usual: the name of "", if it is another order than the names. */
+		choices: ({ usual, counted }) => [
+			...(usual ? [["", usual]] : []),
+			...[...ORDERS]
+				.filter(([, [sort]]) => sort !== "downloads" || counted)
+				.map(([value, [, , name]]) => [value, T(name)]),
+		],
+		/* What a card says about its place. used: how often it was downloaded, if the list counts that. */
+		why(value, item, used) {
+			const [sort] = ORDERS.get(value) || [];
+			if (sort === "updated") return facts.changed(item);
+			return sort === "downloads" && Number.isFinite(used)
+				? T("ht.downloads", { number: used.toLocaleString(framey.i18n.lang()) })
+				: "";
+		},
+	});
 	/* How well the row at this place fits what was typed: letter for letter, but for signs, or with a typing mistake. */
-	const fits = (found, at) => {
-		const [same, signs] = Array.isArray(found) ? found : [];
+	const fits = (reply, at) => {
+		if (Array.isArray(reply.fits)) return reply.fits[at];
+		const { found } = reply,
+			[same, signs] = Array.isArray(found) ? found : [];
 		return at < same ? 0 : at < same + signs ? 1 : 2;
 	};
 	/* Unique [id, name] pairs: the ones the catalog names, then any that only its entries mention. */
@@ -77,7 +117,8 @@
 	 * Every reply is dropped when a newer request, a new screen or a closed page has overtaken it.
 	 */
 	const create = ({ page, call: send, alive, changed, hides, rank }) => {
-		const form = { query: "", category: "all", source: page.source, sort: "name" };
+		/* sort is the order of the list, and found the one chosen for what was searched. */
+		const form = { query: "", category: "all", source: page.source, sort: orders.kept(page.store), found: "" };
 		let sources = page.sources,
 			draft = "",
 			url = "",
@@ -126,6 +167,11 @@
 				_catalogURL: form.source === "custom" ? url : "",
 			});
 		};
+		/* The order in use. A list without numbers of downloads cannot stand by them. */
+		const order = () => {
+			const chosen = form.query ? form.found : form.sort;
+			return chosen.startsWith("downloads") && facts.counted === false ? "" : chosen;
+		};
 		const total = () => (Number.isFinite(facts.total) ? facts.total : rows.length);
 		const drop = () => {
 			turn++;
@@ -134,7 +180,8 @@
 
 		/* Every row of the list, with what the first answer says about it: only that one may have asked the server. */
 		const readAll = async (arg, current) => {
-			const all = [];
+			const all = [],
+				more = { used: [], fits: [] };
 			let first = null;
 			for (let answers = 0; answers < ANSWERS; answers++) {
 				const refresh = arg.refresh && !first;
@@ -143,9 +190,11 @@
 				first = first || reply;
 				const some = Array.isArray(reply.rows) ? reply.rows.slice(0, MOST) : [];
 				all.push(...some);
+				for (const [key, said] of Object.entries(more)) if (Array.isArray(reply[key])) said.push(...reply[key]);
 				if (!some.length || !(all.length < reply.total)) break;
 			}
-			return { ...first, rows: all };
+			const said = Object.entries(more).filter(([, each]) => each.length);
+			return { ...first, ...Object.fromEntries(said), rows: all };
 		};
 		/* The range on screen changes only when its rows arrive, so it always describes what is shown. */
 		const load = (request = {}) => {
@@ -164,7 +213,13 @@
 			loading = !quiet;
 			error = null;
 			if (!quiet) changed(!keep);
-			const arg = Object.assign({}, form, sourceArgs(), { offset: wanted, limit: LIMIT, refresh: !!refresh });
+			const { query, category } = form,
+				sorted = orders.asks(query ? form.found : form.sort, query);
+			const arg = Object.assign({ query, category }, sorted, sourceArgs(), {
+				offset: wanted,
+				limit: LIMIT,
+				refresh: !!refresh,
+			});
 			const current = () => alive() && at === turn;
 			return (sorting ? readAll(arg, current) : call("catalog_list", arg)).then(
 				reply => {
@@ -176,10 +231,12 @@
 					else {
 						const listed = Array.isArray(reply.rows) ? reply.rows : [],
 							fit = new Map(),
+							used = Array.isArray(reply.used) ? reply.used : [],
 							incoming = (sorting ? listed : listed.slice(0, LIMIT))
 								.map((value, at) => {
 									const item = entry(value);
-									return fit.set(item, fits(reply.found, at)) && item;
+									if (item) item._used = used[at];
+									return fit.set(item, fits(reply, at)) && item;
 								})
 								.filter(Boolean),
 							found = [...new Map(incoming.map(item => [identity(item), item])).values()];
@@ -188,9 +245,12 @@
 						/* What was typed exists, but is hidden: then nothing merely similar takes its place. */
 						const sure = item => fit.get(item) < 2;
 						if (hidden && found.some(sure) && !rows.some(sure)) rows = [];
-						if (sorting && rank && form.sort === "name") {
-							const places = new Map(rows.map(item => [item, rank(item)]));
-							rows.sort((a, b) => fit.get(a) - fit.get(b) || places.get(a) - places.get(b));
+						if (sorting && rank && !order()) {
+							const typed = query.toLowerCase(),
+								places = new Map(rows.map(item => [item, rank(item)]));
+							/* One that is called so stands before one that only speaks of it. */
+							const speaks = item => !item.name.toLowerCase().includes(typed);
+							rows.sort((a, b) => fit.get(a) - fit.get(b) || speaks(a) - speaks(b) || places.get(a) - places.get(b));
 						}
 						if (sorting) facts.total = rows.length;
 						offset = wanted;
@@ -238,11 +298,12 @@
 		};
 		/* Before start(): shows the list as it was in an earlier window. */
 		const restore = was => {
-			const { query, category, source, sort } = object(was.form);
+			const { query, category, source, sort, found } = object(was.form);
 			if (page.sources.some(each => each.id === source)) form.source = source;
 			draft = form.query = text(query, 120);
 			form.category = text(category, 100) || "all";
-			form.sort = text(sort, 20) || "name";
+			form.sort = orders.known(sort);
+			form.found = orders.known(found);
 			const count = value => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 			asked = { offset: count(was.offset), trail: (Array.isArray(was.trail) ? was.trail : []).map(count), keep: true };
 		};
@@ -258,12 +319,12 @@
 		};
 		const submit = () => {
 			draft = form.query = draft.trim();
+			if (!form.query) form.found = "";
 			return load();
 		};
 		const reset = () => {
-			draft = form.query = "";
+			draft = form.query = form.found = "";
 			form.category = "all";
-			form.sort = "name";
 			return load();
 		};
 		const saveSource = () => {
@@ -300,6 +361,12 @@
 		const filter = (key, value) => {
 			form[key] = value;
 			return key === "source" ? saveSource() : load();
+		};
+		/* The one for a search holds until nothing is searched any more, and does not touch the one for the list. */
+		const sortBy = value => {
+			if (form.query) form.found = orders.known(value);
+			else orders.keep(page.store, (form.sort = orders.known(value)));
+			return load();
 		};
 		const showAll = all => {
 			everything = all;
@@ -346,6 +413,7 @@
 						};
 					found._catalogSource = item._catalogSource;
 					found._catalogURL = item._catalogURL;
+					found._used = item._used;
 					rows = rows.map(row => (identity(row) === identity(item) ? found : row));
 					return { entry: found };
 				},
@@ -388,6 +456,14 @@
 			get sorts() {
 				return !!hides;
 			},
+			get order() {
+				return order();
+			},
+			get orders() {
+				const usual = form.query ? T("ht.best_match") : hides && T("ease.best_first");
+				return orders.choices({ usual, counted: facts.counted === true });
+			},
+			why: item => orders.why(order(), item, item._used),
 			get everything() {
 				return everything;
 			},
@@ -449,6 +525,7 @@
 			submit,
 			reset,
 			filter,
+			sortBy,
 			showAll,
 			editURL,
 			saveSource,
@@ -460,5 +537,5 @@
 			drop,
 		});
 	};
-	Object.defineProperty(core, "storeData", { value: Object.freeze({ create, text, object, failure, facts }) });
+	Object.defineProperty(core, "storeData", { value: Object.freeze({ create, text, object, failure, facts, orders }) });
 })();

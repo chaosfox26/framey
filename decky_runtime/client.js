@@ -305,11 +305,13 @@ const createFrameyDeckyProvider = function () {
 					? { moduleGraph: true, createModules: createFrameyDeckyModules }
 					: {}),
 				...(descriptor.streams === true ? { streams: true } : {}),
+				...(descriptor.door === true ? { door: true } : {}),
 				...(descriptor.assets && Object.keys(descriptor.assets).length
 					? { assets: createFrameyDeckyAssets(descriptor.name, descriptor.assets) }
 					: {}),
 				onStatus: notice.onStatus,
 				onBackend: notice.onBackend,
+				onNews: notice.onNews,
 			});
 			host = owned;
 			try {
@@ -341,6 +343,8 @@ const createFrameyDeckyProvider = function () {
 			if (typeof createFrameyDeckyStore !== "function") throw new Error("Decky Store unavailable");
 			return createFrameyDeckyStore(context);
 		},
+		/* What to expect of a package that a person brought: frontend/expect.js. */
+		expected: seen => (typeof frameyDeckyFile === "function" ? frameyDeckyFile(seen) : null),
 	});
 };
 if (typeof module !== "undefined" && module.exports) module.exports = { createFrameyDeckyProvider };

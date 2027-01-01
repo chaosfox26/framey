@@ -26,6 +26,7 @@ const FILES = [
 	"fy-pictures.js",
 	"fy-pages.js",
 	"fy-strings-en.js",
+	"fy-words-home.js",
 	"fy-modules.js",
 	"fy-catalog.js",
 ];

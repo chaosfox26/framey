@@ -317,7 +317,7 @@ class OldBackendTests(OldCase):
         self.assertEqual(self.worker("b").crash_total, 1)
 
     async def test_a_start_that_failed_once_is_tried_again(self):
-        split, tries = self.sup.old.shared._split, []
+        split, tries = self.sup.ready._split, []
 
         async def once(env):
             tries.append(time.monotonic())
@@ -325,7 +325,7 @@ class OldBackendTests(OldCase):
                 raise OSError("did not answer")
             return await split(env)
 
-        self.sup.old.shared._split = once
+        self.sup.ready._split = once
         self.old("a", ECHO)
         await self.ready("a")
         self.assertEqual(len(tries), 2)
@@ -354,7 +354,7 @@ class OldBackendTests(OldCase):
             tries.append(time.monotonic())
             raise OSError("did not answer")
 
-        self.sup.old.shared._split = never
+        self.sup.ready._split = never
         self.old("a", ECHO)
         await self.until(lambda: self.host.FAILS, 30)
         self.assertEqual(len(tries), 3)
@@ -372,7 +372,7 @@ class OldBackendTests(OldCase):
             seen.append(shares.bound["a"])
             raise OSError("did not answer")
 
-        self.sup.old.shared._split = never
+        self.sup.ready._split = never
         for name in ("b", "c", "d"):
             self.old(name, ECHO)
         await self.until(lambda: len(self.host.FAILS) == 3, 60)
@@ -387,8 +387,8 @@ class OldBackendTests(OldCase):
         self.old("a", ECHO)
         await self.ready("a")
         before = self.worker("a").os_pid
-        self.sup.old.shared.program.kill()
-        await self.sup.old.shared.program.wait()
+        self.sup.ready.program.kill()
+        await self.sup.ready.program.wait()
         self.assertEqual((await self.sup.call("a", "who", None))[0], before)
         self.old("b", ECHO)
         await self.ready("a", "b")
@@ -744,7 +744,7 @@ class OldBackendTests(OldCase):
     async def test_it_does_not_see_what_framey_tells_the_c_library(self):
         for number, had in enumerate((None, "glibc.malloc.top_pad=65536")):
             with unittest.mock.patch.dict(os.environ, {"GLIBC_TUNABLES": had} if had else {}):
-                self.sup.old.shared.end()
+                self.sup.ready.end()
                 name = "p%d" % number
                 self.old(name, ECHO)
                 self.assertEqual(await self.sup.call(name, "env", "GLIBC_TUNABLES"), had)
@@ -788,7 +788,7 @@ class OldBackendTests(OldCase):
         self.old("a", ECHO)
         self.old("meter", COUNTS)
         await self.ready("a", "meter")
-        numbers = [self.worker(p).os_pid for p in ("a", "meter")] + [self.sup.old.shared.program.pid]
+        numbers = [self.worker(p).os_pid for p in ("a", "meter")] + [self.sup.ready.program.pid]
         began = time.monotonic()
         await self.sup.shutdown(2.0)
         self.assertLess(time.monotonic() - began, 2)

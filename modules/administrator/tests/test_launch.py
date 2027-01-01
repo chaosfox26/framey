@@ -28,7 +28,16 @@ class Launched(unittest.TestCase):
             shutil.copyfile(source, self.home / "part" / name)
         kept = self.home / "room/plugins" / made_up.ID
         kept.mkdir(parents=True)
-        self.data = made_up.package("1.0.0")
+        self.keep(made_up.package("1.0.0"))
+        self.places = {
+            "STATE_DIRECTORY": self.home / "state",
+            "CACHE_DIRECTORY": self.home / "cache",
+        }
+        for folder in self.places.values():
+            folder.mkdir()
+
+    def keep(self, data):
+        self.data, kept = data, self.home / "room/plugins" / made_up.ID
         files = {
             "package.zip": self.data,
             "bin/join": made_up.PROGRAM,
@@ -40,12 +49,6 @@ class Launched(unittest.TestCase):
             "files": {made_up.sha(data): name for name, data in files.items()},
         }
         (kept / "now.json").write_text(json.dumps(about))
-        self.places = {
-            "STATE_DIRECTORY": self.home / "state",
-            "CACHE_DIRECTORY": self.home / "cache",
-        }
-        for folder in self.places.values():
-            folder.mkdir()
 
     def keep_own(self):
         data, kept = made_up.own_package("1.0.0"), self.home / "room/plugins" / made_up.OWN
@@ -136,12 +139,21 @@ class Launched(unittest.TestCase):
                 now = self.home / "room/plugins" / made_up.ID / "now.json"
                 now.write_text(json.dumps({**json.loads(now.read_text()), "version": "1.0.1"}))
 
+    def test_one_that_reaches_steam_s_windows_starts_once_framey_asks_about_that(self):
+        self.keep(made_up.package("1.0.0", before="from os import path as webSocketDebuggerUrl\n"))
+        (self.home / "part/inside_steam/ready.py").write_text("READY = True\n")
+        _, first = self.start()
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(self.call("about", "/")["version"], "1.0.0")
+
     def test_a_plugin_made_for_framey_runs_the_same_way(self):
         self.keep_own()
         run, first = self.start(plugin=made_up.OWN)
         self.assertTrue(first["ok"], first)
         said = self.ask(op="call", method="keep", arg="a value")["result"]
         self.assertEqual((said["version"], said["kept"]), ("1.0.0", "a value"))
+        long = self.ask(op="run", method="count", args=[4])  # As api.run asks for it.
+        self.assertEqual(long.get("result"), 6, long)
         self.line.shutdown(socket.SHUT_WR)
         self.assertEqual(run.wait(20), 0)
         _, first = self.start(plugin=made_up.OWN, version="2.0.0")

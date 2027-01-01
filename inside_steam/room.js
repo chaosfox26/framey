@@ -12,6 +12,91 @@
  * drop(), settle()  -> the same for a plugin that froze, without running any of its code. drop() does all that
  *                      matters at once, because Steam's page is halted then; settle() takes down what the plugin
  *                      drew, and redraws, when it goes on. */
+
+/* An observer that changes what it watches is called again before anything else in Steam gets its turn. One that always
+ * does would hold Steam for ever, so it loses its hurry: after MANY rounds in one turn there is a PAUSE before each next
+ * call, with all that happened meanwhile, until the plugin has come to rest. A round is counted for the whole room, however
+ * many observers are called in it: a plugin may make a new one each time. Returns what ends all of them. */
+const calmFrameyObservers = (room, steam) => {
+	const MANY = 100,
+		PAUSE = 100; // Milliseconds
+	const all = new Set(),
+		gone = new steam.FinalizationRegistry(ref => all.delete(ref)),
+		{ port1, port2 } = new steam.MessageChannel();
+	let rounds = 0,
+		counted = false, // this round
+		slow = false,
+		waiting = 0, // Observers with something kept for later
+		asked = false; // to hear of Steam's next turn
+	port1.onmessage = () => {
+		asked = false;
+		rounds = 0;
+		slow = waiting > 0;
+	};
+	const nextTurn = () => {
+		if (!asked) port2.postMessage(0);
+		asked = true;
+	};
+	const count = () => {
+		if (counted) return;
+		counted = true;
+		rounds++;
+		steam.queueMicrotask(() => (counted = false)); // After all that are called in this round.
+	};
+	const Base = room.MutationObserver;
+	const Calm = class extends Base {
+		#kept = null;
+		#timer = 0;
+		#hear;
+		constructor(hear) {
+			super(typeof hear === "function" ? changes => this.#came(changes) : hear);
+			this.#hear = hear;
+			const ref = new steam.WeakRef(this);
+			all.add(ref);
+			gone.register(this, ref);
+		}
+		#came(changes) {
+			if (this.#kept) return void this.#kept.push(...changes);
+			nextTurn();
+			count();
+			if (!slow && rounds <= MANY) return steam.Reflect.apply(this.#hear, this, [changes, this]);
+			slow = true;
+			waiting++;
+			this.#kept = changes;
+			this.#timer = steam.setTimeout(() => {
+				const kept = this.#take();
+				steam.Reflect.apply(this.#hear, this, [kept, this]);
+			}, PAUSE);
+		}
+		#take() {
+			if (!this.#kept) return new room.Array();
+			const kept = this.#kept;
+			steam.clearTimeout(this.#timer);
+			this.#kept = null;
+			waiting--;
+			nextTurn();
+			return kept;
+		}
+		takeRecords() {
+			return this.#take().concat(super.takeRecords());
+		}
+		disconnect() {
+			this.#take();
+			super.disconnect();
+		}
+	};
+	const { disconnect } = Calm.prototype; // Not what a plugin puts in its place: at the end none of its code runs.
+	steam.Object.defineProperty(Calm, "name", { value: "MutationObserver" });
+	room.MutationObserver = Calm;
+	return () => {
+		for (const it of all) {
+			const one = it.deref();
+			if (one) steam.Reflect.apply(disconnect, one, []);
+		}
+		all.clear();
+		port1.close();
+	};
+};
 const createFrameyRoom = function ({
 	window: steam,
 	id,
@@ -21,15 +106,17 @@ const createFrameyRoom = function ({
 	noted = () => {},
 	door,
 	send,
-	pressed,
+	windows,
 	pages,
 	kinds,
 	layout,
 	table,
+	leftBehind,
 	goodbye = 2000,
 }) {
 	/* Kinds of thing that plugins test with instanceof. Steam's own are of another window, and count as well. */
 	const KINDS = ["Map", "Set", "Array", "Object", "Promise", "Error", "Date", "Element", "HTMLElement"];
+	const REDRAWN = 300; // Ms that Steam may take to draw anew what the plugin had changed.
 	const { document } = steam;
 	const hooks = { undo: [], redraw: [], listeners: [], line: [] };
 	let frame = document.createElement("iframe"),
@@ -70,7 +157,18 @@ const createFrameyRoom = function ({
 		const from = steam.Object.getPrototypeOf(fn);
 		return typeof from === "function" && from !== steam.Function.prototype && !!fn.prototype && madeHere(fn);
 	};
-	const guards = createFrameyGuards({ parts, isOwn, failed: fail, absent: name => noted("absent", name) });
+	const guards = createFrameyGuards({
+		parts,
+		isOwn,
+		failed: fail,
+		absent: name => noted("absent", name),
+		id,
+		heard: () => line?.api._pressed(),
+	});
+	pages?.patches.guard(id, guards.own);
+	/* What it puts into Steam's page past all of this. */
+	let put = leftBehind?.of(id, win, isOwn);
+	if (put) hooks.listeners.push(put.deafen);
 
 	/* ---------- the plugin's world ---------- */
 
@@ -110,9 +208,10 @@ const createFrameyRoom = function ({
 			window: steam,
 			room,
 			lend: guards.lend,
+			headset: () => line?.api.headset,
 			note: (kind, name) => (kind === "goodbye" ? fail(kind) : noted(kind, name)),
 		});
-		hooks.listeners.push(data.release);
+		hooks.listeners.push(data.release, calmFrameyObservers(room, steam));
 		for (const [name, get] of Object.entries(data.names))
 			Object.defineProperty(room, name, {
 				configurable: true,
@@ -133,7 +232,8 @@ const createFrameyRoom = function ({
 
 	/* What the plugin finds here is made by its kind: decky-room.js or framey-room.js. */
 	async function start({ key = "", name = id, kind = "decky", ...plugin }) {
-		line = createFrameyRoomApi({ id, key, world: win, send, pressed });
+		if (plugin.url) put?.from(plugin.url);
+		line = createFrameyRoomApi({ id, key, world: win, send, ...windows });
 		const make = kinds[kind];
 		if (!make) throw new Error("Framey does not know this kind of plugin");
 		host = make({
@@ -221,7 +321,23 @@ const createFrameyRoom = function ({
 			},
 		],
 		["remove", takeOut],
+		/* Without its frame, none of the plugin's code can run any more. */
+		[
+			"leftovers",
+			async () => {
+				if (put?.clear()) await new Promise(end => steam.setTimeout(end, REDRAWN));
+				clearLast();
+			},
+		],
 	];
+	function clearLast() {
+		try {
+			put?.clear();
+		} finally {
+			put?.end();
+			put = null;
+		}
+	}
 	function takeOut() {
 		shared.release(id);
 		frame?.remove();
@@ -256,6 +372,7 @@ const createFrameyRoom = function ({
 			() => run("line"),
 			() => line?.close(),
 			takeOut,
+			() => put?.clear(),
 		])
 			try {
 				stage();
@@ -279,6 +396,7 @@ const createFrameyRoom = function ({
 			around?.removeEventListener("pagehide", hide);
 			spotted = around = null;
 			run("redraw");
+			steam.setTimeout(clearLast, REDRAWN);
 		},
 		/* Only the plugin's changes to Steam's pages. The rest of it stays. */
 		undo() {

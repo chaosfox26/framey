@@ -164,9 +164,8 @@ class RefusingPage(H.Page):
     async def send(self, obj):
         if obj["params"].get("expression", "").startswith("(function(__fyt){"):
             self.sent.append(obj)
-            error = {"text": "Uncaught", "exception": {"description": "SyntaxError: fixture"}}
             self.q.put_nowait(
-                json.dumps({"id": obj["id"], "result": {"result": {}, "exceptionDetails": error}})
+                json.dumps({"id": obj["id"], "result": H.refusal("SyntaxError: fixture")})
             )
             return
         await super().send(obj)
@@ -239,7 +238,7 @@ class PanelScriptTests(unittest.IsolatedAsyncioTestCase):
             error.SEVERAL % "Night Clock, Lamp and 2 more",
             error.STILL,
             error.NO_ANSWER,
-            "Night Clock is removed, and Steam's error is gone.",
+            "Night Clock was removed.",
             "Night Clock is off, but Steam's error is still there.",
             "Night Clock is off. Press Refresh in Steam to see whether that helped.",
         ):

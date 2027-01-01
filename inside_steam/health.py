@@ -30,6 +30,8 @@ class Times:
     """Seconds. The reasons for each are in the design, part 4."""
 
     ask: float = 30
+    young: float = 60  # So long after a plugin was let in, when most of them do their first work,
+    ask_young: float = 3  # it asks more often. Nobody else is asked at rest.
     answer: float = 5
     patient: float = 15  # The answer's limit while Steam wakes or loads,
     quiet: float = 60  # which is this long.
@@ -138,10 +140,11 @@ class Watcher:
         self._pulse = "%s?.service===%s?%s.pulse():0" % (HOST, service, HOST)
         self._soon, self._turn = asyncio.Event(), None
         self._patient_until = self.clock.now() + self.times.quiet - page_age
-        self._stay_until = 0
+        self._stay_until = self._young_until = 0
 
     def soon(self):
-        """Ask now: a plugin is being turned on."""
+        """Ask now, and often for a while: a plugin is being turned on."""
+        self._young_until = self.clock.now() + self.times.young
         self._soon.set()
 
     def keep_watch(self):
@@ -161,7 +164,8 @@ class Watcher:
                 self._soon.clear()
                 if not await self._ask():
                     return "gone"
-                wait = self.times.ask
+                young = self.clock.now() < self._young_until
+                wait = min(self.times.ask, self.times.ask_young) if young else self.times.ask
                 if self._empty():
                     if not self.staying():
                         return "emptied"

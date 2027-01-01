@@ -1,10 +1,12 @@
 """Puts a chosen version in place, and brings the old one back when that fails."""
 
 import asyncio
+import contextlib
 import inspect
 import shutil
 import tempfile
 
+import fy_hold
 from fy_update_base import (
     SHA,
     STAGES,
@@ -22,7 +24,7 @@ from fy_update_base import (
     safe,
     write_records,
 )
-from fy_update_keep import KeptCopy
+from fy_update_keep import KeptCopy, settings_along, settings_reset, standing_still
 from fy_update_words import (
     BAD_TAG,
     BECOMES_PROTECTED,
@@ -64,11 +66,12 @@ class Installer:
         if sha == self.ctx.sha(pid):
             return {"current": True}
         have = m.get("version", "")
-        r = await self.record.pushed(
-            self.replace(
-                job, pid, m, dest, g, sha, kind="commit", confirm=parse_version(have) is None
+        with fy_hold.updating(pid):
+            r = await self.record.pushed(
+                self.replace(
+                    job, pid, m, dest, g, sha, kind="commit", confirm=parse_version(have) is None
+                )
             )
-        )
         if "confirm" in r:
             if parse_version(r["version"]) is None:
                 raise UpdateError("not_comparable", NOT_COMPARABLE % have)
@@ -283,16 +286,22 @@ class Installer:
         try:
             try:
                 kept.set_aside()
-                await asyncio.to_thread(host.stage_swap, pid, fill, dest, True)
+                async with standing_still(host, pid):
+                    await asyncio.to_thread(host.stage_swap, pid, fill, dest, True)
             except Exception as e:
                 err = as_update_error(e, where[0])
-                if (host.manifest(d) or {}).get("version") == m.get("version"):
+                stayed = (host.manifest(d) or {}).get("version") == m.get("version")
+                if stayed and "othing was changed" not in err.message:  # Some say so themselves.
                     err.message += UNCHANGED
                 await job.emit(where[0], "fail", err.message)
                 raise err
             await job.emit("swap", "ok")
             try:
-                await self.ctx.run(job, "reload", self.reload, pid, reset)
+                # Whoever wants to begin without settings gets none from before either.
+                async with contextlib.nullcontext() if reset else settings_along(host, pid):
+                    await self.ctx.run(job, "reload", self.reload, pid, reset)
+                if reset:
+                    settings_reset(host, pid)
             except UpdateError as err:
                 back = False
                 try:

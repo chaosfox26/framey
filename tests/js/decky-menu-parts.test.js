@@ -117,7 +117,76 @@ withFramey("a handler that is never called is listed, and the menu opens all the
 		`h(DFL.Menu,{label:"Do"},h(DFL.MenuItem,{onMoveRight(){},onSecondaryButton(){}},"One"))`,
 	);
 	assert.deepEqual(items(e), ["One", "Cancel"]);
-	assert.deepEqual(e.host.status().unsupported, ["menus.MenuItem.onMoveRight", "menus.MenuItem.onSecondaryButton"]);
+	assert.deepEqual(e.host.status().unsupported, ["menus.MenuItem.onMoveRight"]);
+});
+
+/* A page of bookmarks as a web browser's plugin shows it: a folder that can be deleted, a line with four actions, and one
+   without any. */
+const BOOKMARKS = `h(DFL.Menu,{label:"Bookmarks",onCancel:()=>say("cancelled"),onOptionsButton:()=>say("menu Y"),
+	onOptionsActionDescription:"New folder"},
+	h(DFL.MenuGroup,{label:"News",onSecondaryButton:()=>say("folder X"),onSecondaryActionDescription:"Delete folder"},
+		h(DFL.MenuItem,{onClick:()=>say("open"),onOKActionDescription:"Open here",onSecondaryButton:e=>say("X",e.detail.button),
+			onSecondaryActionDescription:"Delete",onOptionsButton:()=>{say("Y");window.menu.Hide()},
+			onOptionsActionDescription:"Open in a new tab"},"Paper"),
+		h(DFL.MenuItem,{onClick:()=>say("plain")},"Plain")))`;
+const words = e => e.page.frameyButtons.named(e.page.activeElement).map(each => each.number + " " + each.label);
+const byWords = (e, text) => e.all("[role=menuitem]").find(item => item.textContent === text);
+
+withFramey("a line of a menu hears X and Y, says their names, and the menu stays until the plugin closes it", async (t, create) => {
+	const e = await open(t, create, BOOKMARKS);
+	byWords(e, "Paper").focus();
+	assert.deepEqual(words(e), ["1 Open here", "3 Delete", "4 Open in a new tab"]);
+	assert.equal(e.press(e.page.activeElement, "x").defaultPrevented, true);
+	assert.deepEqual(log(e), ["X 3"]);
+	assert.ok(e.find("[role=menu]"));
+	e.press(e.page.activeElement, "y");
+	assert.deepEqual(log(e), ["X 3", "Y"]);
+	assert.equal(e.find("[role=menu]"), null);
+	quiet(e);
+});
+
+withFramey("a line without X does not delete the folder it is in; the folder's own line does", async (t, create) => {
+	const e = await open(t, create, BOOKMARKS);
+	byWords(e, "Plain").focus();
+	assert.deepEqual(words(e), ["4 New folder"], "the menu's own button holds for all its lines");
+	e.press(e.page.activeElement, "x");
+	assert.deepEqual(log(e), []);
+	byWords(e, "News").focus();
+	assert.deepEqual(words(e), ["3 Delete folder", "4 New folder"]);
+	e.press(e.page.activeElement, "x");
+	assert.deepEqual(log(e), ["folder X"]);
+	e.click(byWords(e, "News"));
+	assert.equal(e.page.activeElement.textContent, "Paper", "a press leads into the folder");
+	quiet(e);
+});
+
+withFramey("for the pointer the same actions stand by name under the line", async (t, create) => {
+	const e = await open(t, create, BOOKMARKS);
+	const more = e.all(".fy-decky-menu-more");
+	assert.deepEqual(more.map(each => each.getAttribute("aria-label")), ["More actions: News", "More actions: Paper"]);
+	assert.deepEqual(items(e), ["News", "Paper", "Plain", "Cancel"], "folded at first");
+	e.click(more[1]);
+	assert.deepEqual(items(e), ["News", "Paper", "Delete", "Open in a new tab", "Plain", "Cancel"]);
+	assert.equal(more[1].getAttribute("aria-expanded"), "true");
+	e.click(byWords(e, "Delete"));
+	assert.deepEqual(log(e), ["X 3"]);
+	assert.deepEqual(items(e), ["News", "Paper", "Plain", "Cancel"]);
+	assert.equal(e.page.activeElement.textContent, "Paper");
+	quiet(e);
+});
+
+withFramey("a line that is off offers nothing, and B only closes the menu", async (t, create) => {
+	const e = await open(
+		t,
+		create,
+		`h(DFL.Menu,{label:"Do",onCancel:()=>say("cancelled")},h(DFL.MenuItem,{},"One"),
+			h(DFL.MenuItem,{disabled:true,onSecondaryButton:()=>say("never"),onSecondaryActionDescription:"Delete"},"Off"))`,
+	);
+	assert.equal(e.find(".fy-decky-menu-more"), null);
+	assert.deepEqual(words(e), []);
+	e.press(e.page.activeElement, "Escape");
+	assert.deepEqual(log(e), ["cancelled"]);
+	quiet(e);
 });
 
 withFramey("a part that draws no menu is refused, and leaves nothing open", async (t, create) => {

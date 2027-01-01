@@ -22,7 +22,7 @@ def row(plugin, at=0):
         "description": plugin["story"],
         "tags": plugin["tags"],
         "category": "tools",
-        "updated": at,
+        "updated": "2026-01-%02d" % at if at else "",  # Text, as the checked lists give it.
     }
 
 

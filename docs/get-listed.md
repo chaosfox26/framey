@@ -90,7 +90,7 @@ If you think we got it wrong, tell us. We have been wrong before.
 2. Put the changed files on GitHub, the same way as the first time: **Add file > Upload files**. Files of the same name are replaced.
 3. Write in your request "1.1.0 is out", and what is new, in a sentence or two. This works also when the request is closed.
 
-We read only what changed. Until then, people who got your plugin from the Store keep the version they have. Framey keeps a copy of it when they update, so they can go back.
+We read only what changed. Until then, people who got your plugin from the Store keep the version they have. Framey keeps a copy of it when they update, so they can go back, and the list keeps your older versions for whoever needs one.
 
 **Does your new version mend something serious?** Say so in the first line, and we look at it first. If a listed version does harm, tell us: we can take it out of the list without waiting for a new one. Whoever has it already keeps it until they remove it.
 

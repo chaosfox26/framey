@@ -331,24 +331,6 @@
 			return k.pages(heading, n);
 		};
 		box.onkeydown = ev => {
-			const d =
-				ev.key === "ArrowDown" || ev.key === "ArrowRight" ? 1 : ev.key === "ArrowUp" || ev.key === "ArrowLeft" ? -1 : 0;
-			if (d) {
-				if (
-					ev.target.closest(
-						"input,textarea,select,[contenteditable=''],[contenteditable='true'],[role='slider'],[role='listbox'],[role='combobox']",
-					)
-				)
-					return;
-				const all = [...box.querySelectorAll("[tabindex]")].filter(
-					e => e.tabIndex >= 0 && e.getAttribute("aria-disabled") !== "true",
-				);
-				const i = all.indexOf(ev.target);
-				if (i < 0 || !all[i + d]) return;
-				ev.preventDefault();
-				all[i + d].focus();
-				return;
-			}
 			const b = ev.key === "Escape" && box.querySelector("[data-fy-esc]");
 			if (!b || b.getAttribute("aria-disabled") === "true") return;
 			ev.preventDefault();

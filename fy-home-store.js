@@ -5,7 +5,7 @@
 	const framey = __FY;
 	const core = framey && framey._k && framey._k(typeof __fyt === "string" ? __fyt : "");
 	if (!core || !core.homeKit) return;
-	const { PER_PAGE, brief, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
+	const { PER_PAGE, add, brief, call, failure, fit, list, node, obj, plain, text } = core.homeKit;
 	const T = core.word;
 	core.homePages = core.homePages || {};
 	/* The later screen that tells how an earlier request ended, so that request does not tell it as well. It is kept here,
@@ -13,15 +13,16 @@
 	let teller = null;
 	core.homePages.store = ui => {
 		/* Without fy-store-data.js there are no words about its upkeep, and the rest of the page works. */
-		const { facts = {} } = core.storeData || {};
+		const { facts = {}, orders } = core.storeData || {};
 		const {
 			about,
 			act,
 			alive,
+			button,
 			card,
 			foot,
-			forget,
 			iconButton,
+			forget,
 			keepFocus,
 			landing,
 			loading,
@@ -40,10 +41,14 @@
 			tell,
 			top,
 			unavailable,
+			wait,
 			working,
 		} = ui;
 		const rights = core.homeRights && core.homeRights(ui);
-		const ask = extra => ({ source: "stable", offset: 0, limit: 100, sort: "name", ...extra });
+		/* The larger Store and this page follow the same choice. */
+		const kept = () => (orders ? orders.kept("framey") : "");
+		const sorted = value => (orders ? orders.asks(value) : { sort: "name" });
+		const ask = (extra, order = kept()) => ({ source: "stable", offset: 0, limit: 100, ...sorted(order), ...extra });
 		let store = null;
 		/* The first page keeps its last row for Decky's list, so it holds one plugin less. Ours always stand first. */
 		const FIRST = PER_PAGE - 1,
@@ -74,6 +79,12 @@
 				const words = text(typed, 80);
 				details(store.rows[place], place, words ? searched(words) : () => shop(pageWith(place)), message);
 			});
+		};
+		/* A card in a list that stands by day says that day, in the place of its maker. */
+		const inList = (x, order) => {
+			const item = offer(x);
+			const why = orders && orders.why(order, x);
+			return why ? { ...item, above: [why, item.above].filter(Boolean).join(" · "), maker: "" } : item;
 		};
 		const offer = x => {
 			const sure = fit(x, false),
@@ -110,7 +121,9 @@
 				rows(
 					...store.rows
 						.slice(startOf(page), startOf(page + 1))
-						.map((x, i) => row(offer(x), startOf(page) + i, () => details(x, startOf(page) + i, () => shop(page)))),
+						.map((x, i) =>
+							row(inList(x, kept()), startOf(page) + i, () => details(x, startOf(page) + i, () => shop(page))),
+						),
 					page === 0 && decky(),
 				),
 				foot(
@@ -140,8 +153,45 @@
 			return { rows: store.rows.filter(x => words.every(w => has(x).includes(w))), close: false };
 		};
 		/* The way back to these finds. It carries the words, so that a removal can come back to them too. */
-		const searched = typed => Object.assign(() => search(typed), { typed });
-		const search = word => {
+		const searched = (typed, order) => Object.assign(() => search(typed, order), { typed });
+		/* Every order on one page, one press each. While something is searched, the best match stands first, and another
+		   order holds until nothing is searched any more. Otherwise the choice is the list's own, and is remembered. */
+		const sorting = (typed, now, message) => {
+			const back = searched(typed, now),
+				searching = !!typed.trim(),
+				chosen = searching ? now : kept() || "name";
+			const use = value => {
+				if (value === chosen || !value) return search(typed, value);
+				wait(
+					call("catalog_list", ask({}, value)),
+					reply => {
+						const rows = list(reply.rows);
+						if (searching) store.places = new Map(rows.map((x, at) => [x.id, at]));
+						else {
+							orders.keep("framey", value);
+							Object.assign(store, { rows: rows.filter(x => typeof x.id === "string"), find: null });
+						}
+						search(typed, searching ? value : "");
+					},
+					wrong => sorting(typed, now, wrong),
+					T("ht.not_sorted"),
+				);
+			};
+			const choices = orders.choices({ usual: searching && T("ht.best_match") });
+			const grid = add(
+				node("fyh-options"),
+				...choices.map(([value, name]) => {
+					const e = button("fyh-half", name, () => use(value), node("", name));
+					e.setAttribute("aria-pressed", String(value === chosen));
+					if (value === chosen) e.append(add(node("fyh-good"), core.tools.icon("good", 2.8)));
+					if (!value) e.style.gridColumn = "1/-1";
+					return e;
+				}),
+			);
+			grid.style.flex = "none";
+			show([top(back, T("ht.sort")), grid, foot(said(message, "bad"))], back);
+		};
+		const search = (word, order = "") => {
 			const back = () => shop();
 			const field = document.createElement("input");
 			field.className = "fyh-field";
@@ -153,7 +203,12 @@
 			const results = node("fyh-rows"),
 				more = node("fyh-foot");
 			const fill = (page = 0) => {
-				const { rows: hits, close } = seek(field.value),
+				const words = field.value.trim().toLowerCase();
+				if (!words) order = "";
+				const { rows: found, close } = seek(field.value),
+					/* One that is called so stands before one that only speaks of it. */
+					place = x => (order ? (store.places.get(x.id) ?? 1e9) : !x.name?.toLowerCase().includes(words)),
+					hits = words ? [...found].sort((a, b) => place(a) - place(b)) : found,
 					/* The line above the finds takes the room of one. */
 					size = close ? PER_PAGE - 1 : PER_PAGE,
 					count = Math.ceil(hits.length / size),
@@ -163,18 +218,25 @@
 					/* In line with the tiles below it. */
 					maybe.style.margin = "14px 14px 10px";
 				}
-				const found = hits.length
+				const shown = hits.length
 					? hits
 							.slice(page * size, page * size + size)
-							.map((x, i) => row(offer(x), i, () => details(x, i, searched(field.value))))
+							.map((x, i) =>
+								row(inList(x, words ? order : kept()), i, () => details(x, i, searched(field.value, order))),
+							)
 					: [node("fyh-none", T("ht.nothing_matches"))];
 				keepFocus(() => {
-					results.replaceChildren(...[maybe, ...found].filter(Boolean));
-					more.replaceChildren(...[filters(), pager(page, count, fill)].filter(Boolean));
+					results.replaceChildren(...[maybe, ...shown].filter(Boolean));
+					if (sort) sort.hidden = store.rows.length < 2;
+					const under = quiet => more.replaceChildren(...[filters(), pager(page, count, fill, quiet)].filter(Boolean));
+					under();
+					/* In a language with longer words the arrow needs the room of the page count. */
+					if (more.scrollWidth > more.clientWidth) under(true);
 				});
 			};
 			field.addEventListener("input", () => fill());
-			show([top(back, field), results, more], back);
+			const sort = orders && iconButton("sort", T("ht.sort"), () => sorting(field.value, order));
+			show([top(back, field, sort), results, more], back);
 			fill();
 			field.focus({ preventScroll: true });
 			/* Fetched once, and read in before the first letter comes. */
@@ -222,7 +284,13 @@
 				whole = [story, facts.closedMeans && facts.closedMeans(x)].filter(Boolean).join("\n\n");
 			show(
 				[
-					top(back, T("h.store")),
+					top(
+						back,
+						T("h.store"),
+						x.version &&
+							ui.pages.plugins &&
+							iconButton("layers", T("vs.versions"), () => ui.pages.plugins.versions(x, again, { source: "stable" })),
+					),
 					about(
 						item,
 						index,
@@ -334,7 +402,7 @@
 		const listed = x => () =>
 			call("catalog_install", { source: "stable", id: x.id, identity: x.identity, confirm: true });
 		/* "request" asks the service for the install, so a plugin from a file takes the same way as one from the Store. */
-		const install = (x, index, back, request = listed(x)) => {
+		const install = (x, index, back, request = listed(x), answered = () => false) => {
 			const item = offer(x);
 			if (teller && teller.told) teller = null;
 			const screen = working(T("h.store"), item, index, x.installed ? T("ht.updating") : T("ht.installing"), () =>
@@ -352,7 +420,7 @@
 						? () => openStore(0, "", true)
 						: code === "changed"
 							? back
-							: () => install(x, index, back, request),
+							: () => install(x, index, back, request, answered),
 					x,
 					text(code, 60) || "unconfirmed_install",
 				);
@@ -376,6 +444,7 @@
 						wrong,
 					);
 				}
+				if (answered(reply)) return;
 				if (reply.code === "cancelled") return openStore(0, T("ht.cancelled"));
 				/* It is not installed again without being asked. */
 				if (reply.code === "removed") return openStore(0, wrong, false, x.id);

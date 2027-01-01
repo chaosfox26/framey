@@ -8,6 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fy_panel as panel
+import fy_panel_window
 import fy_platform
 
 
@@ -128,6 +129,10 @@ class FakeBrowser:
     async def close(self):
         self.closed = True
         return await self.operation("close")
+
+    async def leave(self):
+        self.closed = True
+        return await self.operation("leave")
 
 
 class FakeHost:
@@ -698,7 +703,7 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
 
         controller = panel.Controller(self.host, native_factory=self.native_factory, browser_factory=self.browser_factory, native_runner=gated_runner)
         self.addAsyncCleanup(controller.close)
-        with mock.patch.object(panel, "NATIVE_TIMEOUT", 0.01):
+        with mock.patch.object(fy_panel_window, "NATIVE_TIMEOUT", 0.01):
             request = asyncio.create_task(controller.request("dashboard"))
             await asyncio.wait_for(entered.wait(), 1)
             failed = await asyncio.wait_for(request, 1)
@@ -901,7 +906,8 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
             await self.until(lambda: native.closed)
             checks = len(self.calls("native", "own_visible"))
             self.assertGreaterEqual(checks, 2)
-            self.assertLessEqual(checks, 6)
+            # And SteamVR is asked whether the window may be closed now.
+            self.assertLessEqual(checks, 6 + fy_panel_window.LOOKS)
             self.assertNotIn("private-user", str(result))
             self.assertNotIn("token=secret", str(result))
 
@@ -922,7 +928,8 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
             await self.until(lambda: native.closed)
             checks = len(self.calls("native", "own_visible")) - before
             self.assertGreaterEqual(checks, 2)
-            self.assertLessEqual(checks, 6)
+            # And SteamVR is asked whether the window may be closed now.
+            self.assertLessEqual(checks, 6 + fy_panel_window.LOOKS)
 
     async def test_delayed_visibility_match_keeps_native_panel_without_fallback(self):
         with mock.patch.object(panel, "POLL_INTERVAL", 60), mock.patch.object(panel, "VISIBILITY_INTERVAL", 0.001):
@@ -946,7 +953,7 @@ class PanelControllerTests(unittest.IsolatedAsyncioTestCase):
             return fn(*args)
 
         with mock.patch.object(panel, "POLL_INTERVAL", 60), mock.patch.object(panel, "VISIBILITY_INTERVAL", 0.001):
-            self.controller._runner = slow_runner
+            self.controller._window.runner = slow_runner
             await self.controller.request("floating")
             native = self.natives[0]
             native.ignore_show = True

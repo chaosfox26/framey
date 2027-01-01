@@ -17,6 +17,8 @@ CARD = "fy-rescue.js"
 PAGE = "vrOverlayKey=valve.steam.gamepadui.main"
 REDRAW = 5
 PATIENCE = 90
+# Before a version is replaced: so many looks at its file, so many seconds apart.
+LOOKS, BETWEEN = 3, 1
 SAYS = re.compile(r'\bT\(\s*"([^"]+)"')
 BUTTONS = {
     "loader_update": ("loader_update", {"repair": True, "confirm": True}),
@@ -25,7 +27,7 @@ BUTTONS = {
     "start_plain": ("start_plain", True),
 }
 # These answer an error of Steam's. fy_steam_error knows which plugin it named; the page never says it.
-ABOUT_STEAM = {"steam_again", "suspect_off", "suspect_remove", "suspect_update"}
+ABOUT_STEAM = {"steam_again", "suspect_off", "suspect_remove", "suspect_update", "suspect_search"}
 # Done and Later: they put the card away in every window. They change nothing else, so they wait for nothing.
 AWAY = {"card_done", "card_later"}
 # Only a Framey that runs has plugins to do without. The card can turn them off, never on.
@@ -242,8 +244,113 @@ async def put_away(host, method):
         host.log("repair card:", str(e) or type(e).__name__)
 
 
+async def damaged(path, no_script, looks=1):
+    """Is this file missing, or no script? Every look must say so, and find the same. no_script(text) asks the page.
+    Raises when nobody can tell: the disk or the page does not answer, or something is changing the file."""
+    seen = set()
+    for look in range(looks):
+        await asyncio.sleep(BETWEEN if look else 0)
+        try:
+            data = await asyncio.to_thread(path.read_bytes)
+            text = data.decode()
+        except UnicodeDecodeError:
+            text = ""
+        except FileNotFoundError:
+            if not path.parent.is_dir():
+                raise  # Framey's whole folder is on its way to another place.
+            data, text = b"", ""
+        if text.strip() and not await no_script(text):
+            return False
+        seen.add(hashlib.sha256(data).digest())
+    if len(seen) > 1:
+        raise OSError(path.name + " is being changed")
+    return True
+
+
+async def go_back(host, first, no_script):
+    """The file that Framey's whole window needs seems lost. As at a start with a damaged module, the copy from before
+    takes its place by itself, if it works. A person's own working copy is never replaced.
+
+    "back": Framey starts again. "whole": nothing is wrong with the file. "damaged": the card has to say so.
+    The newer copy is deleted on the way, so the file is looked at right before, and again after each wait."""
+    here, end = host.ROOT / first, host.mono() + PATIENCE
+    if not await damaged(here, no_script, LOOKS):
+        return "whole"
+    if host.own_work(host.ROOT.resolve()) or not host.kept_works() or "repairing" in host.NOTED:
+        return "damaged"
+    if await damaged(host.sib(".bak") / first, no_script):
+        host.log("the previous version is damaged too")
+        return "damaged"
+    host.NOTED.add("repairing")
+    try:
+        notes = farewell(host)
+        # Not asked while others work: Framey would wait for them, and they may bring a whole file meanwhile.
+        while True:
+            if not await damaged(here, no_script):
+                return "whole"
+            busy = any(it and it.locked() for it in (host.LOCK, host.UPDATING))
+            if not busy or host.mono() >= end:
+                break
+            await asyncio.sleep(0.5)
+        host.log("Framey's window is damaged, so Framey goes back to its previous version")
+        reply = await rolled(host)
+        if not reply.get("restart"):
+            host.log("the previous version could not be put back:", outcome(reply))
+            return "damaged"
+        for note in notes:
+            tried(host, note)
+        try:
+            await host.before_restart()
+            host.restart()
+        except Exception as e:
+            host.RESTART_AT = None
+            host.log("the previous version is back, but Framey could not restart:", repr(e))
+        return "back"
+    finally:
+        host.NOTED.discard("repairing")
+
+
+async def rolled(host):
+    try:
+        return await ask_framey(host, "loader_roll")
+    except Exception as e:
+        return {"error": str(e) or type(e).__name__}
+
+
+def farewell(host):
+    """What the person is to find when the older Framey runs, which knows nothing of all this. Made ready before, while
+    this version's own words are still there."""
+
+    def page():
+        minute, kept = host.use("fy_first_minute"), host.read(host.sib(".bak") / ".version", 64)
+        files = minute.before_page(host, kept)
+        return lambda: minute.leave_page(host, minute.BEFORE, files)
+
+    notes = tried(host, page), tried(host, lambda: host.upd().record.not_again)
+    return [note for note in notes if note]
+
+
+def tried(host, step):
+    """Any part may be missing here, and going back matters more than speaking of it."""
+    try:
+        return step()
+    except Exception as e:
+        host.log("nothing is said about going back:", str(e) or type(e).__name__)
+
+
+async def carry_out(host, method):
+    """Do what a button says. Other work is waited for, not reported as busy."""
+    end = host.mono() + PATIENCE
+    while (reply := await ask_framey(host, method)) == host.BUSY and host.mono() < end:
+        await asyncio.sleep(0.5)
+    if reply.get("restart"):
+        await host.before_restart()
+        host.restart()
+    return reply
+
+
 async def answer(host, call):
-    """A button was pressed while Framey runs. Other work is waited for, not reported as busy."""
+    """A button was pressed while Framey runs."""
     shown = host.CARD or host.DOUBT  # The key ends with its card.
     method = allowed(call, host.CARD_TOKEN, running=True) if shown else None
     if method in AWAY:
@@ -252,13 +359,10 @@ async def answer(host, call):
         return
     host.NOTED.add("repairing")
     try:
-        end = host.mono() + PATIENCE
-        while (reply := await ask_framey(host, method)) == host.BUSY and host.mono() < end:
-            await asyncio.sleep(0.5)
+        reply = await carry_out(host, method)
         if reply.get("restart"):
-            await host.before_restart()
-            host.restart()
-        elif said := reply.get("said", outcome(reply)):
+            return
+        if said := reply.get("said", outcome(reply)):
             await host.draw_card(status=said)
     except Exception as e:
         host.RESTART_AT = None  # Framey goes on, so other presses may change things again.

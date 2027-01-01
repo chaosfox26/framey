@@ -121,7 +121,7 @@ class LoadValidation(TmpCase):
     def test_defaults_shape(self):
         d = fs.defaults()
         self.assertEqual(d["v"], 1)
-        self.assertEqual(d["modules"], {"order": [], "pinned": [], "sort": "custom", "hidden": [], "names": {}, "quiet": [], "frozen": {}, "state": {}})
+        self.assertEqual(d["modules"], {"order": [], "pinned": [], "sort": "custom", "hidden": [], "names": {}, "quiet": [], "by_hand": [], "frozen": {}, "state": {}})
         self.assertEqual(d["prefs"]["workers_max"], 3)
         self.assertEqual(d["prefs"]["channel"], "stable")
         self.assertIs(d["prefs"]["safe"], False)

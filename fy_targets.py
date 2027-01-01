@@ -166,6 +166,9 @@ class Targets:
         try:
             if not self.host.attached(target):
                 return
+            page = getattr(self.host, "LIVE", {}).get(target)
+            if getattr(page, "untold", bool)():
+                return  # The page has not answered yet. With its first answer it gets everything (fy_session.py).
             send = getattr(self.host, "send_main", None) or self.host.send
             await asyncio.wait_for(send(target, ";".join(expressions)), SEND_TIMEOUT)
         except Exception as e:
@@ -215,9 +218,16 @@ class Targets:
         async with self._sending:
             prune = self.reconcile_expr(target)
             if prune:
-                again = [k[0] for k in self.items if k[1] == target and k[2] == "js"]
+                off = self._off()
+                again = [
+                    k[0] for k in self.items if k[1] == target and k[2] == "js" and k[0] not in off
+                ]
                 items = self.replay(target) if self._starts(target, again) else []
                 await self._push(target, prune, *(expression for expression, _ in items))
+
+    def _off(self):
+        """Whoever was turned off a moment ago may not be taken out of here yet. Nothing of it goes into a page again."""
+        return set(self.host.settings().get("disabled") or ())
 
     def _starts(self, target, pids):
         """Say that code of these plugins goes into Steam's page. False if plugins are off by now."""
@@ -250,10 +260,11 @@ class Targets:
     def replay(self, target):
         if target not in self.names():
             return []
+        off = self._off()
         return [
             (add_expr(k[2], k[0], k[3], v[0], v[1], target), k[0])
             for k, v in self.items.items()
-            if k[1] == target
+            if k[1] == target and k[0] not in off
         ]
 
 

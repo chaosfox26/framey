@@ -73,7 +73,7 @@ async def start_plain(host, on):
     if (
         reopen
     ):  # Also from the card over a window that did not open: whoever pressed there wants Framey.
-        await reopen.wish(host)
+        await reopen.wish(host, reopen.own_page(host))
     return {**reply, "restart": True}
 
 

@@ -44,9 +44,11 @@ def latest(host, owner, repo, ref):
     return t
 
 
-def release(host, owner, repo):
+def release(host, owner, repo, tag=""):
+    """The newest release, or the one with this tag."""
     try:
-        j = json.loads(host.api("%s/%s/releases/latest" % (owner, repo)))
+        which = "tags/" + tag if tag else "latest"
+        j = json.loads(host.api("%s/%s/releases/%s" % (owner, repo, which)))
         tag = j["tag_name"]
         if not (isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", tag)):
             raise ValueError

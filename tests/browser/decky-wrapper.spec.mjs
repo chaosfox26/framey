@@ -63,6 +63,8 @@ print(frontend_bundle())`,
 			"fy-launcher.js",
 			"fy-optional.js",
 			"fy-api.js",
+			"fy-move.js",
+			"fy-notes.js",
 			"fy-ui.js",
 			"fy-pages.js",
 		]

@@ -63,9 +63,9 @@ class Calls(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({it[0] for it in self.did}, {"clock"})
         self.assertEqual(await self.ask(key, m="breaks"), {"error": "made up"})
 
-    async def test_of_frameys_own_calls_it_gets_four(self):
+    async def test_of_frameys_own_calls_it_gets_five(self):
         key = self.calls.open("clock")
-        for name in ("fetch", "open_url", "steam_notify", "files_choose"):
+        for name in ("fetch", "open_url", "steam_notify", "steam_open", "files_choose"):
             self.assertEqual(await self.ask(key, core=name, a={"pid": "lamp"}), {"ok": name})
             self.assertEqual(self.did.pop(), (name, {"pid": "clock", "id": "clock"}))
         for name in (

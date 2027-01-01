@@ -2,14 +2,21 @@
  * What is expected of each plugin in Decky's store: judged on 28 December 2026 by reading its newest package, which is
  * named here by the start of its hash. NOTHING HERE WAS RUN IN THE HEADSET, so no card may call it a test. Any other
  * package of the same plugin is simply not checked. "tried" is one that was not expected to work, but that opened, closed,
- * opened again and turned off in a sealed room that day, with a stand-in for Steam: its line says what was missing. "ok" should work today; digits and D are what Framey still lacks for it (see STEPS);
+ * opened again and turned off in a sealed room that day (those that Steam's translator runs: on 31 December), with a stand-in for Steam: its line says what was missing. "ok" should work today; digits and D are what Framey still lacks for it (see STEPS);
  * a letter is a plugin for something the Frame does not have (see ELSEWHERE), with 1 when the package check refuses it,
  * and 4 when it asks for administrator rights.
  * When Framey learns a step, add its digit to FRAMEY_DECKY_BUILT, and the cards follow.
  * Where those words are not exact, a line has its own, after "|", the most important first, and "later" means not ready
- * yet. Such a line changes only by hand.
+ * yet. Such a line changes only by hand. With a D behind it, "tried" and "later" wait for Framey's question as well;
+ * such a "later" is one that started in that room, without the whole trial.
  */
 const FRAMEY_DECKY_BUILT = "49";
+/* What a plugin gets from its room. D is Framey's question about Steam's windows. Set before this file in the bundle.
+   The service reads this table too, for the card of an installed plugin: judged() in decky_plugins.py. */
+const FRAMEY_DECKY_NEED_ROOMS = "567D";
+const frameyDeckyBuilt = step =>
+	FRAMEY_DECKY_BUILT.includes(step) ||
+	(FRAMEY_DECKY_NEED_ROOMS.includes(step) && typeof FRAMEY_DECKY_ROOMS !== "undefined" && FRAMEY_DECKY_ROOMS === true);
 const FRAMEY_DECKY_STEPS = {
 	9: "Needs administrator rights to do its job", // Its switch gives them.
 	0: "Needs a program this headset does not have",
@@ -44,7 +51,7 @@ const FRAMEY_DECKY_ELSEWHERE = {
 const FRAMEY_DECKY_KNOWN = new Map(
 	`
 47f97308170f 257 SteamGridDB
-99beaf1374af 26D CSS Loader
+99beaf1374af triedD CSS Loader | There was no theme to try it with
 90a3453ac027 567 ProtonDB Badges
 f2c62b90ca60 tried Animation Changer | Nobody knows yet whether the headset plays start-up films | Its films come from the internet, which that room did not have
 47614f53b8c5 a1 PowerTools
@@ -53,13 +60,13 @@ f07f7b74f31d ok Bluetooth
 272f6f3cd66c ok vibrantDeck
 1afa1a6f129c tried Storage Cleaner | Cannot read the details of your games yet
 fd5a090c2e2c later Audio Loader | Changes the sounds inside Steam's own pages, which Framey cannot do yet
-14015d5a652c 13 Decky-Framegen
+14015d5a652c tried Decky-Framegen | For PC games. Nobody has seen it in a game on this headset | It can replace a game's own files. If a game no longer starts, empty its launch options and let Steam check its files
 ec59fc8aceb4 13 Decky LSFG-VK
 9ce293ab4db2 2567 Game Theme Music
 f7ad2a0103c8 25 Junk-Store
 bd54a23b0b8e 267 HLTB for Deck
 cbbea485a2cf 2567 TabMaster
-7e077b933c23 1258 Wine Cellar
+7e077b933c23 tried Wine Cellar | Made for PC processors. The headset translates it, which costs some battery | Most of what it downloads is made for PCs, and may not run here
 344fce82cfb4 12456 AutoFlatpaks
 6dfe1f821b0c 257 CheatDeck
 d06db1056c38 125678 MagicPods
@@ -72,7 +79,7 @@ d53d0b406d27 27 PlayCount
 724def939c10 2567 PlayTime
 98dcb443e81b 12578 Emuchievements
 23c2a933a688 tried Deck Settings | Cannot see yet which game is running, or where your games are
-9450e54cbf28 18 Controller Tools
+9450e54cbf28 tried Controller Tools | Made for PC processors. The headset translates it, which costs some battery | No controller was there to try it with
 e43ad27e0ecb 2567 MoonDeck
 11b259ad234d ok Volume Mixer
 91c388d3c1b5 tried Battery Tracker | Reads a Steam Deck's battery file, which this headset does not have
@@ -91,19 +98,19 @@ b311d967ddf1 256 Decky Cloud Save
 647111578aa7 tried RadiYo! | Part of it stops when Framey's window closes
 baed8ba21589 ok BT Wake Control
 5f7decb4de48 tried KDE Connect | Needs a program this headset does not have: KDE Connect itself
-adec614a2686 12578 MicroSDeck
+adec614a2686 later MicroSDeck | Made for PC processors. The headset translates it, which costs some battery | Changes Steam's own pages
 c35b09de4bba 25 Notebook
 b73c6b697b4f x1 XR Gaming
 b6c514d147cc tried Virtual Surround Sound | Cannot see yet which game is running
 2df6f8095acf a1 Decky-Undervolt
-ae9cf06bb59a 135 LetMeReShade
+ae9cf06bb59a tried LetMeReShade | For PC games. Nobody has seen it in one here, and you set the launch options yourself | It can replace a game's own files. If a game no longer starts, empty its launch options and let Steam check its files | Its button Patch shows an error here, but its files are in the game. Framey's guide says what to set
 20ceb9aa5327 56 AutoSuspend
 7bd8765ca576 ok Decky Terminal
 3f56a3f56034 ok Music Control
 335285d75df6 later Decky Sunshine | Nobody knows yet whether it can send this headset's picture. It might show the room around you | Needs administrator rights to do its job
-7dc2ecdcd05a 128 DeckyFileServer
+7dc2ecdcd05a tried DeckyFileServer | Made for PC processors. The headset translates it, which costs some battery | Nobody has opened its web page from another device yet
 321426191c12 g4 steamdeck-input-disabler
-27e47379c280 128 Syncthing
+27e47379c280 tried Syncthing | Works only together with Syncthing, which has to be on this headset first | Made for PC processors. The headset translates it, which costs some battery
 d6cbedcd6443 2356 DeckSP
 8e065d37b5c9 later Better Keyboard | Changes Steam's own keyboard | Works without administrator rights, too
 8b1ee429aece ok Speed Test
@@ -132,7 +139,7 @@ d0eba28f4b09 25678 Game Sync
 17d4166a9e98 2567 AlarMe
 248294b5d6b9 tried SuggestMe | Is not told yet when a game starts or ends
 5e61f20d53e2 56 ScreenSaver
-e271ccb55eb2 1268 Decky Localsend
+e271ccb55eb2 tried Decky Localsend | Made for PC processors. The headset translates it, which costs some battery | Nobody has sent a file to another device with it yet
 fb573890f5f8 12489 Reroll
 e37d613ffab3 18 Decky-SpoofDPI
 2d431a89826e tried DeckySpy | Is not told yet when the headset wakes up
@@ -160,7 +167,7 @@ fae2aa350e6f tried Audio Output Switcher | Cannot see the headset's sound output
 6e4cca8931d8 67 Deckamine
 4df068dc0b47 tried MuteOnSleep | Cannot see the headset going to sleep, so nothing would be muted | Its switch would show on all the same
 1f0a62bf005c 49 SSH Switch
-7c01464c55d8 457D VARTA
+7c01464c55d8 laterD VARTA | Its marks on the tiles of your games do not show yet
 0198bdc752ff 49 IPv6 Enabler Plugin
 02a08172c878 49 DeckyClocker
 6c4783ad7696 18 Pixel Buddy
@@ -173,6 +180,44 @@ fae2aa350e6f tried Audio Output Switcher | Cannot see the headset's sound output
 			return [hash, { needs, own }];
 		}),
 );
+/*
+ * What stays so whatever Framey learns, by the same start of the hash: whom a plugin tells about the person's games or
+ * account, and what it cannot do here. Read in its code, all of it on 31 December 2026. The first is said on its card.
+ */
+const FRAMEY_DECKY_FACTS = new Map(
+	`
+99beaf1374af: Its themes stay in Steam's windows until Steam restarts, also after you turn it off | Themes are made for a Steam Deck. Some may look wrong here
+47f97308170f: It asks steamgriddb.com about the games you choose pictures for
+90a3453ac027: It sends the numbers of your games to protondb.com and protondb.schelstraete.org
+9ce293ab4db2: It looks for music by the names of your games, on YouTube or a site that shows its videos
+f7ad2a0103c8: It asks gamesdb.gog.com and umu.openwinecomponents.org about your games from other stores
+bd54a23b0b8e: It sends the names of your games to howlongtobeat.com
+1192864fddc5: It opens websites in Steam's own browser. Its maker warns that harmful sites could misuse that
+18e133b2e620: It tells isthereanydeal.com which games you look at in Steam's store
+d53d0b406d27: It asks steamcharts.com about the games you look at
+98dcb443e81b: It asks retroachievements.org about your games, with your name and key for that site
+23c2a933a688: It asks deckverified.games about your games, and sends a random number that stays the same
+00a45dd919ab: It tells Discord which game you play
+709746bfe2a7: With your own key for steamgriddb.com, it asks there for pictures by a game's name
+b6c514d147cc: It sends deckverified.games a random number that stays the same
+9c12b21fd02d: It looks in Steam's store for the names of your games that are not from Steam
+49309a02fa02: When you press a search, that website learns which game you play
+3def99993c41: It sends text from your screen to Google. Some settings send pictures of it to Google or ocr.space
+784c59e7e2a3: It sends the names of your games to howlongtobeat.com
+248294b5d6b9: It asks protondb.com about your games, and rawg.io if you give it a key for that
+7c01464c55d8: It tells its maker how you use it and when it fails. Framey brings its updates, not its own button | You can turn off in it that it tells how you use it, but not its error reports | It asks prystanok.com.ua about games you look at | Its marks, and its button to report a game, do not show in Steam's store here | Framey brings its updates. Its own button for that changes nothing here
+a9c36e78927f: Once you sign in, it asks activity.o3h3.com about your games that are not from Steam
+`
+		.trim()
+		.split("\n")
+		.map(line => [line.slice(0, 12), line.slice(14).split(" | ")]),
+);
+const FRAMEY_DECKY_STARTED = "It started in our test room. Nobody has tried it in the headset yet";
+const frameyDeckyStart = hash =>
+	String(hash || "")
+		.slice(0, 12)
+		.toLowerCase();
+const frameyDeckyFacts = hash => FRAMEY_DECKY_FACTS.get(frameyDeckyStart(hash)) || [];
 /* What a person must know about exactly this package, from Framey's own notes (compat/reviewed.json). "" for every other one. */
 function frameyDeckyNote(hash) {
 	const notes = typeof FRAMEY_DECKY_NOTES === "undefined" ? null : FRAMEY_DECKY_NOTES;
@@ -180,11 +225,7 @@ function frameyDeckyNote(hash) {
 }
 /* Whether this package asks for administrator rights, or undefined for one that nobody has read. */
 function frameyDeckyAsks(hash) {
-	const known = FRAMEY_DECKY_KNOWN.get(
-		String(hash || "")
-			.slice(0, 12)
-			.toLowerCase(),
-	);
+	const known = FRAMEY_DECKY_KNOWN.get(frameyDeckyStart(hash));
 	return known && (/[49]/.test(known.needs) || known.own.some(line => line.includes("administrator rights")));
 }
 /*
@@ -200,11 +241,7 @@ function frameyDeckyExpected(hash, name) {
 			.toLowerCase()
 			.replace(/\s+/g, " ");
 	if (listed && Object.hasOwn(held, plain)) return { status: "held", reasons: [held[plain]], refused: true, out: true };
-	const known = FRAMEY_DECKY_KNOWN.get(
-		String(hash || "")
-			.slice(0, 12)
-			.toLowerCase(),
-	);
+	const known = FRAMEY_DECKY_KNOWN.get(frameyDeckyStart(hash));
 	/* Empty, the list holds nobody back. Without one, nobody can tell. */
 	if (!known)
 		return listed
@@ -215,16 +252,29 @@ function frameyDeckyExpected(hash, name) {
 					basis: "Install stays off without it",
 					refused: true,
 				};
-	const { needs, own } = known;
+	const { own } = known,
+		ran = /^(tried|later)D$/.exec(known.needs),
+		needs = ran ? ran[1] : known.needs;
+	if (ran && !frameyDeckyBuilt("D"))
+		return {
+			status: "later",
+			reasons: [FRAMEY_DECKY_STEPS.D, ...own],
+			basis: FRAMEY_DECKY_STARTED,
+			refused: true,
+			out: false,
+		};
+	if (ran && needs === "later") return { status: needs, reasons: own, basis: FRAMEY_DECKY_STARTED, refused: false };
 	if (needs === "tried")
 		return { status: needs, reasons: own, basis: "Nobody has tried it in the headset yet", refused: false };
 	if (own.length) return { status: needs === "ok" ? "should" : needs, reasons: own, refused: false };
 	const order = "84109D76523",
-		missing = [...order].filter(step => needs.includes(step) && !FRAMEY_DECKY_BUILT.includes(step)),
+		missing = [...order].filter(step => needs.includes(step) && !frameyDeckyBuilt(step)),
 		refuses = missing.filter(step => FRAMEY_DECKY_REFUSED.includes(step)),
 		refused = refuses.length > 0,
 		elsewhere = needs !== "ok" && FRAMEY_DECKY_ELSEWHERE[needs[0]];
 	if (elsewhere) return { status: "never", reasons: [elsewhere], refused, out: true };
+	/* It only waited for its room. Now it has one, and nobody has seen yet what it does in there. */
+	if (!missing.length && [...FRAMEY_DECKY_NEED_ROOMS].some(step => needs.includes(step))) return null;
 	return {
 		status: missing.length ? "later" : "should",
 		reasons: missing.map(step => FRAMEY_DECKY_STEPS[step]),

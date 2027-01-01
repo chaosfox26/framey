@@ -573,23 +573,27 @@ t("a maintenance window save failure restores the confirmed slider value", async
   assert.ok(c.d.body.textContent.includes("Maintenance settings could not be saved"));
 });
 
-t("the worker limit is adjustable only when supported and rolls back a refused change", async () => {
+t("one plugin at a time is a switch, names no number, and goes back when it cannot be saved", async () => {
+  const at = c => c.box.querySelector('[role="switch"][aria-label="One plugin at a time"]');
   const c = boot({ state_get: stateOf({ workers_max: 3 }) });
-  c.R.prefs_set = () => ({ error: "Cannot save worker limit" });
   await c.open();
+  c.R.prefs_set = arg => ({ prefs: arg });
   c.go("Memory");
-  const slider = c.box.querySelector('[role="slider"][aria-label="Plugins running at once"]');
-  assert.ok(slider);
-  assert.equal(slider.getAttribute("aria-valuemin"), "1");
-  assert.equal(slider.getAttribute("aria-valuemax"), "3");
-  slider.dispatchEvent(new c.w.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-  slider.dispatchEvent(new c.w.KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+  assert.equal(at(c).getAttribute("aria-checked"), "false");
+  assert.doesNotMatch(c.box.textContent, /\d/);
+  at(c).click();
   await settle();
-  assert.deepEqual(c.last("prefs_set").arg, { workers_max: 2 });
-  assert.equal(slider.value, 3);
+  assert.deepEqual(c.last("prefs_set").arg, { workers_max: 1 });
+  at(c).click();
+  await settle();
+  assert.deepEqual(c.last("prefs_set").arg, { workers_max: 3 });
+  c.R.prefs_set = () => ({ error: "Cannot save this" });
+  at(c).click();
+  await settle();
+  assert.equal(at(c).getAttribute("aria-checked"), "false");
   const old = boot();
   await old.open();
-  assert.equal(old.box.querySelector('[role="slider"][aria-label="Plugins running at once"]'), null);
+  assert.equal(at(old), null);
 });
 
 t("a missing or malformed candidate never starts an unreviewed loader install", async () => {

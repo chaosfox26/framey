@@ -11,6 +11,9 @@
 	privateApi.listen("maint", ev => {
 		if (live && live.maint) live.maint(obj(ev).ids);
 	});
+	privateApi.listen("switched", () => {
+		if (live) live.again();
+	});
 	privateApi.listen("update_result", (ev, info) => {
 		const v = saved.fromReply(obj(ev));
 		/* When all went well, Framey's own window says so itself, also when it is built anew and comes back to the plugin's */
@@ -481,6 +484,9 @@
 			live = {
 				box,
 				idle: () => onHome || onResult,
+				again: () => {
+					if (k.alive() && onHome) draw();
+				},
 				show: showRes,
 				maint: ids => {
 					const have =

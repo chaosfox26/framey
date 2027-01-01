@@ -237,6 +237,52 @@ class WhatIsLetIn(Listed):
         )
 
 
+GAMES = "Made-up files for PC games."
+PARTS = [
+    ("part-%d.exe" % n, "https://games.example.com/%d" % n, sha(b"MZ part %d" % n))
+    for n in range(14)
+]
+
+
+def for_games(*rows, words=GAMES):
+    return {
+        **GOOD,
+        "for_games": [{"plugin": "Made up", "files": [row[2] for row in rows], "words": words}],
+    }
+
+
+class ForGames(Listed):
+    """Files that a plugin puts into a PC game's folder. The headset itself never starts them."""
+
+    def test_many_known_files_for_pc_games_come_in_together(self):
+        self.known.write_text(json.dumps(for_games(*PARTS)))
+        seen = self.look({"package.json": names(*PARTS)})
+        self.assertEqual(
+            (seen["why"], seen["words"]),
+            (
+                "",
+                [
+                    GAMES,
+                    "Framey fetches 14 files for PC games from games.example.com and checks them.",
+                ],
+            ),
+        )
+        self.assertEqual(
+            [(x["name"], x["host"], x["games"]) for x in seen["needs"][:1]],
+            [("part-0.exe", "games.example.com", True)],
+        )
+        self.assertEqual(len(seen["needs"]), 14)
+
+    def test_one_that_nobody_looked_at_keeps_them_all_out(self):
+        self.known.write_text(json.dumps(for_games(*PARTS[1:])))
+        self.assertEqual(self.look({"package.json": names(*PARTS)})["why"], programs.NOT_PROGRAMS)
+
+    def test_from_two_places_they_cannot_be_said_in_one_line(self):
+        rows = [*PARTS[1:], ("other.exe", "https://elsewhere.example.com/a", PARTS[0][2])]
+        self.known.write_text(json.dumps(for_games(*rows)))
+        self.assertEqual(self.look({"package.json": names(*rows)})["why"], programs.TOO_MUCH)
+
+
 class WhileFetchingIsOff(Listed):
     fetching = False
 
@@ -254,6 +300,14 @@ class WhileFetchingIsOff(Listed):
 
 
 class OurOwnList(unittest.TestCase):
+    def test_what_helps_when_a_pc_game_no_longer_starts_is_said_before_the_install(self):
+        """Both plugins are started by a game's launch options. Left there, Steam's check of the files does not help."""
+        known = json.loads(programs.LIST.read_text())
+        rows = [row for row in (*known["leave"], *known["for_games"]) if "PC game" in row["words"]]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertIn("empty its launch options and let Steam check its files", row["words"])
+
     def test_every_entry_is_complete(self):
         value = json.loads(programs.LIST.read_text())
         self.assertLess(programs.LIST.stat().st_size, programs.LIST_MAX)
@@ -368,6 +422,20 @@ class Fetched(Shop):
         self.assertEqual((await self.bring()).get("ok"), "decky-31")
         ran = subprocess.run([self.tool], capture_output=True, text=True, check=True)
         self.assertEqual(ran.stdout, "hello\n")
+
+    async def test_files_for_pc_games_are_fetched_by_their_fingerprint_and_never_may_run(self):
+        self.known.write_text(json.dumps(for_games(*PARTS)))
+        self.offer("1.0.0", {"package.json": names(*PARTS)})
+        self.answers.update({url: b"MZ part %d" % n for n, (_, url, _) in enumerate(PARTS)})
+        self.assertTrue((await self.bring()).get("ok"))
+        for n, (name, _, _) in enumerate(PARTS):
+            file = self.destination() / "vendor/decky/bin" / name
+            self.assertEqual(file.read_bytes(), b"MZ part %d" % n)
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode) & 0o111, 0)
+        self.answers[PARTS[3][1]] = b"MZ something else"
+        shutil.rmtree(self.destination())
+        self.assertEqual((await self.bring()).get("code"), "bad_program")
+        self.assertEqual(self.leftovers(), [])
 
     async def test_a_person_has_to_see_it_first(self):
         reply = await self.bring(programs=None)

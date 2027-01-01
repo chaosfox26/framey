@@ -77,6 +77,50 @@ Framey reads lists that are newer than itself:
 the list with the rules of the first released reader, and names spelling mistakes, which
 Framey itself passes over in silence.
 
+## Older versions
+
+`index.json` names one version of each plugin, the newest. Older ones stand in a file of their own,
+`versions/ID.json` beside the list. A field inside `index.json` was not possible: the first Framey
+with an online Store refuses a whole list with a field it does not know. Framey fetches this file
+only when somebody opens **Versions** of that plugin. No file means that there are no older ones.
+
+The version that `index.json` names stands there from the day it is listed, so the one before is safe
+when a new one comes. `python3 -B tools/list_upkeep.py --write` puts it in, and a test names whatever is
+missing. By hand, or without a connection, it is one line:
+
+```bash
+python3 -B tools/list_version.py keep sample
+```
+
+After that, `notes sample "What is new"` says what the listed version brings, and
+`withdraw sample 1.0.0 "Why"` stops an older one from being chosen. A made-up example:
+
+```json
+{
+  "schema": 1,
+  "id": "sample",
+  "repository": "https://github.com/example/framey-plugins",
+  "path": "sample",
+  "versions": [
+    {
+      "version": "1.0.0",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "updated": "2026-12-01",
+      "notes": "The first one.",
+      "framey": {"min": "1.0.2"}
+    }
+  ]
+}
+```
+
+- `id`, `repository` and `path` are those of the entry in `index.json`. Otherwise the file does not count.
+- Each version is checked as an entry is, with its own `platform`, `api`, `framey`, `artifact`,
+  `administrator` and `must_know`. It takes no limit from the newest one, so write each limit here too.
+- A version with a mistake is left out alone. At most 40 are read, and the file has at most 64 KB.
+- Newest first. The version that `index.json` names may stand here too, only for its `notes`.
+- **Somebody's own list** works the same: `versions/ID.json` beside the address of the list. Use the
+  tool with `--list FOLDER/index.json`, and `check` instead of `keep ID` to see what is missing.
+
 ## Recorded Steam Frame tests
 
 `frame-notes.json` holds what someone really saw when they ran a plugin on a Steam

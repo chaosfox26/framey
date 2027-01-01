@@ -22,6 +22,43 @@ const CARDS = {
 		buttons: 5,
 		press: "suspect_update",
 	},
+	looks: {
+		title: "Steam ran into an error",
+		text: "A plugin may be the cause. Framey cannot tell which one: {list}.",
+		steam: { name: "", search: true, done: "", over: false },
+		buttons: 4,
+		press: "suspect_search",
+	},
+	looking: {
+		title: "Looking for the plugin",
+		text: "Framey turns the plugins off one after another and looks each time. This card says when it is done.",
+		steam: { name: "", done: "", over: false, busy: true },
+		buttons: 1,
+		press: "card_later",
+	},
+	in_vain: {
+		title: "Steam ran into an error",
+		text: "{name} is {why}, but Steam's error is still there.",
+		why: "off",
+		steam: { search: true, done: "off", over: false },
+		buttons: 5,
+		press: "suspect_search",
+	},
+	found: {
+		title: "Steam's error is gone",
+		text: "{name} was the cause and is off now.",
+		steam: { done: "off", over: true },
+		buttons: 2,
+		press: "card_done",
+	},
+	none_of_them: {
+		title: "Steam ran into an error",
+		text: "Steam's error stays, also without the plugins in this part of Steam.",
+		more: "All of them are on again.",
+		steam: { name: "", done: "looked", over: false },
+		buttons: 2,
+		press: "steam_again",
+	},
 	stays_on: {
 		title: "Steam ran into an error",
 		text: "A plugin may be the cause. Framey cannot tell which one. Only {name} has changed lately.",
@@ -95,10 +132,15 @@ for (const [width, height] of [
 			);
 			await page.exposeFunction("fyCall", raw => void calls.push(JSON.parse(raw).method));
 			await page.goto("https://framey.test/");
-			for (const [name, { title, text, more, steam, status, buttons, press }] of Object.entries(CARDS)) {
+			for (const [name, { title, text, more, why, steam, status, buttons, press }] of Object.entries(CARDS)) {
 				const speak = english => {
 					expect(said[english], english).toBeTruthy();
-					return fill(words ? said[english] : english, { name: LONG, why: WHY, v: "10.12.3" });
+					return fill(words ? said[english] : english, {
+						name: LONG,
+						why: why ? (words ? said[why] : why) : WHY,
+						v: "10.12.3",
+						list: [LONG, LONG, LONG, LONG, LONG].join(", "),
+					});
 				};
 				const options = {
 					problem: speak(text) + (more ? " " + speak(more) : ""),
@@ -107,7 +149,7 @@ for (const [width, height] of [
 					trusted: "require",
 					plain: true,
 					doubt: true,
-					steam: { ...steam, title: speak(title), name: LONG },
+					steam: { name: LONG, ...steam, title: speak(title) },
 					...(words && { words }),
 				};
 				await page.evaluate(source + "(" + JSON.stringify(options) + ")");

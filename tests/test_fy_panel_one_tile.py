@@ -55,8 +55,10 @@ class NothingToChoose(unittest.IsolatedAsyncioTestCase):
 
 
 class WhatThereIs(unittest.TestCase):
-    def host(self, safe=False, on=("a",), waits=(), hidden=()):
+    def host(self, safe=False, on=("a",), waits=(), hidden=(), card=None, doubt=None):
         return types.SimpleNamespace(
+            CARD=card,
+            DOUBT=doubt,
             safe=lambda: safe,
             manifests=lambda: [{"id": "a"}, {"id": "b"}],
             enabled=lambda pid: pid in on,
@@ -71,6 +73,49 @@ class WhatThereIs(unittest.TestCase):
         self.assertTrue(fy_surface.only_framey(self.host(waits=("a",))))
         self.assertTrue(fy_surface.only_framey(self.host(hidden=("a",))))
         self.assertFalse(fy_surface.only_framey(self.host(on=("a", "b"), hidden=("a",))))
+
+    def test_a_card_opens_the_whole_window_too(self):
+        """Seen in the headset: over the small menu, the card's title and its main button stood outside the window."""
+        self.assertTrue(fy_surface.only_framey(self.host(card="A file of Framey is damaged.")))
+        self.assertTrue(fy_surface.only_framey(self.host(doubt="Steam ran into an error")))
+
+
+class ACardOverTheMenu(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await fakes.PanelControllerTests.asyncSetUp(self)
+        self.host.only_framey = lambda: False
+        self.host.panel_route_allowed = lambda route: route == "#home"
+        panel = types.SimpleNamespace(get=lambda host: self.controller)
+        self.host.use = lambda name: panel if name == "fy_panel" else None
+        self.said = []
+        self.host.log = lambda *words: self.said.append(words)
+
+    calls = fakes.PanelControllerTests.calls
+
+    async def test_the_open_menu_becomes_the_window(self):
+        await self.controller.toggle_launcher(0.5)
+        self.assertEqual(self.controller.status()["mode"], "compact")
+        await fy_surface.room_for_card(self.host)
+        self.assertEqual(self.controller.status()["mode"], "window")
+        self.assertEqual(self.calls("host", "switch")[-1][3]["tab"], "#home")
+        before = len(self.calls("host", "switch"))
+        await fy_surface.room_for_card(self.host)
+        self.assertEqual(len(self.calls("host", "switch")), before, "once is enough")
+
+    async def test_a_closed_framey_stays_closed(self):
+        self.host.PANEL = False
+        await fy_surface.room_for_card(self.host)
+        self.assertEqual(self.calls("host", "route"), [])
+
+    async def test_a_window_that_cannot_grow_keeps_its_card(self):
+        await self.controller.toggle_launcher(0.5)
+
+        async def broken(route):
+            raise RuntimeError("made up")
+
+        self.controller.launch = broken
+        await fy_surface.room_for_card(self.host)
+        self.assertEqual(self.said, [("room for the card:", "made up")])
 
 
 if __name__ == "__main__":

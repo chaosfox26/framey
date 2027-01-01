@@ -86,14 +86,22 @@ class CheckSteamTests(unittest.TestCase):
         self.assertEqual(self.failed(), {NAMES: "avatar"})
 
     def test_the_table_for_rooms_is_checked_from_the_same_file(self):
-        for name in ("createRoot", "onUncaughtError", "isValidElement", ":appid"):
+        pages = ("/home", "/achievements", "/search", "showBackground", "BuildManageSubmenu")
+        for name in ("createRoot", "onUncaughtError", "isValidElement", ":appid", *pages):
             self.assertIn(name, tool.layout_names())
-            self.assertNotIn(name, tool.PAGE_NAMES)
+            # A name that Framey's own way to a place in Steam needs too, alone or in a longer one, is told for both.
+            every = {*tool.PAGE_NAMES, *tool.layout_names()}
+            gone = {other for other in every if tool.whole(name).search(other.encode())}
+            both = (
+                {NAMES: ", ".join(sorted(gone & {*tool.PAGE_NAMES}))}
+                if gone & {*tool.PAGE_NAMES}
+                else {}
+            )
             with self.subTest(name=name):
-                names = {*tool.PAGE_NAMES, *tool.layout_names()} - {name}
+                names = every - gone
                 self.write(self.pages / "library.js", 'import("./chunk~bb.js")')
                 self.write(self.pages / "chunk~bb.js", ";".join(names) + ';className:"avatar"')
-                self.assertEqual(self.failed(), {ROOMS: name})
+                self.assertEqual(self.failed(), {**both, ROOMS: name})
 
     def test_a_list_of_style_names_that_is_gone_or_there_twice_is_noticed(self):
         (sign, *_) = SIGNS

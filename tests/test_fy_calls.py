@@ -177,6 +177,25 @@ class CallTests(unittest.IsolatedAsyncioTestCase):
         rows = {row["id"]: row["messages"] for row in await self.fy.core("list", None)}
         self.assertEqual(rows, {"lamp": True, "clock": False})
 
+    async def test_what_a_plugin_said_waits_for_steam_and_goes_with_the_plugin(self):
+        """Steam's bar comes back when Steam does, also for a Framey that has restarted in the meantime."""
+        for pid in ("lamp", "clock"):
+            self.loader.plugin(pid)
+            said = await self.fy.core("steam_notify", {"pid": pid, "title": "Tea is ready"})
+            self.assertEqual(said["code"], "steam_unavailable")
+        box, messages = self.fy.use("fy_message_box"), self.fy.use("fy_steam_messages")
+        messages._states.clear()
+        self.fy.message_box = None
+        rows = {row["id"]: row["messages"] for row in await self.fy.core("list", None)}
+        self.assertEqual(rows, {"lamp": True, "clock": True}, "so that its switch is there")
+        self.assertIn("ok", await self.fy.core("uninstall", {"id": "lamp"}))
+        self.assertFalse(box.has_any(self.fy, "lamp"))
+        with mock.patch.object(messages, "ask", mock.AsyncMock(return_value={"ok": True})) as asked:
+            self.fy.bar_code()
+            await self.fy.message_box.returning
+        (sent,) = asked.await_args.args[2]["again"]
+        self.assertEqual((sent["plugin"], sent["popup"]), ("clock", False))
+
 
 if __name__ == "__main__":
     unittest.main()

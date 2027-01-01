@@ -79,3 +79,28 @@ withBoth(test, "tabs without an open one, with an unknown one, or without any st
 	const none = await openPlugin(t, create, panel(`h("p",null,h(DFL.Tabs,{activeTab:"a",tabs:[]}),"rest")`));
 	assert.equal(none.host.status().panel, "mounted");
 });
+
+withBoth(test, "the buttons in a tab's footer work on its page and its title, and only while it is open", async (t, create) => {
+	const e = await openPlugin(
+		t,
+		create,
+		panel(
+			`const [tab,set]=R.useState("a");return h(DFL.Tabs,{activeTab:tab,onShowTab:set,tabs:[
+				{id:"a",title:"Covers",content:h("button",{id:"cover"},"Cover"),footer:{onSecondaryButton:()=>window.said.push("filter"),
+					onSecondaryActionDescription:"Filter",onOKActionDescription:"Take"}},
+				{id:"b",title:"Own",content:h("button",{id:"own"},"Mine")}]})`,
+			"window.said=[]",
+		),
+	);
+	const named = node => e.page.frameyButtons.named(node).map(each => each.number + " " + each.label);
+	assert.deepEqual(named(e.find("#cover")), ["3 Filter"]);
+	assert.deepEqual(named(titles(e)[0]), ["3 Filter"]);
+	assert.equal(e.press(e.find("#cover"), "x").defaultPrevented, true);
+	assert.deepEqual([...e.realm.said], ["filter"]);
+	e.click(titles(e)[1]);
+	assert.deepEqual(named(e.find("#own")), []);
+	e.press(e.find("#own"), "m"); // The same button again at once would still be meant for the tab before.
+	assert.equal(e.press(e.find("#own"), "x").defaultPrevented, false);
+	assert.deepEqual([...e.realm.said], ["filter"]);
+	assert.deepEqual(e.host.status().unsupported, []);
+});

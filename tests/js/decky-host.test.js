@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const createFrameyDeckyHost = require("./decky-compat-source.cjs").loadHost();
-function harness() {
+function harness(more = {}, calls = {}) {
 	const counts = {
 		dismount: 0,
 		frameRemoved: 0,
@@ -175,6 +175,7 @@ function harness() {
 				counts.apiUnregister++;
 			};
 		},
+		...calls,
 	};
 	const host = createFrameyDeckyHost(api, {
 		name: "OwnFixture",
@@ -182,6 +183,7 @@ function harness() {
 		createViewRuntime: () => view,
 		createMenus: () => menu,
 		createSidebar: () => sidebar,
+		...more,
 	});
 	const state = { host, realm, container, router, nav, shared, counts, Menu, MenuItem, SidebarNavigation, api };
 	unmounting = () => state.onUnmount?.();
@@ -346,4 +348,31 @@ test("a closing page may send its last calls, from onDismount and from React cle
 	assert.equal(sent.length, 13);
 	assert.equal(s.counts.dismount, 1);
 	assert.equal(s.counts.rootUnmount, 1);
+});
+test("Framey's own sentence goes to the page, and the plugin's Python part hears only of one that was shown", async () => {
+	const said = [],
+		sent = [],
+		heard = new Map();
+	let shown;
+	const events = { on: (name, fn) => (heard.set(name, fn), () => heard.delete(name)) };
+	const s = harness({ onNews: (text, seen) => (said.push(text), (shown = seen)) }, { events });
+	s.api.call = async (...what) => void sent.push(what);
+	const tell = heard.get("decky.framey.news");
+	tell("moved");
+	assert.deepEqual([said, sent], [["moved"], []]);
+	shown();
+	assert.deepEqual(sent, [["framey_news", { heard: true }]]);
+	s.host.dispose();
+	assert.equal(heard.size, 0);
+	tell("too late");
+	shown();
+	assert.deepEqual([said.length, sent.length], [1, 1]);
+});
+test("the oldest call answers with what to use instead, and the page goes on", async () => {
+	const s = harness();
+	await s.host.load("(api=>(window.own=api,{content:null}))", "iife", s.container);
+	const answer = await s.realm.own.callServerMethod("http_request", {});
+	assert.equal(answer.success, false);
+	assert.match(answer.result, /serverAPI\.fetchNoCors/);
+	assert.ok(s.host.status().unsupported.includes("serverAPI.callServerMethod"));
 });

@@ -1,8 +1,8 @@
 /* Framey's independently authored, synchronous DOM compatibility profile.
  * No React implementation is included. This is an experimental subset, not a
- * general React renderer: no hydration, concurrency, Suspense, lazy loading,
- * synthetic event propagation, or React internal APIs.
- * Effects run after each synchronous DOM commit; memo is an identity wrapper.
+ * general React renderer: no hydration, concurrency, synthetic event
+ * propagation, or React internal APIs. What may wait in React runs at once.
+ * Only the parts that changed are drawn again; effects run after each synchronous DOM commit.
  */
 const createFrameyViewRuntime = function (document, options) {
 	"use strict";
@@ -12,10 +12,16 @@ const createFrameyViewRuntime = function (document, options) {
 	const PORTAL = Symbol("framey.portal");
 	const TEXT = Symbol("framey.text");
 	const EMPTY = Symbol("framey.empty");
-	const FRAME = Symbol("framey.error-frame"); // Under this name a part's context holds the error frame around it.
+	const SUSPENSE = Symbol("framey.suspense");
+	// Under these names a part's context holds the error frame around it, and what shows a text while it waits.
+	const FRAME = Symbol("framey.error-frame"),
+		WAITING = Symbol("framey.waiting");
+	const { prop, updateProps, listensTo } = createFrameyViewProps((root, work) => together(root, work));
 	const roots = new Map();
+	const awaited = new WeakMap(); // The promises that `use` has asked for.
 	const idPrefix = Math.random().toString(36).slice(2);
 	let current = null,
+		underAction = null, // What ends with the action that a plugin is starting just now.
 		disposed = false,
 		nextId = 0;
 	const unsupported = name => {
@@ -23,7 +29,9 @@ const createFrameyViewRuntime = function (document, options) {
 	};
 	const isElement = value => !!value && typeof value === "object" && value.$$typeof === ELEMENT;
 	function element(type, config, ...children) {
-		const props = { ...((type && type.defaultProps) || {}), ...(config || {}) };
+		const props = { ...config };
+		for (const [name, spare] of Object.entries(type?.defaultProps || {}))
+			if (props[name] === undefined) props[name] = spare;
 		const key = props.key == null ? null : String(props.key),
 			ref = props.ref == null ? null : props.ref;
 		delete props.key;
@@ -57,7 +65,7 @@ const createFrameyViewRuntime = function (document, options) {
 				const value = slot.reducer(slot.value, action);
 				if (!Object.is(value, slot.value)) {
 					slot.value = value;
-					schedule(owner.root);
+					redrawSoon(owner);
 				}
 			};
 			return slot;
@@ -118,7 +126,7 @@ const createFrameyViewRuntime = function (document, options) {
 		const patch = typeof update === "function" ? update(this.state, this.props) : update;
 		if (patch != null) this.state = { ...this.state, ...patch };
 		if (callback) owner.callbacks.push(callback);
-		schedule(owner.root);
+		redrawSoon(owner);
 	};
 	Component.prototype.forceUpdate = function (callback) {
 		this.setState({}, callback);
@@ -157,6 +165,7 @@ const createFrameyViewRuntime = function (document, options) {
 		createContext(defaultValue) {
 			const context = { _default: defaultValue };
 			context.Provider = { _frameyKind: "provider", context };
+			Object.assign(context, { _frameyKind: "provider", context }); // React 19 takes the context itself, too.
 			context.Consumer = { _frameyKind: "consumer", context };
 			return context;
 		},
@@ -183,6 +192,13 @@ const createFrameyViewRuntime = function (document, options) {
 			if (!current) throw new Error("Framey view: useContext requires a component render");
 			return readContext(context, current.context);
 		},
+		/* Reads a context, also inside a condition. A promise is waited for by the Suspense around it. */
+		use(what) {
+			if (!isPromise(what)) return React.useContext(what);
+			let state = awaited.get(what);
+			if (!state) awaited.set(what, (state = follow(what)));
+			return outcome(state);
+		},
 		useImperativeHandle(ref, create, deps) {
 			effect(
 				"layout",
@@ -195,11 +211,64 @@ const createFrameyViewRuntime = function (document, options) {
 		},
 		useId: () => hook("id", () => ({ value: ":framey-" + idPrefix + "-" + ++nextId + ":" })).value,
 		forwardRef: render => ({ _frameyKind: "forward", render }),
-		memo: type => ({ _frameyKind: "memo", type }),
+		memo: (type, same) => ({ _frameyKind: "memo", type, same: same || alike }),
 		useDebugValue() {},
-		lazy: () => unsupported("lazy"),
-		Suspense: () => unsupported("Suspense"),
-		startTransition: () => unsupported("concurrent transitions"),
+		/* A part that is fetched when it is first drawn. */
+		lazy: load => ({ _frameyKind: "lazy", load, state: null }),
+		Suspense: SUSPENSE,
+		StrictMode: FRAGMENT,
+		/* Nothing is drawn beside the page here, so what may wait does not. */
+		startTransition: work => void underWay(work),
+		useTransition() {
+			const [busy, setBusy] = React.useState(0);
+			const start = React.useCallback(work => {
+				const result = underWay(work);
+				if (!isPromise(result)) return;
+				setBusy(n => n + 1);
+				result.finally(() => setBusy(n => n - 1));
+			}, []);
+			return [busy > 0, start];
+		},
+		/* What a plugin hopes for shows until the work it was said in is done. */
+		useOptimistic(value, update) {
+			const [hopes, setHopes] = React.useState([]);
+			const hope = React.useCallback(given => {
+				if (!underAction) return; // Outside of any work it would be over at once.
+				const one = { given };
+				setHopes(all => [...all, one]);
+				underAction.push(() => setHopes(all => all.filter(other => other !== one)));
+			}, []);
+			const join = update || ((now, given) => (typeof given === "function" ? given(now) : given));
+			return [hopes.reduce((now, { given }) => join(now, given), value), hope];
+		},
+		/* Keeps what an action returned last. Each press waits for the one before it. */
+		useActionState(action, initial) {
+			const [now, setNow] = React.useState({ value: initial }),
+				[busy, setBusy] = React.useState(0),
+				line = React.useRef({ value: initial, last: null }).current;
+			line.action = action;
+			const press = React.useCallback(given => {
+				const turn = () => (line.failed ? line.value : underWay(() => line.action(line.value, given)));
+				const take = value => setNow({ value: (line.value = value) });
+				const fail = error => setNow({ failed: (line.failed = true), error });
+				let result;
+				try {
+					result = line.last ? line.last.then(turn) : turn();
+				} catch (error) {
+					return fail(error);
+				}
+				if (!isPromise(result)) return take(result);
+				setBusy(n => n + 1);
+				const mine = (line.last = result.then(take, fail).then(() => {
+					if (line.last === mine) line.last = null;
+					setBusy(n => n - 1);
+				}));
+			}, []);
+			if (now.failed) throw now.error;
+			return [now.value, press, busy > 0];
+		},
+		useDeferredValue: value => value,
+		useInsertionEffect: (fn, deps) => effect("layout", fn, deps),
 		useSyncExternalStore(subscribe, getSnapshot) {
 			// This DOM-only profile reads the current client snapshot. There is no
 			// server rendering or hydration path requiring a server snapshot.
@@ -215,7 +284,7 @@ const createFrameyViewRuntime = function (document, options) {
 				} catch {
 					changed = true;
 				} // Surface getter failures through rendering and its cleanup.
-				if (changed) schedule(state.owner.root);
+				if (changed) redrawSoon(state.owner);
 			};
 			// Check each commit, including commits that replace only the getter.
 			effect("layout", () => {
@@ -239,152 +308,10 @@ const createFrameyViewRuntime = function (document, options) {
 			return snapshot;
 		},
 	};
-	const svgNames = {
-		className: "class",
-		htmlFor: "for",
-		tabIndex: "tabindex",
-		xlinkHref: "xlink:href",
-		xmlnsXlink: "xmlns:xlink",
-	};
-	const unitless = new Set([
-		"opacity",
-		"zIndex",
-		"fontWeight",
-		"lineHeight",
-		"flex",
-		"flexGrow",
-		"flexShrink",
-		"order",
-		"zoom",
-		"strokeWidth",
-		"fillOpacity",
-		"strokeOpacity",
-		"gridRow",
-		"gridColumn",
-		"scale",
-	]);
-	const eventName = (name, node) => {
-		let event = name
-			.slice(2)
-			.replace(/Capture$/, "")
-			.toLowerCase();
-		if (event === "doubleclick") event = "dblclick";
-		if (
-			event === "change" &&
-			(node.tagName === "TEXTAREA" || (node.tagName === "INPUT" && !["checkbox", "radio", "file"].includes(node.type)))
-		)
-			event = "input";
-		return event;
-	};
-	const heard = new WeakMap();
-	function prop(inst, name, value, oldValue) {
-		const node = inst.dom;
-		if (["children", "key", "ref", "suppressHydrationWarning", "suppressContentEditableWarning"].includes(name)) return;
-		if (/^on[A-Z]/.test(name)) {
-			const old = inst.listeners[name];
-			if (old) {
-				node.removeEventListener(old.event, old.fn, old.capture);
-				delete inst.listeners[name];
-			}
-			if (typeof value === "function") {
-				const capture = name.endsWith("Capture"),
-					event = eventName(name, node);
-				const fn = ev => {
-					if (!ev.nativeEvent) ev.nativeEvent = ev;
-					if (!ev.persist) ev.persist = () => {};
-					value(ev);
-				};
-				inst.listeners[name] = { capture, event, fn };
-				node.addEventListener(event, fn, capture);
-				heard.set(node, inst.listeners);
-			}
-			return;
-		}
-		if (name === "style") {
-			if (typeof value === "string") {
-				node.style.cssText = value;
-				return;
-			}
-			if (typeof oldValue === "string") node.style.cssText = "";
-			for (const key of Object.keys({ ...(typeof oldValue === "object" ? oldValue : {}), ...value })) {
-				const v = value && value[key];
-				const text =
-					v == null || v === false
-						? ""
-						: typeof v === "number" && v !== 0 && !unitless.has(key) && !key.startsWith("--")
-							? v + "px"
-							: String(v);
-				if (key.startsWith("--")) node.style.setProperty(key, text);
-				else node.style[key] = text;
-			}
-			return;
-		}
-		if (name === "dangerouslySetInnerHTML") {
-			if (value && value.__html != null && (!oldValue || value.__html !== oldValue.__html))
-				node.innerHTML = value.__html;
-			else if (!value && oldValue) node.textContent = "";
-			return;
-		}
-		if (name === "value" || name === "checked" || name === "selected" || name === "muted") {
-			const next = value == null ? (name === "value" ? "" : false) : value;
-			if (node[name] !== next && !(name === "value" && node[name] === String(next))) node[name] = next;
-			return;
-		}
-		if (name === "defaultValue" || name === "defaultChecked") {
-			if (oldValue === undefined && value != null) node[name] = value;
-			return;
-		}
-		let attr = svgNames[name] || name;
-		if (
-			inst.svg &&
-			!svgNames[name] &&
-			![
-				"viewBox",
-				"preserveAspectRatio",
-				"gradientUnits",
-				"gradientTransform",
-				"markerWidth",
-				"markerHeight",
-				"refX",
-				"refY",
-				"patternUnits",
-				"patternContentUnits",
-				"patternTransform",
-				"textLength",
-				"lengthAdjust",
-				"attributeName",
-				"baseFrequency",
-				"keyTimes",
-				"keySplines",
-				"keyPoints",
-			].includes(name)
-		)
-			attr = name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
-		if (value == null || (value === false && !attr.startsWith("aria-") && !attr.startsWith("data-")))
-			node.removeAttribute(attr);
-		else if (typeof value !== "function" && typeof value !== "object")
-			node.setAttribute(
-				attr,
-				value === true && !attr.startsWith("aria-") && !attr.startsWith("data-") ? "" : String(value),
-			);
-	}
-	function updateProps(inst, old, props) {
-		// Type affects which native event represents onChange.
-		if (old.type !== props.type && "type" in props) prop(inst, "type", props.type, old.type);
-		for (const name of Object.keys({ ...old, ...props })) {
-			if (
-				!Object.is(old[name], props[name]) ||
-				name === "value" ||
-				name === "checked" ||
-				((name === "onChange" || name === "onChangeCapture") && old.type !== props.type)
-			)
-				prop(inst, name, props[name], old[name]);
-		}
-	}
 	function nodes(inst) {
+		if (!inst.mounted || inst.type === PORTAL) return [];
 		if (inst.dom) return [inst.dom];
-		if (inst.type === PORTAL) return [];
-		return inst.children.flatMap(nodes);
+		return (inst.instead || inst.children).flatMap(nodes);
 	}
 	function place(parent, children) {
 		let cursor = parent.firstChild;
@@ -416,12 +343,14 @@ const createFrameyViewRuntime = function (document, options) {
 					state.cleanup = null;
 					fn();
 				});
-		for (const child of inst.children) attempt(() => unmount(child));
+		for (const child of [...inst.children, ...(inst.instead || [])]) attempt(() => unmount(child));
 		if (inst.dom) {
 			for (const { event, fn, capture } of Object.values(inst.listeners))
 				inst.dom.removeEventListener(event, fn, capture);
 			inst.dom.remove();
 		}
+		// A plugin may keep a setter of this part for ever. It holds this part then, and not the whole page.
+		Object.assign(inst, { up: null, children: [], instead: null, value: null, props: {}, context: null });
 		if (errors.length) throw errors[0];
 	}
 	function describe(value) {
@@ -431,26 +360,25 @@ const createFrameyViewRuntime = function (document, options) {
 		if (isElement(value)) return value;
 		throw new Error("Framey view: unsupported render value or element type");
 	}
-	function children(parent, oldChildren, values, context, svg, root) {
+	/* `up` is the part these stand in, or null for the page itself. */
+	function children(up, oldChildren, values, context, svg, root) {
 		// Empty positions participate in unkeyed identity without producing DOM.
 		const next = flatten(values, true).map(describe),
 			used = new Set(),
 			result = [];
+		const free = candidate => candidate?.mounted && !used.has(candidate);
 		for (let index = 0; index < next.length; index++) {
 			const value = next[index];
 			const old =
 				value.key !== null
 					? oldChildren.find(
-							candidate => !used.has(candidate) && candidate.key === value.key && candidate.type === value.type,
+							candidate => free(candidate) && candidate.key === value.key && candidate.type === value.type,
 						)
-					: oldChildren[index] &&
-						  oldChildren[index].key === null &&
-						  oldChildren[index].type === value.type &&
-						  !used.has(oldChildren[index])
+					: free(oldChildren[index]) && oldChildren[index].key === null && oldChildren[index].type === value.type
 						? oldChildren[index]
 						: null;
 			if (old) used.add(old);
-			result.push(patch(parent, old, value, context, svg, root));
+			result.push(patch(up, old, value, context, svg, root));
 		}
 		for (const old of oldChildren) if (!used.has(old)) unmount(old);
 		return result;
@@ -470,10 +398,10 @@ const createFrameyViewRuntime = function (document, options) {
 		if (derived != null) instance.state = { ...instance.state, ...derived };
 	};
 	/* Draws a class that catches the mistakes of what stands inside it. Its own mistakes go to the frame around it. */
-	function drawInFrame(inst, parent, svg) {
+	function drawInFrame(inst, svg) {
 		const { instance: object, type, root } = inst,
 			inside = new Map(inst.context).set(FRAME, inst),
-			draw = output => (inst.children = children(parent, inst.children, output, inside, svg, root));
+			draw = output => (inst.children = children(inst, inst.children, output, inside, svg, root));
 		let { broken } = inst;
 		inst.broken = null;
 		if (!broken) {
@@ -483,8 +411,9 @@ const createFrameyViewRuntime = function (document, options) {
 				draw(output);
 				return;
 			} catch (error) {
+				if (isPromise(error)) throw error; // No mistake: something inside waits.
 				broken = { error };
-				abandon([...root.owned].filter(part => part.born > before));
+				abandonSince(root, before);
 			}
 		}
 		abandon(inst.children);
@@ -498,6 +427,76 @@ const createFrameyViewRuntime = function (document, options) {
 		derive(inst);
 		draw(object.render());
 	}
+	const abandonSince = (root, before) => abandon([...root.owned].filter(part => part.born > before));
+	const isPromise = value => !!value && typeof value === "object" && typeof value.then === "function";
+	/* Runs what a plugin calls an action. What was hoped for in it goes when it is done, also after a mistake. */
+	function underWay(run) {
+		const before = underAction,
+			ends = (underAction = []),
+			end = () => ends.forEach(over => over());
+		let result;
+		try {
+			result = run();
+		} finally {
+			underAction = before;
+			if (!isPromise(result)) end();
+		}
+		return isPromise(result) ? Promise.resolve(result).finally(end) : result;
+	}
+	/* What becomes of a promise. */
+	function follow(promise) {
+		const state = { promise };
+		promise.then(
+			value => Object.assign(state, { done: true, value }),
+			error => Object.assign(state, { done: true, failed: true, value: error }),
+		);
+		return state;
+	}
+	/* While it is on its way the promise itself is thrown, and Suspense catches that. */
+	function outcome({ promise, done, failed, value }) {
+		if (!done) throw promise;
+		if (failed) throw value;
+		return value;
+	}
+	/* The part a `lazy` stands for. A file that brings none is a mistake: waiting for it would never end. */
+	function fetched(type) {
+		type.state ??= follow(
+			Promise.resolve(type.load()).then(module => {
+				const part = module?.default ?? module;
+				if (!part) throw new Error("Framey view: a part that comes later brought nothing");
+				return part;
+			}),
+		);
+		return outcome(type.state);
+	}
+	/* Draws what stands in a Suspense, or its text while something in there waits. What was there before keeps its
+	 * state and is only taken out of the page for that time. */
+	function drawOrWait(inst, svg) {
+		const { root, props } = inst,
+			before = root.born,
+			inside = new Map(inst.context).set(WAITING, inst);
+		try {
+			inst.children = children(inst, inst.children, props.children, inside, svg, root);
+			abandon(inst.instead || []);
+			inst.instead = null;
+			inst.waits = 0;
+		} catch (promise) {
+			if (!isPromise(promise)) throw promise;
+			abandonSince(root, before);
+			for (const node of inst.children.flatMap(nodes)) node.remove();
+			inst.instead = children(inst, inst.instead || [], props.fallback, inst.context, svg, root);
+			if (inst.waitsFor === promise) return;
+			inst.waitsFor = promise;
+			const again = () => {
+				if (inst.waitsFor !== promise || !inst.mounted || !root.active) return;
+				inst.waitsFor = null;
+				redrawSoon(inst);
+			};
+			// Whoever waits for something new at each drawing would never let the page breathe again.
+			const soon = ++inst.waits < 20 ? again : () => setTimeout(again, 50);
+			promise.then(soon, soon);
+		}
+	}
 	/* Does the work that waited for the drawing. The frame around a part that fails draws again without it. */
 	function finish(root) {
 		root.begun = root.born;
@@ -507,14 +506,22 @@ const createFrameyViewRuntime = function (document, options) {
 				try {
 					run();
 				} catch (error) {
-					const frame = owner.context.get(FRAME);
+					const frame = owner.context?.get(FRAME);
 					if (!frame?.mounted) throw error;
 					frame.broken ??= { error };
+					root.changed.add(frame);
 					root.pending = true;
 				}
 			}
 	}
-	function patch(parent, old, value, context, svg, root) {
+	/* What `memo` compares: the same names with the same values. */
+	const alike = (one, two) => {
+		const names = Object.keys(one);
+		return (
+			names.length === Object.keys(two).length && names.every(name => name in two && Object.is(one[name], two[name]))
+		);
+	};
+	function patch(up, old, value, context, svg, root) {
 		const inst = old || {
 			type: value.type,
 			key: value.key,
@@ -529,9 +536,17 @@ const createFrameyViewRuntime = function (document, options) {
 			callbacks: [],
 			born: old ? 0 : ++root.born,
 			broken: null,
+			waits: 0,
+			up,
+			depth: up ? up.depth + 1 : 0,
 		};
 		if (!old) root.owned.add(inst);
 		const previousProps = inst.props;
+		// A part inside it that did change is drawn by itself.
+		const unchanged = old && value.type?._frameyKind === "memo" && !root.changed.has(inst) && inst.context === context;
+		if (unchanged && inst.value.ref === value.ref && value.type.same(previousProps, value.props)) return inst;
+		root.changed.delete(inst);
+		inst.value = value;
 		inst.props = value.props;
 		inst.context = context;
 		const type = inst.type,
@@ -550,7 +565,7 @@ const createFrameyViewRuntime = function (document, options) {
 			if (props.dangerouslySetInnerHTML && props.children != null)
 				throw new Error("Framey view: cannot combine innerHTML and children");
 			inst.children = children(
-				inst.dom,
+				inst,
 				inst.children,
 				props.dangerouslySetInnerHTML ? [] : props.children,
 				context,
@@ -561,23 +576,27 @@ const createFrameyViewRuntime = function (document, options) {
 			// Select values apply after option nodes exist.
 			if (type === "select" && props.value != null) prop(inst, "value", props.value, previousProps.value);
 			updateRef(inst, value.ref, inst.dom);
+			if (type === "select" && !old && props.value == null && props.defaultValue != null)
+				inst.dom.value = props.defaultValue;
 		} else if (type === FRAGMENT) {
-			inst.children = children(parent, inst.children, props.children, context, svg, root);
+			inst.children = children(inst, inst.children, props.children, context, svg, root);
+		} else if (type === SUSPENSE) {
+			drawOrWait(inst, svg);
 		} else if (type === PORTAL) {
 			if (old && previousProps.container !== props.container) {
 				inst.children.forEach(unmount);
 				inst.children = [];
 			}
-			inst.children = children(props.container, inst.children, props.children, context, false, root);
+			inst.children = children(inst, inst.children, props.children, context, false, root);
 			place(props.container, inst.children);
 		} else if (type && type._frameyKind === "provider") {
 			const values = new Map(context);
 			values.set(type.context, props.value);
-			inst.children = children(parent, inst.children, props.children, values, svg, root);
+			inst.children = children(inst, inst.children, props.children, values, svg, root);
 		} else if (type && type._frameyKind === "consumer") {
 			if (typeof props.children !== "function") throw new Error("Framey view: Consumer requires a render function");
 			inst.children = children(
-				parent,
+				inst,
 				inst.children,
 				props.children(readContext(type.context, context)),
 				context,
@@ -599,8 +618,8 @@ const createFrameyViewRuntime = function (document, options) {
 			let noted; // What the class wants to remember of the page as it still is. React asks after `render`, we before.
 			if (!initial && object.getSnapshotBeforeUpdate)
 				noted = object.getSnapshotBeforeUpdate(previousProps, previousState);
-			if (type.getDerivedStateFromError || object.componentDidCatch) drawInFrame(inst, parent, svg);
-			else inst.children = children(parent, inst.children, object.render(), context, svg, root);
+			if (type.getDerivedStateFromError || object.componentDidCatch) drawInFrame(inst, svg);
+			else inst.children = children(inst, inst.children, object.render(), context, svg, root);
 			updateRef(inst, value.ref, object);
 			if (initial && object.componentDidMount) later(root.layouts, inst, () => object.componentDidMount());
 			if (!initial && object.componentDidUpdate)
@@ -609,7 +628,13 @@ const createFrameyViewRuntime = function (document, options) {
 		} else {
 			let render = type,
 				forwarded = false;
-			if (type && type._frameyKind === "memo") render = type.type;
+			// Around another part, of whatever kind: that one is drawn as a part of its own.
+			const inner = type?._frameyKind === "lazy" ? fetched(type) : type?._frameyKind === "memo" ? type.type : null;
+			if (inner) {
+				const itself = element(inner, { ...props, ref: value.ref });
+				inst.children = children(inst, inst.children, itself, context, svg, root);
+				return inst;
+			}
 			if (render && render._frameyKind === "forward") {
 				render = render.render;
 				forwarded = true;
@@ -625,14 +650,58 @@ const createFrameyViewRuntime = function (document, options) {
 				current = previous;
 			}
 			if (inst.cursor !== inst.hooks.length) throw new Error("Framey view: hook order changed");
-			inst.children = children(parent, inst.children, output, context, svg, root);
+			inst.children = children(inst, inst.children, output, context, svg, root);
 		}
 		return inst;
+	}
+	const redrawSoon = inst => {
+		inst.root.changed.add(inst);
+		schedule(inst.root);
+	};
+	/* The part of the page an instance is drawn into: { up, dom, svg, children }. */
+	function around(inst) {
+		let { up } = inst;
+		while (up && !up.dom && up.type !== PORTAL) up = up.up;
+		if (!up) return { dom: inst.root.container, svg: false, children: inst.root.children };
+		if (!up.dom) return { dom: up.props.container, svg: false, children: up.children };
+		return { up, dom: up.dom, svg: up.svg && up.type !== "foreignObject", children: up.children };
+	}
+	/* Draws one part again where it stands. What it cannot draw or has to wait for is for the parts around it. */
+	function redraw(inst) {
+		const { root } = inst,
+			before = root.born,
+			{ up, dom, svg, children: beside } = around(inst);
+		try {
+			patch(inst.up, inst, inst.value, inst.context, svg, root);
+		} catch (error) {
+			abandonSince(root, before);
+			const waits = isPromise(error),
+				outer = inst.context?.get(waits ? WAITING : FRAME);
+			if (!outer?.mounted) throw error;
+			if (!waits) outer.broken ??= { error };
+			root.changed.add(outer);
+			return redraw(outer);
+		}
+		place(dom, beside);
+		// Select values apply after option nodes exist.
+		if (up?.type === "select" && up.props.value != null) prop(up, "value", up.props.value, up.props.value);
+	}
+	/* A page may wait as a whole, too. It is empty then, as with React. */
+	const page = value => element(SUSPENSE, { children: value, fallback: null });
+	/* What a plugin changes while it answers one event is drawn once, after it. Until then the page is as it was. */
+	function together(root, work) {
+		root.held++;
+		try {
+			return work();
+		} finally {
+			root.held--;
+			if (root.pending) schedule(root);
+		}
 	}
 	function schedule(root) {
 		if (!root.active) return;
 		root.pending = true;
-		if (root.rendering) return;
+		if (root.rendering || root.held) return;
 		root.rendering = true;
 		let rounds = 0;
 		try {
@@ -647,8 +716,14 @@ const createFrameyViewRuntime = function (document, options) {
 					focused && typeof focused.selectionStart === "number"
 						? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection]
 						: null;
-				root.children = children(root.container, root.children, root.value, new Map(), false, root);
-				place(root.container, root.children);
+				if (root.whole) {
+					root.whole = false;
+					root.children = children(null, root.children, page(root.value), new Map(), false, root);
+					place(root.container, root.children);
+				}
+				// From the outside inwards: drawing a part draws those in it, too.
+				for (const inst of [...root.changed].sort((one, two) => one.depth - two.depth))
+					if (root.changed.delete(inst) && inst.mounted) redraw(inst);
 				if (
 					focused &&
 					focused.isConnected &&
@@ -697,6 +772,7 @@ const createFrameyViewRuntime = function (document, options) {
 				errors.push(error);
 			}
 		}
+		Object.assign(root, { value: null, refs: [], layouts: [], effects: [] }); // For the same reason as in `unmount`.
 		if (errors.length) throw errors[0];
 	}
 	/* As in React 19, a root may bring its own `onUncaughtError`; the others share options.onError. */
@@ -710,10 +786,13 @@ const createFrameyViewRuntime = function (document, options) {
 			container,
 			children: [],
 			owned: new Set(),
+			changed: new Set(), // The parts that are to be drawn again.
+			whole: false,
 			born: 0, // How many parts there have been, and how many of them were there when a drawing was done.
 			begun: 0,
 			active: true,
 			rendering: false,
+			held: 0,
 			pending: false,
 			onUncaughtError,
 		};
@@ -722,6 +801,7 @@ const createFrameyViewRuntime = function (document, options) {
 			render(value) {
 				if (disposed || !root.active) throw new Error("Framey view: root disposed or unmounted");
 				root.value = value;
+				root.whole = true;
 				schedule(root);
 			},
 			unmount() {
@@ -738,9 +818,10 @@ const createFrameyViewRuntime = function (document, options) {
 			}
 			const root = roots.get(container);
 			root.value = value;
+			root.whole = true;
 			schedule(root);
 			if (callback) callback();
-			const first = root.children[0];
+			const first = root.children[0]?.children[0];
 			return (first && first.instance) || null;
 		},
 		unmountComponentAtNode(container) {
@@ -768,8 +849,7 @@ const createFrameyViewRuntime = function (document, options) {
 		React,
 		ReactDOM,
 		JSX,
-		/* The events a drawn element listens to, by the names the plugin used. */
-		listensTo: node => Object.keys(heard.get(node) ?? {}),
+		listensTo,
 		dispose() {
 			if (disposed) return;
 			disposed = true;

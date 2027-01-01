@@ -142,7 +142,8 @@ class FactTests(unittest.TestCase):
         self.assertEqual(fy_dev.list_targets([page], 1, {}, ("k=main", "k=bar"))[0]["name"], "bar")
 
     def test_my_own_modules_keep_no_copies(self):
-        mine = ("fy_browser", "fy_overlay", "fy_overlay_browser", "fy_panel", "fy_panel_trouble")
+        mine = ("fy_browser", "fy_overlay", "fy_overlay_browser", "fy_panel")
+        mine += ("fy_panel_trouble", "fy_panel_window")
         mine += ("fy_steam", "fy_steam_data", "fy_steam_transport", "fy_targets")
         mine += ("fy_steam_page", "fy_steam_places", "fy_steam_messages")
         for name in mine:
@@ -173,10 +174,11 @@ class FactTests(unittest.TestCase):
 
     def test_every_code_the_window_adapters_use_has_words(self):
         codes = set()
-        for name in ("fy_overlay.py", "fy_overlay_browser.py", "fy_panel.py"):
+        files = "fy_overlay.py", "fy_overlay_browser.py", "fy_panel.py", "fy_panel_window.py"
+        for name in files:
             source = (ROOT / name).read_text()
             codes |= set(re.findall(r"""failure\(\s*(?:[^()]*\? ?)?['"]([a-z_]+)['"]""", source, re.I))
-            codes |= set(re.findall(r"""_Failure\([^()]*["']([a-z]+_[a-z_]+)["']""", source))
+            codes |= set(re.findall(r"""Failure\([^()]*["']([a-z]+_[a-z_]+)["']""", source))
             codes |= set(re.findall(r""": failure\('([a-z_]+)'\)""", source))
         # A game in front is ordinary, and the last two only follow a mistake in Framey itself.
         ordinary = {"app_target_unavailable", "invalid_layout", "invalid_launcher_width"}
@@ -393,6 +395,11 @@ class SteamVRStartTests(unittest.TestCase):
             program("72", "vrserver", "900")
             self.assertNotEqual(platform.steamvr_started(proc), first)
             self.assertIsNone(platform.steamvr_started(proc / "nothing"))
+            self.assertIsNone(platform.steam_started(proc))
+            program("73", "steamwebhelper", "200")
+            self.assertIsNone(platform.steam_started(proc), "its pages are another program")
+            program("74", "steam", "300")
+            self.assertEqual(platform.steam_started(proc), "74-300")
 
 
 class VersionTests(unittest.TestCase):

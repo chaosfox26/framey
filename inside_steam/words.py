@@ -1,12 +1,17 @@
 """Every sentence a person reads about plugins that work inside Steam. Plain facts, and always a way out."""
 
-from .home import ORDER, OTHER, PAGES
+import functools
+import json
+from pathlib import Path
+
+from .home import ORDER, OTHER, PAGES, WINDOWS
 
 WHY = {
     "not ready": "Plugins that work inside Steam are not switched on in this version of Framey yet.",
     "without plugins": "Framey is running without plugins. Go back to normal first.",
     "no page": "Steam is not ready yet. Try again in a moment.",
     "no answer": "Steam does not answer right now. Try again in a moment.",
+    "damaged": "Framey's part for plugins inside Steam is damaged. Repair Framey to get it back.",
     "restart": "Steam needs a restart to recover. Then turn {name} on again.",
     "steam changed": "Steam has changed, and Framey does not know the new version yet. "
     "Plugins that work inside Steam stay off until Framey is updated. Everything else works.",
@@ -34,6 +39,14 @@ SCRIPTS = {
     "no": "It may not run its own code in Steam's windows.",
     "hold": "Steam stopped working soon after this plugin ran its own code there. It may not do that until you say yes again.",
 }
+CHANGED = {  # (its pages, its windows)
+    (False, False): "",
+    (True, False): "change Steam's pages",
+    (False, True): "change Steam's windows",
+    (True, True): "change Steam's pages and windows",
+}
+UNSEEN = "Framey cannot see or undo that, and it can reach your login."
+MOST = 6  # Of Steam's pages, on the card of one plugin
 LEFT = "Restart the headset to clear what it may have left."
 WAITING = {
     "new": "It works inside Steam, so Framey asks you first. Nothing of it runs until you answer.",
@@ -46,26 +59,55 @@ STEAM = {
 }
 
 
+@functools.cache
+def _pages():
+    table = Path(__file__).parent / "layout-table.json"
+    return json.loads(table.read_text(encoding="utf-8"))["pages"]
+
+
+UNENDED = (
+    3  # So often something of a plugin did not end before its card says so. Once can be chance.
+)
+
+
+def changes(room):
+    """What a room said of Steam's pages, for the plugin's card: {"changes", "lacks"}, each a list of names out of
+    layout-table.json that the window has words for. An address without such a name stays as it is. "goes_on" is added when something of
+    the plugin did not end when a page closed, again and again, so it may run many times by now. Or None."""
+    said = {
+        way: [_pages().get(at, at[:40]) for at in room["pages"][way][:MOST]]
+        for way in ("changes", "lacks")
+    }
+    if room["menu"]:
+        said["changes"].append("menu")
+    if room["failures"].get("goodbye", 0) >= UNENDED:
+        said["goes_on"] = True
+    return said if any(said.values()) else None
+
+
 def why(code, name="This plugin", part=""):
     return WHY[code].format(name=name, part=part)
 
 
 def _may(asks, start="It may"):
-    """For example: It may change Steam's pages, and use your games and your files.
+    """For example: It may change Steam's pages, and use your games and your files. With a program that reaches further:
+    It may change Steam's pages and windows, and use your games. Or: It may change Steam's windows, and use your files.
     From four on, "your" is said once, so that the whole list has room: your games, account, headset and files."""
-    uses = [use for use in asks if use != PAGES]
+    uses = [use for use in asks if use not in (PAGES, WINDOWS)]
     if len(uses) > 3:
         uses.sort(key=lambda use: use == OTHER)  # At the end, where nothing seems to belong to it.
         if uses[0].startswith("your "):
             uses[1:] = [use.removeprefix("your ").removeprefix("the ") for use in uses[1:]]
     listed = " and ".join(filter(None, [", ".join(uses[:-1]), *uses[-1:]]))
-    parts = ["change " + PAGES] * (PAGES in asks) + ["use " + listed] * bool(uses)
+    changed = CHANGED[PAGES in asks, WINDOWS in asks]
+    parts = [changed] * bool(changed) + ["use " + listed] * bool(uses)
     return "%s %s." % (start, ", and ".join(parts))
 
 
 def still_allowed(uses, helper):
     """On the page of an update: what an earlier yes allows, so that it is not forgotten. The same in three lengths, the
-    longest first: a long name leaves less room, and all of it stands under "All details"."""
+    longest first: a long name leaves less room, and all of it stands under "All details". The shortest is, for example:
+    It may still change Steam's windows, and more."""
     asks = [use for use in ORDER if use in uses] + ["your files"] * helper
     all_of_it, first = _may(asks, "It may still"), _may(asks[:1], "It may still")
     return [
@@ -75,13 +117,24 @@ def still_allowed(uses, helper):
     ]
 
 
+def _more(uses, several):
+    """What the line above it cannot say in few words."""
+    if WINDOWS in uses:
+        if OTHER in uses:
+            return "Your login and other parts of Steam too. Framey cannot undo it."
+        return UNSEEN
+    if OTHER in uses and several:
+        return "Other parts of Steam too. Nothing limits it."
+    return "Nothing stops it from doing more in Steam."
+
+
 def script_question(name):
     """Before a plugin may run its own code in Steam's windows. In the shape of question()."""
     return {
         "title": name,
         "trust": "Only allow it if you trust its maker",
         "may": "It runs its own code in Steam's windows.",
-        "more": "Framey cannot see or undo that, and it can reach your login.",
+        "more": UNSEEN,
         "out": [
             ["good", "Without it, the rest of the plugin works"],
             ["undo", "Take it back any time where you were asked"],
@@ -103,9 +156,7 @@ def question(plugin):
         "trust": "Only turn it on if you trust its maker",
         # The line below names "other parts of Steam".
         "may": _may([use for use in asks if use != OTHER or len(asks) == 1]),
-        "more": "Other parts of Steam too. Nothing limits it."
-        if OTHER in plugin.uses and len(asks) > 1
-        else "Nothing stops it from doing more in Steam.",
+        "more": _more(plugin.uses, len(asks) > 1),
         "out": [
             # The whole promise: code that a plugin leaves in Steam cannot be taken out, and while Steam is stuck, so is
             # Framey's window.

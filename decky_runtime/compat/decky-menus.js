@@ -4,8 +4,10 @@
  */
 const createFrameyDeckyMenus = function (options) {
 	"use strict";
-	/* page(): the document the plugin is drawn in now, or null while none is open. */
-	const { page, React: R, ReactDOM, onUnsupported, onError, onChange } = options || {};
+	/* page(): the document the plugin is drawn in now, or null while none is open. line: what draws a line in a menu of
+	 * Steam's, or nothing where a plugin cannot get into one. outside: from decky-routes.js, for a menu that a plugin inside
+	 * Steam opens without a page of its own. buttons(): decky-buttons.js, for the controller's buttons on a line. */
+	const { page, outside, React: R, ReactDOM, onUnsupported, onError, onChange, line, buttons } = options || {};
 	if (
 		typeof page !== "function" ||
 		typeof R?.createElement !== "function" ||
@@ -52,11 +54,23 @@ const createFrameyDeckyMenus = function (options) {
 			report(error);
 		}
 	};
+	const HEARD = ["onSecondaryButton", "onOptionsButton", "onMenuButton", "onButtonDown", "onButtonUp"],
+		FOCUS = ["onGamepadFocus", "onGamepadBlur"];
+	const keys = () => buttons?.();
+	/* In a menu B closes it, whatever the plugin wants of B. */
+	const heardOf = (props, disabled) => ({
+		...props,
+		disabled: !!disabled,
+		onCancel: undefined,
+		onCancelButton: undefined,
+	});
+	const useKeys = (p, ref) => (keys() ? keys().useControl(p, ref) : ref);
 	/* Handlers that Framey never calls. They are listed for the plugin's author, and the menu opens all the same. */
 	function noteHandlers(name, props, called) {
 		for (const key of Object.keys(props)) {
 			const capability = "menus." + name + "." + key;
 			if (typeof props[key] !== "function" || called.includes(key) || unavailable.has(capability)) continue;
+			if (keys() && (HEARD.includes(key) || FOCUS.includes(key))) continue;
 			unavailable.add(capability);
 			if (typeof onUnsupported === "function") onUnsupported(capability);
 		}
@@ -66,6 +80,9 @@ const createFrameyDeckyMenus = function (options) {
 		if (!R.isValidElement(element) || typeof element.type === "string" || element.type === R.Fragment)
 			unsupported("element");
 		if (element.ref != null) unsupported("element");
+	}
+	function closedPage() {
+		if (!outside?.refused("menus.closedPage")) unsupported("closedPage");
 	}
 	function anchorNode(parent) {
 		if (parent == null || parent === page().defaultView) return null;
@@ -124,15 +141,30 @@ const createFrameyDeckyMenus = function (options) {
 	function cancel(record, event, restore = true) {
 		if (usable(record) && close(record, restore)) invoke(record.menu.onCancel, event);
 	}
+	/* Around what a plugin wants to see as a menu. It says when that was drawn: Framey's own drawing does it at once, and
+	 * Steam's a moment after it was asked. */
+	function Drawn({ record, children }) {
+		R.useLayoutEffect(() => {
+			record.drawn = true;
+			if (!record.late || !record.open) return; // Whoever asked looks for itself, or has closed it again.
+			try {
+				settle(record);
+			} catch (error) {
+				report(error);
+			}
+		}, []);
+		return h(Context.Provider, { value: record }, children);
+	}
 	function Menu(props) {
 		const record = R.useContext(Context);
 		if (!record) return unsupported("Menu.outsideContext");
 		record.menu = props;
+		const ref = useKeys(heardOf(props));
 		noteHandlers("Menu", props, ["onCancel"]);
 		const name = typeof props.label === "string" ? props.label.trim() : "";
 		return h(
 			"div",
-			{ role: "menu", id: record.id, "aria-label": name || "Menu", tabIndex: -1, className: "fy-decky-menu" },
+			{ role: "menu", id: record.id, "aria-label": name || "Menu", tabIndex: -1, className: "fy-decky-menu", ref },
 			props.label ? h("div", { className: "fy-decky-menu-label" }, props.label) : null,
 			props.children,
 			h(
@@ -147,14 +179,82 @@ const createFrameyDeckyMenus = function (options) {
 			),
 		);
 	}
-	/* Steam opens a group as a second menu. Here its items stand under its name in the same one. */
-	function MenuGroup(props) {
-		const off = R.useContext(GroupOff) || !!props.disabled;
-		if (!R.useContext(Context)) return unsupported("MenuGroup.outsideContext");
+	/* One line that can be chosen. What the controller's other buttons do on it has words in the line under the window. For
+	 * the pointer a small button beside it shows the same actions by name, under the line and in the same menu. */
+	function Line({ record, props, disabled, words, ...button }) {
+		const [open, setOpen] = R.useState(false),
+			own = R.useRef(null),
+			heard = heardOf(props, disabled),
+			ref = useKeys(heard, own),
+			offers = disabled ? [] : (keys()?.offers(heard) ?? []);
+		R.useLayoutEffect(() => {
+			if (!open) return;
+			position(record); // It has grown.
+			own.current.parentElement.lastElementChild.scrollIntoView?.({ block: "nearest" }); // In a long menu, too.
+		}, [open]);
+		const item = h(
+			"button",
+			{ ...button, type: "button", role: "menuitem", disabled: !!disabled, "aria-disabled": !!disabled, ref },
+			words,
+		);
+		if (!offers.length) return item;
+		const called = keys().wordsOf(words).trim();
+		const choose = number => {
+			if (!usable(record)) return;
+			setOpen(false);
+			own.current.focus({ preventScroll: true });
+			keys().press(own.current, number);
+		};
 		return h(
 			"div",
-			{ role: "group", "aria-label": props.label, className: props.className },
-			h("div", { className: "fy-decky-menu-label" }, props.label),
+			{ role: "none", className: "fy-decky-menu-line" },
+			item,
+			h(
+				"button",
+				{
+					type: "button",
+					className: "fy-decky-menu-more",
+					tabIndex: -1, // With the controller they are pressed themselves.
+					title: "More actions",
+					"aria-label": "More actions" + (called && ": " + called),
+					"aria-expanded": open,
+					onClick: () => setOpen(!open),
+				},
+				"•••",
+			),
+			open &&
+				offers.map(({ number, label }) =>
+					h(
+						"button",
+						{
+							key: number,
+							type: "button",
+							role: "menuitem",
+							className: "fy-decky-menu-action",
+							onClick: () => choose(number),
+						},
+						label,
+					),
+				),
+		);
+	}
+	/* Steam opens a group as a second menu. Here its items stand under its name in the same one. A name that the
+	 * controller's buttons do something with is a line itself. Its items do not pass their buttons on to it, as in Steam. */
+	function MenuGroup(props) {
+		const off = R.useContext(GroupOff) || !!props.disabled,
+			record = R.useContext(Context),
+			group = R.useRef(null);
+		if (!record) return unsupported("MenuGroup.outsideContext");
+		noteHandlers("MenuGroup", props, []);
+		const enter = () =>
+			group.current.querySelectorAll("[role=menuitem]:enabled:not(.fy-decky-menu-action)")[1]?.focus();
+		const acts = keys() && !off && HEARD.some(key => typeof props[key] === "function");
+		return h(
+			"div",
+			{ role: "group", "aria-label": props.label, className: props.className, ref: group },
+			acts
+				? h(Line, { record, props, className: "fy-decky-menu-label", onClick: enter, words: props.label })
+				: h("div", { className: "fy-decky-menu-label" }, props.label),
 			h(GroupOff.Provider, { value: off }, props.children),
 		);
 	}
@@ -164,26 +264,25 @@ const createFrameyDeckyMenus = function (options) {
 	function MenuItem(props) {
 		const record = R.useContext(Context),
 			disabled = R.useContext(GroupOff) || props.disabled;
-		if (!record) return unsupported("MenuItem.outsideContext");
+		if (!record) {
+			const otherwise = () => unsupported("MenuItem.outsideContext");
+			return line ? h(line, { ...props, otherwise }) : otherwise();
+		}
 		noteHandlers("MenuItem", props, ["onClick", "onSelected", "onMouseEnter"]);
-		return h(
-			"button",
-			{
-				type: "button",
-				role: "menuitem",
-				disabled: !!disabled,
-				"aria-disabled": !!disabled,
-				"aria-current": props.selected ? "true" : undefined,
-				className: props.tone === "destructive" ? "fy-decky-menu-destructive" : undefined,
-				onMouseEnter: props.onMouseEnter,
-				onClick: event => {
-					if (disabled || !usable(record) || !close(record)) return;
-					invoke(props.onClick, event);
-					invoke(props.onSelected, event);
-				},
+		return h(Line, {
+			record,
+			props,
+			disabled,
+			words: props.children,
+			"aria-current": props.selected ? "true" : undefined,
+			className: props.tone === "destructive" ? "fy-decky-menu-destructive" : undefined,
+			onMouseEnter: props.onMouseEnter,
+			onClick: event => {
+				if (disabled || !usable(record) || !close(record)) return;
+				invoke(props.onClick, event);
+				invoke(props.onSelected, event);
 			},
-			props.children,
-		);
+		});
 	}
 	function installStyle(document) {
 		if (style?.ownerDocument === document) return;
@@ -199,6 +298,12 @@ const createFrameyDeckyMenus = function (options) {
 .fy-decky-menu [role=menuitem]:disabled{color:#90a5b7;cursor:default}
 .fy-decky-menu [aria-current]{font-weight:600;box-shadow:inset 3px 0 #89caff}
 .fy-decky-menu .fy-decky-menu-destructive{color:#ffb3a8}
+.fy-decky-menu [role=menuitem].fy-decky-menu-label{color:#b8c9d7;font-weight:600}
+.fy-decky-menu-line{display:flex;flex-wrap:wrap}
+.fy-decky-menu-line>[role=menuitem]:first-child{flex:1;width:auto;min-width:0}
+.fy-decky-menu .fy-decky-menu-more{flex:none;width:48px;min-height:48px;padding:0;border:0;border-radius:4px;background:transparent;color:#b8c9d7;font:700 12px/1 system-ui;cursor:pointer}
+.fy-decky-menu .fy-decky-menu-more:hover,.fy-decky-menu .fy-decky-menu-more[aria-expanded=true]{background:#2a3d4f}
+.fy-decky-menu [role=menuitem].fy-decky-menu-action{padding-left:28px}
 .fy-decky-menu .fy-decky-ContextMenuSeparator{height:1px;margin:6px 10px;background:#52687b}
 .fy-decky-menu .fy-decky-menu-cancel{margin-top:6px;color:#b8c9d7}
 .fy-decky-menu ::selection{background:#376a91;color:#fff}
@@ -211,7 +316,7 @@ const createFrameyDeckyMenus = function (options) {
 		const width = realm.innerWidth,
 			height = realm.innerHeight,
 			margin = 8;
-		const anchor = record.anchor?.getBoundingClientRect();
+		const anchor = record.anchor?.getBoundingClientRect() ?? record.over;
 		const bounds = record.container.getBoundingClientRect();
 		let left = anchor ? anchor.left : margin,
 			top = anchor ? anchor.bottom + 4 : margin;
@@ -237,8 +342,8 @@ const createFrameyDeckyMenus = function (options) {
 			return;
 		}
 		if (record.anchor) anchorNode(record.anchor);
-		const document = page(),
-			realm = document.defaultView;
+		const document = record.over === undefined ? page() : outside.place();
+		if (!document) return closedPage();
 		installStyle(document);
 		const container = document.createElement("div");
 		container.setAttribute("data-framey-menu-root", "");
@@ -247,9 +352,7 @@ const createFrameyDeckyMenus = function (options) {
 		// A body child is inert under a modal top layer. Keep the menu in its
 		// native dialog owner while retaining viewport-based fixed positioning.
 		(record.owner || document.body).append(container);
-		record.container = container;
-		record.open = true;
-		record.listeners = [];
+		Object.assign(record, { container, open: true, listeners: [], menu: null, drawn: false, late: false });
 		try {
 			if (record.anchor) {
 				record.anchorAttributes = ["aria-haspopup", "aria-expanded", "aria-controls"].map(name => [
@@ -261,8 +364,30 @@ const createFrameyDeckyMenus = function (options) {
 				record.anchor.setAttribute("aria-controls", record.id);
 			}
 			record.root = ReactDOM.createRoot(container);
-			record.root.render(h(Context.Provider, { value: record }, record.element));
+			record.root.render(h(Drawn, { record }, record.element));
+		} catch (error) {
+			abandon(record);
+			throw error;
+		}
+		if (record.drawn) settle(record);
+		else record.late = true;
+	}
+	/* Takes away a menu that could not open. What went wrong is for whoever asked. */
+	function abandon(record) {
+		try {
+			close(record, false);
+		} catch {
+			/* Preserve initial rendering errors for the host load path. */
+		}
+	}
+	/* The menu stands in the page: puts it in its place, gives it the focus and listens. */
+	function settle(record) {
+		const { container } = record,
+			document = container.ownerDocument,
+			realm = document.defaultView;
+		try {
 			if (!record.menu) unsupported("element");
+			if (!usable(record)) return;
 			position(record);
 			const listen = (target, name, callback, capture = false) => {
 				target.addEventListener(name, callback, capture);
@@ -327,22 +452,22 @@ const createFrameyDeckyMenus = function (options) {
 			(enabled()[0] || container.querySelector('[role="menu"]')).focus({ preventScroll: true });
 			publish();
 		} catch (error) {
-			try {
-				close(record, false);
-			} catch {
-				/* Preserve initial rendering errors for the host load path. */
-			}
+			abandon(record);
 			throw error;
 		}
 	}
 	function showContextMenu(element, parent, creationOptions = {}) {
 		active();
-		if (!page()) unsupported("closedPage");
+		if (!(outside?.place() ?? page())) {
+			closedPage();
+			return { Hide() {}, Show() {} };
+		}
 		validate(element);
 		if (!creationOptions || typeof creationOptions !== "object" || Array.isArray(creationOptions))
 			unsupported("options");
 		for (const key of Object.keys(creationOptions)) unsupported("options." + key);
-		const anchor = anchorNode(parent),
+		const over = outside?.under(parent), // A place in Steam's window, which this menu will stand in front of.
+			anchor = over === undefined ? anchorNode(parent) : null,
 			returnFocus = anchor || page().activeElement,
 			owner = returnFocus?.closest?.("dialog") || null;
 		if (owner && !owner.open) unsupported("anchor.closedDialog");
@@ -351,6 +476,7 @@ const createFrameyDeckyMenus = function (options) {
 			element,
 			menu: null,
 			anchor,
+			over,
 			returnFocus,
 			owner,
 			generation: ++generation,

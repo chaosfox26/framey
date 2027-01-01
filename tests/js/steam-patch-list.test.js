@@ -6,7 +6,7 @@ const test = require("node:test"),
 	path = require("node:path");
 const folder = path.resolve(__dirname, "../../inside_steam");
 const load = new Function(
-	["find-parts", "mistakes", "careful", "patch-list", "change-part", "page-changes"].map(name => fs.readFileSync(path.join(folder, name + ".js"), "utf8")).join("\n") +
+	'"use strict";\n' + ["find-parts", "mistakes", "careful", "patch-list", "change-part", "page-entry", "own-pages", "page-changes"].map(name => fs.readFileSync(path.join(folder, name + ".js"), "utf8")).join("\n") +
 		"\nreturn { frameyFindParts, createFrameyMistakes, createFrameyPatchList, createFrameyPageChanges };",
 );
 const { frameyFindParts, createFrameyMistakes, createFrameyPatchList, createFrameyPageChanges } = load();
@@ -172,8 +172,8 @@ test("Steam's list of pages has its own entry again when it is looked for anew, 
 	const own = el("Route", { path: PAGE, children: el("Game", { renderFunc: () => "Steam's page" }) }), list = [el("Route", { path: "/home" }), own];
 	let turned = null, later = null, asked = 0;
 	const window = { setTimeout: fn => ((later = fn), 1), clearTimeout() {} };
-	const layout = { whenLoaded: async () => ({ answer: "found", value: list }), makerOf: () => ({ type: () => null }),
-		onTurn: fn => ((turned = fn), () => (turned = null)), isAt: () => true, forget() {} };
+	const layout = { whenLoaded: async () => ({ answer: "found", value: list }), makerOf: () => ({ type: () => null }), besides: it => [it], now: () => ({ value: null }),
+		onTurn: fn => ((turned = fn), () => (turned = null)), isAt: path => path === PAGE, forget() {} };
 	const patches = createFrameyPatchList({ React, mistakes: createFrameyMistakes({ React }), failed() {} });
 	const pages = createFrameyPageChanges({ window, React, layout, patches, failed() {}, noted() {} });
 	const rest = () => new Promise(end => setTimeout(end));
@@ -201,6 +201,33 @@ test("Steam's list of pages has its own entry again when it is looked for anew, 
 	assert.equal(list[1], own);
 });
 
+test("an answer of null hides a part, and the text of a changed function stays Steam's", () => {
+	const { list } = made(), it = steam(), text = it.say.toString(), a = list.of("a");
+	a.after(it, "say", () => null);
+	assert.equal(it.say("x"), null);
+	assert.equal(it.say.toString(), text);
+});
+
+test("a plugin that calls the function it kept from before its change gets what was there then", () => {
+	const { list } = made(),
+		bare = { say(word) { return ["Steam", word]; } }, own = bare.say;
+	list.of("a").after(bare, "say", (args, out) => [...out, "a"]);
+	const was = bare.say;
+	list.of("b").replace(bare, "say", args => ["b", ...was(args[0] + "!")]);
+	assert.deepEqual(bare.say("x"), ["b", "Steam", "x!", "a"]);
+	list.off("a");
+	assert.deepEqual(bare.say("x"), ["b", "Steam", "x!"]);
+	list.off("b");
+	assert.equal(bare.say, own);
+});
+
+test("a change that asks another object of the same kind gets that one's whole answer", () => {
+	class Thing { constructor(name) { this.name = name; } say() { return this.name; } }
+	const { list } = made(), other = new Thing("other"), one = new Thing("one");
+	list.of("a").after(Thing.prototype, "say", function (args, out) { return this === one ? out + "+" + other.say() : out + "!"; });
+	assert.equal(one.say(), "one+other!");
+});
+
 /* Steam's lists of pages, with plugin "a" on. `draw` hands a list to Steam's part that draws one of its entries. */
 async function listed() {
 	const PAGE = "/library/app/:appid", el = (type, props) => ({ $$typeof: 1, type, props, key: null }), own = () => "Steam's page";
@@ -209,7 +236,7 @@ async function listed() {
 	const fresh = () => [el("Route", { path: "/home" }), el("Route", { path: PAGE, children: el("Game", { renderFunc: own }) })];
 	let now = fresh();
 	const part = { type: () => el("Switch", { children: now }) };
-	const layout = { whenLoaded: async () => ({ answer: "found", value: now }), makerOf: () => part, onTurn: () => () => {}, isAt: () => true, forget() {} };
+	const layout = { whenLoaded: async () => ({ answer: "found", value: now }), makerOf: () => part, besides: list => [list], now: () => ({ value: null }), onTurn: () => () => {}, isAt: () => true, forget() {} };
 	const pages = createFrameyPageChanges({ window: { setTimeout: () => 1, clearTimeout() {} }, React, layout,
 		patches: createFrameyPatchList({ React, mistakes: createFrameyMistakes({ React }), failed() {} }), failed() {}, noted() {} });
 	pages.add("a", PAGE, props => props);
@@ -224,8 +251,11 @@ test("two lists that Steam keeps and draws in turn are remembered once each", as
 	globalThis.WeakRef = class extends Real { constructor(it) { super(it); remembered++; } };
 	const { pages, fresh, steams, draw } = await listed(), one = fresh(), two = fresh();
 	remembered = 0;
-	for (let n = 0; n < 200; n++) for (const list of [one, two]) assert.equal(steams(draw(list)), false);
-	assert.equal(remembered, 2);
+	const drawn = times => { for (let n = 0; n < times; n++) for (const list of [one, two]) assert.equal(steams(draw(list)), false); };
+	drawn(1);
+	assert.equal(remembered, 4, "each list once for the changed pages, and once for a plugin's own pages");
+	drawn(200);
+	assert.equal(remembered, 4);
 	pages.off("a");
 	assert.deepEqual([one, two].map(steams), [true, true]);
 });
@@ -235,4 +265,31 @@ test("a copy of Steam's list with our entry in it gets Steam's own back too", as
 	assert.deepEqual([list, copy].map(steams), [false, false]);
 	pages.off("a");
 	assert.deepEqual([list, copy].map(steams), [true, true]);
+});
+
+/* What never stops is ended by the browser, and then no `finally` runs. Node ends a script of its own in the same way. */
+const vm = require("node:vm");
+const cut = work => assert.throws(() => vm.runInContext("work()", vm.createContext({ work }), { timeout: 50 }), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+const stuck = () => { for (;;); };
+
+test("after one that never stopped, the changes of the others go on, below it and above it", () => {
+	for (const where of ["change", "page"]) {
+		const { list, failures } = made(), it = { say: word => ["Steam", word] }, own = it.say;
+		let stop = false;
+		list.of("b").after(it, "say", (args, out) => [...out, "b"]);
+		list.of("a").after(it, "say", (args, out) => { if (stop) stuck(); return [...out, "a"]; });
+		const kept = it.say;
+		list.of("c").replace(it, "say", args => [...kept(...args), "c"]);
+		assert.deepEqual(it.say("x"), ["Steam", "x", "b", "a", "c"]);
+		stop = true;
+		cut(() => (where === "change" ? it.say("x") : list.run("a", "page", stuck)));
+		list.off("a");
+		for (let n = 0; n < 3; n++) assert.deepEqual(it.say("x"), ["Steam", "x", "b", "c"], where);
+		/* What a plugin changes outside of a run takes nobody's place. */
+		for (const word of [1, 2]) list.of("b").after(it, "say", (args, out) => [...out, word]);
+		assert.deepEqual(it.say("x"), ["Steam", "x", "b", "c", 1, 2]);
+		assert.deepEqual(failures, []);
+		for (const id of "bc") list.off(id);
+		assert.equal(it.say, own);
+	}
 });

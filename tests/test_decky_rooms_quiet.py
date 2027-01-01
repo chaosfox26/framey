@@ -79,7 +79,7 @@ AT_ONCE = {
         "const [, go] = React.useReducer(() => { %s; }, 0); React.useEffect(() => go(), [])" % OOPS
     ),
     "a control of Framey's in its own part": shown(
-        inside="h(D.DropdownItem, { label: 'x', rgOptions: 5 })"
+        inside="h(D.DropdownItem, { label: { made: 'up' }, rgOptions: [] })"
     ),
     "a function that a context's reader calls": shown(
         inside="h(React.createContext(1).Consumer, null, () => { %s; })" % OOPS

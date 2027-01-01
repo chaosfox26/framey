@@ -262,3 +262,37 @@ test("without this module the cards still work, and offer nothing that is missin
 	assert.match(env.said(), /The lamp is on/);
 	assert.equal(env.find("Make a plugin"), undefined);
 });
+
+test("sleep and waking are played to the plugin on the screen, and it is said how that went", async t => {
+	const fine = { heard: 1, took: 0.01, late: false, error: "" };
+	const env = await mine(t, { headset_play: { ok: true, sleep: fine, wake: fine } });
+	const play = async reply => {
+		env.replies.headset_play = reply;
+		await env.press("Change it");
+		await env.press("Play sleep");
+		assert.match(env.said(), /Only your plugin falls asleep…/);
+		assert.match(env.said(), /The lamp is on/);
+		env.clock.tick(700);
+		await settle();
+		return env.said();
+	};
+	assert.match(await play({ ok: true, sleep: fine, wake: fine }), /It slept and woke up/);
+	assert.deepEqual(asked(env, "headset_play"), [RUN]);
+	assert.match(await play({ ok: true, sleep: { ...fine, late: true, error: "x" }, wake: fine }), /Too slow before sleep/);
+	assert.match(await play({ ok: true, sleep: { ...fine, error: "my mistake" }, wake: fine }), /Before sleep: my mistake/);
+	assert.match(await play({ ok: true, sleep: fine, wake: { ...fine, error: "another" } }), /After waking: another/);
+	assert.match(await play({ error: "nothing", code: "nothing_there" }), /It has nothing for sleep and waking yet/);
+	assert.match(await play({ error: "fy_headset unavailable" }), /unavailable|did not work/i);
+});
+
+test("a plugin that does not run yet is started before sleep is played to it", async t => {
+	const fine = { heard: 1, took: 0, late: false, error: "" };
+	const env = await begin(t, { headset_play: { ok: true, sleep: fine, wake: fine } }, [LAMP]);
+	await env.press(/^My lamp/);
+	await env.press("Change it");
+	await env.press("Play sleep");
+	assert.deepEqual(asked(env, "own_start"), ["my-lamp"]);
+	env.clock.tick(700);
+	await settle();
+	assert.match(env.said(), /It slept and woke up/);
+});

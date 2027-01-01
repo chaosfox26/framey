@@ -15,6 +15,7 @@ import fy_admin
 import fy_receipts
 import fy_unfinished_install
 import fy_update_news
+import fy_version_settings  # noqa: F401  Before a test patches sys.modules, or there are two of fy_hold.
 import test_fy_decky_import_flow as flow
 from over_kept import Power, PowerCut
 
@@ -348,8 +349,8 @@ class Update(flow.ImportCase):
                 await self.invoke(request)
             if not power.out:
                 break
-            flow.FRAMEY.recover_plugins()
             fy_unfinished_install.finish_resets(self.config.parent, print)
+            flow.FRAMEY.recover_plugins()
             with self.subTest(cut_after=allowed, last=power.done[-1:]):
                 version = self.version()
                 found[version] = found.get(version, 0) + 1

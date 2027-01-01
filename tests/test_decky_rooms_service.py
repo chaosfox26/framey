@@ -134,8 +134,16 @@ class FakeLine:
             self.halted = ["steam"]
         return self.halted
 
+    async def comes_to_end(self, asked, limit):
+        self.halted = None
+        await asyncio.wait([asked], timeout=limit)
+        return False
+
     def owners(self):
         return [None if it == "steam" else it.rstrip("+") for it in self.halted or ()]
+
+    def began(self):
+        return self.owners()[-1]
 
 
 class SlowToHalt(FakeLine):

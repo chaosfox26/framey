@@ -175,6 +175,65 @@ test("a part that belongs to a page is waited for until that page has been open,
 	assert.equal((await layout.find("details")).answer, "not found", "the page was open, so now it is really gone");
 });
 
+test("who can end the wait also has a part looked for again that is not there yet", async () => {
+	const s = steam({ routes: ["/settings", "/a", "/b"] }); // Its window is there, and not all is drawn in it.
+	const settle = async () => { for (let n = 0; n < 20; n++) await null; await new Promise(r => setTimeout(r, 0)); };
+	let said = null, quit = null;
+	const wait = () => s.layout.whenLoaded("router", end => (quit = end)).then(x => (said = x.answer));
+	wait();
+	await settle();
+	assert.equal(said, null);
+	s.draw([GAME, "/library/home"]);
+	s.pending.shift()();
+	await settle();
+	assert.equal(said, "found");
+	s.layout.forget("router");
+	s.draw(["/settings"]);
+	said = null;
+	wait();
+	for (let n = 0; n < 9 && !said; n++) { await settle(); s.pending.shift()?.(); }
+	assert.equal(said, "not found", "not for ever");
+	said = null;
+	wait();
+	await settle();
+	assert.equal(s.ears.size, 1);
+	quit();
+	await settle();
+	assert.equal(said, "not loaded yet");
+	assert.deepEqual([s.ears.size, s.pending.length], [0, 0]);
+});
+
+test("a Steam in which each search takes too long is not searched for ever", async () => {
+	const s = steam();
+	const root = s.w.document.getElementById("root")["__reactContainer$x"].stateNode.current;
+	for (let n = 0; n < 2500; n++) root.child = { memoizedProps: {}, return: root, sibling: root.child };
+	let clock = 0, looks = 0, said = null;
+	s.w.performance.now = () => (clock += 500);
+	const settle = async () => { for (let n = 0; n < 20; n++) await null; await new Promise(r => setTimeout(r, 0)); };
+	const wait = () => { said = null; s.layout.whenLoaded("router", () => {}).then(x => (said = x.answer)); };
+	const go = async () => { looks = 0; for (await settle(); s.pending.length; await settle()) { looks++; s.pending.shift()(); } };
+	wait();
+	await go();
+	assert.deepEqual([said, looks, s.ears.size], ["not loaded yet", 4, 0], "after the last look it is said, and nobody listens");
+	/* Before Steam's window is there, it goes on: that is what is waited for. */
+	const { WindowStore } = s.w.SteamUIStore;
+	s.w.SteamUIStore.WindowStore = {};
+	wait();
+	await go();
+	assert.equal(said, null);
+	s.w.SteamUIStore.WindowStore = WindowStore;
+	s.w.performance.now = () => 0;
+	s.layout.again();
+	await go();
+	assert.equal(said, "found");
+});
+
+test("a page whose address has to fit exactly is not open at a longer one", () => {
+	const s = steam();
+	s.way.turn("/a/b");
+	assert.deepEqual([s.layout.isAt("/a"), s.layout.isAt("/a", true), s.layout.isAt("/a/:x", true)], [true, false, true]);
+});
+
 test("place says which page is open, and nothing when it cannot be read", async () => {
 	const s = steam();
 	assert.equal(s.layout.place(), "/library/home");

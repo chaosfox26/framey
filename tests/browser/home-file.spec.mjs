@@ -65,12 +65,16 @@ test("a few presses put a plugin from Downloads on the headset, and nothing is a
 	await choose(page, "lamp\\.zip");
 	await expect(page.getByText(/Older than your 1\.2\.0/)).toBeVisible();
 	await shot(page, "file-older");
-	await press(page, "Install older");
+	await press(page, /^Install( older)?$/); // Wide letters leave room for the short word only.
 	await expect(page.getByText("Desk Lamp is ready")).toBeVisible();
 	await press(page, /^Desk Lamp/);
 	await press(page, "More for Desk Lamp");
-	await press(page, /^Go back a version/);
-	await press(page, "Go back");
+	/* The newer one is the kept copy now. No list knows a plugin from a file, so it is the only other version. */
+	await press(page, /^Versions/);
+	await press(page, /^1\.2\.0/);
+	await fits(page);
+	await press(page, "Use this version");
+	await expect(page.getByText("Version 1.2.0 is back")).toBeVisible();
 	expect((await backend.call("list")).find(x => x.id === "desklamp").version).toBe("1.2.0");
 });
 
@@ -100,7 +104,7 @@ test("a file that cannot go in says why in plain words", async ({ page }) => {
 	await zip("d-pc.zip", { "plugin.json": manifest({ platform: ["linux-x86_64"] }), "main.js": "1" });
 	await press(page, "Store");
 	for (const [name, words, button] of [
-		["a-decky", "This is a Decky plugin", "Open Decky Store"],
+		["a-decky", "This is only the source of a Decky plugin", "Another file"],
 		["b-photos", "There is no Framey plugin in this file", "Another file"],
 		["c-newer", "Made for Framey 99.0.0 or newer", "Update Framey"],
 		["d-pc", "Made for a different kind of device", "Another file"],

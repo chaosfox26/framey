@@ -15,6 +15,8 @@ RELOAD = EDIT + (
     "catalog_install",
     "catalog_import",
     "file_install",
+    "versions_take",
+    "versions_back",
     "dev_mode",
     "own_ready",
     "language_set",
@@ -35,14 +37,19 @@ OWNER = {}
 for _mod, _names in (
     ("fy_state", "state_get mod_order mod_sort mod_hide mod_quiet mod_freeze prefs_set"),
     ("fy_plugin_names", "mod_name"),
+    ("fy_versions", "versions_list versions_take versions_back"),
+    ("fy_early", "mod_background"),
     (
         "fy_updates",
         "ver_list ver_install repair notes batch_plan batch_apply loader_check badge autocheck_status companion_fetch",
     ),
     ("fy_try_build", "build_look build_try"),
     ("fy_inside", "inside_look inside_set"),
+    ("fy_inspector", "inspect_look inspect_set"),
     ("fy_targets", "target_add target_remove"),
     ("fy_net", "fetch"),
+    ("fy_download", "download_answer download_stop"),
+    ("fy_work", "work work_stop"),
     ("fy_files", "files_list"),
     ("fy_picked", "files_own files_read files_write files_kept files_drop"),
     ("fy_choose", "files_choose choose_look choose_take choose_leave"),
@@ -65,12 +72,15 @@ for _mod, _names in (
     ("fy_steam", "steam_read"),
     ("fy_steam_places", "steam_open"),
     ("fy_steam_messages", "steam_notify"),
+    ("fy_steam_news", "steam_news"),
+    ("fy_headset", "headset_state headset_listen headset_heard headset_play"),
     (
         "fy_decky_runtime",
         "decky_code_issue decky_code_touch decky_code_revoke decky_room decky_scripts "
         "decky_runtime_frontend decky_runtime_status decky_runtime_enable decky_runtime_remove decky_runtime_update",
     ),
     ("fy_panel", "panel_status panel_mode panel_launch"),
+    ("fy_reopen", "window_page"),
     ("fy_maint", "maint_get maint_refresh maint_prefs"),
     (
         "fy_catalog",
@@ -113,6 +123,8 @@ WAITING = frozenset(
         "companion_fetch",
         "build_try",
         "admin_on",
+        "versions_take",
+        "versions_back",
     )
 )
 DEV_OFF = {
@@ -181,17 +193,33 @@ async def report(host, arg):
         host.log("The page of", pid, "stopped working:", words)
 
 
+def kept(host, pid):
+    """The other version that lies here, for "Go back". Without that part one can still open the page of versions."""
+    part = host.use("fy_version_back") if host.held(pid) else None
+    return part.kept(host, pid) if part else None
+
+
+def aside(host, pid):
+    """The folder of settings from another version that nothing brings back by itself, or ""."""
+    part = host.use("fy_version_settings")
+    return part.aside(host, pid) if part else ""
+
+
 def info(host, m):
     pid = m["id"]
     messages = host.MODS.get("fy_steam_messages")  # Not loaded: no plugin has sent one yet.
+    box = host.MODS.get("fy_message_box")  # The same, or none is kept from before.
     picked = os.path.lexists(host.CONF.parent / "picked.json") and host.use("fy_picked")
     return {
-        "messages": bool(messages and messages.asked(host, pid)),
+        "messages": bool(messages and messages.asked(host, pid) or box and box.has_any(host, pid)),
         "picked": bool(picked and picked.has_any(host, pid)),
         "commit": host.installed(pid)[:7],
         "nosource": host.source(m)[1],
         "pending": host.pending(pid),
         "held": host.held(pid),
+        "kept": kept(host, pid),
+        "own_way": host._link(host.PLUGINS / pid) or bool(host.priv(m)),  # See fy_version_back.
+        "aside": aside(host, pid),
         "compat": host.compat(m),
         "fail": host.FAILS.get(pid),
         "stuck": bool(host.supervisor and host.supervisor.stuck(pid)),
@@ -251,6 +279,8 @@ async def resync(host):
         host.MODS["fy_dev"].shutdown(host)
     if not host.dev_on() and host.MODS.get("fy_inside"):
         await host.MODS["fy_inside"].end(host)
+    if not host.dev_on() and host.MODS.get("fy_inspector"):
+        host.MODS["fy_inspector"].end(host)
     host.sync_watches()
 
 
@@ -352,6 +382,10 @@ async def change(host, method, arg):
 
 
 async def toggle(host, arg):
+    if isinstance(arg, dict) and "message" in arg:
+        # A press on a plugin's message in Steam, not on the button.
+        box = host.use("fy_message_box")
+        return box.pressed(host, arg) if box else None
     if isinstance(arg, dict) and "place" in arg:
         # Not a press: the button says that Steam's bar has no place for it.
         return await host.no_place(arg["place"]) if host.use("fy_way_in") else None
@@ -363,7 +397,9 @@ async def toggle(host, arg):
         isinstance(arg, dict) and "again" in arg
     ):  # No press: Framey has restarted, and its window was open.
         reopen = host.use("fy_reopen")
-        return await reopen.again(host, press, arg.get("anchor_x")) if reopen else None
+        if not reopen:
+            return None
+        return await reopen.again(host, press, arg.get("anchor_x"), arg.get("page"))
     if isinstance(arg, dict) and "anchor_x" in arg:
         doubt = host.use("fy_doubt")
         try:
@@ -384,12 +420,13 @@ async def bring_card_back(host):
     return await host.draw_card()
 
 
-async def press(host, anchor_x):
-    """Open Framey, or say at the button why not. The button waits for no answer, so an error is lost."""
+async def press(host, anchor_x, **how):
+    """Open Framey, or say at the button why not. The button waits for no answer, so an error is lost. `how`: as
+    toggle_launcher in fy_panel.py has it."""
     try:
         if host.use("fy_way_in"):
-            return await host.launcher(anchor_x)
-        return await host.use("fy_panel").get(host).toggle_launcher(anchor_x)
+            return await host.launcher(anchor_x, **how)
+        return await host.use("fy_panel").get(host).toggle_launcher(anchor_x, **how)
     except Exception as e:
         host.log("a press could not open Framey:", str(e) or type(e).__name__)
     words = NO_CARD if host.CARD else AGAIN
@@ -426,8 +463,11 @@ async def list_plugins(host, _):
     off, rows, ours = host.settings()["disabled"], [], set()
     # Each may be broken. Then the rows say less, and the list is still there.
     pictures, receipts = host.use("fy_pictures"), host.use("fy_receipts")
-    rights = host.use("fy_admin_window")
+    rights, early = host.use("fy_admin_window"), host.use("fy_early")
     rooms, startup, metas = host.use("fy_rooms"), host.use("fy_startup"), host.manifests()
+    way_out = host.use("fy_way_out")
+    if shown := getattr(host, "shown", None):
+        shown.look()  # A window that was just opened knows nothing of what goes on.
     if startup:
         await startup.wake_decky(host, metas)
     renamed = fy_plugins.own_names(host, metas)
@@ -444,17 +484,22 @@ async def list_plugins(host, _):
                 row["background"] = (
                     True  # It runs inside Steam, so it goes on while Framey's window is closed.
                 )
+                row["in_steam"] = rooms.changes(host, m["id"])
             # Also while it is off: a yes can be taken back at any time.
             if own := rooms.scripts(host, m["id"]):
                 row["scripts"] = own
+        row["broke"] = way_out.why_off(host, m["id"]) if way_out and not row["enabled"] else ""
         if host.decky_managed(m):
+            row["judged"] = await rooms.judged(host, m) if rooms else ""
             allowed = waits or host.runtime_allows(m)
             row["decky_runtime_available"] = allowed
             row["decky_runtime_reason"] = "" if allowed else DECKY_OFF
-            if row["enabled"] and (late := host.use("fy_decky_runtime").why_late(host, m["id"])):
-                row["late"] = late
             if pictures and (icon := pictures.drawn(host, m)):
                 row["icon"] = icon
+        if early and row["enabled"] and (works := early.works(host, m)):
+            row["works"] = works  # May it work in the background, and what that takes.
+            if late := early.why(host, m):
+                row["late"] = late
         # Said by Framey, whatever the plugin writes about itself.
         row["administrator"] = rights.card(host, m["id"]) if rights else None
         origin = receipts and receipts.read_receipt(host.PLUGINS / m["id"])
@@ -566,6 +611,10 @@ async def switch(host, method, pid, card=False):
     host.save(s)
     host.FAILS.pop(pid, None)
     await host.reload(pid, method)
+    # An older version that came back while the plugin was off starts now for the first time.
+    came_back = method == "enable" and (host.PLUGINS / pid / ".framey-settings").is_dir()
+    if came_back and (part := host.use("fy_version_back")):
+        await part.first_start(host, pid)
     rights = host.use("fy_admin_window")
     wrong = await rights.followed(host, pid, method == "enable") if rights else ""
     return {"error": wrong} if wrong else {"ok": True}

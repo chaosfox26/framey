@@ -2,20 +2,24 @@
  * main.js does in Framey's window, and start(steam, api) begins its work:
  *
  *   steam.game(draw)  -> a place on the page of every game. draw(box, { id, name }) fills it, each time such a page opens
+ *   steam.home(draw)  -> a place on Steam's home page, below its row of games. draw(box) fills it
+ *   steam.library({ id, title, draw }) -> a tab in Steam's library. draw(box) fills it, each time the tab opens
  *   steam.tab({ id, title, icon, draw }) -> a tab in Steam's side menu. draw(box) fills it. `icon`: a few letters, or
  *                        a function that draws into a small box
- *   Both give back a function that takes it away. draw may give back one that tidies up when Steam takes the box away.
- *   api               -> the plugin's own helper and Framey, under the names they have in main.js (room-api.js)
+ *   Each gives back a function that takes it away. draw may give back one that tidies up when Steam takes the box away.
+ *   api               -> the plugin's own helper and Framey, under the names they have in main.js (room-api.js), and
+ *                        Steam's windows: api.steam.windows, .style and .run (own-windows.js)
  *
  * The same modules as for Decky plugins do the work (page-changes.js, steam-tabs.js), and the maker needs no React.
  * room.js asks for it by the kind "framey"; what it gives is told in decky-room.js. */
-/* One box that a plugin fills. `spot` is { draw, failed, filled } as long as the plugin runs; after that it is empty, and
+/* One box that a plugin fills. `spot` is { draw, failed, filled, pressed } as long as the plugin runs; after that it is empty, and
  * neither draw nor what it gave back is called any more. `filled`: what empties the boxes on the screen. Out here, because Steam may keep these functions, and in here
  * nothing leads to the room. */
 const frameyFill = function (spot, outer, css, about) {
 	if (!spot.draw) return undefined;
 	const box = outer.ownerDocument.createElement("div");
 	box.style.cssText = css;
+	for (const kind of ["click", "vgp_onok"]) box.addEventListener(kind, event => spot.pressed?.(event), true);
 	outer.append(box);
 	let tidy = null;
 	const broke = error => {
@@ -52,11 +56,25 @@ const frameyBoxOf = function (React) {
 	return frameyBoxes.get(React);
 };
 
-const createFrameyOwnRoom = function ({ api, id, name, window, React, pages, noted, failed, whenClosing }) {
-	const PAGE = "/library/app/:appid";
+const createFrameyOwnRoom = function ({ api, id, name, window, React, table, pages, noted, failed, whenClosing }) {
+	const PAGE = "/library/app/:appid",
+		HOME = "/library/home",
+		LIBRARY = "/library",
+		DEEP = 4; // Parts of Steam's inside each other, before the one that draws what is looked for.
 	const h = React.createElement,
 		Box = frameyBoxOf(React);
 	const { patches, pages: changes, tabs, styles, allowed } = pages;
+	const inWindows = createFrameyOwnWindows({
+		id,
+		window,
+		windows: pages.windows,
+		styles: pages.windowStyles,
+		execute: api._inWindow,
+		allowed,
+		whenClosing,
+		onNo: fn => api.events.on("framey windows", fn), // As window_scripts.py says it.
+		failed,
+	});
 	const mine = patches.of(id),
 		spots = new Set();
 	let plugin = null,
@@ -64,7 +82,7 @@ const createFrameyOwnRoom = function ({ api, id, name, window, React, pages, not
 		count = 0,
 		redraw = () => {};
 	const empty = spot => {
-		spot.draw = spot.failed = spot.filled = null;
+		spot.draw = spot.failed = spot.filled = spot.pressed = null;
 		spots.delete(spot);
 	};
 	const emptyAll = () => spots.forEach(empty);
@@ -80,7 +98,7 @@ const createFrameyOwnRoom = function ({ api, id, name, window, React, pages, not
 	whenClosing("redraw", () => redraw());
 	whenClosing("listeners", emptyAll);
 	const spotFor = draw => {
-		const spot = { draw, failed, filled: new Set() };
+		const spot = { draw, failed, filled: new Set(), pressed: api._pressed };
 		spots.add(spot);
 		return spot;
 	};
@@ -132,6 +150,77 @@ const createFrameyOwnRoom = function ({ api, id, name, window, React, pages, not
 		};
 	}
 
+	/* Puts something into one of Steam's other pages. Steam's own part for a page may stand inside others that draw nothing
+	 * but it. So the way goes inwards until `sign` finds the place. work(place, given): `given` are the part's properties. */
+	function into(path, what, sign, work) {
+		const follow =
+			(left = DEEP) =>
+			(args, drawn) => {
+				const place = sign(drawn);
+				if (place) work(place, args[0] ?? {});
+				else if (left && React.isValidElement(drawn) && typeof drawn.type !== "string")
+					mine.after(drawn, "type", follow(left - 1));
+				else if (drawn) noted("missing", what); // Steam draws nothing at all while it has nothing to show.
+				return drawn;
+			};
+		const change = entry => {
+			mine.after(entry.children, "type", follow());
+			return entry;
+		};
+		changes.add(id, path, change);
+		return () => changes.remove(id, path, change);
+	}
+	const given = (it, names) => !!it?.props && names.every(name => it.props[name] !== undefined);
+	const keyOf = () => "framey-" + id + "-" + ++count;
+
+	/* Of all rows of parts that hold Steam's games, the innermost. The place comes right after the games in it. */
+	function belowGames(drawn) {
+		const isGames = it => given(it, table.drawn.home.given);
+		let found = null;
+		frameyFindParts.inDrawing(drawn, row => {
+			const at = Array.isArray(row) ? row.findIndex(it => frameyFindParts.inDrawing(it, isGames)) : -1;
+			if (at >= 0) found = { row, at };
+			return false;
+		});
+		return found;
+	}
+	function home(draw) {
+		wants(draw, "steam.home");
+		if (!may("steam.home")) return () => {};
+		const key = keyOf(),
+			spot = spotFor(draw);
+		const leave = into(HOME, "the games on Steam's home page", belowGames, ({ row, at }) =>
+			row.splice(at + 1, 0, h(Box, { key, spot, css: SPACE })),
+		);
+		return () => {
+			leave();
+			clear(spot);
+			empty(spot);
+		};
+	}
+
+	const tabsOf = drawn =>
+		frameyFindParts.inDrawing(drawn, it => given(it, table.drawn.library.given) && Array.isArray(it.props.tabs));
+	function library({ id: which, title, draw } = {}) {
+		wants(draw, "steam.library");
+		if (typeof which !== "string" || !which || typeof title !== "string" || !title)
+			throw new TypeError("steam.library needs an id and a title");
+		if (!may("steam.library")) return () => {};
+		/* It becomes a part of Steam's address for the tab. */
+		const own = "framey-" + id + "-" + which.replace(/[^\w-]/g, "_"),
+			spot = spotFor(draw);
+		const content = h(Box, { key: own, spot, css: PANEL });
+		const leave = into(LIBRARY, "the tabs of Steam's library", tabsOf, ({ props }, { tab: open }) => {
+			props.tabs = [...props.tabs.filter(it => it.id !== own), { id: own, title, content }];
+			if (open === own) props.activeTab = own; // Steam does not know this one, and has chosen another.
+		});
+		return () => {
+			leave();
+			clear(spot);
+			empty(spot);
+		};
+	}
+
 	const ICON = "width: 1.5em; height: 1.5em";
 	const PANEL = "padding: 8px 16px 16px";
 	function tab({ id: which, title, icon = String(title).slice(0, 1), draw } = {}) {
@@ -156,14 +245,19 @@ const createFrameyOwnRoom = function ({ api, id, name, window, React, pages, not
 			/* As a plain script of the room's own window, like main.js in Framey's. */
 			new window.Function(code + "\n//# sourceURL=" + id + "/steam.js")();
 			if (typeof plugin?.start !== "function") throw new TypeError("steam.js has to call Framey.register({ start })");
-			const { call, fetch, openURL, events, steam } = api;
-			await plugin.start(Object.freeze({ game, tab }), Object.freeze({ id, call, fetch, openURL, events, steam }));
+			const { call, fetch, stream, openURL, events, headset } = api,
+				steam = Object.freeze({ ...api.steam, ...inWindows.api });
+			await plugin.start(
+				Object.freeze({ game, home, library, tab }),
+				Object.freeze({ id, call, fetch, stream, openURL, events, steam, headset }),
+			);
 		},
 		show: () => false, // Its page in Framey's window is its main.js.
 		hide() {},
 		/* Steam draws its page anew a moment later, so nothing waits for that. */
 		goodbye() {
 			spots.forEach(clear);
+			inWindows.back();
 			return plugin?.dispose?.();
 		},
 		dispose() {
@@ -171,6 +265,7 @@ const createFrameyOwnRoom = function ({ api, id, name, window, React, pages, not
 		},
 		forget() {
 			plugin = null;
+			inWindows.forget();
 			emptyAll();
 		},
 		renew() {},

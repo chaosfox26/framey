@@ -20,7 +20,22 @@ made = subprocess.run(["ip", "link", "add", name, "type", "dummy"], capture_outp
 print("joined " + name if made.returncode == 0 else "not joined: " + made.stderr.strip())
 subprocess.run(["ip", "link", "del", name], capture_output=True)
 """
-HELPER = """
+# A program that answers with one word, and says first on which port.
+SERVE = """
+import http.server, sys
+class Answer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(sys.argv[1].encode())
+    def log_message(self, *said): pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+print(server.server_port, flush=True)
+server.serve_forever()
+"""
+HELPER = (
+    "SERVE = %r\n" % SERVE
+    + """
 import os, pathlib, re, subprocess, sys, time
 import decky, helpers
 KEPT = pathlib.Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "kept"
@@ -31,6 +46,9 @@ class Plugin:
     async def join(self, name):
         return subprocess.run([decky.DECKY_PLUGIN_DIR + "/bin/join", name], capture_output=True, text=True).stdout.strip()
     async def keep(self, value): KEPT.write_text(value)
+    async def serve(self):
+        one = subprocess.Popen([sys.executable, "-I", "-c", SERVE, "its own"], stdout=subprocess.PIPE, text=True)
+        return int(one.stdout.readline())
     async def crash(self): os._exit(9)
     async def hang(self, alone=False):
         # `alone`: nothing else in its program runs meanwhile, no other thread either.
@@ -57,6 +75,7 @@ class Plugin:
                 "package": able(lambda: open("/var/lib/framey-admin/room/plugins/decky-31/now.json", "a")),
                 "person": able(lambda: os.listdir(person))}
 """
+)
 
 
 OWN = "net-sample"  # The same, made for Framey itself.
@@ -65,6 +84,8 @@ CATALOG = "https://raw.githubusercontent.com/chaosfox26/framey/main/catalog/inde
 OWN_HELPER = """
 import os, subprocess
 import framey_api as fy
+def count(to):
+    return sum(range(to))
 async def call(method, arg):
     if method == "join":
         made = subprocess.run(["ip", "link", "add", arg, "type", "dummy"])
@@ -107,7 +128,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def package(version, program=PROGRAM, right="backend"):
+def package(version, program=PROGRAM, right="backend", before=""):
     named = [{"name": "join", "url": TOOL, "sha256hash": sha(program)}]
     files = {
         "plugin.json": json.dumps(
@@ -115,7 +136,7 @@ def package(version, program=PROGRAM, right="backend"):
         ),
         "package.json": json.dumps({"version": version, "type": "module", "remote_binary": named}),
         "dist/index.js": 'export default () => ({content: "Its page"});',
-        "main.py": "VERSION = %r\n" % version + HELPER,
+        "main.py": before + "VERSION = %r\n" % version + HELPER,
         "LICENSE": "Made up\n",
     }
     packed = io.BytesIO()

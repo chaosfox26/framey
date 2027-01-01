@@ -5,12 +5,13 @@ from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
+import sys
 import weakref
 
 ABI = 1
 # Decky support is downloaded apart from Framey, so a new one can meet an older Framey. This is the newest part of
 # Framey that it cannot do without; when it comes to need a newer one, that one belongs here, and its version below.
-NEWEST_NEED = "fy_rooms.py"
+NEWEST_NEED = "fy_early.py"
 NEEDS_NEWER = "This Decky support needs Framey 1.1 or newer. Update Framey first, then try again."
 _SERVICES = weakref.WeakKeyDictionary()
 _JOBS = weakref.WeakKeyDictionary()
@@ -35,16 +36,20 @@ def frontend_bundle():
 
     root = Path(__file__).parent
     paths = (
+        "compat/framey-view-props.js",
         "compat/framey-view.js",
         "compat/decky-assets.js",
         "compat/decky-navigation.js",
+        "compat/decky-places.js",
         "compat/decky-menus.js",
         "compat/decky-sidebar.js",
         "compat/decky-modules.js",
         "compat/decky-bridge.js",
         "compat/decky-toasts.js",
         "compat/decky-files.js",
+        "compat/decky-old-calls.js",
         "compat/decky-streams.js",
+        "compat/decky-door.js",
         "compat/decky-routes.js",
         "compat/decky-dialogs.js",
         "compat/decky-names.js",
@@ -58,6 +63,7 @@ def frontend_bundle():
         "compat/decky-world.js",
         "compat/decky-frame.js",
         "compat/decky-notice.js",
+        "compat/decky-sleep.js",
         "compat/decky-place.js",
         "compat/decky-host.js",
         "frontend/known.js",
@@ -100,7 +106,17 @@ async def catalog_dispatch(
 
         if operation == "sources":
             return [dict(source) for source in SOURCES.values()]
-        if operation not in ("list", "details", "assess", "import", "picture", "offered"):
+        known = (
+            "list",
+            "details",
+            "assess",
+            "import",
+            "picture",
+            "offered",
+            "file_look",
+            "file_import",
+        )
+        if operation not in known:
             raise ValueError("Unknown compatibility catalog operation")
         service = _SERVICES.get(host)
         if service is None:
@@ -144,25 +160,36 @@ class _BackendAdapter:
     def __init__(self, vendor_root, framey_api):
         from .compat import decky_backend, decky_calls, decky_flags, decky_log, decky_patches
 
+        self._emit = getattr(framey_api, "_emit", None) or framey_api.events.emit
         self._bridge = decky_backend.DeckyBackend(
             vendor_root,
             framey_api.dirs.config,
             framey_api.dirs.data,
             framey_api.dirs.logs,
             logger=decky_log.plugin_logger(framey_api.PLUGIN, framey_api.log),
-            emit=getattr(framey_api, "_emit", None) or framey_api.events.emit,
+            emit=self._emit,
             patch_registry=decky_patches,
             flag_rules=decky_flags,
             program_started=getattr(framey_api, "_programs", None),
             # Only the part that starts a plugin as administrator names it: modules/administrator/units.py.
             account=os.environ.get("FRAMEY_ACCOUNT", ""),
+            download=getattr(framey_api, "download", None),  # A Framey from before has none.
         )
         # Private to Framey. Long calls also work under a core that does not have it.
         self._work = decky_calls.Work(getattr(framey_api, "_busy", None))
         self._calls = decky_calls.DeckyCalls(self._invoke, self._work.part("calls"))
         self._jobs = decky_calls.OwnJobs(self._bridge.own_jobs, getattr(framey_api, "_jobs", None))
         self._folders = vendor_root, framey_api.dirs.data
-        self._streams = None
+        self._streams = self._door = None
+        self._told = False
+
+    async def _door_address(self):
+        """The way of this plugin's page to its own programs. Most plugins never ask."""
+        if self._door is None:
+            from .compat import decky_door
+
+            self._door = decky_door.Door(self._work.part("door"))
+        return {"address": await self._door.address()}
 
     def _stream_address(self):
         """Where this plugin's page gets its large files. Most plugins never ask."""
@@ -174,9 +201,10 @@ class _BackendAdapter:
             self._streams = decky_streams.Streams(name, package, data, self._work.part("streams"))
         return {"address": self._streams.address()}
 
-    def _end_streams(self):
-        if self._streams is not None:
-            self._streams.close()
+    def _end_pages(self):
+        for part in (self._streams, self._door):
+            if part is not None:
+                part.close()
 
     async def start(self):
         result = await self._bridge.start()
@@ -190,9 +218,24 @@ class _BackendAdapter:
         finally:
             self._jobs.look()
 
+    async def _tell_news(self):
+        """Once in each run, with the first call, because then a page is open. See decky-host.js."""
+        if not self._told:
+            self._told = True
+            if news := self._bridge.news():
+                try:
+                    await self._emit("decky.framey.news", news)
+                except Exception:
+                    pass  # The plugin's log has it too.
+
     async def call(self, method, envelope):
+        if envelope == {"heard": True}:
+            return self._bridge.heard()
+        await self._tell_news()
         if envelope == {"streams": True}:
             return self._stream_address()
+        if envelope == {"door": True}:
+            return await self._door_address()
         if type(envelope) is dict and set(envelope) == {"ticket"}:
             return await self._calls.collect(envelope["ticket"])
         if (
@@ -204,20 +247,21 @@ class _BackendAdapter:
         return await self._calls.start(method, envelope["args"], envelope["legacy"])
 
     async def stop(self):
-        self._end_streams()
+        self._end_pages()
         await self._calls.stop()
         await self._bridge.stop()
 
     async def uninstall(self):
-        self._end_streams()
+        self._end_pages()
         await self._calls.stop()
         await self._bridge.stop(removed=True)
 
 
 def closed_door(original_root):
+    """Refuses a helper that reaches into Steam while Framey cannot ask. Once it can, nothing starts before the yes."""
     from .compat import steam_door
 
-    if steam_door.installed(original_root):
+    if not steam_door.framey_asks() and steam_door.installed(original_root):
         raise ValueError(steam_door.NOTE)
 
 
@@ -229,6 +273,20 @@ def backend_adapter(original_root, fy, *, profile=1, rpc_result_version=1):
         raise ValueError("Unsupported compatibility result version")
     closed_door(Path(original_root))
     return _BackendAdapter(Path(original_root), fy)
+
+
+async def files(host, pid):
+    """Where the page of this plugin finds the plugin's own files, or None."""
+    from . import own_files
+
+    return own_files.address(host, pid)
+
+
+async def icon(host, package):
+    """The icon that the text of this package describes, as an SVG, or b""."""
+    from . import icon_text
+
+    return await asyncio.to_thread(icon_text.draw, package)
 
 
 async def code_dispatch(host, operation, arg=None):
@@ -269,33 +327,10 @@ def kind_of_room():
     return decky_plugins
 
 
-def why_late(host, pid):
-    if not _rooms_ready():
-        return ""
-    from . import early
-
-    return early.why_late(host, pid)
-
-
-async def follow(host, pid=None):
-    """This plugin, or all of them, were loaded anew, or taken away. Its rooms are fy_rooms' work."""
-    if _rooms_ready() and host not in _CLOSING:
-        from . import early
-
-        early.want(host, _job, pid)
-
-
-def _job(host, work):
-    jobs = _JOBS.setdefault(host, set())
-    job = asyncio.ensure_future(work)
-    jobs.add(job)
-
-    def done(it):
-        jobs.discard(it)
-        if not it.cancelled() and it.exception():
-            host.log("Decky helpers:", type(it.exception()).__name__)
-
-    job.add_done_callback(done)
+def starts_early():
+    """May helpers start with the headset, as in Decky? fy_early does it. It came together with the rooms, and is switched
+    on for people together with them."""
+    return _rooms_ready()
 
 
 async def _renew(host):
@@ -357,6 +392,8 @@ async def startup(host):
 
 async def shutdown(host):
     _CLOSING.add(host)
+    if served := sys.modules.get(__package__ + ".own_files"):
+        served.shutdown(host)
     # First: Steam's page must come back clean, whatever fails after it.
     if front := getattr(host, "MODS", {}).get("fy_rooms"):
         await front.leave(host, only=front.DECKY)

@@ -32,7 +32,7 @@ MISTAKES = {
     "an object as text": drawn("put(h('div', { key: 'a' }, { made: 'up' }))"),
     "an error as text": drawn("put(h('div', { key: 'a' }, new Error('x')))"),
     "a part that is not there": drawn("put(h(undefined, { key: 'a' }))"),
-    "a control of Framey's, used wrongly": drawn("put(h(D.DropdownItem, { key: 'a', label: 'x', rgOptions: 5 }))"),
+    "a control of Framey's, used wrongly": drawn("put(h(D.DropdownItem, { key: 'a', label: { made: 'up' }, rgOptions: [] }))"),
     "answers an object": drawn("return { made: 'up' }"),
     "answers later": drawn("return Promise.resolve(drawn)"),
     "puts in something that comes later": drawn("put(Promise.resolve('late'))"),

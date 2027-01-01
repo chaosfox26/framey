@@ -2,6 +2,7 @@
 panel in another window. On the stand-in for Steam, in a real browser. Every plugin here is made up."""
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -10,10 +11,12 @@ import types
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import fy_access  # noqa: E402
+import fy_image  # noqa: E402
 import rooms_case  # noqa: E402
 import steam_standin as standin  # noqa: E402
 from decky_runtime import code, importer, runtime  # noqa: E402
@@ -84,8 +87,12 @@ class Plugins(rooms_case.RoomsCase):
 
         async def core(method, arg):
             self.asked.append((method, arg))
-            if method == "fetch":
-                return {"status": 200, "text": "from " + arg["url"], "headers": {}}
+            if (
+                method == "fetch"
+            ):  # As fy_pieces.py answers when everything fits into the first piece.
+                self.assertEqual(arg["do"], "open")
+                b64 = base64.b64encode(("from " + arg["url"]).encode()).decode()
+                return {"job": "1", "status": 200, "headers": {}, "b64": b64, "done": True}
             return {"requested": True}
 
         async def backend(pid, method, arg):
@@ -211,6 +218,29 @@ class Plugins(rooms_case.RoomsCase):
         await self.reads("now 4")
         self.assertEqual(await self.ask("steam.heard"), [])
 
+    async def test_what_framey_says_about_older_files_counts_as_read_only_with_the_panel_open(self):
+        from decky_runtime.compat.decky_backend import DeckyBackend
+
+        early = "void add(0).then(() => said.push('early'));"  # As it loads, with no panel yet.
+        self.put(
+            "clock",
+            "Night Clock",
+            {
+                "dist/index.js": modern("Night Clock", "{ content: h(Panel) }", COUNTER + early),
+                "main.py": HELPER,
+            },
+        )
+        moved = mock.patch.object(DeckyBackend, "news", lambda self: "A copy is in ~/made-up.")
+        with moved, mock.patch.object(DeckyBackend, "heard") as heard:
+            self.assertEqual(await self.on("clock"), {"on": True})
+            await self.reads("early", "String(steam.said)")
+            heard.assert_not_called()
+            self.assertEqual(await self.panel("clock"), "")
+            await self.reads("A copy is in ~/made-up.", "steam.spot.textContent")  # Above its page.
+            await self.press("count")  # Its answer comes after that of the line before.
+            await self.reads("count 2")
+            heard.assert_called_once_with()
+
     async def test_it_runs_once_and_an_event_for_a_halted_page_comes_later(self):
         count = COUNTER + "\nparent.steam.ran = (parent.steam.ran || 0) + 1;"
         self.put(
@@ -318,6 +348,34 @@ class Plugins(rooms_case.RoomsCase):
                 ["steam_notify", {"body": "words", "id": "asks", "pid": "asks", "title": "Made up"}]
             ),
         )
+
+    async def test_a_message_brings_the_plugin_s_own_drawing_and_its_press(self):
+        """The picture is drawn with Steam's library, which draws a moment later when nobody asks it to do it now."""
+        self.put(
+            "bell",
+            "Bell",
+            {
+                "dist/index.js": modern(
+                    "Bell",
+                    "{}",
+                    "const Drawn = () => h('svg', { viewBox: '0 0 10 10' }, h('path', { d: 'M0 0h10v10z', fill: 'currentColor' }));"
+                    "toaster.toast({ title: 'Made up', logo: h(Drawn), playSound: false, onClick: () => said.push('pressed') });",
+                )
+            },
+        )
+        self.assertEqual(await self.on("bell"), {"on": True})
+        for _ in range(200):
+            if self.asked:
+                break
+            await asyncio.sleep(0.05)
+        ((method, sent),) = self.asked
+        self.assertEqual((method, sent["sound"]), ("steam_notify", False))
+        self.assertTrue(sent["picture"].startswith("data:image/png;base64,"))
+        picture = base64.b64decode(sent["picture"].partition(",")[2])
+        self.assertEqual(fy_image.check(picture), ("png", 152, 152))
+        self.rooms.tell("bell", "steam:press", sent["told"])
+        await self.reads("pressed", "JSON.stringify(steam.said || '')")
+        self.assertEqual(self.asked[1], ("steam_notify", {"heard": sent["told"], "id": "bell", "pid": "bell"}))
 
     async def test_framey_s_own_window_closes_and_opens_again(self):
         code = "function Panel() { React.useEffect(() => { said.push('drawn'); return () => said.push('gone'); }, []); return h('b', null, 'here'); }"

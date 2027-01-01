@@ -193,7 +193,7 @@ class OfferTests(UpdateCase):
                 await self.error("clock")
                 self.assertTrue(self.shows())
                 await self.pressed("suspect_off")
-                self.assertEqual(self.card()["problem"], "Clock is off, and Steam's error is gone.")
+                self.assertEqual(self.card()["problem"], "Clock is off now.")
 
 
 class PressTests(UpdateCase):
@@ -327,6 +327,17 @@ class PressTests(UpdateCase):
         self.main.box = False
         await self.look()
         self.assertEqual(self.card(), {"close": 1})
+
+    async def test_when_the_error_goes_after_the_update_nobody_is_said_to_be_removed(self):
+        self.published()
+        await self.offered()
+        self.main.heals = False
+        await self.done()
+        self.main.heals = True
+        self.press(self.main, "steam_again")
+        self.assertTrue(await H.settle(lambda: self.card()["steam"]["over"]), self.card())
+        self.assertEqual(self.card()["problem"], "Clock was updated.")
+        self.assertEqual((self.off(), self.version()), ([], "2.0.0"))
 
     async def test_one_that_was_removed_meanwhile_leaves_no_card(self):
         self.published()

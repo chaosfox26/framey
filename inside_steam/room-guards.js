@@ -5,7 +5,11 @@
  *              nothing. pass.in(x): what the plugin gets to see of a thing that Steam calls it with; pass.out(x): what
  *              Steam gets of its answer.
  * library() -> the plugin's own React, page part and JSX: every part and handler it makes goes through here.
+ * own(it, was) -> the same for an element that is on its way to React in Steam's page. A plugin may have written into it past
+ *              the library: its own part in the place of Steam's, which was `was`, or a ref. True when a part of it stood there
  * cut()     -> empties all of them. Nothing of the plugin is called any more, whoever still holds it.
+ * id: the plugin's, by which the guard around a piece of Steam's page knows whose part it was
+ * heard()   is told when Steam or a control of Framey's calls one of its on… handlers
  * failed(kind, error, onPage) is told of each mistake. onPage: it was in a drawing of the plugin's own, such as its panel
  * unmount() -> takes down what the plugin drew itself; its effects may tidy up.
  * forget()  -> for a plugin that froze: from now on none of its code runs, not even to tidy up. The page is halted then,
@@ -19,21 +23,30 @@
 const frameyLentFunction = (cell, kind) =>
 	function (...args) {
 		if (!cell.held) return undefined;
-		const { failed, tidying } = cell.owner;
+		const { failed, tidying, heard } = cell.owner;
+		if (kind === "on") heard();
 		try {
 			const { pass } = cell;
 			if (pass) return pass.out(cell.held.apply(this, args.map(pass.in)));
 			const back = cell.held.apply(this, args);
 			return kind === "ref" ? tidying(back) : back;
 		} catch (error) {
-			failed(kind, error);
+			failed(kind === "on" ? "handler" : kind, error);
 			return undefined;
 		}
 	};
 const frameyNothing = () => {};
-const frameyLentPart = cell => props => (cell.held ? cell.owner.draw(cell.held, props) : null);
+/* Steam may keep an element with such a part in it. When the plugin is gone, what stood there before is drawn: Steam's
+ * part, if the plugin's took its place, or what of Steam's stands inside. */
+const frameyLentPart = (cell, { React, mistakes }) =>
+	function ({ [mistakes.WHOLE]: whole, [mistakes.ABOVE]: above, [mistakes.STOOD]: stood, ...props }) {
+		if (cell.held) return cell.owner.draw(cell.held, props, { whole, above, stood, was: cell.was });
+		if (stood) return stood;
+		if (cell.was) return React.createElement(cell.was, props);
+		return mistakes.holdsSteams(props.children) ? props.children : null;
+	};
 
-const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
+const createFrameyGuards = function ({ parts, isOwn, failed, absent, id, heard = () => {} }) {
 	const { React, JSX, page, drawing, mistakes } = parts;
 	const { Near, OURS, instead } = mistakes;
 	const quiet = createFrameyQuietParts({ React, mistakes, failed });
@@ -91,10 +104,21 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 				return undefined;
 			}
 		};
+	/* Who hears of a mistake that comes after the drawing: the guard around the plugin's part. Or, when the plugin is just
+	 * changing something that Steam draws, the piece of the page that is being drawn (careful.js). */
+	const changed = new WeakMap(); // such a piece -> what tells it. Always the same one, because listeners are kept by it
+	function near() {
+		const guard = quiet.near();
+		if (guard) return guard;
+		const piece = React.useContext(Near);
+		if (!piece?.heard) return null;
+		if (!changed.has(piece)) changed.set(piece, { broken: error => piece.heard(id, error) });
+		return changed.get(piece);
+	}
 	function effect(fn) {
 		if (typeof fn !== "function") return fn;
-		const near = quiet.near();
-		if (near) return telling((...args) => start(fn, args), near);
+		const told = near();
+		if (told) return telling((...args) => start(fn, args), told);
 		if (!effects.has(fn)) effects.set(fn, (...args) => start(fn, args));
 		return effects.get(fn);
 	}
@@ -102,7 +126,7 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 	const listeners = new WeakMap(); // who is told, or the room -> the plugin's function -> ours
 	function listening(listen) {
 		if (typeof listen !== "function") return listen;
-		const at = quiet.near() ?? listeners;
+		const at = near() ?? listeners;
 		if (!listeners.has(at)) listeners.set(at, new WeakMap());
 		const known = listeners.get(at);
 		if (!known.has(listen)) {
@@ -111,7 +135,10 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 		}
 		return known.get(listen);
 	}
-	const handle = make => (typeof make === "function" && quiet.near() ? telling(make, quiet.near()) : make);
+	const handle = make => {
+		const told = typeof make === "function" && near();
+		return told ? telling(make, told) : make;
+	};
 	/* React reports what fails in here to the page by itself, also when it comes later. */
 	const later = {
 		in: it => it,
@@ -128,12 +155,14 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 
 	/* A part that waits for something, such as an async one, would hold up the drawing of Steam's whole page. */
 	const Waiting = React.Suspense ?? React.Fragment;
+	const Meanwhile = ({ guard }) => guard.meanwhile() ?? null;
 	/* Draws <type props>, or its children in a root of ours. `plain`: a control of Framey's. In a root of ours that one
 	 * needs no guard, and its error goes on to the plugin's part that uses it. */
 	class Guard extends React.Component {
 		static contextType = Near;
 		state = { off: false };
 		told = false;
+		passed = false;
 		there = false;
 		hooks = 0; // These two are quiet-parts.js's.
 		rounds = 0;
@@ -141,7 +170,28 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 			return { off: true, error };
 		}
 		componentDidCatch(error) {
-			failed("part", error, this.context === OURS);
+			if (!this.passes(error)) failed("part", error, this.context === OURS);
+		}
+		/* When something of Steam's would go with it, the piece of the page is drawn without this plugin (careful.js). */
+		passes(error) {
+			return (this.passed ||= (this.props.whole || this.holds()) && this.leaves(id, error));
+		}
+		holds() {
+			return mistakes.holdsSteams(this.props.props?.children);
+		}
+		leaves(plugin, error) {
+			return (this.props.above ?? this.context)?.leaves?.(plugin, error) === true;
+		}
+		before() {
+			const { stood, was, props } = this.props;
+			return stood ?? (was && React.createElement(was, props));
+		}
+		/* What stands here while the part waits for something, maybe for ever. */
+		meanwhile() {
+			const before = this.before();
+			if (before) return before;
+			if (this.holds()) return this.props.props.children;
+			return this.props.whole && !this.props.above ? this.context?.alone?.() : null;
 		}
 		/* From mistakes.js, maybe in the middle of a drawing. */
 		broken(error) {
@@ -149,7 +199,7 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 			queueMicrotask(() => this.end());
 		}
 		end() {
-			if (this.there && this.told && !this.state.off) this.setState({ off: true });
+			if (this.there && this.told && !this.state.off && !this.passes(this.told.error)) this.setState({ off: true });
 		}
 		componentDidMount() {
 			this.there = true;
@@ -166,14 +216,20 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 				ours = this.context === OURS;
 			if (this.state.off) {
 				if (ours && plain) throw this.state.error;
-				return null;
+				const before = this.before();
+				if (before) return before;
+				return !ours && this.holds() ? props.children : null; // Never something of Steam's with it.
 			}
 			if (ours && plain) return React.createElement(type, props);
 			const bad = type && mistakes.wrong(type, props);
 			let inside = children;
 			if (bad) inside = instead(bad);
 			else if (type) inside = React.createElement(ours ? type : quiet.part(type, opened), props);
-			const waiting = React.createElement(Waiting, { fallback: null }, inside);
+			const waiting = React.createElement(
+				Waiting,
+				{ fallback: ours ? null : React.createElement(Meanwhile, { guard: this }) },
+				inside,
+			);
 			return ours ? waiting : React.createElement(Near.Provider, { value: this }, waiting);
 		}
 	}
@@ -185,8 +241,9 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 	const owner = {
 		failed,
 		tidying,
-		draw: (type, props) =>
-			React.createElement(Guard, { type: isAsync(type) ? Never : type, props, plain: frameys.has(type) }),
+		heard,
+		draw: (type, props, more) =>
+			React.createElement(Guard, { type: isAsync(type) ? Never : type, props, plain: frameys.has(type), ...more }),
 	};
 
 	/* memo, forwardRef and lazy parts are objects. Those the plugin made are known by what they hold. */
@@ -196,19 +253,46 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 	const theirs = type =>
 		typeof type === "function" ? isOwn(type) : type !== null && typeof type === "object" && made.has(type);
 	/* The same wrapped part each time: a new one would make React start the plugin's part from nothing. */
-	function part(type) {
+	function part(type, was) {
 		if (!theirs(type) && !frameys.has(type)) return type;
-		if (guarded.has(type)) return guarded.get(type);
+		const known = guarded.get(type);
+		if (known) {
+			/* One part in the place of several of Steam's: then nobody can say which of them it was. */
+			if (was && known.cell.was !== null && was !== known.cell.was) known.cell.was = known.cell.was ? null : was;
+			return known.mine;
+		}
 		if (typeof type === "function" && theirs(type)) tidyClass(type);
 		const cell = cellOf(type);
-		const mine = frameyLentPart(cell);
+		cell.was = was;
+		const mine = frameyLentPart(cell, parts);
 		mine.displayName = type.displayName || type.name || "Part";
-		guarded.set(type, mine);
+		mistakes.lent.add(mine);
+		guarded.set(type, { mine, cell });
 		return mine;
+	}
+	const mine = new WeakMap(); // a part -> is it this plugin's? Asked for every part in every drawing of a changed page.
+	function isMine(type) {
+		if (type === null || !["function", "object"].includes(typeof type) || mistakes.lent.has(type)) return false;
+		if (!mine.has(type)) {
+			const kind = mistakes.kindOf(type),
+				inside = kind === "memo" ? type.type : kind === "forward_ref" ? type.render : null;
+			/* Made with Steam's own React, past the library. */
+			if (inside && !frameys.has(type) && isMine(inside)) made.add(type);
+			mine.set(type, theirs(type));
+		}
+		return mine.get(type);
+	}
+	function own(it, was) {
+		const { type, props } = it,
+			instead = isMine(type);
+		if (instead) it.type = part(type, was === type ? undefined : was);
+		if (typeof props?.ref === "function" && isOwn(props.ref)) props.ref = lend(props.ref, "ref");
+		return instead;
 	}
 	/* What Steam's parts, or the browser's, would call: handlers, drawing functions, refs. The plugin's own parts
 	 * get its functions as they are. */
 	const CALLED = /^(on|render)[A-Z]|^(ref|children|action|formAction)$/,
+		HEARS = /^on[A-Z]/,
 		LATER = /ction$/;
 	/* The browser finds out only when something is pressed, and tells the page. */
 	const noFunction = () => {
@@ -217,12 +301,12 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 	const drawnBy = { in: it => it, out: mistakes.checked };
 	function given(type, name, it) {
 		if (typeof it !== "function")
-			return it && typeof type === "string" && /^on[A-Z]/.test(name)
+			return it && typeof type === "string" && HEARS.test(name)
 				? frameyLentFunction(cellOf(noFunction), "handler")
 				: it;
 		if (!CALLED.test(name) || !isOwn(it)) return it;
 		if (name === "children" && mistakes.kindOf(type) === "consumer") return lend(it, "handler", drawnBy);
-		return lend(it, name === "ref" ? "ref" : "handler", LATER.test(name) ? later : undefined);
+		return lend(it, name === "ref" ? "ref" : HEARS.test(name) ? "on" : "handler", LATER.test(name) ? later : undefined);
 	}
 	function handlers(type, props) {
 		if (!props || theirs(type)) return props;
@@ -247,7 +331,7 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 	/* What Steam does not have stays absent, because plugins ask first. Only the question is noted. */
 	const lacking = new Proxy(Object.prototype, {
 		get(target, name, self) {
-			if (typeof name === "string" && !(name in target)) absent(name);
+			if (typeof name === "string" && name !== "__esModule" && !(name in target)) absent(name);
 			return Reflect.get(target, name, self);
 		},
 	});
@@ -277,9 +361,13 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 	/* A function that the plugin left in Steam may still be called after the end. Then it draws nothing: without its
 	 * guard, one error in it would replace Steam's whole page. */
 	const making =
-		make =>
-		(...args) =>
-			over ? null : sound(make(...args));
+		(make, isNew = () => true) =>
+		(...args) => {
+			if (over) return null;
+			const it = sound(make(...args));
+			if (isNew(...args)) mistakes.made.add(it);
+			return it;
+		};
 	/* What React would refuse is exchanged for a part that says so when it is drawn, in the place where it stands. */
 	function sound(it) {
 		const { children } = it.props,
@@ -300,7 +388,10 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 			...React,
 			...quiet.hooks,
 			createElement: element,
-			cloneElement: making((it, props, ...inside) => React.cloneElement(it, handlers(it?.type, props), ...inside)),
+			cloneElement: making(
+				(it, props, ...inside) => React.cloneElement(it, handlers(it?.type, props), ...inside),
+				it => mistakes.made.has(it),
+			),
 			memo: noting(React.memo),
 			forwardRef: noting(React.forwardRef),
 			lazy: noting(React.lazy),
@@ -336,6 +427,7 @@ const createFrameyGuards = function ({ parts, isOwn, failed, absent }) {
 	return Object.freeze({
 		lend,
 		library,
+		own,
 		createRoot,
 		cut() {
 			over = true;

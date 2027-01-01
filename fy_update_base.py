@@ -364,8 +364,16 @@ class Context:
             self.require_unfrozen(m)
 
     def require_unfrozen(self, m):
-        if m["id"] in frozen_in(self.host.settings()):
+        if self.frozen(m["id"]):
             raise UpdateError("frozen", FROZEN)
+
+    def frozen(self, pid):
+        """Not while the person chooses a version for this very plugin: see fy_hold."""
+        try:
+            import fy_hold  # Not above: a damaged part must not stop an update of Framey, which mends it.
+        except Exception:
+            return pid in frozen_in(self.host.settings())
+        return fy_hold.frozen(self.host, pid)
 
     def pending(self, m, dest):
         fn = getattr(self.host, "pending", None)

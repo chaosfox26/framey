@@ -98,6 +98,19 @@ class SessionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await H.settle(lambda: page.loads() > 1, 3), "panel not loaded again")
         self.assertIn("probe failed: TimeoutError", self.loader.errors.getvalue())
 
+    async def test_a_page_that_stays_silent_is_named_once_until_it_answers_again(self):
+        page = SlowPage(probe="object")
+        await self.attach(page)
+        said = lambda: self.loader.errors.getvalue().count("does not answer")
+        for silence in (1, 2):
+            self.list_failures = 2  # Of the three times a silent page is asked before Framey begins anew.
+            self.assertTrue(await H.settle(lambda: self.list_failures == 0, 3))
+            asked = page.exprs().count("typeof window.Framey")
+            self.assertTrue(
+                await H.settle(lambda: page.exprs().count("typeof window.Framey") > asked + 1, 3)
+            )
+            self.assertEqual(said(), silence)
+
     async def test_a_probe_during_a_load_does_not_start_a_second_load(self):
         page = SlowPage()
         page.held = []
@@ -116,10 +129,8 @@ class SessionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         page.held = []
         await self.attach(page)
         self.assertTrue(await H.settle(lambda: page.held, 3))
-        failure = {"text": "Uncaught", "exception": {"description": "Error: fixture\n at x"}}
-        page.q.put_nowait(
-            json.dumps({"id": page.held[0], "result": {"result": {}, "exceptionDetails": failure}})
-        )
+        failure = H.refusal("Error: fixture\n at x")
+        page.q.put_nowait(json.dumps({"id": page.held[0], "result": failure}))
         # Every script of the window is tried by itself first. Its answers are a sign of life.
         self.assertTrue(await H.settle(lambda: len(page.held) > 1, 3))
         self.assertIn("panel code did not load: Error: fixture", self.loader.errors.getvalue())
@@ -130,10 +141,8 @@ class SessionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         page.held, page.late = [], 0.02
         task = await self.attach(page)
         self.assertTrue(await H.settle(lambda: page.held, 3))
-        failure = {"text": "Uncaught", "exception": {"description": "Error: fixture\n at x"}}
-        page.q.put_nowait(
-            json.dumps({"id": page.held[0], "result": {"result": {}, "exceptionDetails": failure}})
-        )
+        failure = H.refusal("Error: fixture\n at x")
+        page.q.put_nowait(json.dumps({"id": page.held[0], "result": failure}))
         self.assertTrue(await H.settle(lambda: len(page.held) > 1 or task.done(), 10))
         self.assertFalse(task.done(), "Framey hung up in the middle of the search")
 

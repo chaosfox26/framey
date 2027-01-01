@@ -42,16 +42,15 @@ const menuRows = async c => {
 	}
 };
 
-t("Testing, a custom address, category and sort are two steps from the first screen", async () => {
+t("Testing, a custom address and category are two steps from the first screen, and an order is one", async () => {
 	const c = boot(false, { catalog_list: arg => ({ ...rowsFrom(arg, 4), categories: ["games", "tools"] }) });
 	await c.open();
 	await c.click("Filters");
 	await c.click("Category");
 	await c.click("tools");
 	assert.equal(c.last("catalog_list").category, "tools");
-	await c.click("Filters");
 	await c.click("Sort");
-	await c.click("Recently updated");
+	await c.click("Newest first");
 	assert.equal(c.last("catalog_list").sort, "updated");
 	await c.click("Filters");
 	await c.click("Source");

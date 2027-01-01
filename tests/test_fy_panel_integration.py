@@ -150,7 +150,7 @@ class PanelIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(entry[0] == "dispose" and entry[1] == ["sample"] for entry in ui.trace(ui_before) if isinstance(entry, tuple)))
         self.assertTrue(any("PANEL_PLUGIN" in expression for expression in ui.exprs()))
         self.assertFalse(any("PANEL_PLUGIN" in expression for expression in steam.exprs()))
-        self.assertEqual(steam.exprs()[-1], "window.CANONICAL_TARGET=1")
+        self.assertEqual(steam.told()[-1], "window.CANONICAL_TARGET=1")
         self.assertFalse(any(obj["params"].get("expression") == "window.CANONICAL_TARGET=1" for obj in ui.sent[ui_before:]))
         self.assertGreater(len(steam.sent), steam_before)
 
@@ -200,6 +200,18 @@ class PanelIntegrationTests(unittest.IsolatedAsyncioTestCase):
         result = await self.fy.core("target_add", {"pid": "sample", "target": "panel", "kind": "css", "key": "x", "code": "body{}"})
         self.assertEqual(result.get("code"), "unknown_target")
         self.assertEqual(self.fy.WATCH, {})
+
+    async def test_it_says_whose_page_is_open_and_only_then(self):
+        self.fy.UI_SURFACE, self.fy.PANEL = "panel", True
+        sender = self.fy.LIVE["panel"] = types.SimpleNamespace(core="core", query=mock.AsyncMock(return_value="sample"))
+        self.assertEqual(await self.fy.open_plugin(), "sample")
+        for said in ("", None, 3, "../x"):
+            sender.query.return_value = said
+            self.assertEqual(await self.fy.open_plugin(), "")
+        sender.query.reset_mock()
+        self.fy.PANEL = False
+        self.assertEqual(await self.fy.open_plugin(), "")
+        sender.query.assert_not_called()
 
     async def test_panel_state_transfer_uses_validated_inert_json(self):
         self.fy.UI_SURFACE = "panel"

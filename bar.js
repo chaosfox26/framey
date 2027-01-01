@@ -307,8 +307,10 @@
 	observer.observe(document.body, { childList: true, subtree: true });
 	// Left here by the Framey before this one, whose window was open when it was asked to restart (fy_reopen.py).
 	try {
-		const ago = Date.now() - Number(sessionStorage.fyReopen);
+		const ago = Date.now() - Number(sessionStorage.fyReopen),
+			page = sessionStorage.fyReopenPage || "";
 		delete sessionStorage.fyReopen;
-		if (ago >= 0 && ago < 120000) ask({ again: true, anchor_x: anchor() });
+		delete sessionStorage.fyReopenPage;
+		if (ago >= 0 && ago < 120000) ask({ again: true, anchor_x: anchor(), page });
 	} catch (error) {}
 })();

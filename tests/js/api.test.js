@@ -678,7 +678,7 @@ t("types/framey.d.ts members exist on a registered api and on Framey", async () 
     return m[1].split(/\r?\n/).map(l => /^  (readonly )?([A-Za-z_]\w*)(?:<[^>\r\n]*>)?(\?)?(\()?/.exec(l)).filter(Boolean)
       .map(m2 => ({ name: m2[2], fn: !!m2[4], ro: !!m2[1], opt: !!m2[3] }));
   };
-  const e = fresh({ loadFiles: ["fy-api.js", "fy-ui.js", "fy-pages.js"], before: w => { w.FY_RUNTIME = { version: "1.1.0", api: 1, platform: "linux-aarch64", lang: "en" }; } });
+  const e = fresh({ loadFiles: ["fy-api.js", "fy-headset.js", "fy-ui.js", "fy-pages.js"], before: w => { w.FY_RUNTIME = { version: "1.1.0", api: 1, platform: "linux-aarch64", lang: "en" }; } });
   const api = e.plugin("a");
   const F = e.window.Framey;
   const check = (label, obj, members) => {
@@ -705,7 +705,7 @@ t("types/framey.d.ts members exist on a registered api and on Framey", async () 
   check("runtime", api.runtime, iface("FrameyRuntime"));
   const declared = new Set(apiMembers.map(m => m.name));
   Object.keys(api).filter(k => k !== "_clear" && k !== "_diag" && k !== "_n").forEach(k => assert.ok(declared.has(k), "undeclared api." + k));
-  const typeOf = { id: "string", visible: "boolean", shown: "boolean", lang: "string", runtime: "object", steam: "object", compat: "object", events: "object", i18n: "object", home: "object", files: "object", ui: "object", pages: "object", global: "object" };
+  const typeOf = { id: "string", visible: "boolean", shown: "boolean", lang: "string", runtime: "object", steam: "object", headset: "object", compat: "object", events: "object", i18n: "object", home: "object", files: "object", ui: "object", pages: "object", global: "object" };
   apiMembers.filter(m => !m.fn && (!m.opt || m.name in api)).forEach(m => assert.strictEqual(typeof api[m.name], typeOf[m.name], m.name));
   assert.deepStrictEqual(Object.keys(api.runtime).sort(), iface("FrameyRuntime").map(m => m.name).sort());
   const diagKeys = Object.keys(F.diag());

@@ -497,18 +497,16 @@ const twice = async (page, name, part) => {
 };
 for (const [name, method] of [
 	[/^Remove/, "uninstall"],
-	[/^Go back a version/, "rollback"],
 	[/^Use (the older one|older)$/, "loader_update"], // The short word is there when the line beside it needs the room.
 ])
 	test("a double press does not answer the question it opens: " + method, async ({ page }) => {
 		await open(page);
 		const sent = [];
-		for (const x of ["uninstall", "rollback"])
+		for (const x of ["uninstall"])
 			instead[x] = async arg => {
 				sent.push([x, arg]);
 				return { error: "Made-up fault" };
 			};
-		instead.list = async arg => (await backend.call("list", arg)).map(x => ({ ...x, held: x.id === "clock" }));
 		const candidate = { tag: "v0.9.0", commit: "abc" };
 		instead.loader_check = async () => ({ loader: { state: "update", latest: "0.9.0", downgrade: true, candidate } });
 		instead.loader_update = async arg => {

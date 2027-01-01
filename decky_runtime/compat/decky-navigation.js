@@ -1,5 +1,6 @@
 /* Framey-owned external navigation requests. This does not supply a Steam router or browser WindowProxy.
  * Accepts absolute HTTPS URLs of at most 2048 ASCII characters, without credentials or URL repair.
+ * A steam:// link is no web page: options.openSteamLink(url) gets it, if there is one.
  * Isolated window.open supports only an omitted/empty/_blank target and empty/noopener/noreferrer features.
  * It always returns null synchronously; the native capability reports request acceptance separately. */
 function createFrameyDeckyNavigation(api, options = {}) {
@@ -74,6 +75,10 @@ function createFrameyDeckyNavigation(api, options = {}) {
 		const open = function (url, target, features) {
 			if (disposed) {
 				emit("window.open", "disposed");
+				return null;
+			}
+			if (options.openSteamLink && /^steam:/i.test(url)) {
+				options.openSteamLink(url);
 				return null;
 			}
 			if (

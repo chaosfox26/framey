@@ -4,8 +4,8 @@
 const { test } = require("node:test"),
 	assert = require("node:assert/strict"),
 	vm = require("node:vm");
-const { compatSource } = require("./decky-compat-source.cjs");
-const { createFrameyViewRuntime } = require("../../decky_runtime/compat/framey-view.js");
+const { compatSource, loadView } = require("./decky-compat-source.cjs");
+const createFrameyViewRuntime = loadView();
 const { createFrameyDeckyToasts } = require("../../decky_runtime/compat/decky-toasts.js");
 const { withBoth, openPlugin } = require("./decky-renderers.cjs");
 const createHarness = (notifyOverride, hostOptions = {}) => {
@@ -330,18 +330,18 @@ test("a body that cannot be shown whole is shown in part and reported; the plugi
 		[() => Array(130).fill("x"), "x".repeat(127)],
 		[h => h("a", { href: "https://example.invalid" }, "Read more"), "Read more"],
 		[h => h("a", { href: "javascript:alert(1)" }, "Script"), "Script"],
-		[h => h("span", { onMouseOver() {} }, "hover"), "hover"],
-		[h => h("button", { ref: {} }, "ref"), "ref"],
+		[h => h("span", { onMouseOver() {} }, "hover"), "hover", "whole"],
+		[h => h("button", { ref: {} }, "ref"), "ref", "whole"],
 		[h => h("span", { dangerouslySetInnerHTML: { __html: "<b>x</b>" } }), ""],
 	];
-	for (const [make, words] of cases) {
+	for (const [make, words, whole] of cases) {
 		const e = createHarness();
 		e.modern.toaster.toast({ title: "Title", body: make(e.h) });
 		assert.equal(e.messages.length, 1);
 		assert.equal(e.messages[0].body, words);
 		assert.equal(e.messages[0].actions.length, words === "nested" ? 1 : 0);
 		assert.doesNotMatch(JSON.stringify(e.messages), /example\.invalid|javascript|<b>/);
-		assert.equal(e.host.status().unsupported.includes("notifications.body"), true);
+		assert.equal(e.host.status().unsupported.includes("notifications.body"), !whole);
 		e.host.dispose();
 	}
 });
@@ -377,7 +377,7 @@ test("nothing in a message can stop the plugin, not even what cannot be read", (
 	assert.deepEqual(plain(e.messages.at(-1).actions), []);
 	assert.deepEqual(
 		plain(e.host.status().unsupported).filter(name => name.startsWith("notifications.")).sort(),
-		["notifications.body", "notifications.onClick", "notifications.title"],
+		["notifications.body", "notifications.title"],
 	);
 	e.host.dispose();
 });
@@ -429,7 +429,7 @@ test("normal modern call and legacy envelope unaffected", async () => {
 	]);
 	e.host.dispose();
 });
-test("text/action labels bound and logo remains diagnosed rather than rendered", () => {
+test("text and button labels have a limit, and a logo that cannot be drawn is no loss for the person", async () => {
 	const e = createHarness();
 	e.modern.toaster.toast({
 		title: "x".repeat(100),
@@ -439,19 +439,195 @@ test("text/action labels bound and logo remains diagnosed rather than rendered",
 	assert.equal(e.messages[0].body.length, 400);
 	assert.equal(e.messages[0].actions[0].label.length, 40);
 	assert.equal(e.messages[0].logo, undefined);
-	assert.equal(e.host.status().unsupported.includes("notifications.logo"), true);
+	assert.equal(await e.messages[0].picture, undefined);
+	assert.deepEqual(plain(e.host.status().unsupported), []);
 	e.host.dispose();
+});
+
+/* In Framey's window it is one of Framey's own messages, and stands in Steam's list as well, as Decky's does. */
+function inWindow({ visible = true, steam = () => Promise.resolve({ requested: true }), ...more } = {}) {
+	const { React } = createFrameyViewRuntime({}),
+		it = { h: React.createElement, shown: [], listed: [], lacks: [], errors: [], over: false };
+	it.api = {
+		id: "decky-example",
+		visible,
+		notify: message => ({ id: it.shown.push(message), dismiss() {} }),
+		steam: { notify: message => (it.listed.push(message), steam(message)) },
+	};
+	it.toast = createFrameyDeckyToasts({
+		api: it.api,
+		view: () => ({ React }),
+		active() {},
+		isDisposed: () => it.over,
+		missing: what => it.lacks.push(what),
+		unsupported: what => it.lacks.push(what),
+		own() {},
+		safely: work => work(),
+		recordError: error => it.errors.push(error.message),
+		paint: async drawing => (drawing.type === "svg" ? "data:image/png;base64,AA==" : ""),
+		...more,
+	}).toast;
+	return it;
+}
+
+test("in the window a toast shows its logo, and stands in Steam's list without a pop-up of its own", async () => {
+	const e = inWindow(),
+		pressed = [];
+	e.toast({ title: "Saved", body: "3 games", logo: e.h("svg", {}), onClick: () => pressed.push("open") });
+	await settle();
+	assert.equal(e.shown.length, 1);
+	assert.equal(await e.shown[0].picture, "data:image/png;base64,AA==");
+	const [{ onPress, ...listed }] = e.listed;
+	assert.deepEqual(listed, {
+		title: "Saved",
+		body: "3 games",
+		picture: "data:image/png;base64,AA==",
+		popup: false,
+		sound: false,
+		seen: true,
+	});
+	await e.shown[0].onaction("decky-open");
+	await onPress();
+	assert.deepEqual(pressed, ["open", "open"], "also from Steam's list, long after it was shown");
+	assert.deepEqual([e.lacks, e.errors], [[], []]);
+	e.over = true;
+	await onPress();
+	assert.equal(pressed.length, 2);
+});
+
+test("behind a closed window a toast comes from Steam alone, so nobody sees it twice", async () => {
+	const e = inWindow({ visible: false });
+	const handle = e.toast({ title: "Saved", duration: 9000, sound: 7 });
+	await settle();
+	assert.equal(e.shown.length, 0);
+	assert.deepEqual(e.listed, [{ title: "Saved", body: "", duration: 9000, sound: 7 }]);
+	handle.dismiss();
+	e.toast({ title: "Pair?", body: e.h("button", { onClick() {} }, "Yes") });
+	await settle();
+	assert.equal(e.shown.length, 1, "Steam's message has no buttons, so this one also waits in the window");
+	assert.equal(e.listed.length, 2);
+});
+
+test("a logo too large for one call is painted small, so the words arrive behind a closed window", async () => {
+	const small = "data:image/png;base64,AA==",
+		large = "data:image/png;base64," + "A".repeat(300000);
+	const e = inWindow({ visible: false, paint: async () => small });
+	e.toast({ title: "Saved", logo: e.h("img", { src: large }) });
+	await settle();
+	assert.equal(e.listed[0].title, "Saved");
+	assert.equal(e.listed[0].picture, small);
+});
+
+test("a logo that is a file of the plugin's own is painted, and no address of a stranger is ever asked", async () => {
+	const made = "data:image/png;base64,AA==",
+		asked = [];
+	const paint = async it => (asked.push(it.props.src), made);
+	const own = `http://127.0.0.1:4321/${"a".repeat(64)}/plugins/Made%20up/assets/ball.png`;
+	const e = inWindow({ paint });
+	e.toast({ title: "Tea", logo: e.h("img", { src: own }) });
+	await settle();
+	assert.equal(await e.shown[0].picture, made);
+	assert.equal(e.listed[0].picture, made);
+	for (const src of ["https://example.invalid/a.png", "http://127.0.0.1.example.invalid/a.png", own + "?who=1"])
+		e.toast({ title: "Tea", logo: e.h("img", { src }) });
+	await settle();
+	assert.equal(await e.shown[1].picture, undefined);
+	assert.deepEqual(asked, [own]);
+});
+
+test("a Steam that takes no message leaves the one in the window as it is", async () => {
+	for (const steam of [() => Promise.reject(new Error("turned off")), () => { throw new Error("gone"); }]) {
+		const e = inWindow({ steam });
+		e.toast({ title: "Saved" });
+		await settle();
+		assert.deepEqual([e.shown.length, e.lacks, e.errors], [1, [], []]);
+	}
+	const before = inWindow();
+	delete before.api.steam; // A Framey from before.
+	before.toast({ title: "Saved" });
+	await settle();
+	assert.equal(before.shown.length, 1);
+});
+
+test("only what the person really misses is said: words, a press or a link, not how it looks", async () => {
+	const e = inWindow(),
+		{ h } = e;
+	e.toast({
+		title: h("span", { style: { color: "red" } }, "Saved"),
+		body: h("div", { className: "x", style: {}, title: "tip", "aria-label": "a" }, "3 games", h("style", {}, "b{}")),
+		subtext: "Yesterday",
+		critical: true,
+		expiration: 1,
+		className: "a",
+		contentClassName: "b",
+		logo: h("img", { src: "https://example.invalid/a.png" }),
+		onClick: "nothing",
+	});
+	await settle();
+	assert.equal(e.shown[0].body, "3 games\nYesterday", "words under the message are words too");
+	assert.deepEqual(e.lacks, []);
+	e.toast({ body: h("a", { href: "https://example.invalid" }, "Read more") });
+	e.toast({ body: h("img", { src: "data:image/png;base64,AA==" }) });
+	assert.deepEqual(e.lacks, ["notifications.body", "notifications.body"]);
+});
+
+/* Inside Steam it is one of Steam's messages. */
+test("inside Steam a toast brings its picture, its press and how it comes", async () => {
+	const { React } = createFrameyViewRuntime({}),
+		h = React.createElement,
+		lacks = [],
+		sent = [],
+		errors = [],
+		drawing = h("svg", {});
+	let over = false;
+	const { toast } = createFrameyDeckyToasts({
+		api: { notify: it => ({ id: sent.push(it), dismiss() {} }) },
+		view: () => ({ React }),
+		active() {},
+		isDisposed: () => over,
+		missing: what => lacks.push(what),
+		unsupported: what => lacks.push(what),
+		own() {},
+		safely: work => work(),
+		recordError: error => errors.push(error.message),
+		inSteam: true,
+		paint: async it => (it === drawing ? "data:image/png;base64,AA==" : ""),
+	});
+	const pressed = [];
+	toast({ title: "Plain", body: "words" });
+	const { onaction, onclose, ...plainOne } = sent[0];
+	assert.deepEqual(plain(plainOne), { title: "Plain", body: "words", actions: [] }, "a toast of before is what it was");
+	toast({ title: "All", logo: drawing, onClick: it => pressed.push(it.type), duration: 9000, playSound: false, showToast: false });
+	assert.deepEqual([sent[1].duration, sent[1].sound, sent[1].popup], [9000, false, false]);
+	assert.equal(await sent[1].picture, "data:image/png;base64,AA==");
+	sent[1].onclose();
+	await sent[1].onPress();
+	assert.deepEqual(pressed, ["click"], "also long after it was shown, as it stays in Steam's list");
+	const own = "data:image/webp;base64,AA==";
+	toast({ body: "x", icon: h("img", { src: own }), sound: 7, duration: -1 });
+	assert.deepEqual([await sent[2].picture, sent[2].sound, sent[2].duration], [own, 7, undefined]);
+	assert.deepEqual(lacks, []);
+	toast({ body: "x", logo: h("img", { src: "https://example.invalid/a.png" }), critical: true, onClick() { throw new Error("made up"); } });
+	assert.equal(await sent[3].picture, undefined);
+	assert.deepEqual(lacks, [], "the plugin's own icon stands there instead, and Steam's settings decide when it comes");
+	await sent[3].onPress();
+	assert.deepEqual(errors, ["made up"]);
+	toast({ body: h("button", { onClick() {} }, "Go") });
+	assert.equal(lacks.at(-1), "notifications.buttons", "Steam's message has none");
+	over = true;
+	await sent[1].onPress();
+	assert.equal(pressed.length, 1);
 });
 
 test("diagnostic callback disposal prevents creating a new notice", () => {
 	let e;
 	e = createHarness(undefined, {
 		onStatus(status) {
-			if (status.unsupported.includes("notifications.logo")) e.host.dispose();
+			if (status.unsupported.includes("notifications.body")) e.host.dispose();
 		},
 	});
 	assert.throws(
-		() => e.modern.toaster.toast({ body: "x", logo: e.h("img", { src: "https://example.invalid" }), onClick() {} }),
+		() => e.modern.toaster.toast({ body: e.h("a", { href: "https://example.invalid" }, "x"), onClick() {} }),
 		/disposed/,
 	);
 	assert.equal(e.messages.length, 0);
@@ -492,7 +668,7 @@ withBoth(test, "the text of a styled message is shown, one line for each block",
 	);
 	assert.equal(e.message.title, "Saved");
 	assert.equal(e.message.body, "3 games\nOne\nTwo new");
-	assert.deepEqual(e.host.status().unsupported, ["notifications.body", "notifications.title"]);
+	assert.deepEqual(e.host.status().unsupported, [], "every word is there");
 });
 
 withBoth(test, "text given to a plugin's own part is shown without running that part", async (t, create) => {
@@ -567,5 +743,28 @@ test("a message without any text carries the name the toaster was given", () => 
 			["Example", ""],
 			["", "text"],
 		],
+	);
+});
+
+test("a duration that a plugin writes as text reaches Steam's message as a number", () => {
+	const sent = [];
+	const toaster = createFrameyDeckyToasts({
+		api: { id: "x", notify: it => (sent.push(it), { id: 1, dismiss() {} }) },
+		view: () => null,
+		active() {},
+		isDisposed: () => false,
+		missing() {},
+		unsupported() {},
+		own() {},
+		safely: fn => fn(),
+		recordError() {},
+		inSteam: true,
+		paint: async () => "",
+	});
+	toaster.toast({ title: "Tea", body: "ready", duration: "5000" });
+	toaster.toast({ title: "Tea", body: "ready", duration: "soon" });
+	assert.deepEqual(
+		sent.map(it => it.duration),
+		[5000, undefined],
 	);
 });

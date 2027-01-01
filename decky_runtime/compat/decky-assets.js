@@ -90,6 +90,12 @@ const createFrameyDeckyAssets = function (name, assetMap) {
 		if (!safeKey(key)) return url;
 		return images.get(key) || (key.startsWith("assets/") && images.get("dist/" + key)) || url;
 	};
+	/* The text that names a picture gets the picture itself. So it is also there for a style or for `fetch`. */
+	const source = text => {
+		for (const [key, picture] of images)
+			text = text.replaceAll(`http://127.0.0.1:1337/plugins/${name}/${key.replace(/^dist\//, "")}`, () => picture);
+		return text;
+	};
 	const install = realm => {
 		if (disposed) throw new Error("Package image resolver disposed");
 		if (installations.has(realm)) return;
@@ -151,7 +157,7 @@ const createFrameyDeckyAssets = function (name, assetMap) {
 		}
 		installations.clear();
 	};
-	return Object.freeze({ resolve, install, dispose });
+	return Object.freeze({ resolve, source, install, dispose });
 };
 
 if (typeof module === "object" && module && module.exports) {

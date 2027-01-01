@@ -138,7 +138,7 @@ test("writing a ready list into a log is not a search for something", () => {
 	assert.deepEqual(missed, []);
 });
 
-test("no getter on DFL belongs to a room, so the browser cannot keep a closed room through one", () => {
+test("no getter on DFL belongs to a room, so the browser cannot keep a closed room through one", t => {
 	const { createFrameyDeckyControls } = require("../../decky_runtime/compat/decky-controls.js"),
 		{ createFrameyDeckyNames } = require("../../decky_runtime/compat/decky-names.js"),
 		{ createFrameyRoomApi } = require("../../inside_steam/room-api.js");
@@ -167,6 +167,11 @@ test("no getter on DFL belongs to a room, so the browser cannot keep a closed ro
 	assert.deepEqual([one, two].map(dfl => dfl.appDetailsHeaderClasses.TopCapsule), ["one", "two"]);
 	assert.deepEqual([one, two].map(dfl => dfl.classMap[0]), lists);
 
+	/* In Steam's page this file stands before the room's. */
+	globalThis.createFrameyHeadset = require("../../fy-headset.js").createFrameyHeadset;
+	globalThis.createFrameySteamNews = require("../../fy-steam-news.js").createFrameySteamNews;
+	t.after(() => delete globalThis.createFrameyHeadset);
+	t.after(() => delete globalThis.createFrameySteamNews);
 	const { api, show } = createFrameyRoomApi({ world: globalThis });
 	assert.deepEqual(getters(api), []);
 	const heard = [];

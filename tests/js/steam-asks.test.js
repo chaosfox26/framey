@@ -242,6 +242,100 @@ t("steam.notify: a refusal keeps its code and words", async () => {
   await refused(pending, "turned_off");
 });
 
+t("steam.notify: a picture, a press and how it comes go along by their names", async () => {
+  const e = fresh();
+  const more = { picture: "done.png", press: { page: "timers" }, sound: false, popup: false, duration: 8000 };
+  e.plugin("lamp").steam.notify({ title: "Tea", ...more, told: "x", heard: "y", key: "z" }).catch(() => {});
+  assert.deepStrictEqual(json(e.sent("steam_notify")[0].arg), { title: "Tea", ...more, pid: "lamp" }, "and nothing else");
+});
+
+t("steam.notify: a press on it is told to its own plugin, and opens one place", async () => {
+  const e = fresh();
+  const [lamp, clock] = [e.plugin("lamp"), e.plugin("clock")];
+  const pressed = [];
+  lamp.steam.notify({ title: "Tea", onPress: () => pressed.push("lamp") }).catch(() => {});
+  const { told } = e.sent("steam_notify")[0].arg;
+  assert.ok(/^[A-Za-z0-9_-]{1,40}$/.test(told));
+  const press = (plugin, name) => e.window.__S.K.event("_core", "steam_press", { plugin, told: name });
+  press("clock", told);
+  press("lamp", "somethingelse");
+  e.window.__S.K.event("lamp", "steam_press", { plugin: "lamp", told });
+  assert.deepStrictEqual([pressed, e.sent("steam_notify").length], [[], 1]);
+  press("lamp", told);
+  assert.deepStrictEqual(pressed, ["lamp"]);
+  assert.deepStrictEqual(json(e.sent("steam_notify")[1].arg), { heard: told, pid: "lamp" });
+  await refused(clock.steam.open("library"), "not_pressed");
+  lamp.steam.open("library").catch(() => {});
+  await refused(lamp.steam.open("library"), "not_pressed");
+  assert.strictEqual(e.sent("steam_open").length, 1);
+});
+
+t("steam.notify: only the last few messages are told of a press, and a mistake in one stops nothing", async () => {
+  const e = fresh();
+  const api = e.plugin("lamp");
+  const pressed = [];
+  for (let n = 0; n < 13; n++)
+    api.steam.notify({ title: "Tea", onPress: () => { pressed.push(n); throw new Error("made up"); } }).catch(() => {});
+  const names = e.sent("steam_notify").map(call => call.arg.told);
+  for (const name of [names[0], names[12], names[12]]) e.window.__S.K.event("_core", "steam_press", { plugin: "lamp", told: name });
+  assert.deepStrictEqual(pressed, [12, 12]);
+});
+
+t("steam.open: a page, a collection and a text go along by their names", async () => {
+  const e = fresh();
+  const api = e.plugin("lamp");
+  for (const [place, more] of [["settings", { page: "storage" }], ["collection", { id: "uc-1" }], ["search", { text: "tea" }]]) {
+    e.real(e.control("lamp"));
+    api.steam.open(place, { ...more, address: "steam://run/42", anywhere: true }).catch(() => {});
+    assert.deepStrictEqual(json(e.sent("steam_open").at(-1).arg), { place, ...more, pid: "lamp" }, "and nothing else");
+  }
+});
+
+/* The page of a Decky plugin: a frame of its own in the part of Framey's page that belongs to it. */
+const framed = (e, id) => {
+  const frame = e.document.createElement("iframe");
+  e.control(id).append(frame);
+  const page = frame.contentWindow, button = page.document.body.appendChild(page.document.createElement("button"));
+  const press = (by, person = true) => {
+    const event = new page.MouseEvent("click", { bubbles: true, detail: 1, view: page });
+    const hear = ev => by._pressed(person ? byPerson(ev) : ev); // Sending it out is what takes the browser's word away.
+    page.addEventListener("click", hear, true);
+    button.dispatchEvent(event);
+    page.removeEventListener("click", hear, true);
+    return event;
+  };
+  return press;
+};
+
+t("a press in the frame of a Decky plugin counts for that plugin, and only when a person made it", async () => {
+  const e = fresh();
+  const [decky, other] = [e.plugin("decky"), e.plugin("other")];
+  const press = framed(e, "decky");
+  press(decky, false);
+  await refused(decky._toPlace({ address: "/library" }), "not_pressed");
+  press(decky);
+  await refused(other._toPlace({ address: "/library" }), "not_pressed");
+  decky._toPlace({ address: "/library/app/42" }).catch(() => {});
+  assert.deepStrictEqual(json(e.sent("steam_open")[0].arg), { address: "/library/app/42", pid: "decky" });
+  await refused(decky._toPlace({ address: "/library" }), "not_pressed");
+});
+
+t("a press in a frame counts only while it happens, and only for the plugin whose page it is on", async () => {
+  const e = fresh();
+  const [lamp, clock] = [e.plugin("lamp"), e.plugin("clock")];
+  const press = framed(e, "clock");
+  const old = press(clock);
+  await refused(lamp._toPlace({ address: "/library" }), "not_pressed");
+  press(lamp);
+  await refused(lamp._toPlace({ address: "/library" }), "not_pressed");
+  e.wait(6000);
+  clock._pressed(byPerson(old));
+  await refused(clock._toPlace({ address: "/library" }), "not_pressed");
+  lamp._pressed(byPerson(new e.window.MouseEvent("click", { detail: 1, view: e.window })));
+  await refused(lamp._toPlace({ address: "/library" }), "not_pressed");
+  assert.strictEqual(e.sent("steam_open").length, 0);
+});
+
 t("a missing part of Framey is a refusal with a code too", async () => {
   const e = fresh();
   const api = e.plugin("lamp");

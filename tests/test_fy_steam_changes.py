@@ -16,6 +16,7 @@ import fy_overlay_browser
 import fy_overlay_helper
 import fy_panel
 import fy_panel_trouble
+import fy_panel_window
 import fy_platform
 
 
@@ -62,6 +63,8 @@ class Steam:
             return {"ok": False, "code": self.break_with[action]}
         if action == "target":
             return {"ok": True, "target": "steam"}
+        if action == "probe":  # As Steam's real page does: it only looks, and makes nothing.
+            return {"ok": True, "available": True}
         if action == "show" and self.window is None:
             return {"ok": False, "code": "popup_missing"}
         if action == "close" or action == "hide" and self.window is None:
@@ -77,8 +80,9 @@ class Socket:
         self.steam = steam
 
     async def send(self, message):
-        config = json.loads(re.search(r"const config = (\{.*?\});", message["params"]["expression"])[1])
-        value = self.steam.answer(config["action"])
+        script = re.search(r"const config = (\{.*?\});", message["params"]["expression"])
+        # Before a window is made, Framey asks the page something small, to see whether it answers at all.
+        value = self.steam.answer(json.loads(script[1])["action"]) if script else 1
         self.reply = json.dumps({"id": message["id"], "result": {"result": {"value": value}}})
 
     async def recv(self):
@@ -215,7 +219,7 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
         for patch in (
             mock.patch.object(fy_platform, "versions", return_value={"steamos": "9.9.9"}),
             mock.patch.object(fy_platform, "steamvr_started", lambda: self.steam.steamvr_starts),
-            mock.patch.object(fy_panel, "FIND_TIMEOUT", 0.3),
+            mock.patch.object(fy_panel_window, "FIND_TIMEOUT", 0.3),
             mock.patch.object(fy_panel, "VISIBILITY_INTERVAL", 0.001),
         ):
             patch.start()
@@ -366,8 +370,8 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
                 await stuck.wait()
             return fn(*args)
 
-        self.panel._runner = run
-        with mock.patch.object(fy_panel, "NATIVE_TIMEOUT", 0.01):
+        self.panel._window.runner = run
+        with mock.patch.object(fy_panel_window, "NATIVE_TIMEOUT", 0.01):
             await self.panel.toggle_launcher(0.5)
             await self.panel.toggle_launcher(0.5)
             self.assert_inside_steam()
@@ -384,7 +388,7 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
             notes = folder.name + "/notes"
             return fy_overlay_helper.Helper(enabled, (sys.executable, "-B", fixture, notes, mood[0]))
 
-        self.panel._native_factory, self.panel._runner = factory, asyncio.to_thread
+        self.panel._window.native_factory, self.panel._window.runner = factory, asyncio.to_thread
         with mock.patch.object(fy_overlay_helper, "REPLY", 0.3):
             self.assertIn("SteamVR did not answer", (await self.click())["error"])
             await self.click()
@@ -401,11 +405,11 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.05)
             return fn(*args)
 
-        self.panel._runner = run
+        self.panel._window.runner = run
         await self.click()
         self.steam.restart()
         await self.panel.panel_changed(True)
-        self.assertTrue(self.panel._letting_go())
+        self.assertTrue(self.panel._window.letting_go())
         result = await self.panel.toggle_launcher(0.5)
         self.assertFalse(result.get("error"), result)
         self.assertEqual(result["mode"], "compact")
@@ -422,7 +426,7 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         cases = {
-            "steamvr_silent": (self.panel, "_runner", silent, "SteamVR did not answer"),
+            "steamvr_silent": (self.panel._window, "runner", silent, "SteamVR did not answer"),
             "window_not_listed": (self.steam, "listed", False, "SteamVR did not show Framey's window"),
             "window_not_shown": (self.steam, "appears", False, "did not appear"),
             "timeout": (self.steam, "silent", True, "Steam did not answer"),
@@ -432,12 +436,12 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
         for code, (owner, name, value, words) in cases.items():
             with self.subTest(code=code):
                 await self.asyncSetUp()
-                owner = {"Controller": self.panel, "Steam": self.steam, "Host": self.host}[
+                owner = {"Window": self.panel._window, "Steam": self.steam, "Host": self.host}[
                     type(owner).__name__
                 ]
                 setattr(owner, name, value)
                 with (
-                    mock.patch.object(fy_panel, "NATIVE_TIMEOUT", 0.02),
+                    mock.patch.object(fy_panel_window, "NATIVE_TIMEOUT", 0.02),
                     mock.patch.object(fy_overlay_browser, "DEADLINE", 0.02),
                 ):
                     await self.press()
@@ -475,7 +479,7 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
                 await answer.wait()
             return fn(*args)
 
-        self.panel._runner = run
+        self.panel._window.runner = run
         with mock.patch.object(fy_panel, "POLL_INTERVAL", 0.01):
             await self.click()
             self.steam.restart()
@@ -527,17 +531,17 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_steamvr_is_only_connected_while_the_window_is_open(self):
         await self.click()
-        self.assertFalse(self.panel._native.resting)
+        self.assertFalse(self.panel._window.native.resting)
         await self.click()
         self.assertEqual(self.steam.window, "hidden")
-        self.assertTrue(self.panel._native.resting)
+        self.assertTrue(self.panel._window.native.resting)
         await self.click()
-        self.assertFalse(self.panel._native.resting)
+        self.assertFalse(self.panel._window.native.resting)
 
     async def test_the_window_uses_steamvr_through_the_helper(self):
-        self.assertIs(fy_panel.Controller(self.host)._native_factory, fy_overlay_helper.Helper)
+        self.assertIs(fy_panel.Controller(self.host)._window.native_factory, fy_overlay_helper.Helper)
         self.assertGreater(
-            fy_panel.NATIVE_TIMEOUT, fy_overlay_helper.START + fy_overlay_helper.REPLY,
+            fy_panel_window.NATIVE_TIMEOUT, fy_overlay_helper.START + fy_overlay_helper.REPLY,
             "the helper gives up first, so no call is left hanging in Framey",
         )
 
@@ -647,8 +651,8 @@ class SteamChangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.click())["mode"], "compact", "the next press opens Framey")
 
     async def test_a_press_while_the_last_window_is_closing_is_answered(self):
-        with mock.patch.object(self.panel, "_let_go"):
-            with mock.patch.object(self.panel, "_letting_go", return_value=True):
+        with mock.patch.object(self.panel._window, "let_go"):
+            with mock.patch.object(self.panel._window, "letting_go", return_value=True):
                 result = await self.press()
         self.assertEqual(result["code"], "busy")
         self.assertIn("still closing", self.host.said[0])

@@ -124,16 +124,190 @@ test("one made for a newer Framey leads to updating Framey", async t => {
 	assert.ok(env.find("Update Framey"));
 });
 
-test("a Decky package is no failure: it leads to the Decky Store", async t => {
-	const seen = { format: "decky", name: "Made-up Deck", version: "4.5.6", eligible: false, code: "decky", reason: "This is a Decky plugin." };
-	const env = await toLook(t, { file_look: seen });
-	assert.match(env.said(), /This is a Decky plugin/);
-	const opened = [];
-	env.window.Framey.pages["decky-store"] = { render() {} };
-	env.K = env.window.Framey._k(require("./harness").TOK);
-	await env.press("Open Decky Store");
-	opened.push(env.K.tab());
-	assert.deepEqual(opened, ["#decky-store"]);
+const DECKY = {
+	format: "decky",
+	id: "decky-desk-lamp",
+	name: "Desk Lamp",
+	version: "4.5.6",
+	maker: "Example Maker",
+	page: true,
+	program: true,
+	eligible: true,
+	code: "",
+	reason: "",
+	installed: "",
+	older: false,
+	listed: "",
+	administrator: "",
+	rights_here: false,
+	note: "",
+	lacks: [],
+	programs: { needs: [], words: [] },
+	identity: "sha256:" + "d".repeat(64),
+};
+/* Decky support as Framey gets it: a text that makes the provider. expected is what its list of plugins answers. */
+const toDecky = async (t, answers, expected) => {
+	const source = "() => ({ abi: 1, attach() {}, expected: seen => window.expectedOfDecky(seen) })";
+	const frontend = expected ? { abi: 1, generation: 1, version: "1.0.0", source } : { error: "Not there", code: "x" };
+	const env = await store(t, { decky_runtime_frontend: frontend, ...answers }, { more: [...PICKER, "fy-optional.js"] });
+	env.window.expectedOfDecky = expected;
+	await env.press("Store");
+	await env.press("File or link");
+	await env.press(/^From a file/);
+	await choose(env);
+	return env;
+};
+
+test("a Decky package says what it is, who made it and that nobody looked at it, and one press installs it", async t => {
+	const env = await toDecky(t, { file_look: DECKY, file_install: null }, () => null);
+	for (const words of [
+		/Desk Lamp/,
+		/Decky plugin/,
+		/Version 4\.5\.6/,
+		/It can do anything you can do on this headset/,
+		/It says it is by "Example Maker"\. Nobody has checked that/,
+		/Not checked on Frame/,
+		/Nobody has looked at this package for Framey/,
+	])
+		assert.match(env.said(), words);
+	assert.doesNotMatch(env.said(), /administrator/);
+	assert.equal(sent(env, "file_install").length, 0);
+	await env.press("Install");
+	assert.deepEqual(sent(env, "file_install"), [
+		{ place: "downloads", path: "rain.zip", identity: DECKY.identity, confirm: true, programs: [] },
+	]);
+});
+
+test("what of a Decky package will not work here comes from the same list as in its Store", async t => {
+	const asked = [];
+	const seen = { ...DECKY, lacks: ["7", "5"], listed: "name" };
+	const env = await toDecky(t, { file_look: seen }, given => {
+		asked.push(given);
+		return { tone: "ask", label: "Some features may not work", lines: ["Changes Steam's own pages"] };
+	});
+	assert.deepEqual(JSON.parse(JSON.stringify(asked)), [{ hash: DECKY.identity, name: "Desk Lamp", lacks: ["7", "5"] }]);
+	assert.match(env.said(), /Some features may not work/);
+	assert.match(env.said(), /Changes Steam's own pages/);
+	assert.match(env.said(), /The Decky Store has this plugin, but not this package/);
+	const same = await toDecky(t, { file_look: { ...DECKY, listed: "same" } }, () => null);
+	assert.match(same.said(), /The same package as in the Decky Store/);
+	assert.doesNotMatch(same.said(), /Nobody has looked at this package/);
+});
+
+test("administrator rights are named before the install, with where the switch is or why there is none", async t => {
+	const here = await toDecky(t, { file_look: { ...DECKY, administrator: "backend", rights_here: true } }, () => null);
+	assert.match(here.said(), /It has a switch for administrator rights on its card, off at first/);
+	assert.ok(here.box().querySelector(".fyh-warn, .fyh-ask"));
+	const elsewhere = await toDecky(t, { file_look: { ...DECKY, administrator: "backend" } }, () => null);
+	assert.match(elsewhere.said(), /only to the newest version in the Decky Store/);
+	assert.ok(elsewhere.find("Install"), "it can go in without them");
+});
+
+test("rights that are on already are said to stay on, or to end", async t => {
+	const now = { ...DECKY, installed: "4.0.0", administrator: "backend", rights_on: true };
+	const stays = await toDecky(t, { file_look: { ...now, rights_here: true } }, () => null);
+	assert.match(stays.said(), /Its administrator rights are on, and they stay on/);
+	assert.doesNotMatch(stays.said(), /off at first/);
+	const ends = await toDecky(t, { file_look: now }, () => null);
+	assert.match(ends.said(), /It loses its administrator rights/);
+	assert.match(ends.said(), /only to the newest version in the Decky Store/);
+});
+
+test("another maker's Decky plugin of the same name replaces, and is not called an update", async t => {
+	const seen = { ...DECKY, installed: "4.0.0", replaces: "Desk Lamp by Old Maker" };
+	const env = await toDecky(t, { file_look: seen }, () => null);
+	assert.match(env.said(), /It replaces "Desk Lamp by Old Maker" and gets its settings/);
+	assert.ok(env.find("Replace"));
+	assert.equal(env.find("Update"), undefined);
+});
+
+test("a package that was only read says so, whatever is expected of it", () => {
+	const { readFileSync } = require("node:fs");
+	const read = name => readFileSync(require("node:path").join(__dirname, "../../decky_runtime/frontend", name), "utf8");
+	const all = "const FRAMEY_DECKY_HELD = {};" + read("known.js") + read("expect.js");
+	const { file, known, facts } = new Function(all + "return { file: frameyDeckyFile, known: FRAMEY_DECKY_KNOWN, facts: FRAMEY_DECKY_FACTS };")();
+	/* Whom it tells about a person's games is said here as on the Store's card, first, because a small window drops what stands last. */
+	assert.ok(facts.size > 10);
+	for (const [hash, [first, ...more]] of facts) {
+		const said = file({ hash, name: "Desk Lamp", lacks: [] });
+		if (said) assert.deepEqual([said.lines[0], more.every(each => said.lines.includes(each))], [first, true], hash);
+	}
+	for (const hash of known.keys()) {
+		const said = file({ hash, name: "Desk Lamp", lacks: [] });
+		assert.match(said.lines.at(-1), /^(Judged by reading it\. Nobody has run it here|(It started in our test room\. )?Nobody has tried it in the headset yet)$/, said.label);
+	}
+});
+
+test("programs that Decky's plugin fetches are named first, and the yes counts for exactly those", async t => {
+	const programs = { needs: [{ name: "lamp", host: "example.com", bytes: 10, sha256: "a".repeat(64) }], words: ["It needs lamp from example.com."] };
+	const env = await toDecky(t, { file_look: { ...DECKY, programs }, file_install: null }, () => null);
+	assert.equal(env.find("Install"), undefined);
+	await env.press("Next");
+	assert.match(env.said(), /It needs lamp from example\.com/);
+	assert.equal(sent(env, "file_install").length, 0);
+	await env.press("Fetch it too");
+	assert.deepEqual(sent(env, "file_install")[0].programs, ["a".repeat(64)]);
+});
+
+test("a Decky package over the installed one is an update, and an older one says so", async t => {
+	const update = await toDecky(t, { file_look: { ...DECKY, installed: "4.0.0" } }, () => null);
+	assert.match(update.said(), /You have 4\.0\.0/);
+	assert.ok(update.find("Update"));
+	const older = await toDecky(t, { file_look: { ...DECKY, installed: "5.0.0", older: true } }, () => null);
+	assert.match(older.said(), /Older than your 5\.0\.0/);
+	assert.ok(older.find("Install older"));
+});
+
+const OFF = { ...DECKY, eligible: false, code: "decky_off", reason: "This is a Decky plugin, and Decky support is off. Turn it on to add this one." };
+
+test("Decky support that was never there comes by itself, and then the look goes on", async t => {
+	let on = false;
+	const answers = {
+		file_look: () => (on ? DECKY : { ...OFF, starts: true }),
+		decky_runtime_enable: () => ((on = true), { enabled: true, generation: 1 }),
+	};
+	const env = await toDecky(t, answers, () => null);
+	assert.deepEqual(sent(env, "decky_runtime_enable"), [{ enabled: true }]);
+	assert.ok(env.find("Install"));
+});
+
+test("Decky support that somebody turned off waits for a press", async t => {
+	let on = false;
+	const answers = {
+		file_look: () => (on ? DECKY : { ...OFF, starts: false }),
+		decky_runtime_enable: () => ((on = true), { enabled: true, generation: 1 }),
+	};
+	const env = await toDecky(t, answers, () => null);
+	assert.equal(sent(env, "decky_runtime_enable").length, 0);
+	assert.match(env.said(), /Decky support is off/);
+	await env.press("Turn on");
+	assert.ok(env.find("Install"));
+});
+
+test("Decky support that does not start says why, once, and can be tried again", async t => {
+	const answers = { file_look: { ...OFF, starts: true }, decky_runtime_enable: { error: "The headset is offline.", code: "x" } };
+	const env = await toDecky(t, answers, () => null);
+	assert.equal(sent(env, "decky_runtime_enable").length, 1);
+	assert.match(env.said(), /The headset is offline/);
+	await env.press("Turn on");
+	assert.equal(sent(env, "decky_runtime_enable").length, 2);
+});
+
+test("a Decky package that cannot run here says why and offers another file", async t => {
+	const seen = { ...DECKY, page: false, eligible: false, code: "not_built", reason: "This is only the source of a Decky plugin." };
+	const env = await toDecky(t, { file_look: seen }, () => null);
+	assert.match(env.said(), /only the source of a Decky plugin/);
+	assert.doesNotMatch(env.said(), /It has|Another plugin can use it/);
+	assert.equal(env.find("Install"), undefined);
+	assert.ok(env.find("Another file"));
+	const old = await toDecky(t, { file_look: { ...seen, code: "decky_old", reason: "Your Decky support is older." } }, () => null);
+	assert.ok(old.find("Manage"));
+});
+
+test("without the list of what works, a Decky package still says that nobody checked it", async t => {
+	const env = await toDecky(t, { file_look: DECKY });
+	assert.match(env.said(), /Not checked on Frame/);
+	assert.ok(env.find("Install"));
 });
 
 test("a file that is no plugin is told in one sentence, and another can be chosen", async t => {
@@ -323,4 +497,28 @@ test("only a project page or a release names its owner on GitHub", async t => {
 		await look(env, link);
 		assert.equal(env.box().querySelector(".fyh-title").textContent, title, link);
 	}
+});
+
+test("a release with several packages asks which one, and the chosen address is the one that is installed", async t => {
+	const at = name => "https://github.com/example-maker/lamp/releases/download/v1/" + name;
+	const files = Array.from({ length: 6 }, (_, i) => ({ name: "lamp-" + i + ".zip", link: at("lamp-" + i + ".zip") }));
+	const env = await toLink(t, {
+		link_look: arg => (arg.link === at("lamp-5.zip") ? SEEN : { format: "choice", name: "lamp", files }),
+		file_install: null,
+	});
+	await look(env, "https://github.com/example-maker/lamp");
+	assert.match(env.said(), /several files\. Which one/);
+	assert.match(env.said(), /lamp-0\.zip/);
+	await env.press("Next page");
+	await env.press(/^lamp-5\.zip/);
+	await env.press("Install");
+	assert.equal(sent(env, "file_install")[0].link, at("lamp-5.zip"));
+});
+
+test("a project page installs from the address that was really looked at", async t => {
+	const real = "https://github.com/example-maker/lamp/releases/download/v1/lamp.zip";
+	const env = await toLink(t, { link_look: { ...SEEN, link: real }, file_install: null });
+	await look(env, "https://github.com/example-maker/lamp");
+	await env.press("Install");
+	assert.equal(sent(env, "file_install")[0].link, real);
 });

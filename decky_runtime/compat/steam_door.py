@@ -1,14 +1,17 @@
-"""Finds Decky helpers that reach into Steam's page by themselves, and keeps them closed for now.
+"""Finds Decky helpers that reach into Steam's page by themselves, and keeps them closed until Framey can ask.
 
 Steam has a door for testing, a port on this headset, through which a program can change and read
 its pages as a room does (inside_steam). So it needs the same question and the same yes.
-Until that question also covers helpers, such a package is not imported, and one that an older
-Framey imported does not start. Found by what the package's Python files use, never by its name.
+While Framey asks no such questions (inside_steam/ready.py), such a package is not imported, and one
+that an older Framey imported does not start. Found by what the package's Python files use, never by its name.
 This prevents surprises. It does not stop a helper that hides what it does.
 """
 
 import re
+import runpy
 import stat
+import sys
+from pathlib import Path
 
 NOTE = (
     "Not yet: It looks as if its helper changes Steam's own pages by itself. Framey will ask you "
@@ -19,9 +22,28 @@ START = 256  # As much of a script as the system looks at to choose its interpre
 _OPENS = re.compile(
     rb"webSocketDebuggerUrl"
     rb"|://(?:localhost|127\.0\.0\.1|\[::1\]):8080\b"
-    rb"|^[ \t]*(?:from|import)[ \t]+injector\b",  # Decky Loader's own part for it.
+    # Decky Loader's own part for it, however it is asked for.
+    rb"|(?:^|[;:])[ \t]*(?:from[ \t]+|import[ \t]+(?:[^\n#;]*,[ \t]*)?)injector\b"
+    rb"|(?:import_module|__import__)\([ \t]*[\"']injector[\"']",
     re.MULTILINE,
 )
+
+
+def framey_asks():
+    """Whether this Framey asks before a plugin works inside Steam. Whatever cannot be read counts as no."""
+    try:
+        from inside_steam import ready
+
+        return ready.READY is True
+    except ImportError:
+        pass  # A plugin's own process does not find Framey's parts by a name, only by their place.
+    except Exception:
+        return False
+    try:
+        core = Path(sys.modules["fy_proto"].__file__).parent
+        return runpy.run_path(str(core / "inside_steam" / "ready.py")).get("READY") is True
+    except Exception:
+        return False
 
 
 def reads(name, start):

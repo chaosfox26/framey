@@ -848,15 +848,16 @@
 			view.busy = false;
 			syncControls();
 		};
-		dialog.addEventListener("keydown", event => {
+		dialog.onkeydown = event => {
 			if (!__trusted(event)) return;
-			if (event.key === "Escape") {
+			const key = core.tools.keyOf(event);
+			if (key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();
 				close();
 				return;
 			}
-			if (event.key !== "Tab") return;
+			if (key !== "Tab") return;
 			const controls = [...dialog.querySelectorAll("button,input,textarea")].filter(
 				node => !node.disabled && !node.hidden && !node.closest("[hidden]") && node.tabIndex >= 0,
 			);
@@ -869,7 +870,7 @@
 				event.preventDefault();
 				first.focus();
 			}
-		});
+		};
 		view.observer = new MutationObserver(() => {
 			if (!root.isConnected && active === view) close();
 		});

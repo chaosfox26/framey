@@ -26,7 +26,7 @@ SHIPPED = [f.relative_to(H.REPO).as_posix() for f in H.repo_files()]
 SHIPPED = [name for name in SHIPPED if name not in ("framey.py", "LICENSE")]
 PYTHON = [name for name in SHIPPED if name.endswith(".py")]
 SCRIPTS = [name for name in SHIPPED if name.endswith(".js")]
-LOADED = [name for name in PYTHON if "/" not in name]  # Those in starters/ are only copied.
+LOADED = [name for name in PYTHON if "/" not in name]  # The others are loaded in another way.
 WANTED = {
     "test_module_failures": (
         module_cases.DamageCase,

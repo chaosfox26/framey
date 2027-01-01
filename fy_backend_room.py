@@ -108,6 +108,15 @@ class Room:
         pool = [x for x in idle if not x.lim["keepalive"]] or idle
         return (min(pool, key=lambda x: (x.program is not None, x.used)) if pool else None), None
 
+    def began(self, w):
+        """When its program started, by the clock that only goes forward, or 0 when unknown."""
+        number, since = getattr(self.shares, "began", {}).get(w.pid, (None, 0))
+        return since if number == w.os_pid else 0
+
+    def takes(self, w):
+        """MB it held when memory was last shared, or None."""
+        return round(getattr(self.shares, "took", {}).get(w.pid, 0)) or None
+
     def share(self, running):
         """Give every running backend its part of what is free now."""
         self._ask("share", running)

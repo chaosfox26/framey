@@ -66,7 +66,7 @@ class BrowserTransportTests(unittest.IsolatedAsyncioTestCase):
         except TypeError:
             self.fail("compact creation does not accept the launcher width")
         self.assertTrue(result["ok"])
-        self.assertIn('"width": 462', fake.socket.sent[0]["params"]["expression"])
+        self.assertIn('"width": 462', fake.socket.sent[-1]["params"]["expression"])
 
     async def test_invalid_launcher_width_is_rejected_before_browser_access(self):
         for layout in ("compact", "window"):
@@ -115,7 +115,7 @@ class BrowserTransportTests(unittest.IsolatedAsyncioTestCase):
         fake = host()
         result = await browser.OverlayBrowser(fake).ensure(layout="compact")
         self.assertEqual(result, {"ok": True, "key": "framey.panel", "created": True, "requested": "hide"})
-        self.assertIn('"layout": "compact"', fake.socket.sent[0]["params"]["expression"])
+        self.assertIn('"layout": "compact"', fake.socket.sent[-1]["params"]["expression"])
 
     async def test_invalid_layout_fails_before_browser_discovery_or_connection(self):
         for layout in (None, False, 3, "", "Compact", "sidebar", [], {}, "window\n"):
@@ -147,7 +147,7 @@ class BrowserTransportTests(unittest.IsolatedAsyncioTestCase):
         result = await browser.OverlayBrowser(fake).ensure()
         self.assertEqual(result, {"ok": True, "key": "framey.panel", "created": True, "requested": "hide"})
         self.assertTrue(fake.socket.closed)
-        request = fake.socket.sent[0]
+        request = fake.socket.sent[-1]
         self.assertEqual(request["method"], "Runtime.evaluate")
         self.assertTrue(request["params"]["awaitPromise"])
         self.assertTrue(request["params"]["returnByValue"])
@@ -158,7 +158,7 @@ class BrowserTransportTests(unittest.IsolatedAsyncioTestCase):
         fake = host(Socket(value={"ok": True, "available": True}))
         result = await browser.OverlayBrowser(fake).probe()
         self.assertIs(result["available"], True)
-        self.assertIn('"action": "probe"', fake.socket.sent[0]["params"]["expression"])
+        self.assertIn('"action": "probe"', fake.socket.sent[-1]["params"]["expression"])
         unavailable = await browser.OverlayBrowser(host(owned=False)).probe()
         self.assertIs(unavailable["available"], False)
 
@@ -218,7 +218,7 @@ class BrowserTransportTests(unittest.IsolatedAsyncioTestCase):
         for response in responses:
             with self.subTest(response=str(response)[:80]):
                 fake = host(Socket(replies=[response]))
-                result = await browser.OverlayBrowser(fake).ensure()
+                result = await browser.OverlayBrowser(fake).show()
                 self.assertIs(result["ok"], False)
                 self.assertNotIn(private, json.dumps(result))
                 self.assertTrue(fake.socket.closed)
@@ -324,6 +324,7 @@ process.stdin.on('end', async () => {
         callback();
       });
     }};
+    context.clearTimeout = () => {};
     context.window = context;
     context.g_PopupManager = {constructor:{CreatePopup(name, config) {
       calls.push(['create', name, config]);
@@ -332,6 +333,8 @@ process.stdin.on('end', async () => {
     return {context:vm.createContext(context), calls, popup, delays};
   }
   const run = (h, action) => vm.runInContext(expressions[action], h.context, {timeout:1000});
+  // So the pause before closing is over, and only the wait for the end is counted.
+  const hiddenLongAgo = h => h.context.__frameyPanelHost.hidden = 0;
   const results = {};
   const basic = make();
   results.probe = await run(basic,'probe');
@@ -362,7 +365,7 @@ process.stdin.on('end', async () => {
   results.missingByAge = [await age(500), await age(59999), await age(60000)];
   const absent = make(); results.absentShow = await run(absent,'show');
   const delayed = make({delayedClose:true});
-  await run(delayed,'ensure'); await run(delayed,'close');
+  await run(delayed,'ensure'); hiddenLongAgo(delayed); await run(delayed,'close');
   results.closing = await run(delayed,'ensure');
   results.closingCreates = delayed.calls.filter(x => Array.isArray(x)).length;
   results.closingDelays = delayed.delays;
@@ -370,15 +373,15 @@ process.stdin.on('end', async () => {
   results.recreated = await run(delayed,'ensure');
   results.recreatedCount = delayed.calls.filter(x => Array.isArray(x)).length;
   const closesSoon = make({delayedClose:true, closeAfterTicks:2});
-  await run(closesSoon,'ensure'); await run(closesSoon,'close');
+  await run(closesSoon,'ensure'); hiddenLongAgo(closesSoon); await run(closesSoon,'close');
   results.delayedDeleted = !Object.hasOwn(closesSoon.context,'__frameyPanelHost');
   results.delayedDelays = closesSoon.delays;
   const replacedClosing = make({delayedClose:true, closeAfterTicks:2, replaceAfterTicks:1});
-  await run(replacedClosing,'ensure'); await run(replacedClosing,'close');
+  await run(replacedClosing,'ensure'); hiddenLongAgo(replacedClosing); await run(replacedClosing,'close');
   results.closingReplacement = replacedClosing.context.__frameyPanelHost.owner;
   results.replacementDelays = replacedClosing.delays;
   const closedBeforeProbe = make({delayedClose:true});
-  await run(closedBeforeProbe,'ensure'); await run(closedBeforeProbe,'close');
+  await run(closedBeforeProbe,'ensure'); hiddenLongAgo(closedBeforeProbe); await run(closedBeforeProbe,'close');
   closedBeforeProbe.popup.closed = true;
   const callsBeforeProbe = closedBeforeProbe.calls.length;
   const delaysBeforeProbe = closedBeforeProbe.delays.length;

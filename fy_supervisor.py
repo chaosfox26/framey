@@ -1,31 +1,32 @@
 import asyncio
+import contextlib
 import importlib
 import inspect
 import itertools
 import math
 import re
+import time
 from pathlib import Path
 
 import fy_proto
 import fy_store
 from fy_backend_events import EventHub
 from fy_backend_places import Places
-from fy_backend_process import ErrorLog, Processes, clear_temp, overloaded, read_line
+from fy_backend_process import ErrorLog, Processes, clear_temp, read_line
 from fy_backend_requests import Requests
 from fy_backend_room import MoreMemory, Room, about_memory, watching
 from fy_backend_record import Record
 from fy_backend_rules import LIMITS, BackendError, identity, limits
 from fy_backend_start import Start
+from fy_backend_talk import CHECK, Talk
 
 QUEUE_MAX = 16
-PING_GRACE = 2.0
 EXIT_WAIT = 1.0
 UNLOAD_WAIT = 3.5
 CRASH_WINDOW = 300.0
 CRASH_MAX = 3
 END_WAIT = 8.0
 CALL_WAIT = 1.0  # for a call that is running when its plugin is reloaded
-CHECK = "__ping__"  # framey.py calls this while its lock is held, so it never waits for room
 BACKOFF = (1.0, 5.0, 30.0)
 REASONS = frozenset(("reload", "disable", "update", "idle", "lru", "shutdown", "uninstall"))
 RESTING = ("idle", "lru")  # Framey's own stops; a call that arrives meanwhile waits for a restart
@@ -43,13 +44,33 @@ class Supervisor:
         self._renewing = {}  # plugin: the calls that wait for its new program
         self._seq = itertools.count(1)
         self._closed = self._runtime_warned = False
+        self.ended = lambda: None  # called when one has ended, or the person allows more at once
         self.memory, self.programs = Room(host.log), watching(self)
         self.places = Places(self)
+        try:
+            self.ready = importlib.import_module("fy_backend_ready").Ready(self)
+        except Exception as e:
+            self.ready = None  # each then has a program of its own, also those made for 1.0
+            host.log("fy_backend_ready unavailable:", e)
+        if self.ready and self.memory.shares is not None:
+            self.memory.shares.ready = self.ready.number
+        try:
+            self.splits = importlib.import_module("fy_backend_split").Splits(self)
+        except Exception as e:
+            self.splits = None  # each then has a program of its own, and fewer fit
+            host.log("fy_backend_split unavailable:", e)
         try:
             self.old = importlib.import_module("fy_old_backends").Old(self)
         except Exception as e:
             self.old = None  # their plugins then run by the rules for new ones
             host.log("fy_old_backends unavailable:", e)
+        self.talk = Talk(self)
+        self._request, self._send = self.talk.request, self.talk.send
+        try:
+            self.runs = importlib.import_module("fy_backend_run").Runs(self)
+        except Exception as e:
+            self.runs = None  # calls go on; only `api.run` has no answer then
+            host.log("fy_backend_run unavailable:", e)
         self.requests = Requests(host, self._send, self._task, lambda w: self._ws.get(w.pid) is w)
         self.events = EventHub(getattr(host, "events_ready", None) or (lambda: None))
 
@@ -59,7 +80,10 @@ class Supervisor:
         meta = meta if isinstance(meta, dict) else {}
         w = self._ws.get(pid) or self._ws.setdefault(pid, Record(pid))
         lim = limits(meta if self.old else dict(meta, _framey_1_0=False))
+        woke = bool(w.lim and w.lim.get("on_wake"))
         w.dir, w.meta, w.lim = Path(plugin_dir), identity(meta), lim
+        if not lim.get("old") and pid in self._settings("modules").get("by_hand", ()):
+            lim.update(keepalive=False, goes_on=False, on_wake=False)
         w.stop_reason = None
         w.meta.setdefault("id", pid)
         backend = meta.get("backend")
@@ -72,6 +96,8 @@ class Supervisor:
             self.host.log("[%s] memory_mb %s clamped to %d" % (pid, declared, w.lim["memory_mb"]))
         if self.old and lim.get("old"):
             self.old.keep(w)
+        if woke or lim.get("on_wake"):
+            self._hears_changed()
 
     async def bring_up(self, w):
         """Start this backend, and wait until it runs, as a call would."""
@@ -85,15 +111,56 @@ class Supervisor:
     def only_called(self):
         return self.places.only_called()
 
+    def state(self, pid):
+        w = self._ws.get(pid)
+        return w.state if w and w.dir else None
+
+    def takes(self, pid):
+        """MB that this backend held when memory was last shared, or None."""
+        w = self._ws.get(pid)
+        return self.memory.takes(w) if w and w.os_pid else None
+
+    def goes_on(self, pid):
+        """May it work while nobody uses it?"""
+        return bool(self._get(pid).lim.get("goes_on"))
+
+    def room_soon(self, pid):
+        """Seconds until others can pack what they do not use, or None when nobody has any."""
+        return self.places.packs.soon(self._get(pid)) if self.places.packs else None
+
+    def afresh(self, pid):
+        """Its earlier failures hold it back no longer."""
+        w = self._get(pid)
+        if w.state in ("crashed", "failed") and not w.starting:
+            w.state = "stopped"
+            w.crashes.clear()
+
+    def settle(self, pid):
+        """The person lets it work in the background, or only while it is used. Then it rests now, or once it is quiet."""
+        w = self._ws.get(pid)
+        if w and w.state in ("starting", "ready"):
+            if w.state == "ready":
+                self._arm(w)
+            w.look_again = w.timer is None
+            if w.timer:
+                self._cancel_timer(w)
+                self._idle(w)
+
     async def early(self, pid):
         """Start it before anybody calls, if there is room. Does it run?"""
         w = self._get(pid)
         if w.state == "stopped" and not w.starting:
-            if self.holders(pid) is not None:
+            if self.holders(pid) is not None and (
+                self.only_called()
+                or not await self.places.pack_for(w)
+                or self.holders(pid) is not None
+            ):
                 return False
-            w.unasked = True
+            w.unasked, w.look_again = True, False
             await self._acquire(w, check=True)
             self._release(w)
+            if w.look_again:
+                self.settle(pid)
         return w.state == "ready"
 
     def look(self, at=None):
@@ -106,8 +173,10 @@ class Supervisor:
         await self._freed_by(asyncio.get_running_loop().time() + wait)
 
     def room_changed(self):
-        """More plugins may run at once than before: whoever waits for room looks again."""
+        """The person changed how many plugins may run at once: whoever waits for room looks again, and those that run follow."""
         self._wake()
+        self.places.changed()
+        self.ended()
 
     def let_go(self, pid, reason):
         """End a backend made for 1.0 without waiting for its farewell. False when `pid` is not one."""
@@ -128,6 +197,50 @@ class Supervisor:
             self._cancel_timer(w)
             self._fail_waiters(w, BackendError("forgotten", "module removed"))
             self._stopper(w, reason or w.stop_reason or "reload")
+            if w.hears or w.lim and w.lim.get("on_wake"):
+                self._hears_changed()
+
+    def _hears_changed(self):
+        """Another plugin wants news of the headset, or one no longer does. Plugins run without that part, too."""
+        try:
+            self.host.headset_changed()
+        except Exception as error:
+            self.host.log("news of the headset is not there for plugins:", type(error).__name__)
+
+    def hearing(self):
+        """{plugin: (its functions for news of the headset, whether it wants to be started when that wakes)}"""
+        return {
+            pid: (w.hears, bool(w.lim.get("on_wake")))
+            for pid, w in self._ws.items()
+            if w.lim and (w.hears or w.lim.get("on_wake"))
+        }
+
+    async def headset(self, pid, hook, arg, limit):
+        """True when that function of a running plugin is done. None when it has none or does not run."""
+        w = self._ws.get(pid)
+        if w is None or w.state != "ready" or hook not in w.hears:
+            return None
+        message = {"op": "headset", "hook": hook, "arg": arg, "limit": limit + 0.2}
+        with self.unsaid(pid, hook in ("headset_sleeps", "headset_wakes")):
+            reply = await self._request(w, message, limit)
+        if not reply.get("ok"):
+            raise BackendError("exception", (reply.get("error") or {}).get("message") or "failed")
+        return True
+
+    @contextlib.contextmanager
+    def unsaid(self, pid, so=True):
+        """While it is told of sleep or waking, or started for that, the log does not say what goes wrong with it: the time
+        beside that line would be when somebody slept. Its state says it all the same."""
+        w = self._get(pid)
+        w.unsaid += so
+        try:
+            yield
+        finally:
+            w.unsaid -= so
+
+    def _say(self, w, words):
+        if not w.unsaid:
+            self.host.log("[%s] %s" % (w.pid, words))
 
     def stuck(self, pid):
         w = self._ws.get(pid)
@@ -135,12 +248,28 @@ class Supervisor:
 
     def status(self):
         return {
-            pid: w.status(self.processes.memory(w.os_pid, bool(w.lim and w.lim.get("old"))))
+            pid: w.status(
+                self.processes.memory(w.os_pid, w.split or bool(w.lim and w.lim.get("old")))
+            )
             for pid, w in self._ws.items()
         }
 
     async def call(self, pid, method, arg, taker=None):
         """`taker(text)` takes the parts of a long answer from a plugin made for 1.0. The result is then None."""
+        self.asked(pid, method, arg)
+        w = await self.enter(pid, check=method == CHECK)
+        w.calls += 1
+        if method != CHECK:
+            w.unasked, w.called = False, time.monotonic()
+        try:
+            if w.lim.get("old"):
+                self.memory.lend(self._running())
+            return await self.talk.call(w, method, arg, taker)
+        finally:
+            self._release(w)
+
+    def asked(self, pid, method, arg):
+        """Its record, if this may be asked of it."""
         w = self._get(pid)
         if self._closed:
             raise BackendError("shutdown", "loader is shutting down")
@@ -153,25 +282,26 @@ class Supervisor:
         most = w.lim.get("arg_max", fy_proto.PAYLOAD_MAX)
         if size > most:
             raise BackendError("too_large", "argument is %d bytes; limit is %d" % (size, most))
+        return w
+
+    def renews(self, pid):
+        """Does it get a new program just now?"""
+        return pid in self._renewing
+
+    async def enter(self, pid, check=False):
+        """Its record, once its backend runs and has a place for one more call. `_release` gives that back."""
+        w = self._get(pid)
         while True:
             if len(self._renewing.get(pid, ())) >= w.lim.get("waiting", QUEUE_MAX):
                 raise BackendError("busy", "module busy; too many pending calls")
             await self._renewed(pid)
             w = self._get(pid)
             try:
-                await self._acquire(w, check=method == CHECK)
-                break
+                await self._acquire(w, check=check)
+                return w
             except BackendError as e:
                 if e.code not in ("stopped", "forgotten") or not w.replaced:
                     raise  # else it had not begun, so the new program can take it
-        w.calls += 1
-        w.unasked = False
-        try:
-            if w.lim.get("old"):
-                self.memory.lend(self._running())
-            return await self._run(w, method, arg, taker)
-        finally:
-            self._release(w)
 
     async def stop(self, pid, reason="reload"):
         w = self._ws.get(pid)
@@ -184,6 +314,21 @@ class Supervisor:
             if w.start is not None and w.start.copied:
                 await self._settled(w)  # its settings are being put back
             await self._until_exit([w], END_WAIT)
+
+    def lingers(self, pid, but=None):
+        """A program of this plugin that was forgotten and has not ended yet, or None."""
+        return next((x for x in self._old if x.pid == pid and x is not but), None)
+
+    async def gone(self, pid, but=None):
+        """Wait until every program of this plugin that was forgotten has ended. False when one still runs."""
+        end = asyncio.get_running_loop().time() + END_WAIT
+        while earlier := self.lingers(pid, but):
+            left = end - asyncio.get_running_loop().time()
+            ending = [x for x in (earlier.boot, earlier.exited) if x is not None and not x.done()]
+            if left <= 0 or not ending:
+                return False
+            await asyncio.wait(ending, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        return True
 
     async def renew(self, pid, reason, register):
         await self._renewed(pid)  # one after the other
@@ -275,6 +420,8 @@ class Supervisor:
         self._closed = True
         if self.old:
             self.old.end()
+        if self.ready:
+            self.ready.end()
         every = list(self._ws.values()) + list(self._old)
         for w in every:
             w.epoch += 1
@@ -302,6 +449,10 @@ class Supervisor:
         undoing = [w.boot for w in every if w.boot is not None and not w.boot.done()]
         if undoing:
             await asyncio.wait(undoing, timeout=1.0)
+
+    def _settings(self, group):
+        found = self.host.settings().get(group)
+        return found if isinstance(found, dict) else {}
 
     def _get(self, pid):
         w = self._ws.get(pid)
@@ -404,7 +555,11 @@ class Supervisor:
         if w.lim.get("old"):
             self.look([w])
             self.memory.lend(self._running())
-        w.used, w.last_used = next(self._seq), self.host.now()
+        elif w.split and w.proc is not None:
+            self.look([w])  # shared memory may have become its own, past its limit
+        w.used = next(self._seq)
+        if not w.unasked:  # A start by itself is no use, and would tell when the headset woke.
+            w.last_used = self.host.now()
         if w.inflight == 0:
             self._arm(w)
             self._wake()
@@ -470,14 +625,18 @@ class Supervisor:
             w.timer = None
 
     def _quiet(self, w):
-        return w.state == "ready" and not (w.inflight or w.open or w.waiters)
+        return w.state == "ready" and not (w.inflight or w.open or w.work or w.waiters)
 
     def _arm(self, w):
         self._cancel_timer(w)
-        if w.renew and w.state == "ready" and not (w.inflight or w.open or w.uninstalling):
+        if (
+            w.renew
+            and w.state == "ready"
+            and not (w.inflight or w.open or w.work or w.uninstalling)
+        ):
             if not w.held:
                 w.held = self._task(self._renew(w))
-        elif self._quiet(w) and not w.lim["keepalive"]:
+        elif self._quiet(w) and not w.lim.get("goes_on", w.lim["keepalive"]):
             w.timer = self.host.loop().call_later(w.lim["idle"], self._idle, w)
 
     def _idle(self, w):
@@ -501,7 +660,7 @@ class Supervisor:
         """It ran out of memory, and no call is open. Its program may be at work all the same, so it goes on then."""
         looked = await self.places.look()
         w.held = None
-        if w.state == "ready" and not (w.open or w.uninstalling):
+        if w.state == "ready" and not (w.open or w.work or w.uninstalling):
             w.renew = False
             if looked and w.program is None:
                 return await self._start_again(w, self._stopper(w, "lru"))
@@ -578,15 +737,10 @@ class Supervisor:
         return self._stopped()
 
     async def _alone(self, w):
-        end = asyncio.get_running_loop().time() + END_WAIT
-        while earlier := next((x for x in self._old if x.pid == w.pid and x is not w), None):
-            left = end - asyncio.get_running_loop().time()
-            ending = [x for x in (earlier.boot, earlier.exited) if x is not None and not x.done()]
-            if left <= 0 or not ending:
-                raise BackendError(
-                    "busy", "The earlier copy of this plugin is still stopping. Try again shortly."
-                )
-            await asyncio.wait(ending, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        if not await self.gone(w.pid, w):
+            raise BackendError(
+                "busy", "The earlier copy of this plugin is still stopping. Try again shortly."
+            )
 
     async def _boot(self, w):
         epoch, w.start = w.epoch, None
@@ -595,22 +749,26 @@ class Supervisor:
             raise BackendError("no_backend", "module has no backend")
         dirs = self._paths(w.pid)
         await self._alone(w)
-        await self.places.take(w, epoch)
-        if self._gone(w, epoch):
-            raise await self._aborted(w)
-        self._gate(w)
+        split = self.old.start if self.old and w.lim.get("old") else None
+        words = getattr(self.host, "backend_before", None) if split is None else None
         try:
-            split = self.old.start if self.old and w.lim.get("old") else None
-            words = getattr(self.host, "backend_before", None)
-            before = words(w.pid) if words and split is None else ()
+            before = words(w.pid) if words else ()
+            splits = self.splits if split is None else None
+            if splits:
+                splits.plan(w, before)
+            await self.places.take(w, epoch)
+            if self._gone(w, epoch):
+                raise await self._aborted(w)
+            self._gate(w)
             proc = await self.processes.launch(
-                self.host.ROOT, w.pid, dirs.data, dirs.logs, before, split
+                self.host.ROOT, w.pid, dirs.data, dirs.logs, before, split, splits and splits.start
             )
         except OSError as e:
             self._crashed(w, "could not start backend: %s" % e)
             raise BackendError("spawn", "could not start backend: %s" % e)
         if self._gone(w, epoch):
             raise await self._aborted(w, proc)
+        w.split, w.brings = bool(splits) and splits.has(proc), 0
         w.proc, w.os_pid, w.stopping, w.why = proc, proc.pid, False, None
         w.open = w.told = 0
         w.note, w.short, w.renew = None, None, False
@@ -639,98 +797,16 @@ class Supervisor:
             if await self._ended(w, proc):
                 await start.undo()
             else:
-                self.host.log("[%s] did not end: its earlier settings are kept aside" % w.pid)
+                self._say(w, "did not end: its earlier settings are kept aside")
             raise e from None
         if self._gone(w, epoch) or w.proc is not proc or w.stopping:
             raise self._stopped()
         w.state = "ready"
+        w.hears = tuple(name for name in result.get("hooks") or () if name.startswith("headset_"))
+        if w.hears:
+            self._hears_changed()
         self.memory.share(self._running())
         self._arm(w)
-
-    async def _request(self, w, msg, timeout, taker=None):
-        if w.proc is None:
-            raise BackendError("exit", "backend is not running")
-        rid = msg["id"] = next(w.ids)
-        fut = asyncio.get_running_loop().create_future()
-        w.pending[rid] = fut
-        if taker is not None:
-            w.takers[rid] = taker
-        try:
-            if not self._send(w, msg):
-                raise BackendError("exit", "backend is not running")
-            done, _ = await asyncio.wait({fut}, timeout=timeout)
-            if not done:
-                raise asyncio.TimeoutError
-            return fut.result()
-        finally:
-            w.pending.pop(rid, None)
-            w.takers.pop(rid, None)
-            if not fut.done():
-                fut.cancel()
-
-    def _send(self, w, msg):
-        if w.proc is None or w.deaf:
-            return False
-        try:
-            w.proc.stdin.write(fy_proto.encode(msg, w.lim.get("line_max", fy_proto.LINE_MAX)))
-        except fy_proto.ProtocolError as e:
-            raise BackendError("too_large", str(e))
-        except Exception:
-            return False
-        if overloaded(w.proc, w.lim.get("line_max", 0)):
-            w.deaf, w.why = True, "backend stopped reading its messages and was killed"
-            self._task(self.processes.kill(w.proc))
-        return True
-
-    async def _run(self, w, method, arg, taker=None):
-        limit = LIMITS["timeout"][0] if method == CHECK else w.lim["timeout"]
-        proc = w.proc
-        msg = {"op": "call", "method": method, "arg": arg}
-        try:
-            rep = await self._request(w, msg, limit, taker)
-        except asyncio.CancelledError:
-            if "id" in msg:
-                self._hung(w, proc, msg["id"])
-            raise
-        except asyncio.TimeoutError:
-            self._hung(w, proc, msg["id"])
-            raise BackendError(
-                "timeout", "backend call timed out after %g s; module not responding" % limit
-            )
-        if rep.get("ok"):
-            return rep.get("result")
-        e = rep.get("error") if isinstance(rep.get("error"), dict) else {}
-        error = BackendError(
-            str(e.get("code") or "exception"),
-            e.get("message") or "backend error",
-            stage=e.get("stage"),
-            trace=e.get("trace"),
-        )
-        raise self.memory.call_ran_out(w, error) if w.lim.get("old") else self._ran_out(w, error)
-
-    def _hung(self, w, proc, rid):
-        if w.proc is not proc or w.stopping:
-            return
-        self._send(w, {"op": "cancel", "id": next(w.ids), "target": rid})
-        if w.state == "ready":
-            w.state = "hung"
-            self._task(self._health(w, proc))
-
-    async def _health(self, w, proc):
-        try:
-            await self._request(w, {"op": "ping"}, PING_GRACE)
-            alive = True
-        except (asyncio.TimeoutError, BackendError):
-            alive = False
-        if w.proc is not proc or w.stopping:
-            return
-        if alive:
-            w.state = "ready"
-            self._arm(w)
-            self._pump(w)
-        else:
-            w.why = "backend stopped responding and was killed"
-            await self.processes.kill(proc)
 
     async def _read(self, w, proc, logs):
         why = None
@@ -744,7 +820,7 @@ class Supervisor:
                 break
             try:
                 most = w.lim.get("line_max", fy_proto.LINE_MAX)
-                ok = self._dispatch(w, fy_proto.decode(line, most))
+                ok = self.talk.take(w, fy_proto.decode(line, most))
             except fy_proto.ProtocolError as e:
                 ok, why = False, "protocol violation: %s" % e
             if not ok:
@@ -764,39 +840,6 @@ class Supervisor:
             await w.errors.finish()
         await clear_temp(logs)
         self._down(w, proc)
-
-    def _dispatch(self, w, m):
-        rid = m.get("re")
-        if isinstance(rid, int) and not isinstance(rid, bool):
-            fut = w.pending.get(rid)
-            if fut is not None and not fut.done():
-                fut.set_result(m)
-            elif rid == 0 and isinstance(m.get("error"), dict):
-                w.why = str(m["error"].get("message"))[:300]
-            return True
-        if m.get("ev") == "emit":
-            if self._ws.get(w.pid) is w and not self._closed:
-                self.events.put(w.pid, m.get("name"), m.get("payload"), m.get("dropped", 0))
-            return True
-        if m.get("ev") in ("busy", "jobs"):
-            count = m.get("count")
-            count = count if type(count) is int and count > 0 else 0
-            if m["ev"] == "jobs":
-                w.told = count
-                return True
-            w.open = count
-            if not w.open:
-                self._arm(w)
-                self._wake()
-            return True
-        if m.get("ev") == "programs":
-            if self.programs:
-                self.programs.look()
-            return True
-        if "host" in m:
-            self.requests.take(w, m)
-            return True
-        return False
 
     async def _reap(self, w, proc, reader):
         await self.processes.exited(proc)
@@ -852,7 +895,7 @@ class Supervisor:
         w.last_error = {"code": "crash", "message": message, "stage": None}
         w.state = "failed" if len(w.crashes) >= CRASH_MAX else "crashed"
         self._wake()
-        self.host.log("[%s] %s" % (w.pid, message))
+        self._say(w, message)
 
     def _down(self, w, proc):
         if w.proc is not proc:
@@ -882,7 +925,7 @@ class Supervisor:
         if crash and isinstance(error, MoreMemory):
             w.state = "stopped"
             w.last_error = {"code": error.code, "message": error.message, "stage": None}
-            self.host.log("[%s] %s" % (w.pid, error.message))
+            self._say(w, error.message)
             if not w.starting:
                 self._fail_waiters(w, error)
         elif crash:
@@ -891,8 +934,12 @@ class Supervisor:
         elif w.state != "failed":
             w.state = "stopped"
         w.stopping, w.resting, w.deaf, w.why = False, False, False, None
+        if w.hears:
+            w.hears = ()
+            self._hears_changed()
         if w.exited is not None and not w.exited.done():
             w.exited.set_result(None)
         self.memory.share(self._running())
         self._wake()
         self._pump(w)
+        self.ended()

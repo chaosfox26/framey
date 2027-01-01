@@ -374,6 +374,7 @@ class SlowAnswerTests(unittest.TestCase):
                 mock.patch.object(fy_net, "FIRST_TRY", 0.4),
                 mock.patch.object(fy_net, "_resolve", lambda *a: ips[:count]),
                 mock.patch.object(fy_net, "is_public", lambda ip: True),
+                mock.patch.object(fy_net, "at_home", lambda sock: False),
                 mock.patch.object(fy_net.ssl, "create_default_context", lambda: trust),
                 mock.patch.object(fy_net.socket, "create_connection", lambda _, t=None: connect(server.server_address, t)),
             ):

@@ -32,7 +32,8 @@ class Sources:
     def came_from(self, pid):
         """What stands beside the plugin about its Store, or None. "list" is the only one that may update it."""
         folder = self.host.PLUGINS / pid
-        return read_decky_receipt(folder) or read_receipt(folder)
+        decky = read_decky_receipt(folder)
+        return (decky if decky["list"] else None) if decky else read_receipt(folder)
 
     async def newest(self, pid, receipt):
         """{"state": "ok" or "current", "to"}, {"state": "skipped" or "ask", "reason"}, or an UpdateError."""

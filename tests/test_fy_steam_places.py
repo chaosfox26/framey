@@ -21,11 +21,30 @@ from steam_page_fixture import NODE, Host
 STEAM = """
 const pages = {'steam://open/library': '/library/home', 'steam://open/downloads': '/library/downloads',
   'steam://open/settings': '/settings/system', 'steam://open/library/details/42': '/library/app/42',
-  'steam://store/42': '/steamweb'};
-const at = {pathname: START};
+  'steam://open/settings/network': '/settings/internet', 'steam://open/settings/storage': '/settings/storage',
+  'steam://store/42': '/steamweb', 'steam://open/storefront': '/steamweb',
+  'steam://url/SteamIDFriendsList': '/steamweb'};
+let visits = 0;
+const at = {pathname: START, key: 'first'};
+const go = path => { at.pathname = path; at.key = 'visit' + ++visits; };
+const card = {open: false, openPopup() { done.push('card'); this.open = true; }, focusPopup() {}, BPopupOpen() { return this.open; },
+  closePopup() { done.push('closed'); }};
+const button = {memoizedProps: {refBarPopupHandle: {current: {openPopup() { done.push('another card'); }}}, popupContents: {props: {}}},
+  sibling: {memoizedProps: {refBarPopupHandle: {current: card}, popupContents: {props: {vr: true, showHeaderAndFooter: false}}}}};
+const top_ = {memoizedProps: null, child: button};
 window.appStore = {GetAppOverviewByAppID: id => id === 42 ? {appid: 42} : null};
-window.SteamUIStore = {WindowStore: {VRGamepadUIMainWindowInstance: {m_history: {location: at}}}};
-window.SteamClient = {URL: {ExecuteSteamURL(url) { done.push(url); setTimeout(() => { at.pathname = pages[url]; }, 20); }}};
+window.collectionStore = {GetCollection: id => id === 'uc-a+b/c=' ? {id} : undefined};
+const here = {
+  m_history: {location: at},
+  Navigate(path) { done.push(path); go(path); },
+  NavigateBack() { done.push('back'); go('/before'); },
+  VRDashboardBarPopups: new Set([card]),
+  VRDashboardBarWindow: {document: {querySelectorAll: () => [{}, {'__reactFiber$ab1': {return: top_}}]}},
+  BrowserWindow: {document: {documentElement: 'its page'}},
+  MenuStore: {OpenMainMenu() { done.push('menu'); }, OpenQuickAccessMenu(tab) { done.push('tab ' + tab); }},
+};
+window.SteamUIStore = {WindowStore: {VRGamepadUIMainWindowInstance: here}, OpenPowerMenu(on) { done.push('power on ' + on); }};
+window.SteamClient = {URL: {ExecuteSteamURL(url) { done.push(url); setTimeout(() => go(pages[url] ?? at.pathname), 20); }}};
 """
 
 
@@ -46,20 +65,223 @@ class Places(unittest.IsolatedAsyncioTestCase):
         return await places.open_place(self.host, {"pid": pid, "place": place, **more})
 
     async def test_each_place_opens(self):
+        search = "https://store.steampowered.com/search/?term=red%20%26%20blue"
         expected = {
             "game": "steam://open/library/details/42",
             "store": "steam://store/42",
             "library": "steam://open/library",
             "downloads": "steam://open/downloads",
             "settings": "steam://open/settings",
+            "properties": "/app/42/properties",
+            "achievements": "/library/app/42/achievements/my/individual",
+            "controller": "/app/42/controllerconfigurator/main",
+            "collection": "/library/collection/uc-a%2Bb%2Fc%3D",
+            "collections": "/library/collections",
+            "screenshots": "/media/grid",
+            "friends": "steam://url/SteamIDFriendsList",
+            "invites": "/invites",
+            "search": "steam://openurl/" + search,
+            "quick": "card",
+            "menu": "menu",
+            "power": "power on its page",
+            "back": "back",
         }
-        self.assertEqual(set(expected), set(fy_platform.PLACES))
-        for number, (place, address) in enumerate(expected.items()):
+        self.assertEqual({*expected, "plugin"}, set(fy_platform.PLACES))
+        web = "pages['steam://openurl/%s'] = '/steamweb';" % search
+        given = {"appId": 42, "id": "uc-a+b/c=", "text": "red & blue", "anywhere": True}
+        for place, address in expected.items():
             with self.subTest(place=place):
-                self.host = Host(steam())
-                self.assertEqual(await self.open(place, appId=42), {"opened": True})
-                self.assertEqual(self.host.done, [address])
+                self.host = Host(steam(extra=web))
+                opened = None if place in ("menu", "power") else True
+                self.assertEqual(await self.open(place, **given), {"opened": opened})
+                self.assertEqual([it for it in self.host.done if it != "closed"], [address])
                 self.assertTrue(self.host.links[0].closed)
+
+    async def test_the_plugins_own_page_in_framey(self):
+        """A plugin inside Steam brings up Framey's window, also while it is closed."""
+        for open_before, problem in ((False, None), (True, None), (True, "A panel change is already pending.")):
+            with self.subTest(open_before=open_before, problem=problem):
+                did = []
+                panel = mock.Mock()
+                panel.toggle_launcher = mock.AsyncMock(side_effect=lambda whole: did.append("window"))
+                answer = {"error": problem} if problem else {"ok": True}
+                panel.launch = mock.AsyncMock(side_effect=lambda pid: (did.append(pid), answer)[1])
+                panel.apply_pending = mock.AsyncMock(side_effect=lambda: did.append("moved"))
+                panel.status = lambda: {"pending": True, "visible": True}
+                self.host.PANEL = open_before
+                self.host.use = lambda name: mock.Mock(get=lambda host: panel)
+                answer = await self.open("plugin")
+                self.assertEqual(answer.get("error"), problem)
+                self.assertEqual(answer.get("opened"), None if problem else True)
+                self.assertEqual(did, [*([] if open_before else ["window"]), "lamp", "moved"])
+        self.assertEqual(self.host.sent, [])
+
+    async def test_the_front_of_the_store_needs_no_game(self):
+        self.assertEqual(await self.open("store"), {"opened": True})
+        self.assertEqual(self.host.done, ["steam://open/storefront"])
+
+    async def test_a_page_by_its_name(self):
+        for place, page, address in (
+            ("settings", "internet", "steam://open/settings/network"),
+            ("settings", "Storage", "steam://open/settings/storage"),
+            ("settings", "remoteplay", "/settings/remoteplay"),
+            ("library", "installed", "/library/tab/Installed"),
+            ("properties", "compatibility", "/app/42/properties/compatibility"),
+        ):
+            with self.subTest(place=place, page=page):
+                self.host = Host(steam())
+                self.assertEqual(await self.open(place, page=page, appId=42), {"opened": True})
+                self.assertEqual(self.host.done[-1], address)
+
+    async def test_the_card_opens_at_a_page(self):
+        self.assertEqual(await self.open("quick", page="performance"), {"opened": True})
+        self.assertEqual(self.host.done, ["tab 5", "card"])
+
+    async def test_steams_cards_do_not_stay_in_front_of_a_page(self):
+        await self.open("collections")
+        self.assertEqual(self.host.done, ["closed", "/library/collections"])
+
+    async def test_a_page_that_no_list_has_is_refused(self):
+        for place, page in (
+            ("settings", "../run"),
+            ("settings", ""),
+            ("properties", 5),
+            ("quick", "friends"),
+            ("library", {}),
+        ):
+            with self.subTest(place=place, page=page):
+                answer = await self.open(place, page=page, appId=42)
+                self.assertEqual(answer["code"], "bad_place")
+        self.assertEqual(self.host.sent, [])
+
+    async def test_a_page_that_steam_no_longer_has_is_said(self):
+        """Steam shows the first page of its settings then."""
+        self.host.world = steam(
+            extra="pages['steam://open/settings/storage'] = '/settings/system';"
+        )
+        answer = await self.open("settings", page="storage")
+        self.assertEqual(
+            (answer["code"], answer["error"]), ("place_gone", places.WORDS["no_such_page"])
+        )
+        self.assertEqual(fy_platform.get(self.host).problems(), [], "the way in still works")
+
+    async def test_a_collection_that_is_not_there_is_said_and_steam_stays_put(self):
+        answer = await self.open("collection", id="gone")
+        self.assertEqual(
+            (answer["code"], answer["error"]), ("not_in_library", places.NO_COLLECTION)
+        )
+        self.assertEqual(self.host.done, [])
+
+    async def test_what_a_place_needs(self):
+        for place, given in (
+            ("collection", {}),
+            ("collection", {"id": 5}),
+            ("collection", {"id": " "}),
+            ("collection", {"id": "x" * 201}),
+            ("search", {}),
+            ("search", {"text": ""}),
+            ("search", {"text": "\ud800"}),
+        ):
+            with self.subTest(place=place, given=given):
+                self.assertEqual((await self.open(place, **given))["code"], "invalid_arguments")
+        self.assertEqual(self.host.sent, [])
+
+    async def test_back_leaves_only_what_the_plugin_opened_itself(self):
+        self.assertEqual((await self.open("back"))["code"], "moved_on")
+        self.assertEqual(self.host.sent, [])
+        self.assertEqual(await self.open("downloads"), {"opened": True})
+        self.assertEqual((await self.open("back", pid="clock"))["code"], "moved_on")
+        self.host.world = steam("/library/downloads", "at.key = 'visit1';")
+        self.assertEqual(await self.open("back"), {"opened": True})
+        self.assertEqual((await self.open("back"))["code"], "moved_on", "only once")
+
+    async def test_back_stays_when_the_person_went_on(self):
+        await self.open("downloads")
+        self.host.world = steam("/library/app/9", "at.key = 'their own';")
+        self.assertEqual((await self.open("back"))["code"], "moved_on")
+        self.assertEqual(self.host.done, ["steam://open/downloads"])
+
+    async def test_a_steam_that_lost_one_function(self):
+        for place, change in (
+            ("collections", "delete here.Navigate;"),
+            ("back", "delete here.NavigateBack;"),
+            ("menu", "delete here.MenuStore;"),
+            ("power", "delete SteamUIStore.OpenPowerMenu;"),
+            ("quick", "delete here.VRDashboardBarWindow;"),
+            ("quick", "button.sibling = null;"),
+            ("quick", "delete window.SteamUIStore;"),
+        ):
+            with self.subTest(place=place, change=change):
+                self.host = Host(steam(extra=change))
+                self.assertEqual((await self.open(place, anywhere=True))["code"], "place_gone")
+                problems = fy_platform.get(self.host).problems()
+                self.assertEqual(len(problems), int(place == "collections"))
+
+    async def test_an_address_that_a_decky_plugin_has(self):
+        for address, done in (
+            ("/library/app/42", "steam://open/library/details/42"),
+            ("steam://nav/games/details/42", "steam://open/library/details/42"),
+            (
+                "/library/app/42/achievements/my/individual",
+                "/library/app/42/achievements/my/individual",
+            ),
+            ("steam://store/42", "steam://store/42"),
+            ("/library", "steam://open/library"),
+            ("/library/home", "steam://open/library"),
+            ("/library/tab/Installed", "/library/tab/Installed"),
+            ("/library/downloads/", "steam://open/downloads"),
+            ("/settings", "steam://open/settings"),
+            ("/settings/internet", "steam://open/settings/network"),
+            ("steam://open/settings/storage", "steam://open/settings/storage"),
+            ("/app/42/properties/general", "/app/42/properties/general"),
+            ("/library/collection/uc-a%2Bb%2Fc%3D", "/library/collection/uc-a%2Bb%2Fc%3D"),
+            ("/media/grid", "/media/grid"),
+        ):
+            with self.subTest(address=address):
+                self.host = Host(steam())
+                self.assertEqual(await self.open(None, address=address), {"opened": True})
+                self.assertEqual(self.host.done[-1], done)
+
+    async def test_an_address_that_does_something_or_is_unknown_is_refused_by_name(self):
+        for address in (
+            "steam://run/42",
+            "steam://rungameid/42",
+            "steam://exit",
+            "steam://signout",
+            "steam://uninstall/42",
+            "steam://install/42",
+            "steam://purchase/42",
+            "steam://friends/status/offline",
+            "steam://devmode/enable",
+            "steam://open/console",
+            "steam://store/42/../../run",
+            "steam://store/42\n",
+            "steam://openurl/ftp://example.invalid",
+            "/login",
+            "/oobe/1",
+            "/library/app/0",
+            "/library/app/42/../../../login",
+            "/settings/system?x",
+            "//x",
+            "",
+            "x" * 5000,
+            42,
+            {},
+            [],
+        ):
+            with self.subTest(address=str(address)[:40]):
+                answer = await self.open("library", address=address)
+                self.assertEqual(answer["code"], "bad_place")
+                self.assertLess(len(answer["error"]), 140)
+        self.assertEqual(self.host.sent, [])
+
+    async def test_an_address_of_a_game_that_is_not_there(self):
+        self.assertEqual(
+            (await self.open(None, address="/library/app/9"))["code"], "not_in_library"
+        )
+        self.assertEqual(
+            (await self.open(None, address="/library/app/4294967296"))["code"], "invalid_arguments"
+        )
 
     async def test_a_place_that_is_already_there_counts_as_opened(self):
         self.host.world = steam("/settings/system")

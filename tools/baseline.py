@@ -90,10 +90,15 @@ LABELS = {
 def source_of(commit, folder):
     try:
         packed = download.git(ROOT, "archive", "--format=tar", commit)
+        # Some examples are not in what people download. Asked for by themselves, all of them come.
+        examples = download.git(
+            ROOT, "archive", "--format=tar", "--prefix=examples/", commit + ":examples"
+        )
     except subprocess.CalledProcessError:
         raise SystemExit("Cannot find %s. Try: git fetch --unshallow" % commit) from None
-    with tarfile.open(fileobj=io.BytesIO(packed)) as archive:
-        archive.extractall(folder, filter="data")
+    for part in (packed, examples):
+        with tarfile.open(fileobj=io.BytesIO(part)) as archive:
+            archive.extractall(folder, filter="data")
     return folder
 
 

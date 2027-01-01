@@ -40,12 +40,26 @@ class ControlFileTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(sent), 1)
             self.assertIn(source, sent[0])
 
-    async def test_the_search_comes_only_when_it_is_asked_for(self):
-        source = (H.REPO / "fy-search.js").read_text()
-        self.assertNotIn(source, self.fy.main_code()[0][0])
-        sent = await self.ask({"name": "search"})
-        self.assertEqual(len(sent), 1)
-        self.assertIn(source, sent[0])
+    async def test_every_other_part_comes_only_when_it_is_asked_for_and_under_a_name_of_its_own(self):
+        import fy_frontend
+
+        self.assertEqual(set(fy_frontend.PARTS) & set(self.fy.FAMILIES), set())
+        for name, files in fy_frontend.PARTS.items():
+            sent = await self.ask({"name": name})
+            self.assertEqual(len(sent), 1, name)
+            for file in files:
+                source = (H.REPO / file).read_text()
+                self.assertNotIn(source, self.fy.main_code()[0][0])
+                self.assertIn(source, sent[0])
+
+    async def test_what_the_pages_ask_for_is_there(self):
+        """The name "choose" once stood for a control and for the page with files, so that page never came."""
+        import fy_frontend
+
+        asked = set()
+        for file in H.REPO.glob("*.js"):
+            asked |= set(re.findall(r'"asset", \{ name: "(\w+)" \}', file.read_text()))
+        self.assertEqual(asked, set(fy_frontend.PARTS))
 
     async def test_the_key_of_the_window_is_not_in_what_is_sent(self):
         for name in self.fy.FAMILIES:
@@ -85,6 +99,9 @@ class ControlFileTests(unittest.IsolatedAsyncioTestCase):
         page = (H.REPO / "fy-ui.js").read_text()
         table = re.search(r"const NEWER = \{(.*?)\n\t\};", page, re.S).group(1)
         needed = {"base"} | {x for row in re.findall(r': "(.*?)"', table) for x in row.split()}
+        # What an older control fetches for one of its options, such as the marks of a slider.
+        for row in re.findall(r"\[([^\]]*)\]\.map\(fetchFamily\)", page):
+            needed |= set(re.findall(r'"(\w+)"', row))
         self.assertEqual(needed, set(self.fy.FAMILIES))
         self.assertEqual({p.stem[6:] for p in H.REPO.glob("fy-ui-*.js")}, needed)
         self.assertLessEqual({f"fy-ui-{x}.js" for x in needed}, set(self.fy.MANIFEST))

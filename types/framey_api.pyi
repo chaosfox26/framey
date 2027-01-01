@@ -1,6 +1,7 @@
+import asyncio
 from os import PathLike
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, TypedDict, Union
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, TypedDict, Union
 
 _PathInput = Union[str, PathLike[str]]
 
@@ -86,6 +87,12 @@ class _Migrate:
     def copy_once(self, src: _PathInput, dst: _PathInput, marker: str) -> bool: ...
     def snapshot(self) -> Optional[Path]: ...
 
+class _HeadsetState(TypedDict):
+    sleep: bool
+    plugged: Optional[bool]
+    charge: Optional[int]
+    online: Optional[bool]
+
 runtime: _Runtime
 dirs: _Dirs
 settings: _Settings
@@ -110,6 +117,9 @@ class FrameyApiError(Exception):
     message: str
     def __init__(self, code: object, message: object = ...) -> None: ...
 
+class Stopped(asyncio.CancelledError): ...
+
+def progress(part: Union[float, str, None] = ..., text: Optional[str] = ...) -> bool: ...
 async def fetch(
     url: str,
     *,
@@ -120,6 +130,22 @@ async def fetch(
     max_bytes: int = ...,
     dest: Optional[str] = ...,
 ) -> _FetchResult: ...
+
+class _DownloadNews(TypedDict):
+    state: str
+    bytes: int
+    total: Optional[int]
+
+async def download(
+    url: str,
+    to: str,
+    *,
+    method: str = ...,
+    headers: Optional[Mapping[str, str]] = ...,
+    body: Optional[str] = ...,
+    sha256: Optional[str] = ...,
+    on_progress: Optional[Callable[[_DownloadNews], object]] = ...,
+) -> Path: ...
 async def resource_url(root: str, path: str, ttl: float = ...) -> str: ...
 async def resource_revoke(url: str) -> bool: ...
 async def list_dir(
@@ -130,6 +156,16 @@ async def list_dir(
     dirs_only: Optional[bool] = ...,
     exts: Optional[Sequence[str]] = ...,
 ) -> _DirectoryResult: ...
+async def headset_state() -> _HeadsetState: ...
 async def picked() -> List[Dict[str, Any]]: ...
-async def steam_notify(title: Optional[str], body: Optional[str] = ...) -> _Requested: ...
+async def steam_notify(
+    title: Optional[str],
+    body: Optional[str] = ...,
+    *,
+    picture: Optional[str] = ...,
+    press: Union[bool, Dict[str, Any], None] = ...,
+    sound: Union[bool, int, None] = ...,
+    popup: Optional[bool] = ...,
+    duration: Optional[float] = ...,
+) -> _Requested: ...
 def companion(name: str) -> Path: ...

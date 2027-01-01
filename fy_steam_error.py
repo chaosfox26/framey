@@ -4,7 +4,7 @@ It looks from outside, together with the question fy_session asks each page ever
 error box is there, never what it says. An error that was there before any plugin's code is Steam's own, and then
 nobody is named. While Steam is well, a look reads no file and asks nothing else. Whether an update may mend the plugin that is
 named, and that update, are the business of fy_card_update. If Framey ended during one, the first look after the next start
-settles it. An update that failed is said in Framey's window as well, if its card went before somebody pressed Done.
+settles it. The search for the plugin behind an error, when nobody can be named, is the business of fy_card_search. An update that failed is said in Framey's window as well, if its card went before somebody pressed Done.
 
 Front door: look and loaded_again for the page, card and act for the card, put_away and asked_for for its Done and Later,
 say_removed for Framey's window, which also hears of such an update. Its words reach the card through fy_doubt.
@@ -22,6 +22,7 @@ import fy_plugins
 PAGES = ("main", "bar")
 LOOKS = 2  # So many in a row, five seconds apart. One may see an error that is already going away.
 STEAM_DRAWS = 1.5  # Seconds Steam gets to draw again after its Refresh was pressed.
+STAYS = 3  # So many further looks, as far apart, until a search believes that the error is gone. Some come late.
 KEEP = 600  # Seconds that good news stays on the card, if nobody presses Done.
 QUIET = 600  # Seconds that Later lasts, in every window. An error that is still there then is shown again.
 TITLE = "Steam ran into an error"
@@ -29,6 +30,8 @@ OVER = "Steam's error is gone"
 MAY = "A plugin may be the cause. "
 ONLY = MAY + "Only %s puts something into this part of Steam."
 CHANGED = MAY + "Framey cannot tell which one. Only %s has changed lately."
+HERE = MAY + "Framey cannot tell which one. Only %s changes this page of Steam."
+WORDS = {"only": ONLY, "here": HERE, "changed": CHANGED}
 SEVERAL = MAY + "Framey cannot tell which one: %s."
 LISTED = 3  # More names would make the card too tall for a small window.
 STILL = "The error is still there."
@@ -41,6 +44,22 @@ UNFINISHED = "%s stays off, because its update did not finish."
 UNFINISHED_NOTE = "card_update"  # NOTE in fy_card_update, which is not loaded just to look for it.
 IS_OFF = "%s is off"
 WHAT_NOW = " On the Plugins page you can update it, turn it on or remove it."
+LOOKING = "Looking for the plugin"
+ONE_BY_ONE = "Framey turns the plugins off one after another and looks each time. This card says when it is done."
+# Each sentence is translated by itself, because the card puts them together. That the error is gone says the title, OVER.
+CAUSE = "%s was the cause and is off now."
+OFF_NOW = "%s is off now."
+NEWER = "%s was updated."
+CAUSES = "These plugins were the cause and are off now: %s."
+# One that left something behind in Steam may be the cause all the same, so this says no more than was seen.
+NOT_THEM = "Steam's error stays, also without the plugins in this part of Steam."
+ALL_ON = "All of them are on again."
+PASSED = "Your plugins are on as before."
+NOT_FOUND = "Framey could not find out which plugin it is."
+STILL_OFF = "Could not be turned on again: %s."
+SEARCH = "suspect_search"
+LOOKED = "looked"  # As `done` of a case: the search has found that it was none of them.
+SEARCH_NOTE = "card-search.json"  # FILE in fy_card_search, for the same reason.
 TO_PLUGINS = [{"id": "open:modules", "label": "Open Plugins"}]
 FILE = "removed-by-card.json"
 GONE = "%s was removed"
@@ -79,8 +98,11 @@ class Page:
         False  # False: the next look is the first one, so it cannot tell what came before.
     )
     seen: int = 0  # How many looks in a row found an error.
-    among: list = dataclasses.field(default_factory=list)
-    """The plugins that had code there when the error was first seen. Empty: it is Steam's own, until it goes."""
+    among: dict = dataclasses.field(default_factory=dict)
+    """The plugins that had code there when the error was first seen, the likeliest first, and what speaks for each: see
+    suspects. Empty: it is Steam's own, until it goes."""
+    there: set = dataclasses.field(default_factory=set)
+    """The plugins that had code there when Steam was last seen well."""
 
 
 @dataclasses.dataclass
@@ -88,14 +110,16 @@ class Case:
     """The error on the card."""
 
     page: str
-    among: list  # Every plugin that could be the cause.
+    among: list  # Every plugin that a search would try, the likeliest first.
     pid: str  # The one that is named, or "".
     name: str
     text: str
-    done: str = ""  # "off", "updated" or "removed": what was done with that one.
+    done: str = ""  # "off", "updated" or "removed": what was done with that one. Or LOOKED.
     until: float | None = None  # Set once the error is gone: how long the card says so.
     offer: typing.Any = None  # The newer version of that one, from fy_card_update.
-    busy: bool = False  # It is being updated.
+    busy: bool = False  # It is being updated, or searched for.
+    search: bool = False  # Could a search find the cause? Not twice for one error.
+    looking: bool = False  # That search is going on.
     stuck: bool = False  # It could not be turned off.
 
 
@@ -131,13 +155,48 @@ async def ask(host, page, script):
         return None
 
 
-def suspects(host, page):
-    """Plugins that have a script in this page of Steam's. Inside Steam, Framey's own window is in its main page."""
+def there(host, page):
+    """The plugins with code in this page of Steam's: a script, or a room. Asks no page and reads no file."""
     targets = getattr(host, "targets", None)
-    found = set(targets.scripts_in(page)) if targets else set()
+    rooms = host.MODS.get("fy_rooms") if page == "main" else None
+    return {
+        *(targets.scripts_in(page) if targets else ()),
+        *(rooms.hearing(host) if rooms else ()),
+    }
+
+
+async def suspects(host, page, before):
+    """Plugins that have a script in this page of Steam's, and those that run inside Steam and change what it shows now:
+    {plugin: its signs, see in_page in fy_rooms}. A script has none, because Framey cannot see what it changes. Who changes
+    just this page comes first, and of those who has failed. A mistake alone is no sign: Framey caught it before Steam saw
+    it. Inside Steam, Framey's own window is in its main page.
+
+    `before`: who was there when Steam was last seen well, some seconds ago. If one of them is off or removed since then,
+    Steam's box says nothing about the others, so nobody is held for it. One that is only away, for an update or because
+    Framey stopped it, may be the cause like any other."""
+    left = before - there(host, page)
+    if not all(map(host.enabled, left)):
+        return {}
+    targets = getattr(host, "targets", None)
+    found = left | (set(targets.scripts_in(page)) if targets else set())
     if page == host.ui_name() and not host.safe():
         found |= {m["id"] for m in host.manifests() if m.get("id")}
-    return sorted(pid for pid in found if host.enabled(pid))
+    rooms = host.MODS.get("fy_rooms")  # One that nobody has used yet has no room either.
+    signs = await rooms.in_page(host, page) if rooms else {}
+    signs = {pid: it for pid, it in signs.items() if it.get("here") or it.get("touches")}
+
+    def likely(pid):
+        its = signs.get(pid, {})
+        return not its.get("here"), not its.get("failed"), pid
+
+    first = sorted(found | set(signs), key=likely)
+    return {pid: signs.get(pid, {}) for pid in first if host.enabled(pid)}
+
+
+def is_new(host, s, page, shown):
+    """Does an error begin with this look? Then what had code there before it is asked for, and never again."""
+    was = s.pages.get(page)
+    return shown and bool(was and was.watched and not was.seen and was.id == target(host, page))
 
 
 def loaded_again(host, page):
@@ -165,8 +224,12 @@ async def look(host, page):
         if not host.use("fy_platform"):
             return
         shown = await ask(host, page, scripts(host)[0])
-        if type(shown) is bool and not s.acting and host.LIVE.get(page) is sender:
-            await judge(host, s, page, shown)
+        if type(shown) is not bool:
+            return
+        new = is_new(host, s, page, shown)
+        among = await suspects(host, page, s.pages[page].there) if new else {}
+        if not s.acting and host.LIVE.get(page) is sender:  # Each answer took a moment.
+            await judge(host, s, page, shown, among)
     except Exception as e:
         if "steam_error" not in host.NOTED:
             host.NOTED.add("steam_error")
@@ -175,17 +238,19 @@ async def look(host, page):
         s.asking.discard(sender)
 
 
-async def judge(host, s, page, shown):
+async def judge(host, s, page, shown, among):
     was, case = s.pages.get(page), s.case if s.case and s.case.page == page else None
     if not was or was.id != target(host, page):
         was = s.pages[page] = Page(id=target(host, page))
         if case and case.until is None:  # Its page is gone.
             s.case = case = None
             await tell(host)
-    first, was.watched = not was.watched, True
+    was.watched = True
     was.seen = was.seen + 1 if shown else 0
+    if not shown:
+        was.there = there(host, page)
     if was.seen == 1:
-        was.among = [] if first else suspects(host, page)
+        was.among = among  # Nobody, when this look is the first one of all.
         if not was.among:
             host.log(
                 "Steam shows an error of its own in its", page, "page; no plugin is held for it"
@@ -193,7 +258,7 @@ async def judge(host, s, page, shown):
     elif shown and (host.safe() or not all(map(host.enabled, was.among))):
         # One of them was turned off. Steam's box stays, and proves nothing about the others. Code that only leaves for a
         # moment is no such sign: Framey's window takes it out and puts it back whenever it loads anew.
-        was.among = []
+        was.among = {}
     if case and case.until is not None:
         if was.seen < LOOKS and host.mono() < case.until:
             return
@@ -214,18 +279,34 @@ async def judge(host, s, page, shown):
         await asked_for(host)
 
 
+def likeliest(way_out, host, among, others):
+    """Whom of them the card may name, and why: a key of WORDS, and the plugin, or two empty texts. The only one there is, or
+    the only one that changed lately. Each of several could have done it, so their signs decide only who comes first.
+    `others` run inside Steam as well, and nothing is seen of them on this page. That is no proof, so the card says less."""
+    why, pid = way_out.whom(host, list(among))
+    return ("here" if why == "only" and others and among[pid] else why), pid
+
+
+def listed(host, pids):
+    more = len(pids) - LISTED
+    return ", ".join(name(host, x) for x in pids[:LISTED]) + (
+        " and %d more" % more if more > 0 else ""
+    )
+
+
 def new_case(host, page, among):
-    """Only fy_way_out decides whom Framey names. Without it, nobody."""
+    """Without fy_way_out, which knows what changed lately, nobody is named."""
     way_out = host.use("fy_way_out")
-    why, pid = way_out.whom(host, among) if way_out else ("", "")
+    others = [x for x in sorted(there(host, page)) if x not in among and host.enabled(x)]
+    why, pid = likeliest(way_out, host, among, others) if way_out else ("", "")
     who = name(host, pid) if pid else ""
     if pid:
-        words = (ONLY if why == "only" else CHANGED) % who
+        words = WORDS[why] % who
     else:
-        more = len(among) - LISTED
-        listed = ", ".join(name(host, x) for x in among[:LISTED])
-        words = SEVERAL % (listed + (" and %d more" % more if more > 0 else ""))
-    return Case(page, among, pid, who, words)
+        words = SEVERAL % listed(host, list(among))
+    all_of_them = [*among, *others]
+    search = len(all_of_them) > 1 and bool(host.use("fy_card_search"))
+    return Case(page, all_of_them, pid, who, words, search=search)
 
 
 async def look_for_newer(host, case):
@@ -306,12 +387,16 @@ def card(host):
     if not case or quiet(host):
         return None
     over = case.until is not None
-    title = UPDATING % case.name if case.busy else OVER if over else TITLE
+    title = OVER if over else TITLE
+    if case.busy:
+        title = LOOKING if case.looking else UPDATING % case.name
     shown = {"title": title, "name": case.name, "done": case.done, "over": over}
     if case.busy:
         shown["busy"] = True
     elif has_button(case, UPDATE):
         shown["update"] = case.offer.version
+    if has_button(case, SEARCH):
+        shown["search"] = True
     return shown
 
 
@@ -319,6 +404,9 @@ def has_button(case, button):
     """What the page sends proves nothing."""
     if button == UPDATE:
         return case.offer is not None and (case.done == "off" or not (case.done or case.stuck))
+    if button == SEARCH:  # When nobody is named, or the one that was is off and it did not help.
+        waits = case.until is None and not case.busy
+        return case.search and waits and (not case.pid or case.done == "off")
     return button not in WAYS or bool(case.pid and case.done != WAYS[button][1])
 
 
@@ -330,7 +418,7 @@ async def act(host, button):
         return nothing
     s.acting, reply = True, None
     try:
-        reply = await (mend if button == UPDATE else help_out)(host, s, case, button)
+        reply = await {UPDATE: mend, SEARCH: seek}.get(button, help_out)(host, s, case, button)
         return reply
     finally:
         s.acting = case.busy
@@ -424,6 +512,81 @@ async def updated(host, s, case, gone):
         part.broke(host, case.pid)
 
 
+async def seek(host, s, case, _):
+    """It takes its time, and nobody waits for it."""
+    case.busy = case.looking = True
+    case.search, case.text = False, ONE_BY_ONE
+    host.spawn(sought(host, s, case))
+    await tell(host)
+    return {"said": ""}
+
+
+def how_it_is(who, done, gone):
+    """After something was done with that plugin."""
+    now = "%s is %s" % (who, done)
+    return {
+        True: {"off": OFF_NOW % who, "removed": GONE % who + "."}.get(done, NEWER % who),
+        False: now + ", but Steam's error is still there.",
+        None: "%s. %s" % (now, SEE),
+    }[gone]
+
+
+def found_out(host, part, case, ended):
+    """What the card says after a search. Whoever was found stays off, so it is named, however the search ended."""
+    if len(ended.guilty) == 1:
+        case.pid, case.done = ended.guilty[0], "off"
+        case.name = name(host, case.pid)
+        gone = None if ended.how == part.UNKNOWN else ended.gone
+        said = [CAUSE % case.name if ended.sure and gone else how_it_is(case.name, "off", gone)]
+    elif ended.guilty:
+        case.done, said = "off", [CAUSES % listed(host, ended.guilty)]
+    elif ended.how == part.UNKNOWN:
+        said = [NOT_FOUND]
+    elif ended.how == part.NOT_THEM:
+        case.done, said = LOOKED, [NOT_THEM, *([] if ended.left else [ALL_ON])]
+    else:
+        case.done, said = LOOKED, [] if ended.gone else [STILL]
+        said += [] if ended.left else [PASSED]
+    if ended.left:
+        said.append(STILL_OFF % listed(host, ended.left))
+    return " ".join(said)
+
+
+async def sought(host, s, case):
+    """The rest of seek. The card says how it ended."""
+    part, seen, mine = host.use("fy_card_search"), s.pages.get(case.page), target(host, case.page)
+
+    async def well():
+        gone = await refreshed(host, s, case)
+        for _ in range(STAYS):
+            if gone:
+                shown = await error_shows(host, case)
+                gone = None if shown is None else not shown
+        same = s.pages.get(case.page) is seen and target(host, case.page) == mine
+        return gone if same else None  # Steam has loaded its page anew, so its error went by that.
+
+    text, over = NOT_FOUND, False
+    try:
+        off = [case.pid] if case.pid else []
+        case.pid, case.name, case.done = "", "", ""
+        ended = await part.find(
+            host, case.among, case.page, well, functools.partial(load_window_anew, host), off
+        )
+        over = ended.gone and ended.how != part.UNKNOWN
+        text = found_out(host, part, case, ended)
+    except Exception as e:
+        host.log("the search for the plugin failed:", str(e) or type(e).__name__)
+    finally:
+        case.busy = case.looking = s.acting = False
+    case.text, case.until = text, host.mono() + KEEP if over else None
+    if case.done and case.page in s.pages:
+        s.pages[case.page].among = {}  # What is still there was judged by this.
+    s.case = case
+    await tell(host)
+    if case.pid:
+        await look_for_newer(host, case)
+
+
 async def refreshed(host, s, case):
     """Press Steam's Refresh in that page, unless its error is gone. Is it now? None: Steam does not say."""
     if case.until is not None:
@@ -446,17 +609,12 @@ async def error_shows(host, case):
 
 async def see_whether_it_helped(host, s, case):
     gone = await refreshed(host, s, case)
-    if not case.done:
+    if case.done in ("", LOOKED):
         if not gone:
             return {"said": NO_ANSWER if gone is None else STILL}
         s.case = None
     else:
-        now = "%s is %s" % (case.name, case.done)
-        case.text = {
-            True: now + ", and Steam's error is gone.",
-            False: now + ", but Steam's error is still there.",
-            None: "%s. %s" % (now, SEE),
-        }[gone]
+        case.text = how_it_is(case.name, case.done, gone)
         case.until = host.mono() + KEEP if gone else None
     await tell(host)
     return {"said": ""}
@@ -524,6 +682,12 @@ async def settle(host):
     if s.started:
         return
     s.started = True
+    if os.path.lexists(host.CONF.parent / SEARCH_NOTE) and (part := host.use("fy_card_search")):
+        try:
+            if await part.go_on(host):
+                await load_window_anew(host)
+        except Exception as e:
+            host.log("a search for a plugin could not be ended:", str(e) or type(e).__name__)
     part = host.use("fy_card_update") if UNFINISHED_NOTE in host.settings() else None
     for pid, note in (part.unfinished(host, starts=True) if part else {}).items():
         if part.unfinished(host).get(pid) == note:  # Nobody saw to it while another was settled.

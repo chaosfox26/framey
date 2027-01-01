@@ -6,12 +6,14 @@
  *                     files that find() has found before. For one that asks only once: a window that is not there yet is
  *                     "not loaded yet", also when its name may have changed
  * needs(feature)   -> { answer, missing }: the worst answer of all parts the feature needs
- * whenLoaded(part) -> the same as find, once Steam has had the chance to load it
+ * whenLoaded(part) -> the same as find, once Steam has had the chance to load it. It may still be "not loaded yet": then
+ *                     looking takes too long, and more of it would only slow Steam down. whenLoaded(part, quit): quit(end) is
+ *                     given what ends the wait, and "not found" is asked again a few times, because Steam may still draw it
  * place()          -> the address of the page Steam shows, or null; onTurn(fn) tells each new one
  * mainWindow()     -> the browser's window that Steam shows now, or null. Asked anew each time: Steam may make another
  * again()          -> to be asked now and then: hears Steam's window also when it came late or was made anew
  * recheck()        -> forget what was found; forget(part) only that one
- * makerOf(list)    -> the part of Steam that makes its list of pages, as React has it
+ * makerOf(list)    -> the part of Steam that makes its list of pages, as React has it; besides(list) all its lists
  * learn(drawn)     -> reads names of Steam's styles from what it has just drawn; styles has those known so far */
 const createFrameyLayout = function ({ window, table, importFile = url => import(url), wait }) {
 	const FOUND = "found",
@@ -69,7 +71,7 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 			false,
 		);
 
-	/* ---------- the three places to look ---------- */
+	/* ---------- the places to look ---------- */
 
 	const byPath = path => path.split(".").reduce((at, name) => at?.[name], window);
 	function globals(part) {
@@ -153,6 +155,19 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 		return whole ? [...lists] : null;
 	}
 
+	/* What Steam hands down to all parts inside another one. The answer is its class, known by its code. */
+	function handed(part) {
+		const looked = new Set(),
+			found = [];
+		const whole = walk(at => {
+			const kind = at.memoizedProps?.value?.constructor;
+			if (typeof kind !== "function" || looked.has(kind)) return;
+			looked.add(kind);
+			if (fits(part, kind)) found.push(kind);
+		});
+		return whole ? found : null;
+	}
+
 	/* A part known by the elements it was given, for example the button that was given the card to open. */
 	function pieces(part) {
 		const found = [];
@@ -190,10 +205,13 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 		const at = quietly(() => mainWindow().m_history.location.pathname, null);
 		return typeof at === "string" ? at : null;
 	};
-	const matches = (pattern, at) => {
+	const matches = (pattern, at, exact = false) => {
 		const want = pattern.split("/"),
 			have = at.split("/");
-		return want.every((step, n) => (step.startsWith(":") ? !!have[n] : step === have[n]));
+		return (
+			(!exact || want.length === have.length) &&
+			want.every((step, n) => (step.startsWith(":") ? !!have[n] : step === have[n]))
+		);
 	};
 	const noteOpen = () => {
 		const at = place();
@@ -252,7 +270,7 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 		hang();
 		let found = [];
 		try {
-			const kinds = { export: exported, routes, piece: pieces, global: globals };
+			const kinds = { export: exported, routes, piece: pieces, handed, global: globals };
 			found = kinds[part.kind](part);
 			/* Only when it has to wait: meanwhile the page may open that decides below whether a part may still come. */
 			if (typeof found?.then === "function") found = await found;
@@ -285,7 +303,7 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 			missing: said.filter(([, answer]) => answer !== FOUND).map(([name]) => name),
 		};
 	}
-	function whenLoaded(name) {
+	function whenLoaded(name, quit) {
 		const { when } = table.parts[name] || {};
 		return new Promise(done => {
 			let stopTurns = () => {},
@@ -297,12 +315,15 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 				done(said);
 			};
 			waits.add(end);
+			quit?.(() => end({ answer: LATER }));
 			const look = async n => {
 				const said = await find(name);
 				if (!waits.has(end)) return;
-				/* Its page has just opened, so "not there" may still mean "a moment later", until the last look. */
-				if (said.answer !== LATER && (said.answer !== GONE || n >= LOOKS.length)) return end(said);
-				if (n < LOOKS.length) stopWait = later(() => look(n + 1), LOOKS[n]);
+				/* Its page has just opened, so "not there" may still mean "a moment later", until the last look. "Not loaded
+				 * yet" ends there as well, once Steam's window is there: then each search takes too long in this Steam. */
+				const last = n >= LOOKS.length;
+				if (said.answer === LATER ? last && mainWindow() : said.answer !== GONE || last) return end(said);
+				if (!last) stopWait = later(() => look(n + 1), LOOKS[n]);
 			};
 			const wanted = () => !when?.startsWith("page:") || opened.has(when);
 			stopTurns = onTurn(() => {
@@ -311,7 +332,7 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 			});
 			find(name).then(said => {
 				if (!waits.has(end)) return;
-				if (said.answer !== LATER) end(said);
+				if (said.answer !== LATER && !(quit && said.answer === GONE)) end(said);
 				else if (wanted()) stopWait = later(() => look(1), LOOKS[0]);
 			});
 		});
@@ -326,11 +347,20 @@ const createFrameyLayout = function ({ window, table, importFile = url => import
 		onTurn,
 		mainWindow: () => mainWindow()?.BrowserWindow ?? null,
 		again,
-		isAt(pattern) {
+		isAt(pattern, exact) {
 			const at = place();
-			return at !== null && matches(pattern, at);
+			return at !== null && matches(pattern, at, exact);
 		},
 		makerOf: list => makers.get(list) ?? null,
+		/* That list, and those that the same part of Steam makes beside it: Steam has one more for what it shows over a game. */
+		besides(list) {
+			const all = [list];
+			for (let at = makers.get(list)?.child; at; at = at.sibling) {
+				const inside = at.memoizedProps?.children;
+				if (Array.isArray(inside) && inside !== list && inside.some(it => it?.props?.path)) all.push(inside);
+			}
+			return all;
+		},
 		forget: name => void kept.delete(name),
 		learn,
 		styles,

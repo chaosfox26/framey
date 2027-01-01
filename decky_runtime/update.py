@@ -14,7 +14,8 @@ import fy_pkg
 import fy_store
 from fy_catalog import CatalogError, naming_full_storage, settle, work_folder
 from fy_catalog_install import NOT_RESTORED, ROLLED_BACK, frozen
-from fy_update_keep import KeptCopy
+from fy_update_keep import KeptCopy, settings_along
+from fy_version_settings import carry, closed
 from fy_update_words import UpdateError
 
 from . import runtime
@@ -101,8 +102,10 @@ class _Settings:
     def take(self):
         def special(folder, names):
             paths = (Path(folder) / name for name in names)
-            return [p.name for p in paths if not (p.is_symlink() or p.is_file() or p.is_dir())]
+            odd = {p for p in paths if not (p.is_symlink() or p.is_file() or p.is_dir())}
+            return [name for name in names if Path(folder) / name in odd | theirs]
 
+        theirs = set(closed(self.folder))  # Framey may not read those. They stay, see put_back.
         self.taken = True
         shutil.rmtree(self.copy, ignore_errors=True)
         if self.folder.is_dir():
@@ -114,6 +117,8 @@ class _Settings:
             self.folder.rename(self.gone)
         if self.copy.exists():
             self.copy.rename(self.folder)
+        if self.gone.exists():
+            carry(self.gone, self.folder)
         shutil.rmtree(self.gone, ignore_errors=True)
 
     def keep(self):
@@ -199,11 +204,12 @@ async def _change(host, dest, package, check, job):
         changed = True
         job.stage("start")
         check()
-        await settle(host.reload(pid))
-        check()
-        failure = await why_not(host, pid, ran_without)
-        if failure:
-            raise CatalogError("load_failed", failure)
+        async with settings_along(host, pid, copied=True):
+            await settle(host.reload(pid))
+            check()
+            failure = await why_not(host, pid, ran_without)
+            if failure:
+                raise CatalogError("load_failed", failure)
     except Exception as error:
         problem = await _go_back(host, pid, dest, settings, log) if changed else ""
         try:

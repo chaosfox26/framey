@@ -50,7 +50,6 @@ for (const dimensions of [
 		const button = name => box.getByLabel(name, { exact: true });
 		await button("Filters").click();
 		await fitsIn(page);
-		await button("Next page").click();
 		await button("Custom catalog URL").click();
 		await shot(page, `decky-own-address-${dimensions.width}`);
 		await fitsIn(page);
@@ -60,7 +59,8 @@ for (const dimensions of [
 		await shot(page, `decky-own-list-${dimensions.width}`);
 		await fitsIn(page);
 		await button("Filters").click();
-		/* Filters open again on the page where they were left. */
+		await fitsIn(page);
+		await button("Next page").click();
 		await expect(button("Back to Decky's own list")).toBeVisible();
 		await shot(page, `decky-own-filters-${dimensions.width}`);
 		await fitsIn(page);
@@ -108,7 +108,6 @@ for (const german of [false, true])
 				}, NO_LIST);
 				if (decky) {
 					await (await button("Filters")).click();
-					await (await button("Next page")).click();
 					await (await button("Custom catalog URL")).click();
 					await page.locator("#catalog-fixture input").fill("https://example.com/plugins");
 					await (await button("Apply source")).click();

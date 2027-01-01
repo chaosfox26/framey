@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import secrets
 
+import fy_hold
 import fy_plugins
 from fy_update_base import (
     STAGES,
@@ -221,7 +222,10 @@ class Batch:
         sha = await self.ctx.run(job, "check", host.latest, *g)
         if sha == self.ctx.sha(pid):
             return {"state": "current", "to": m.get("version", "")}
-        r = await self.installer.replace(job, pid, m, dest, g, sha, kind="commit", confirm=False)
+        with fy_hold.updating(pid):
+            r = await self.installer.replace(
+                job, pid, m, dest, g, sha, kind="commit", confirm=False
+            )
         if r.get("error"):
             raise UpdateError(r.get("code", "failed"), r["error"])
         if "confirm" in r:

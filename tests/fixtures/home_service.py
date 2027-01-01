@@ -8,17 +8,20 @@ import shutil
 import sys
 import types
 import zipfile
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "j"))
+sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(ROOT))
 
 import fy_devices
 import fy_home_search
 import fy_net
 import jharness as H
+from bus_fixture import MadeUpBus
 from made_up_home import LAMP, ROUTER, TV, Device, HomeNet, lamp
 
 COMMIT = "b" * 40
@@ -129,10 +132,31 @@ def folders(loader, more):
     fy.use("fy_panel").get(fy).visible = True
 
 
+async def part(fy, name):
+    """What the real service sends into the window when a page asks for this part."""
+    sent = []
+
+    async def keep(sender, source, *_, **_named):
+        sent.append(source)
+
+    with mock.patch.object(fy, "call_core", keep, create=True):
+        await fy.send_family(name)
+    return sent
+
+
+async def quiet(*_, **_named):
+    """Takes whatever is sent to a page."""
+
+
+quiet.coming = lambda pid: False
+
+
 async def main():
     loader = H.Loader(
         files=H.repo_files_and("fy_reach.py", "fy_picked.py", "fy_choose.py", "fy-choose.js")
     )
+    bus = MadeUpBus(str(loader.base / "run"))
+    await bus.start()
     fy = loader.fy
     fy.PLATFORM = "linux-aarch64"
     loader.plugin("clock", {"name": "Night Clock", **FITS})
@@ -174,7 +198,7 @@ async def main():
     fy.events_ready = lambda: asyncio.get_running_loop().create_task(deliver())
 
     async def later(request):
-        """A plugin's question waits for the person, who needs the service meanwhile."""
+        """As the real service does it: this waits, for the person or for the night, and the page asks meanwhile."""
         reply = await fy.core(request["method"], request["arg"])
         print(json.dumps({"id": request["id"], "reply": reply}), file=out, flush=True)
 
@@ -184,7 +208,7 @@ async def main():
     try:
         while line := await loop.run_in_executor(None, sys.stdin.readline):
             request = json.loads(line)
-            if request["method"] == "files_choose":
+            if request["method"] in ("files_choose", "headset_play"):
                 waiting.add(asyncio.ensure_future(later(request)))
                 continue
             if request["method"] == "fixture_offline":
@@ -203,6 +227,14 @@ async def main():
                     fy.use("fy_language").script(fy, chosen) if chosen not in ("", "en") else None
                 )
                 reply = {"lang": chosen, "script": found[1] if found else ""}
+            elif request["method"] == "fixture_locks":  # how often Framey asked to hold back sleep
+                reply = len(bus.locks)
+            elif request["method"] == "fixture_part":
+                reply = await part(fy, request["arg"])
+            elif request["method"] == "fixture_window":  # Framey's window is open: the page of this test
+                fy.PANEL, fy.LIVE[fy.UI_SURFACE] = True, quiet
+                fy.page_reload = quiet  # What a plugin draws is not looked at here.
+                reply = {}
             elif request["method"] == "fixture_holds":
                 reply = fy.use("fy_catalog").HOLDS
             elif request["method"] == "fixture_home":
@@ -258,7 +290,8 @@ async def main():
                         reply = await fy.backend(ask["plugin"], ask["method"], ask.get("arg"))
                     elif (
                         request["method"] == "fixture_guest"
-                    ):  # what the service sends to the window
+                    ):  # what the service sends to the window, where its page then has a key
+                        fy.TOKS["made-up-key"] = fy.GUEST.pid
                         reply = {
                             "source": (fy.GUEST.folder / "main.js").read_text()
                             + "\n//# sourceURL=main.js"

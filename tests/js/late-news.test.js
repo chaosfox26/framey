@@ -7,7 +7,7 @@ const { settle, plugin, open, later } = require("./home-fixture");
 
 const WHY = "The made-up disk is full";
 const LAMP = plugin("lamp", "Desk Lamp", { enabled: false });
-const CLOCK = plugin("clock", "Night Clock", { held: true });
+const CLOCK = plugin("clock", "Night Clock", { kept: { version: "0.9.0", older: true } });
 const rebuilt = env => ({ memory: { ...env.window.localStorage }, session: { ...env.window.sessionStorage } });
 const all = env => env.document.body.textContent;
 const times = (env, words) => all(env).split(words).length - 1;
@@ -23,7 +23,7 @@ const ENDS = [
 	["settings that could not be deleted", ["More for Night Clock", /^Remove/, "Remove"], "uninstall", { ok: true, purge_failed: ["a"] }, "Night Clock is gone, but some of its settings could not be deleted"],
 	["a start that failed", ["Start"], "reload_one", { error: WHY }, "Night Clock did not start"],
 	["a restart that failed", ["More for Night Clock", /^Restart/], "reload_one", { error: WHY }, "Night Clock did not restart"],
-	["going back a version that failed", ["More for Night Clock", /^Go back a version/, "Go back"], "rollback", { error: WHY }, "Night Clock did not go back a version"],
+	["going back a version that failed", ["Go back"], "versions_back", { error: WHY }, "Night Clock did not go back a version"],
 ];
 const begin = async (t, steps, method) => {
 	const env = await open(t, { list: [CLOCK, LAMP], [method]: null });

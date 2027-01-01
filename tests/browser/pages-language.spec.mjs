@@ -14,14 +14,10 @@ const LANGUAGES = [
 	["a longer language", "en-XA", madeUp()],
 ];
 /* What the service, a plugin or its maker says. These are not Framey's words yet, or never will be. */
-const NAMES = [
-	"A button",
-	"My button",
-	"Battery Notes",
-	"Counts how often you press it.",
-	"It stays where you left it.",
-];
-NAMES.push("A question with two answers.", "It rests while nobody looks.", "~/framey/plugins/TEST/my-button");
+const CARDS = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../starters/index.json"), "utf8"));
+const NAMES = ["Battery Notes", "~/framey/plugins/TEST/my-button"];
+/* Only where a plugin is made: elsewhere a forgotten "Battery" is to be found. */
+const OF_CARDS = CARDS.flatMap(one => [one.title, one.make, one.says]).filter(Boolean);
 /* Said in English on purpose, beside its own name in the chosen language. */
 NAMES.push("Language");
 const WHY = "It did not start, because its program is missing on this headset";
@@ -72,7 +68,7 @@ for (const [name, code, language] of LANGUAGES) {
 				}
 				return found;
 			},
-			[THEIRS, code === "en-XA", [...NAMES, WHY]],
+			[THEIRS, code === "en-XA", [...NAMES, WHY, ...(/^(make|own)/.test(picture) ? OF_CARDS : [])]],
 		);
 		found.forEach(one => (one.startsWith("cut") && code === "en-XA") || wrong.push(picture + ": " + one));
 	};
@@ -228,7 +224,10 @@ for (const [name, code, language] of LANGUAGES) {
 	test("making a plugin, in " + name, async ({ page }) => {
 		await start(page);
 		await go(page, "hd.addon_dev_check_here", "make");
-		await rowAt(page, 0);
+		await rowAt(
+			page,
+			CARDS.findIndex(one => one.id === "button"),
+		);
 		await look(page, "make-card");
 		await go(page, "hd.try_it", "make-running");
 		await go(page, "hd.make_a_plugin", "make-name");
@@ -259,7 +258,7 @@ test("a person finds German in Settings, and Framey speaks it at once", async ({
 	await press(/^Nächste Seite/);
 	/* The older pages speak it too. */
 	for (const [name, title] of [
-		[/^Arbeitsspeicher/, /Plugins, die zugleich laufen/],
+		[/^Arbeitsspeicher/, /Nur ein Plugin zugleich/],
 		[/^Pflege prüfen/, /gepflegt/],
 		[/^Mehr Einstellungen/, /Automatisch suchen/],
 	]) {

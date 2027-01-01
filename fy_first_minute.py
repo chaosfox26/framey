@@ -8,7 +8,10 @@ help the person. Going back without need would be worse, so all of this must be 
   a normal stop and another version clear it too. framey.py asks only once it can be stopped and has nothing to repair.
 - No working copy of a newer Framey is kept, and 1.0.1 is whole. framey.py checks both.
 
-Front door: went_back at the start, ended at a stop, and remove_went_back for the next new Framey.
+A second page of the same kind is for fy_rescue.py, when the version from before is back because a file was damaged.
+
+Front door: went_back at the start, ended at a stop, before_page and leave_page for that second page, and
+remove_went_back for the next new Framey.
 """
 
 import asyncio
@@ -24,6 +27,11 @@ WORDS = (
     "Your plugins and settings are still here. Plugins made for the new Framey do not work in 1.0.1, and the page of the new Fan Control does not either. The fan keeps the profile it has.",
     "To try the new Framey again, press Install in the Framey App. If this page comes back, please tell us at github.com/chaosfox26/framey/issues.",
 )
+BEFORE = "framey-before"
+BEFORE_WORDS = (
+    "A file of Framey's window was damaged, so the version from before is back. Your plugins and settings are still here.",
+    "To get the newer Framey again, open Settings and check for updates. If this page then comes back, that version has a fault: please wait for the next one.",
+)
 # The page is known by this later, whatever words another version of Framey puts on it.
 SEAL = "written-by-framey"
 
@@ -37,10 +45,14 @@ def sealed(about, script):
 NAME, SHORT = "Framey went back", "Read me"
 
 
-def page_files(known=None):
-    """A plugin as the guide of Framey 1.0 describes it, since that is who shows it. known: {text: chosen language}."""
-    name, short, *words = ((known or {}).get(text, text) for text in (NAME, SHORT, *WORDS))
-    about = {"id": PAGE, "name": name, "version": "1.0.0", "short": short}
+def page_files(host, page, words, **more):
+    """A plugin as the guide of Framey 1.0 describes it, since an older Framey is what shows it. In the chosen language."""
+    try:
+        known = host.spoken_all([NAME, SHORT, *words])
+    except Exception:  # This Framey did not run for a minute, so any part of it may be broken.
+        known = {}
+    name, short, *words = (known.get(text, text) for text in (NAME, SHORT, *words))
+    about = {"id": page, "name": name, "version": "1.0.0", "short": short, **more}
     script = """Framey.register({
   render(box) {
     for (const words of %s) box.append(Framey.el("margin:0 0 16px;font-size:20px;line-height:1.5", words));
@@ -52,25 +64,32 @@ def page_files(known=None):
     return {"plugin.json": json.dumps(about, indent=2) + "\n", "main.js": script}
 
 
-def leave_page(host):
-    folder = host.PLUGINS / PAGE
-    try:
-        known = host.spoken_all([NAME, SHORT, *WORDS])
-    except Exception:  # This Framey did not run for a minute, so any part of it may be broken.
-        known = {}
+def before_page(host, kept):
+    """kept: the commit of the version from before, which is the one that shows this page."""
+    return page_files(host, BEFORE, BEFORE_WORDS, kept=kept)
+
+
+def leave_page(host, page=PAGE, files=None):
+    files, folder = files or page_files(host, page, WORDS), host.PLUGINS / page
     folder.mkdir(exist_ok=True)
-    for name, text in page_files(known).items():
+    for name, text in files.items():
         (folder / name).write_text(text)
 
 
 def remove_went_back(host):
-    """Only if it is as Framey wrote it: the folder may hold something of a person by now."""
-    folder, files = host.PLUGINS / PAGE, ["main.js", "plugin.json"]
+    for page in (PAGE, BEFORE):
+        remove_page(host, page)
+
+
+def remove_page(host, page):
+    """Only if it is as Framey wrote it: the folder may hold something of a person by now. And not by the Framey that
+    it speaks of: it is there to be read."""
+    folder, files = host.PLUGINS / page, ["main.js", "plugin.json"]
     if folder.is_symlink() or sorted(p.name for p in host.entries(folder)) != files:
         return
     script, about = ((folder / name).read_text("utf-8", "replace") for name in files)
     about = host.parse(about)
-    if about.get(SEAL) == sealed(about, script):
+    if about.get(SEAL) == sealed(about, script) and about.get("kept") != host.loader_sha():
         for name in files:
             (folder / name).unlink()
         folder.rmdir()

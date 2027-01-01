@@ -343,6 +343,13 @@ def _normalize(m):
     if not isinstance(keep, bool):
         errs.append("backend.keepalive must be true or false")
         keep = False
+    on_wake = b.get("start_on_wake", False)
+    if not isinstance(on_wake, bool):
+        errs.append("backend.start_on_wake must be true or false")
+        on_wake = False
+    starts = b.get("start_with_framey", False)
+    if not isinstance(starts, bool):
+        errs.append("backend.start_with_framey must be true or false")
     v["backend"] = {
         "timeout": timeout,
         "idle": num(b, "idle", "backend.idle", 10, 3600, 120, False),
@@ -351,6 +358,10 @@ def _normalize(m):
         "memory_mb": memory,
         "startup_timeout": num(b, "startup_timeout", "backend.startup_timeout", 1, 60, 10, False),
     }
+    if on_wake:
+        v["backend"]["start_on_wake"] = True
+    if starts is True:
+        v["backend"]["start_with_framey"] = True
     if b.get("administrator") is not None:
         if b["administrator"] not in RIGHTS:
             errs.append("backend.administrator must be one of: " + ", ".join(RIGHTS))

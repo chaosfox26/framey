@@ -67,6 +67,7 @@ class ChooseTests(unittest.TestCase):
             "DFL.Router.MainRunningApp?.appid": ("your games",),
             "SteamClient.User.GetLoginUsers()": ("your account",),
             "friendStore.allFriends": ("your account",),
+            "window.App?.m_CurrentUser.strSteamID": ("your account",),
             "SteamClient.System.Audio.SetVolume(1)": ("the headset",),
             "SteamClient.Input.RegisterForControllerStateChanges(f)": ("the headset",),
             "SteamClient.Settings.SetSetting(x)": ("settings",),

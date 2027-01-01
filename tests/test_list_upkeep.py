@@ -103,6 +103,15 @@ class ListUpkeep(unittest.TestCase):
             tool.run(self.file, self.ask, write=True)
         self.assertEqual(self.file.read_text(encoding="utf-8"), text)
 
+    def test_the_versions_on_the_list_are_kept_with_it(self):
+        kept = self.file.parent / "versions"
+        said = tool.keep_versions(self.file, write=False)
+        self.assertEqual((len(said), kept.exists()), (3, False), said)
+        self.assertIn("keep battery --list", " ".join(said))
+        tool.keep_versions(self.file, write=True)
+        self.assertEqual(len(list(kept.iterdir())), 3)
+        self.assertEqual(tool.keep_versions(self.file, write=True), [])
+
     def test_no_answer_changes_nothing_at_all(self):
         def broken(path):
             if "battery" in path:

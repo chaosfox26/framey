@@ -68,6 +68,8 @@ const RELOAD = [
 	"settings_repair",
 	"catalog_install",
 	"file_install",
+	"versions_take",
+	"versions_back",
 	"dev_mode",
 	"own_ready",
 	"language_set",
@@ -96,8 +98,16 @@ export const build = async page => {
 /* As the service does it: the card's own file, evaluated with the plugin's handle. */
 const loadGuest = ([{ id, name }, source]) =>
 	(0, eval)("(function(Framey){" + source + "\n})")(window.Framey._k("test-token").bind(id, id + "-token", { name }));
-/* As send_family in fy_frontend.py: a control's file, when the first of its kind is used. */
+/* A control's file, when the first of its kind is used, as fy_frontend.py sends it. */
 const loadFamily = source => (0, eval)("(" + source + ")").call(window.Framey._k("test-token"));
+export const bring = (page, files) =>
+	page.evaluate(
+		loadFamily,
+		family.replace("%s", () => files.map(read).join("\n")),
+	);
+export const bringPart = async (page, name) => {
+	for (const source of await backend.call("fixture_part", name)) await page.evaluate(loadFamily, source);
+};
 const RUNS = ["try_start", "own_start", "own_fresh"];
 /* rebuilt: when the last request that can load the window again is over, and the new window is there. */
 export let backend, calls, instead, rebuilt;
@@ -132,24 +142,14 @@ export const open = async page => {
 			const { source } = await backend.call("fixture_guest");
 			await page.evaluate(loadGuest, [reply, source]).catch(() => {});
 		}
-		const control =
-				method === "asset" &&
-				/^\w+$/.test(arg.name) &&
-				({ search: "fy-search.js", choose: "fy-choose.js" }[arg.name] || `fy-ui-${arg.name}.js`),
-			language = method === "language_list" && arg?.page && "fy-language.js",
-			logs = method === "log_list" && arg?.page && "fy-home-logs.js",
-			rename = method === "mod_name" && arg?.page && "fy-home-rename.js",
-			verdict = method === "report_draft" && arg.tried && !arg.went && "fy-home-verdict.js",
-			wanted = control || (plugin === "_core" && (language || logs || rename || verdict));
-		if (wanted) {
-			const text = readFileSync(resolve(root, wanted), "utf8");
-			await page
-				.evaluate(
-					loadFamily,
-					family.replace("%s", () => text),
-				)
-				.catch(() => {});
-		}
+		if (method === "asset") await bringPart(page, arg.name).catch(() => {});
+		const file =
+			(method === "language_list" && arg.page && "fy-language.js") ||
+			(method === "log_list" && arg.page && "fy-home-logs.js") ||
+			(method === "mod_name" && arg.page && "fy-home-rename.js") ||
+			(method === "report_draft" && arg.tried && !arg.went && "fy-home-verdict.js") ||
+			(method === "versions_list" && arg.page && "fy-home-versions.js");
+		if (file && plugin === "_core") await bring(page, [file]).catch(() => {});
 		/* Framey loads the plugin's page into the window before it answers. */
 		if (request.method === "reload_one" && reply.ok) await page.evaluate(id => window.loadPage(id, id), request.arg);
 		await page
@@ -185,7 +185,7 @@ export const fits = async page => {
 			box = panel.querySelector(".fyh"),
 			frame = panel.getBoundingClientRect(),
 			found = [];
-		if (frame.width !== 560 || frame.height !== Math.min(585, innerHeight - 22))
+		if (frame.width !== Math.min(560, innerWidth - 22) || frame.height !== Math.min(585, innerHeight - 22))
 			found.push("window is " + frame.width + "x" + frame.height);
 		if (box.scrollHeight > box.clientHeight + 1) found.push("content is taller than the window");
 		const visible = [...box.querySelectorAll(".fyh-b")].filter(e => !e.hidden && e.checkVisibility());

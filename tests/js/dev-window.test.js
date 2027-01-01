@@ -32,7 +32,7 @@ const open = async (t, change = {}, files = [...FILES, "fy-dev-window.js", "fy-d
 
 test("every tool is on the first page, whatever the number of plugins", async t => {
 	const w = await open(t);
-	for (const name of ["Run diagnostics", "Reload while you code", "Steam debug addresses", "Report to Framey"])
+	for (const name of ["Run diagnostics", "Reload while you code", "Inspect from a computer", "Report to Framey"])
 		assert.ok(w.control(name), name);
 	assert.match(w.text(), /reachable from this device only/);
 	assert.ok(w.filled().length <= 1);
@@ -77,10 +77,84 @@ test("a refused switch goes back and says why", async t => {
 test("debug addresses are looked up only when asked, and copied exactly", async t => {
 	const w = await open(t);
 	assert.equal(w.sent("devtools_info").length, 0);
-	await w.click("Steam debug addresses");
+	await w.click("Inspect from a computer");
+	await w.click("With SSH instead");
 	assert.equal(w.sent("devtools_info").length, 1);
 	await w.click("main: Steam");
 	assert.deepEqual(w.copied, [TARGET]);
+	await w.click("Back");
+	assert.ok(w.control("With SSH instead"), "Back leads to where it was pressed");
+});
+const OPEN = { on: true, address: "192.168.1.23:7070", key: "abcd-efgh", left: 3600, pages: 0, seen: false, wrong: false };
+const looking = async (t, start) => {
+	let now = start;
+	const w = await open(t, { inspect_look: () => now, inspect_set: ({ on }) => (now = on ? OPEN : { on: false }) });
+	await w.click("Inspect from a computer");
+	const news = async change => {
+		now = { ...now, ...change };
+		w.K.event("_core", "inspector", {});
+		await settle();
+	};
+	return { ...w, news };
+};
+test("from a computer: off at first, the warning is beside the switch, and one press shows the address", async t => {
+	const w = await looking(t, { on: false });
+	assert.equal(w.control("Let a computer in").getAttribute("aria-checked") ?? "false", "false");
+	assert.match(w.text(), /can see and control Steam/);
+	assert.doesNotMatch(w.text(), /type:/);
+	assert.equal(w.sent("inspect_set").length, 0);
+	await w.click("Let a computer in");
+	assert.deepEqual(w.sent("inspect_set")[0].arg, { on: true });
+	assert.match(w.text(), /On until \d/);
+	assert.match(w.text(), /192\.168\.1\.23:7070\/abcd-efgh/);
+	assert.match(w.text(), /controls Steam\. Turn it off/);
+	await w.click("Let a computer in");
+	assert.deepEqual(w.sent("inspect_set")[1].arg, { on: false });
+	assert.doesNotMatch(w.text(), /abcd/);
+});
+test("the page says who is there when the service says that something changed, and asks by itself never", async t => {
+	const w = await looking(t, OPEN);
+	assert.match(w.text(), /No computer is connected/);
+	await w.news({ wrong: true });
+	assert.match(w.text(), /typed it wrong/);
+	await w.news({ wrong: false, seen: true });
+	assert.match(w.text(), /opened the address/);
+	await w.news({ pages: 1 });
+	assert.match(w.text(), /1 page is open/);
+	await w.news({ pages: 2 });
+	assert.match(w.text(), /2 pages are open/);
+	await w.news({ on: false });
+	assert.doesNotMatch(w.text(), /abcd/);
+	const asked = w.sent("inspect_look").length;
+	await w.click("Back");
+	await w.news({ on: true });
+	assert.equal(w.sent("inspect_look").length, asked, "nobody asks once the page is left");
+	assert.ok(w.control("Run diagnostics"));
+});
+test("why it could not be turned on is said, and the way with SSH stays", async t => {
+	const w = await open(t, { inspect_look: { on: false }, inspect_set: { on: false, error: "This headset is in no home network now." } });
+	await w.click("Inspect from a computer");
+	await w.click("Let a computer in");
+	assert.match(w.text(), /no home network/);
+	assert.ok(w.control("With SSH instead"));
+	const old = await open(t, { inspect_look: { error: "fy_inspector unavailable" } });
+	await old.click("Inspect from a computer");
+	assert.match(old.text(), /unavailable/);
+	assert.ok(old.control("With SSH instead"));
+});
+test("no script can let a computer in", async t => {
+	const w = await open(t, { inspect_look: { on: false }, inspect_set: OPEN }, undefined, { trusted_input: "auto" });
+	await w.click("Inspect from a computer");
+	await w.click("Let a computer in");
+	assert.equal(w.sent("inspect_set").length, 0);
+	w.env.window.addEventListener("click", byPerson, { capture: true, once: true });
+	w.control("Let a computer in").click();
+	await settle();
+	assert.deepEqual(w.sent("inspect_set")[0].arg, { on: true });
+});
+test("the first page says that it is on", async t => {
+	const w = await open(t, { dev_status: { enabled: true, hot: [], inspector: true } });
+	assert.ok(w.control("Inspect from a computer, On. Press to see the address"));
 });
 test("a debug port open to other devices is a clear warning", async t => {
 	const w = await open(t, { dev_status: { enabled: true, hot: [], exposure: { state: "exposed", addresses: ["192.0.2.1:8080"] } } });
@@ -132,7 +206,7 @@ test("Inside Steam says who it is for, what else the menus need, and when it end
 	const words = await w.all();
 	assert.match(words, /For makers/);
 	assert.doesNotMatch(words, /leave both off/);
-	assert.match(words, /Steam debug addresses/);
+	assert.match(words, /Inspect from a computer/);
 	assert.match(words, /Steam's own developer mode/);
 	assert.match(words, /when Framey or Steam starts again/);
 });

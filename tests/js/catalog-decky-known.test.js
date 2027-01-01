@@ -6,7 +6,7 @@ const path = require("node:path");
 const { ROOT } = require("./harness");
 const { boot, entry, run } = require("./catalog-window-fixture.cjs");
 const source = fs.readFileSync(path.join(ROOT, "decky_runtime/frontend/known.js"), "utf8");
-const table = [...source.matchAll(/^([0-9a-f]{12}) ([0-9]+D?|ok|tried|later|[a-z][14]?) ([^|\n]+?)(?: \| (.+))?$/gm)].map(
+const table = [...source.matchAll(/^([0-9a-f]{12}) ([0-9]+D?|ok|(?:tried|later)D?|[a-z][14]?) ([^|\n]+?)(?: \| (.+))?$/gm)].map(
 	([, hash, needs, name, own]) => ({ hash, needs, name, own: own ? own.split(" | ") : [] }),
 );
 const tests = [];
@@ -15,11 +15,12 @@ const named = name => table.find(each => each.name === name);
 /* Refused by name, in every version. The importer owns this list and puts it before store.js in the bundle. */
 const HELD = {
 	muradeck: "It changes the picture of the whole screen. Nobody has tried that on this headset",
-	"quick user switcher": "It closes Steam by force and changes its sign-in files. Nobody has tried that on this headset",
+	"quick user switcher": "If the headset stops in that moment, everybody on it has to sign in to Steam again",
+	"web browser": "It shows websites in a window of Steam's own",
 	autoflatpaks: "Framey does not run it for now. It needs another look first",
 };
 const MISSING = "no list at all";
-const show = async (known, extra = {}, replies = {}, held = HELD, list = {}) => {
+const show = async (known, extra = {}, replies = {}, held = HELD, list = {}, rooms = false) => {
 	const hash = known.hash.padEnd(64, "0");
 	const item = entry("first", {
 		name: known.name,
@@ -37,6 +38,7 @@ const show = async (known, extra = {}, replies = {}, held = HELD, list = {}) => 
 	if (held === MISSING) delete c.w.FRAMEY_DECKY_HELD;
 	else c.w.FRAMEY_DECKY_HELD = held;
 	c.w.FRAMEY_DECKY_NOTES = NOTES;
+	c.w.FRAMEY_DECKY_ROOMS = rooms;
 	c.w.FY_RUNTIME.decky_compat = { profile: 1, import: true };
 	c.w.sessionStorage.fyDeckyShows = "all"; /* Which ones the list leaves out at first: catalog-decky-filter.test.js. */
 	await c.open();
@@ -51,7 +53,32 @@ t("the table has all 121 plugins once, and 15 that should work", () => {
 	assert.equal(table.filter(each => each.needs === "ok").length, 15);
 	assert.equal(table.filter(each => /^[a-z][14]?$/.test(each.needs)).length, 11);
 	for (const each of table)
-		if (/^(later|tried)$/.test(each.needs)) assert.ok(each.own.length, each.name + " says why in its own words");
+		if (/^(later|tried)D?$/.test(each.needs)) assert.ok(each.own.length, each.name + " says why in its own words");
+});
+
+t("the card of an installed one hears the same from the service, for every plugin", () => {
+	const ask = `import json,sys
+from decky_runtime.steam.decky_plugins import judged
+all = json.load(sys.stdin)
+print(json.dumps([[judged(it, rooms) for it in all] for rooms in (False, True)]))`;
+	const hashes = table.map(each => each.hash.padEnd(64, "0"));
+	const said = JSON.parse(
+		require("node:child_process").execFileSync("python3", ["-B", "-c", ask], { cwd: ROOT, input: JSON.stringify(hashes) }),
+	);
+	for (const [at, rooms] of [false, true].entries()) {
+		const expected = new Function("FRAMEY_DECKY_HELD", "FRAMEY_DECKY_ROOMS", source + "\nreturn frameyDeckyExpected;")({}, rooms);
+		assert.deepEqual(said[at], hashes.map(hash => expected(hash)?.status ?? ""), "rooms: " + rooms);
+	}
+});
+
+t("where rooms are, a plugin that only waited for them is not judged yet, and nobody says that it should work", async () => {
+	for (const name of ["Deck Shelves", "Pause Games", "Reshadeck"]) {
+		assert.match((await show(named(name))).text, /Not ready for Framey yet/, name);
+		const { text } = await show(named(name), {}, {}, HELD, {}, true);
+		assert.doesNotMatch(text, /Not ready for Framey yet|Should work/, name);
+		assert.match(text, /Not checked/, name);
+	}
+	assert.match((await show(named("HLTB for Deck"), {}, {}, HELD, {}, true)).text, /Not ready for Framey yet/);
 });
 
 t("a plugin that should work says so, and that nobody has run it", async () => {
@@ -76,9 +103,9 @@ t("a plugin Framey is not ready for says what is missing, in full in its details
 		assert.match(c.text(), why);
 });
 
-t("the 21 that opened in the trial of 28 December say just that, and never that they work", async () => {
+t("the 28 that opened in the trials of 28 and 31 December say just that, and never that they work", async () => {
 	const tried = table.filter(each => each.needs === "tried");
-	assert.equal(tried.length, 21);
+	assert.equal(tried.length, 28);
 	for (const each of tried) {
 		assert.ok(!/\bworks (here|on)\b|tested/i.test(each.own.join(" ")), each.name);
 		const { c, row, text } = await show(each);
@@ -90,6 +117,30 @@ t("the 21 that opened in the trial of 28 December say just that, and never that 
 		assert.ok(c.has("Install"), each.name);
 		assert.equal(c.filled(), 0, each.name + ": it is there, but not pushed");
 	}
+});
+
+/* Both ran in the sealed room on 31 December. No card may say that nobody ran them. */
+t("CSS Loader and VARTA say what was seen of them, and wait for Framey's question", async () => {
+	for (const [name, label] of [
+		["CSS Loader", /Opened in our test room/],
+		["VARTA", /Not ready for Framey yet/],
+	]) {
+		const asks = await show(named(name), {}, {}, HELD, {}, true);
+		assert.match(asks.text, label, name);
+		assert.match(asks.text, /Nobody has tried it in the headset yet/, name);
+		assert.ok(!/Judged by reading|Nobody has run it here/.test(asks.text), name);
+		assert.ok(asks.c.has("Install"), name);
+		const waits = await show(named(name));
+		assert.match(waits.text, /Not ready for Framey yet/, name);
+		assert.match(waits.text, /Framey cannot ask you about that yet/, name);
+		assert.ok(!waits.c.has("Install"), name);
+	}
+});
+
+t("LetMeReShade says before the install what a person has to do by hand for each game", async () => {
+	const { text } = await show(named("LetMeReShade"));
+	assert.match(text, /you set the launch options yourself/);
+	assert.match(named("LetMeReShade").own.join(" "), /Patch shows an error/);
 });
 
 t("a plugin for other hardware says which", async () => {
@@ -105,8 +156,10 @@ t("a different package of the same plugin is not judged", async () => {
 });
 
 /* Framey's package check lets in these packages and no others: tried with all 121 on 28 December 2026
- * (tools/decky_run in the notes), six of them on 29 December and those with the flag "root" on 30 December. Decky Zerotier,
- * Decky Clash, ShadowDeck and XIVOmega come in as well, but bring a program for PC chips, which that check does not see. CSS Loader and Web Browser wait for a question (steam_door.py). */
+ * (tools/decky_run in the notes), six of them on 29 December, those with the flag "root" on 30 December and the six
+ * whose program Steam's translator runs on 31 December. Decky Zerotier,
+ * Decky Clash, ShadowDeck and XIVOmega come in as well, but bring a program for PC chips, which that check does not see. CSS Loader and VARTA wait for a question
+ * (steam_door.py): they come in where Framey asks it. */
 const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner, Junk-Store, HLTB for Deck,
 	IsThereAnyDeal for Deck, PlayCount, Volume Mixer, Discord Status, Volume Boost, MangoPeel, Reshadeck,
 	Picture in Picture, MusicControl, Brightness Bar, RadiYo!, BT Wake Control, KDE Connect, Notebook, AutoSuspend,
@@ -118,16 +171,24 @@ const LET_IN = `ProtonDB Badges, Animation Changer, vibrantDeck, Storage Cleaner
 	Virtual Surround Sound, Game Sync, PlayTime, CheatDeck, Deck Settings, TabMaster, Shotty, AlarMe,
 	Quick Launch, Better Keyboard, MoonDeck, Activity, Decky Cloud Save, Game Theme Music,
 	Decky DoT DNS, Decky Sunshine, IPv6 Enabler Plugin, SSH Switch, DeckyClocker, steamdeck-input-disabler,
-	Games Prefix Manager, Docky, Output Manager, Decky Zerotier, Decky Clash, ShadowDeck, XIVOmega`.split(/,\s+/);
+	Controller Tools, DeckyFileServer, Syncthing, Wine Cellar, MicroSDeck, Decky Localsend,
+	Games Prefix Manager, Docky, Output Manager, Decky Zerotier, Decky Clash, ShadowDeck, XIVOmega,
+	Decky-Framegen, LetMeReShade`.split(/,\s+/);
 
 t("Install is left out for exactly the plugins that the importer does not let in", () => {
-	const left = held => {
-		const expected = new Function("FRAMEY_DECKY_HELD", source + "\nreturn frameyDeckyExpected;")(held);
-		return table.filter(({ hash, name }) => expected(hash, name).refused).map(each => each.name);
+	const left = (held, asks = false) => {
+		const expected = new Function(
+			"FRAMEY_DECKY_HELD",
+			"FRAMEY_DECKY_ROOMS",
+			source + "\nreturn frameyDeckyExpected;",
+		)(held, asks);
+		return table.filter(({ hash, name }) => expected(hash, name)?.refused).map(each => each.name);
 	};
 	const all = table.map(each => each.name);
 	assert.deepEqual(left(HELD).sort(), all.filter(name => !LET_IN.includes(name)).sort());
-	assert.equal(left(HELD).length, 33);
+	assert.equal(left(HELD).length, 25);
+	const waits = left(HELD).filter(name => !left(HELD, true).includes(name));
+	assert.deepEqual(waits.sort(), ["CSS Loader", "VARTA"], "where Framey asks about Steam's windows");
 	assert.deepEqual(left(undefined), left(HELD), "also when the importer's list is missing");
 });
 
@@ -304,7 +365,7 @@ t("a plugin that needs a program the headset lacks is not said to contain one fo
 });
 
 t("an import that would certainly be refused is not offered, and the card says why", async () => {
-	for (const name of ["Decky Localsend", "MicroSDeck", "Wine Cellar"]) {
+	for (const name of ["Emuchievements", "MagicPods", "Pixel Buddy"]) {
 		const { c, text } = await show(named(name));
 		assert.ok(!c.has("Install"), name);
 		assert.match(text, /package check still refuses it|made for PC chips/, name);
@@ -314,6 +375,19 @@ t("an import that would certainly be refused is not offered, and the card says w
 	const rights = await show({ ...named("Volume Mixer"), hash: "123456789abc" }, { tags: ["root"] });
 	assert.ok(rights.c.has("Install"));
 	assert.match(rights.text, /switch for administrator rights, off at first/);
+});
+
+t("whoever looks at a plugin with a translated program reads that before Install, and what it costs", async () => {
+	const translated = JSON.parse(fs.readFileSync(path.join(ROOT, "decky_runtime/programs.json"), "utf8")).translate;
+	assert.equal(translated.length, 6);
+	for (const { plugin } of translated) {
+		const { c, text } = await show(named(plugin));
+		assert.match(text, /Made for PC processors\. The headset translates it, which costs some battery/, plugin);
+		assert.ok(c.has("Install"), plugin);
+		assert.equal(c.filled(), 0, plugin);
+	}
+	const others = table.filter(({ own, name }) => own.some(line => /translates/.test(line)) && !translated.some(it => it.plugin === name));
+	assert.deepEqual(others, []);
 });
 
 t("a saved list promises no import for a plugin that would be refused anyway", async () => {
@@ -355,9 +429,81 @@ t("a package whose helper changes Steam's pages by itself is not offered, whatev
 	await c.look();
 	assert.ok(!c.has("Install"));
 	assert.match(c.text(), /Its helper seems to change Steam's pages, and Framey cannot ask you about that yet/);
-	const listed = await show(named("CSS Loader"));
-	assert.ok(!listed.c.has("Install"));
-	assert.match(listed.text, /Framey cannot ask you about that yet/);
+	for (const name of ["CSS Loader", "VARTA"]) {
+		const listed = await show(named(name));
+		assert.ok(!listed.c.has("Install"), name);
+		assert.match(listed.text, /Framey cannot ask you about that yet/, name);
+	}
+});
+
+t("once Framey asks about Steam's windows, those are offered, and nothing says that it cannot ask", async () => {
+	const known = { name: "Example", hash: "123456789abc" };
+	const { c } = await show(known, {}, checked(known, { steam_door: true }), HELD, {}, true);
+	await c.look();
+	assert.ok(c.has("Install"));
+	assert.ok(!/cannot ask/.test(c.text()));
+	for (const name of ["CSS Loader", "VARTA"]) {
+		const listed = await show(named(name), {}, {}, HELD, {}, true);
+		assert.ok(listed.c.has("Install"), name);
+		assert.ok(!/cannot ask/.test(await everything(listed.c)), name);
+	}
+});
+
+/* Read in the code of each: who is told of the person's games or account, and whatever else Framey does not change. */
+const FACTS = new Function(source + "\nreturn FRAMEY_DECKY_FACTS;")();
+t("a plugin that tells somebody about a person's games says so on its card and in its details, before the install", async () => {
+	assert.ok(FACTS.size >= 18);
+	for (const [hash, facts] of FACTS) {
+		const known = table.find(each => each.hash === hash);
+		assert.ok(known, hash + " is in the table");
+		const { c, text } = await show(known);
+		/* What keeps a plugin out has the card to itself, for nobody can install it. */
+		const held = Object.hasOwn(HELD, known.name.toLowerCase());
+		assert.equal(text.includes(facts[0]), !held, known.name + ": its page");
+		if (held) assert.ok(text.includes(HELD[known.name.toLowerCase()]), known.name);
+		const all = await everything(c);
+		for (const fact of facts) {
+			assert.ok(all.includes(fact), known.name + ": its details");
+			assert.ok(fact.length <= 100, known.name + ": " + fact.length);
+			assert.ok(!/[.;]$|spies|steal|secretly/i.test(fact), known.name);
+		}
+	}
+	const { text } = await show(named("Deck Progress Tracker"));
+	assert.match(text, /It sends the names of your games to howlongtobeat\.com/);
+	const other = await show({ ...named("Deck Progress Tracker"), hash: "123456789abc" });
+	assert.ok(!/howlongtobeat/.test(other.text), "another package was not read");
+});
+
+t("what limits a plugin stays on its card beside such a line, and so does how Framey knows", async () => {
+	const { text } = await show(named("SuggestMe"));
+	for (const part of [/protondb\.com/, /Is not told yet when a game starts or ends/, /Nobody has tried it in the headset yet/])
+		assert.match(text, part);
+});
+
+t("VARTA's card says what it sends and that Framey brings its updates", () => {
+	const facts = FACTS.get("7c01464c55d8").join(" ");
+	for (const part of [/its maker how you use it/, /error reports/, /Framey brings its updates/, /Steam's store/])
+		assert.match(facts, part);
+	/* Its maker's server gives out whole lists and hears of no game. The only way to report one is a button in Steam's
+	 * store, which does not show here, and a plugin gets a made-up account number: see docs/decky.md. */
+	assert.match(facts, /It asks prystanok\.com\.ua about games you look at/);
+	assert.ok(!/maker's server|account number/.test(facts), facts);
+});
+
+/* Epic/store.sh asks the second one at each install and by the button "Update UMU Id". */
+t("Junk-Store's card names both places that hear of a person's games", () => {
+	assert.match(FACTS.get("f7ad2a0103c8")[0], /gamesdb\.gog\.com and umu\.openwinecomponents\.org/);
+});
+
+t("Decky Translator's card names everybody who may get pictures of the screen", () => {
+	assert.match(FACTS.get("3def99993c41")[0], /pictures of it to Google or ocr\.space/);
+});
+
+/* Both are started by a game's launch options. Left there after the files are gone, the game does not start, and Steam's
+ * check of its files changes nothing about that. */
+t("for a PC game that no longer starts, the card names both things that help", () => {
+	for (const name of ["Decky-Framegen", "LetMeReShade"])
+		assert.match(named(name).own.join(" "), /empty its launch options and let Steam check its files/, name);
 });
 
 t("a flag that asks for nothing is no refusal, any other one is", async () => {

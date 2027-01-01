@@ -85,6 +85,139 @@ _LOOKUP = page_script("""(() => {
 })()""").replace("PROJECT", _PROJECT)
 
 
+# What Framey's plugins hear of, and what is asked for it. The question waits in the page until something is different from
+# SEEN, a mark of what was told last, or until WAIT is over. It takes its listeners away again, also when Framey is gone.
+NEWS_WAIT = 20  # Seconds
+NEWS_MOST = 200
+NEWS_TEXT = 200
+STATES = ("loading", "paused", "waiting", "later", "done", "failed")
+_NEWS = """(async () => { // framey-steam-news-v1
+  const read = () => { READ };
+  const mark = found => [...JSON.stringify(found)].reduce((n, one) => (n * 33 ^ one.codePointAt(0)) >>> 0, 5381);
+  const client = window.@CLIENT@, ends = [], timers = new Set();
+  const name = appId => String(window.@APP_STORE@?.@APP_LOOKUP@(appId)?.display_name ?? '').slice(0, 200);
+  let over = false;
+  try {
+    return await new Promise((done, fail) => {
+      const look = () => {
+        if (over) return;
+        try {
+          const items = read();
+          if (!items) return done({ok:false, code:'missing'});
+          const seen = mark(items);
+          if (seen !== SEEN) done({ok:true, seen, items});
+        } catch (error) { fail(error); }
+      };
+      const soon = ms => {
+        if (over || timers.has(ms)) return;
+        timers.add(ms);
+        setTimeout(() => { timers.delete(ms); look(); }, ms);
+      };
+      look();
+      // Steam's own page may hear it after us, so we look a little later, and once more.
+      for (const [part, call] of LISTENS) {
+        const its = client[part][call](() => { soon(30); soon(700); });
+        ends.push(() => its.unregister());
+      }
+      setTimeout(() => done({ok:true, seen:SEEN, items:null}), WAIT);
+    });
+  } catch { return {ok:false, code:'changed'}; }
+  finally {
+    over = true;
+    for (const end of ends) try { end(); } catch {}
+  }
+})()"""
+# The states in the order in which Steam's own page decides them. 2 and 4 are its words for "paused" and "stopped".
+_DOWNLOADS = """
+    const store = window.@DOWNLOADS_STORE@;
+    const items = store?.@DOWNLOADS@?.get('0'), all = store?.@DOWNLOADS_NOW@?.get('0');
+    if (!Array.isArray(items) || !all) return null;
+    return items.slice(0, MOST).map(it => {
+      const active = all.update_appid === it.appid, parts = Array.from(it.update_type_info ?? []);
+      const sum = key => parts.reduce((n, one) => n + (Number(one.progress?.[2]?.[key]) || 0), 0);
+      const state = ![0, 2, 4].includes(it.update_result ?? 0) ? 'failed'
+        : it.completed ? 'done'
+        : it.queue_index === -1 && it.deferred_time ? 'later'
+        : it.paused || all.paused ? 'paused'
+        : it.active || active ? 'loading'
+        : it.queue_index >= 0 ? 'waiting' : 'later';
+      const percent = Number(active ? all.overall_percent_complete : it.overall_percent_complete) || 0;
+      const left = Number(all.overall_estimated_time_remaining_sec);
+      return {appId:it.appid, name:name(it.appid), state,
+        part:state === 'done' ? 1 : Math.min(Math.max(percent / 100, 0), 1),
+        bytes:sum('bytes_in_progress'), total:sum('bytes_total'),
+        speed:state === 'loading' && active ? Number(all.update_network_bytes_per_second) || 0 : 0,
+        seconds:state === 'loading' && active && left > 0 ? left : null,
+        ended:it.completed && it.completed_time ? it.completed_time : null,
+        error:state === 'failed' ? String(it.update_error ?? '').slice(0, 200) : ''};
+    });"""
+_GAMES = """
+    const games = window.@WINDOWS_ROOT@?.@RUNNING@;
+    if (!Array.isArray(games)) return null;
+    return games.slice(0, MOST).map(it => ({appId:it.appid, name:name(it.appid)}));"""
+_NEWS_OF = {
+    "downloads": (
+        _DOWNLOADS,
+        [["Downloads", "RegisterForDownloadItems"], ["Downloads", "RegisterForDownloadOverview"]],
+    ),
+    "games": (_GAMES, [["GameSessions", "RegisterForAppLifetimeNotifications"]]),
+}
+NEWS = tuple(_NEWS_OF)
+
+
+def news(what, seen=0, wait=NEWS_WAIT):
+    """The question for one kind of news. `seen`: the mark that came with the last answer, or 0."""
+    read, listens = _NEWS_OF[what]
+    if not _integer(seen, 0, 2**32 - 1):
+        raise ValueError("seen")
+    text = _NEWS.replace("READ", read).replace("LISTENS", json.dumps(listens))
+    text = text.replace("MOST", str(NEWS_MOST)).replace("SEEN", str(seen))
+    return page_script(text.replace("WAIT", str(int(wait * 1000))))
+
+
+def _amount(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def _download(it):
+    return (
+        it["state"] in STATES
+        and all(_amount(it[key]) for key in ("part", "bytes", "total", "speed"))
+        and it["part"] <= 1
+        and all(it[key] is None or _amount(it[key]) for key in ("seconds", "ended"))
+        and type(it["error"]) is str
+        and len(it["error"]) <= NEWS_TEXT
+    )
+
+
+_DOWNLOAD_KEYS = set("appId name state part bytes total speed seconds ended error".split())
+
+
+def news_ok(what, answer):
+    """Is this an answer to that question, in the form that plugins are promised?"""
+    if type(answer) is not dict or answer.get("ok") is not True:
+        return False
+    if not _integer(answer.get("seen"), 0, 2**32 - 1) or "items" not in answer:
+        return False
+    items = answer["items"]
+    if items is None:
+        return True
+    keys = _DOWNLOAD_KEYS if what == "downloads" else {"appId", "name"}
+    return (
+        type(items) is list
+        and len(items) <= NEWS_MOST
+        and all(
+            type(it) is dict
+            and set(it) == keys
+            and _integer(it["appId"], 1, MAX_APP_ID)
+            and type(it["name"]) is str
+            and len(it["name"]) <= NEWS_TEXT
+            and (what == "games" or _download(it))
+            for it in items
+        )
+    )
+
+
 class ProviderFailure(Exception):
     def __init__(self, code):
         self.code = code

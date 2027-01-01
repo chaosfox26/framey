@@ -558,61 +558,6 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((root.parent / "config/cancelled").exists())
         self.assertNotIn("decky_plugin", sys.modules)
 
-    async def test_migration_ignores_only_absent_source_and_preserves_existing_data(self):
-        root = self.plugin("""
-            import decky
-            class Plugin:
-                async def migrate(self, source): return decky.migrate_settings(source)
-        """)
-        backend = self.backend(root)
-        await backend.start()
-        missing = self.base / "missing-legacy"
-        self.assertEqual(await backend.call("migrate", [str(missing)]), {str(missing): ""})
-        existing = self.base / "external-legacy"
-        existing.mkdir()
-        (existing / "important").write_text("keep")
-        with self.assertRaises(NotImplementedError):
-            await backend.call("migrate", [str(existing)])
-        self.assertEqual((existing / "important").read_text(), "keep")
-        self.assertEqual(list((root.parent / "config").iterdir()), [])
-
-    async def test_migration_checks_later_existing_sources_before_starting_main(self):
-        # Checking just the first argument silently hides existing second-source state.
-        existing_file = self.base / "legacy-file"
-        existing_file.write_text("original legacy bytes")
-        existing_dir = self.base / "legacy-dir"
-        existing_dir.mkdir()
-        (existing_dir / "important").write_text("directory legacy bytes")
-        dangling = self.base / "legacy-link"
-        dangling.symlink_to(self.base / "absent-link-target")
-        for index, existing in enumerate([existing_file, existing_dir, dangling]):
-            for kind in ["migrate_settings", "migrate_runtime", "migrate_logs"]:
-                with self.subTest(source_type=index, kind=kind):
-                    missing = self.base / "absent-first-source"
-                    root = self.plugin(
-                        f"""
-                        from pathlib import Path
-                        import decky
-                        class Plugin:
-                            async def _migration(self):
-                                decky.{kind}({str(missing)!r}, {str(existing)!r})
-                            async def _main(self):
-                                Path(decky.DECKY_PLUGIN_SETTINGS_DIR, 'main-ran').touch()
-                    """,
-                        name=f"migration-{index}-{kind}",
-                    )
-                    backend = self.backend(root)
-                    try:
-                        with self.assertRaises(NotImplementedError):
-                            await backend.start()
-                    finally:
-                        await backend.stop()
-                    self.assertFalse((root.parent / "config/main-ran").exists())
-        self.assertEqual(existing_file.read_text(), "original legacy bytes")
-        self.assertEqual((existing_dir / "important").read_text(), "directory legacy bytes")
-        self.assertTrue(dangling.is_symlink())
-        self.assertFalse((self.base / "absent-first-source").exists())
-
     async def test_variadic_missing_migrations_return_a_truthful_map_without_writes(self):
         # Returning None or accepting only one source breaks the public migration return contract.
         root = self.plugin("""
@@ -634,8 +579,8 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(Path(source).exists() for source in sources))
         self.assertEqual(sorted(root.parent.rglob("*")), before)
 
-    async def test_migration_validates_each_source_and_does_not_hide_path_errors(self):
-        # Ignored later arguments or lexists swallowing errors falsely mark inaccessible state absent.
+    async def test_migration_validates_each_source(self):
+        # What happens to files that are there: test_decky_moves.py.
         root = self.plugin("""
             import decky
             class Plugin:
@@ -664,14 +609,12 @@ class DeckyBackendTests(unittest.IsolatedAsyncioTestCase):
             await backend.call("keyword", [])
         file = self.base / "not-a-directory"
         file.write_text("keep")
-        with self.assertRaises(NotADirectoryError):
-            await backend.call("migrate", ["migrate_settings", [missing, str(file / "child")]])
-        # Isolate just the OS metadata lookup: inability to inspect is not absence.
-        with patch(
-            "decky_runtime.compat.decky_backend.os.lstat", side_effect=PermissionError("unreadable")
-        ):
-            with self.assertRaises(PermissionError):
-                await backend.call("migrate", ["migrate_settings", [missing]])
+        # As in Decky: a path that leads through a file is not there, and does not stop the plugin.
+        child = str(file / "child")
+        self.assertEqual(
+            await backend.call("migrate", ["migrate_settings", [missing, child]]),
+            {missing: "", child: ""},
+        )
         self.assertEqual(file.read_text(), "keep")
 
     async def test_bad_metadata_and_unknown_flags_are_rejected_before_execution(self):

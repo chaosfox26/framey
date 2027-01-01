@@ -20,7 +20,7 @@ from . import ready as switch
 from .answers import Answers
 from .calls import Calls
 from .home import PAGES
-from .line import Closed, Line
+from .line import Closed, Line, named
 from .window_scripts import WindowScripts
 
 INSTALL = 20  # Seconds: an old host may need four to leave.
@@ -29,6 +29,18 @@ GOODBYE = 4  # A plugin has two of them.
 STEP_BACK = 1
 SHOW = 5
 QUICKLY = {"halt": 0.5, "step": 0.4, "look": 1.2}  # When Framey ends, five seconds must do for all.
+# What the page counts of a plugin's mistakes that can have to do with an error of Steam's. A button that fails has not.
+MISTAKES = ("part", "call", "goodbye")
+# Leaves Steam's page for one at which Steam draws nothing, and comes back, unless somebody else goes on meanwhile.
+ANEW = """(async way => {
+	if (!way) return false;
+	const { pathname, search = "", state } = way.location, away = "/framey/again";
+	way.replace(away);
+	await new Promise(done => setTimeout(done, 200));
+	if (way.location.pathname !== away) return false;
+	way.replace(pathname + search, state);
+	return true;
+})(%s?.layout.now("main-window").value?.m_history)"""
 BACK = (2, 4, 8, 16, 30)  # Seconds between looks while Steam's page is away.
 FAILED = (Closed, OSError, ValueError, LookupError, asyncio.TimeoutError)
 
@@ -71,7 +83,9 @@ class Rooms:
         self.steam = None  # A key of words.STEAM, when Steam itself needs something
         self._news = news  # Called when a plugin's panel can be shown now, or no longer
         self._wanted, self._stops, self._open, self._whys = {}, {}, set(), {}
+        self._changes = {}  # plugin -> which of Steam's pages it changes, and which it did not find
         self._line = self._watcher = self._watching = self._returning = None
+        self._again = set()  # Who was just coming when Steam froze, and had no part in it
         self._lock, self._closing, self._hurt = asyncio.Lock(), False, 0
 
     # ---------- for the rest of Framey ----------
@@ -95,7 +109,10 @@ class Rooms:
             if not code and self.steam == "restart":
                 code = "restart"  # The page is still watched, but it cannot recover.
             said = self._no(code) if code else await self._enter(plugin)
-            if not said["on"]:
+            if plugin.id in self._again:
+                self._again.discard(plugin.id)
+                self._come_back()
+            elif not said["on"]:
                 self._whys[plugin.id] = said["why"]
                 self._wanted.pop(plugin.id, None)
                 await self._leave_if_empty()
@@ -166,6 +183,39 @@ class Rooms:
                 self.steam or ("changes off" if self.answers.changes_off else ""), ""
             ),
         }
+
+    def changes(self, pid):
+        """{"changes", "lacks", "goes_on"}, as words.changes() says it, or None if there is nothing to say."""
+        return self._changes.get(pid) if pid in self._open else None
+
+    async def signs(self):
+        """For an error that Steam shows: who may be its cause, {plugin: {"here", "failed", "touches"}}. Here: it changes the
+        page that Steam shows, or that page is its own. Failed: the page has counted mistakes of its code inside Steam since
+        its room was opened. Touches: it keeps something of Steam's changed on every page. Whoever has none of the three is
+        left out. When the page does not answer, all that is known is who changes some page."""
+        if not self._line or not self._open:
+            return {}
+        try:
+            rooms = (await self._line.run(health.HOST + ".state()", SHOW))["rooms"]
+        except FAILED:
+            changing = sorted(pid for pid in self._open if self._changes.get(pid))
+            return {pid: {"here": False, "failed": False, "touches": True} for pid in changing}
+        signs = {
+            room["id"]: {
+                "here": room["here"],
+                "failed": any(room["failures"].get(kind) for kind in MISTAKES),
+                "touches": room["touches"],
+            }
+            for room in rooms
+            if room["id"] in self._open
+        }
+        return {pid: them for pid, them in signs.items() if any(them.values())}
+
+    async def draw_anew(self):
+        """Has Steam drawn the page that it shows anew, with all plugins that are on?"""
+        with contextlib.suppress(*FAILED):
+            return bool(self._line) and await self._line.run(ANEW % health.HOST, SHOW)
+        return False
 
     def why_off(self, plugin):
         code = self.answers.why_off(plugin.id)
@@ -260,8 +310,13 @@ class Rooms:
                 self.answers.set_in_page(time.time())
             line.told = self.calls.hear
             await line.ask("Runtime.addBinding", {"name": self.door})
-            script = await asyncio.to_thread(page_code.install, self.service, self.door)
-            said = await line.run(script, INSTALL)
+            try:
+                script = await asyncio.to_thread(page_code.install, self.service, self.door)
+                said = await line.run(named(script, "host"), INSTALL)
+            except (OSError, ValueError):  # The page answers, but one file of Framey's stops all.
+                if not await self._damaged(line):
+                    raise
+                said = {"answer": "damaged"}
             self._taught = {}  # This page has learned nothing yet.
         except LookupError:
             return "no page"
@@ -271,6 +326,8 @@ class Rooms:
         if said["answer"] != "found":
             self.answers.set_in_page(None)
             await self._hang_up()
+            if said["answer"] == "damaged":
+                return "damaged"
             return "steam changed" if said["answer"] in ("not found", "not sure") else "no page"
         if self._closing:
             with contextlib.suppress(*FAILED):
@@ -291,15 +348,30 @@ class Rooms:
         self._watching = asyncio.ensure_future(self._watch(self._watcher))
         return ""
 
+    async def _damaged(self, line):
+        """Is one of Framey's own files for this page missing, or no script? They are named on the card for repairs."""
+        bad = [page_code.named(it) for it in page_code.files() if not it.is_file()]
+        for name, check in [] if bad else await asyncio.to_thread(lambda: [*page_code.checks()]):
+            try:
+                await line.run(check, SHOW)
+            except ValueError:
+                # A page that is just loading again refuses everything, so it raises here.
+                await line.run("0", SHOW)
+                bad.append(name)
+        startup = self.host.use("fy_startup") if bad else None
+        if startup:
+            await startup.name_damaged(self.host, bad)
+        return bool(bad)
+
     def _breaks(self, since):
         """How often Steam's page broke since then. fy_way_out counts; nobody else keeps a second count. None when
         it cannot be asked."""
         count = self._way_out("breaks", since)
         return count if type(count) is int else None
 
-    def _way_out(self, call, about):
+    def _way_out(self, call, *about):
         try:
-            return getattr(self.host.MODS["fy_way_out"], call)(self.host, about)
+            return getattr(self.host.MODS["fy_way_out"], call)(self.host, *about)
         except Exception:
             return None
 
@@ -373,7 +445,7 @@ class Rooms:
         if self._taught.get(name) is not kind:
             script = await asyncio.to_thread(kind.script)
             if script:
-                await self._line.run("%s.learn(%s)" % (health.HOST, script), INSTALL)
+                await self._line.run(named("%s.learn(%s)" % (health.HOST, script), name), INSTALL)
             self._taught[name] = kind
         return kind
 
@@ -439,6 +511,7 @@ class Rooms:
         if pid in self._open:
             self._news(pid)
         self._open.discard(pid)
+        self._changes.pop(pid, None)  # A room that opens anew has done nothing yet.
         self.calls.close(pid)
         plugin = self._wanted.get(pid)
         for kind in [plugin.kind] if plugin else self._taught:
@@ -447,22 +520,41 @@ class Rooms:
 
     # ---------- what the watcher says ----------
 
+    def _note_freeze(self, pid):
+        """For the plugin's maker, and for us: which of its functions ran. Names and places, never what they hold."""
+        where = self._line.where() if self._line else []
+        self.host.log(
+            "plugins inside Steam:",
+            pid or "nobody can say which one",
+            "froze Steam and was ended in",
+            " < ".join(where) or "no function of a plugin",
+        )
+
     async def _told(self, what, pid):
         if what == "stopped" or what == "all":
             if self.steam == "silent":
                 self.steam = None  # Something was stopped after all. How Steam is now, the watcher says next.
+            self._note_freeze(pid)
             gone = [pid] if what == "stopped" else list(self._wanted)
-            self.answers.turned_off(gone, "froze" if what == "stopped" else "stuck")
+            # A freeze that was ended is a break of the page too. A plugin with a name is turned off there by the ordinary
+            # switch, and so is one that is new when nobody has a name. Then the others did nothing, and come back.
+            self._way_out("ended", "frozen", *([pid] if what == "stopped" else [None, gone]))
+            new = [it for it in gone if self._way_out("why_off", it)] if what == "all" else []
+            if not new:
+                self.answers.turned_off(gone, "froze" if what == "stopped" else "stuck")
             for it in gone:
-                self._wanted.pop(it, None)
+                if not new or it in new:
+                    self._wanted.pop(it, None)
                 self._closed(it)
                 if it in self._stops:
                     self._stops[it].set()
-            # A freeze that was ended is a break of the page too. It also ends the count's watch over this page, so
-            # the rooms that stay are announced again.
-            self._way_out("ended", "frozen")
+                    if new and it not in new:
+                        self._again.add(it)
+            # It also ended the count's watch over this page, so the rooms that stay are announced again.
             if self._open:
                 self._way_out("starting", sorted(self._open))
+            if new:
+                self._come_back()
         elif what in ("no drawing", "stuck"):
             self.steam, self._hurt = "restart", time.monotonic()
         elif what in ("silent", "answers"):
@@ -470,6 +562,7 @@ class Rooms:
         elif what == "news":
             with contextlib.suppress(ValueError, asyncio.TimeoutError):
                 for room in (await self._line.run(health.HOST + ".state()"))["rooms"]:
+                    self._changes[room["id"]] = words.changes(room)
                     if room["why"] == "kept failing":
                         self.answers.no_changes(room["id"])
                     if room["id"] not in self._open:  # Steam was too busy when it was to go.
@@ -493,6 +586,9 @@ class Rooms:
             else:
                 self.scripts.lost = time.time()
             await self._hang_up()
+        self._come_back()
+
+    def _come_back(self):
         if self._wanted and not self._returning:
             self._returning = asyncio.ensure_future(self._return())
 
@@ -528,16 +624,23 @@ class Rooms:
                 if self._closing or self.host.safe():
                     self._wanted.clear()
                     break
+                if self._watcher and (self._watcher.busy or self.steam == "restart"):
+                    return False  # After a freeze: the page has to answer first.
                 code = "" if self._line else await self._connect()
                 if code in ("no page", "no answer"):
                     return False
                 if code:
-                    self.answers.turned_off(list(self._wanted), code)
+                    # A damaged file is Framey's own fault, and over with the next start of a whole one.
+                    if code != "damaged":
+                        self.answers.turned_off(list(self._wanted), code)
                     self._wanted.clear()
                     return True
                 if plugin.id not in self._wanted:
                     continue
                 said = await self._enter(plugin)
+                if plugin.id in self._again:
+                    self._again.discard(plugin.id)
+                    return False
                 if not said["on"] and self._line:
                     self._wanted.pop(plugin.id, None)
                 self._news(plugin.id)

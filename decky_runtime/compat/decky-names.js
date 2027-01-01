@@ -107,6 +107,11 @@ const createFrameyDeckySearch = function ({ shelf, missing, realm, mine }) {
 				return undefined;
 			}
 		},
+		/* With it a plugin changes Steam's own drawing by itself. It hears that there is none, and goes on without. */
+		getReactRoot() {
+			note("DFL.getReactRoot");
+			return null;
+		},
 		applyHookStubs() {},
 		removeHookStubs() {},
 		findClassByName: name =>

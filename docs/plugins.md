@@ -138,10 +138,14 @@ const api = Framey.register({
 | `api.t(key, vars?)`, `api.i18n` | Translations, see [Translations](#translations). |
 | `api.call(method, arg, timeoutMs?)` | Backend call. Resolves to the backend result or `{error}`. Never rejects. |
 | `api.fetch(url, opts?)` | HTTPS request through the loader. Rejects with an `Error` whose `code` is set. |
+| `api.stream(url, opts?)` | The same for up to 128 MB (text and JSON 32 MB), as the browser's own `Response`. See [Large downloads](#large-downloads). |
+| `api.download(url, {to})` | Saves a file of any size in your data folder. See [Large downloads](#large-downloads). |
 | `api.openURL(url)` | Opens an `https` link, see [Links](#links). |
 | `api.steam.read(what, args?)` | Read-only facts about Steam's games, see [Steam facts](#steam-facts). |
-| `api.steam.open(place, {appId}?)` | Opens a named place in Steam after a press, see [Places in Steam](#places-in-steam). |
-| `api.steam.notify({title, body})` | A message shown by Steam, also while Framey is closed, see [Messages in Steam](#messages-in-steam). |
+| `api.steam.downloads`, `api.steam.games` | Steam's downloads, and the games that run: how it is now, and a word when something begins, is done, fails or ends, see [Downloads and running games](#downloads-and-running-games). |
+| `api.steam.open(place, options?)` | Opens a named place in Steam after a press, see [Places in Steam](#places-in-steam). |
+| `api.steam.notify({title, body, picture?, press?, onPress?, …})` | A message shown by Steam, also while Framey is closed. A press on it opens your page, see [Messages in Steam](#messages-in-steam). |
+| `api.headset` | The headset goes to sleep, wakes up, is charged, has a network, see [Sleep, power and network](#sleep-power-and-network). |
 | `api.resource(root, path, ttl?)`, `api.revoke(url)` | URL for a file in your data or runtime folder. |
 | `api.events.on/once/off` | Backend events. |
 | `api.notify(opts)` | Notification with optional action buttons. |
@@ -156,6 +160,7 @@ const api = Framey.register({
 | `api.target(name)` | Injected CSS or JavaScript, see [Injection targets](#injection-targets). |
 | `api.pickFile(opts?)`, `api.pickFolder(opts?)` | File and folder chooser. |
 | `api.files` | Files and folders anywhere, once the person picked them, see [Files and folders anywhere](#files-and-folders-anywhere). |
+| `api.run(name, ...args)`, `api.jobs()` | Runs a function of your Python for as long as it takes, with progress and a stop, see [Long work](#long-work). |
 | `api.log(level, msg)` | Writes to the loader log (`debug`, `info`, `warning`, `error`). At most 5 lines per second. |
 
 Keep diagnostic messages short and specific. Do not log credentials, tokens, full URLs, personal identifiers or private paths; raw exception text and plugin payloads can contain these details. Use a fixed description of the failed operation unless you have explicitly sanitized the data. Logs are not automatically suitable for a public issue. Contain callback failures so other listeners and cleanup can continue, and use bounded diagnostics rather than repeated popups.
@@ -169,6 +174,53 @@ Validate every argument in the backend. The page is untrusted input.
 **Framey calls your backend too.** After an update or an install from the Store, it calls `call("__ping__", None)` once, to see that the backend starts. Your answer is ignored, and so is an error. If the backend cannot start or ends, the update or install is undone. So let `call` treat an unknown method as harmless, as the examples do: answer with an error, and never exit.
 
 **When your backend raises an exception**, the page gets only its message, up to 300 characters. The full traceback is in `worker.err` in the [log folder](#lifecycle). Look there first.
+
+### Long work
+
+This is new after 1.0.1: check for `api.run` first if your plugin should also run there.
+
+`api.run` runs **a function of your `backend.py` by its name**, with ordinary arguments, whether it takes a moment or an hour. You need no `call` for it:
+
+```python
+import framey_api as fy
+
+
+def convert(name, quality=2):
+    for done in range(100):
+        ...
+        fy.progress(done / 100, "Converting " + name)
+    return {"file": name}
+```
+
+```js
+const job = api.run("convert", "film.webm", 3);
+job.progress(now => (bar.value = now.part || 0));
+stopButton.onclick = () => job.stop();
+try {
+  const { file } = await job;
+} catch (error) {
+  if (error.code !== "stopped") words.textContent = error.message;
+}
+```
+
+- **Which functions.** All that are written in `backend.py` itself, but not names that begin with `_`, not `call`, `startup`, `unload`, `migrate` and `uninstall`, and not what the file only imports. If you write `__all__ = ["convert"]`, exactly those. Check the arguments as in `call`.
+- **`def` or `async def`.** A `def` runs in a thread of its own, so it may read, copy and compute without holding anything up. Several can run at the same moment, so take care of what they share. An `async def` runs in your plugin's loop.
+- **How far it is.** `fy.progress(0.4)`, `fy.progress("Copying")` or both. The number is from 0 to 1. Call it as often as you like: at most four pieces of news a second go out, and the last one always arrives. The page gets `{state, part, text}`, with `part` `null` until you give a number. `state` is `waiting`, `running` or `stopping`.
+- **The page may close.** The work goes on. When a page opens again, `await api.jobs()` gives all that still runs, and what ended while no page listened, up to 16 results or 1 MB. Each is the same as what `api.run` gives, with its `name` and `now`:
+
+  ```js
+  for (const job of await api.jobs()) if (job.name === "convert") follow(job);
+  ```
+
+  Mostly the window is loaded anew when it opens, and then your variables are gone, but `api.jobs()` still has the work and its result. Sometimes the page was only hidden: then your script went on, heard the end itself, and `api.jobs()` no longer has that one. So keep the job in a variable outside `render` too, and look at both when the page opens. The card **Work that takes long** does that.
+
+- **The person sees it** on your plugin's page in Framey: "Converting film.webm, 40%", with Stop. So write sentences for people. In the list of plugins stands "Working".
+- **The end.** `job.stop()` and the person's Stop ask it to end. In an `async def` that is asyncio's `CancelledError` at the next `await`; in a `def` the next `fy.progress()` raises `fy.Stopped`, which is the same kind. So use `finally` to tidy up, and do not catch it with `except BaseException`. If you return something after that, it counts as done. The same happens before `unload`, when your plugin is turned off or updated.
+- A `def` that never calls `fy.progress` does not notice `job.stop()`, so call it now and then in long loops. If the person pressed Stop and nothing ends within 10 seconds, Framey ends your plugin's process, and the next call starts it again.
+- **How many.** 32 at once for each plugin, and 96 more wait. They take no place from `api.call`. Each running `def` counts as about 0.6 MB of your memory.
+- While something runs, your plugin does not rest and is not stopped for another one. Only after 10 minutes without any `fy.progress` may it have to rest when another plugin needs the room.
+- It rejects with an `Error` that has a `code`: `stopped`, `exception` (your function raised; the message is its own, and the whole trace is in `worker.err`), the code of a `fy.FrameyApiError` that you raise, `no_function`, `bad_result` (not JSON), `too_large` (over 768 KiB), `busy`, and `exit` or `memory` when your plugin's process ended.
+- It does not outlive a restart of Framey. If your work must go on then, note in `fy.settings` where it was, and go on in `startup`.
 
 ### Storage
 
@@ -213,12 +265,76 @@ async def timer_done():
 ```
 
 - The heading is your plugin's name from `plugin.json` (up to 40 characters) and Framey's own words, such as "Lamp (Framey plugin)", so nobody takes it for a message from Steam. `title` (up to 80 characters) and `body` (up to 200) follow as one line of plain text. Give at least one of them.
-- `{requested: true}` means that Steam took the message, not that somebody saw it. People can turn messages off in Steam, always or during a game. **While the headset is not worn, a message is lost:** Steam does not show it later. So keep what matters, such as a timer that ended, on your plugin's page too.
+- **Nothing more is needed for the rest:** the message has your plugin's icon, and a press on it opens your page in Framey, also from Steam's list and long after it was shown.
+- **It stays in Steam's list,** behind the bell, until about two days after somebody has looked. What comes while nobody wears the headset, during a game or while Steam is away is there afterwards. After a restart of Steam, Framey puts back what nobody had looked at, without a second pop-up. It keeps the last 5 of a plugin and 12 in all.
+- `{requested: true}` means that Steam took the message, not that somebody saw it. People can turn Steam's messages off, always or during a game. So keep what matters, such as a timer that ended, on your plugin's page too.
 - People can also turn them off for one plugin in Framey. You then get the code `turned_off`: carry on without the message.
 - A plugin may send 3 in a minute and 20 in an hour, and all plugins together 6 in a minute. More is refused with `rate_limited` and not sent later. Wait for one before you send the next, or you get `busy`.
-- Other codes are `invalid_arguments`, `messages_gone` (this version of Steam does not take them), `steam_unavailable`, `timeout`, `not_allowed` and `unavailable` (a part of Framey is missing or does not answer).
-- **A timer that must go off belongs in the backend,** with `"keepalive": true` in `plugin.json`. Without it the backend stops 120 seconds after its last call, and your timer with it.
-- Send only what the person asked to be told. There are no buttons, and a press on the message does nothing.
+- Other codes are `invalid_arguments`, `messages_gone` (this version of Steam does not take them: the message is shown in Framey's window when that opens), `steam_unavailable` and `timeout` (it is put into Steam's list when Steam is back, so do not send it again), `bad_place`, `not_allowed` and `unavailable` (a part of Framey is missing or does not answer).
+- **A timer that must go off belongs in the backend,** with `"keepalive": true` in `plugin.json`. Without it the backend stops 120 seconds after its last call, and your timer with it. If it has to go off also when nobody opened your page since the headset started, add [`"start_with_framey": true`](#work-from-the-start-of-the-headset).
+- Send only what the person asked to be told. A message has no buttons.
+
+If you want more than that, say so:
+
+```js
+await api.steam.notify({
+  title: "Tea is ready",
+  picture: "teapot.png",
+  press: { page: "timers" },
+  sound: false,
+});
+```
+
+| Name | Meaning |
+|---|---|
+| `picture` | A PNG, JPEG or WebP file in your plugin's folder, up to 256 KB and 1024 points wide and high. Never a web address. If it is no good, the message comes with Steam's own small picture, and your log says why. |
+| `press` | What a press does instead of opening your page: `{ page: "id" }` opens one that you registered with `api.pages`; `{ place: "game", appId: 620 }` a [place in Steam](#places-in-steam); `{ call: "stop", arg: 1 }` calls your backend; `false` does nothing. When the page, place or call fails, your page opens. |
+| `onPress()` | Only on the page and in `steam.js`: your own function. It runs if the page that sent the message is still there, and otherwise `press` counts. It counts as a press on your plugin, so it may open one place, for example `api.steam.open("plugin")`. |
+| `sound` | `false` for none. Otherwise it is Steam's usual one, and none if the person turned Steam's sounds off. A number from 1 to 63 is one of Steam's other sounds. |
+| `popup` | `false` puts it only into the list. |
+| `duration` | How long the pop-up stays, in milliseconds, from 1000 to 15000. It is 5000 if you say nothing. |
+
+In Python they have the same names, without `onPress`: `await fy.steam_notify("Tea is ready", press={"call": "stop"})`.
+
+### Sleep, power and network
+
+Framey hears from SteamOS itself when the headset goes to sleep and wakes up. Steam's pages have no part in it, so an update of Steam does not take it away.
+
+```js
+api.headset.onSleep(() => api.call("save"));   // the headset waits for it, for a moment
+api.headset.onWake((slept) => refresh());      // seconds, or null when that is not known
+api.headset.onPower(({ plugged, charge }) => {}); // on or off the charger, or the charge changed
+api.headset.onNetwork((online) => {});         // the internet can be reached, or no longer
+const { sleep, plugged, charge, online } = await api.headset.state();
+```
+
+The same in `backend.py`, as functions that Framey calls when they are there:
+
+```python
+def headset_sleeps():
+    fy.settings.set("paused", True)
+
+
+async def headset_wakes(slept):
+    await catch_up(slept)
+
+
+def headset_power(now):  # {"plugged": True, "charge": 71}
+    pass
+
+
+def headset_network(online):
+    pass
+```
+
+- **Before sleep there is little time.** All plugins are told at once, and the headset waits until they are done, but never longer than a second. 0.8 seconds of it are yours. Save or mute, and leave the rest for `headset_wakes`.
+- **`onSleep` waits for a promise** that your function gives back. Without one it is done at once.
+- **Each `on...` gives back a function that ends it.** All of them end with your plugin.
+- **A page hears only while Framey's window is there.** What must always happen belongs in `backend.py`.
+- **A backend hears only while it runs.** One that rests was told `unload("idle")` first, so save there too. `"keepalive": true` in `plugin.json` keeps it running, as far as there is room. `"start_on_wake": true` starts it when the headset wakes, if there is room, and then calls `headset_wakes`. The person can turn that off with **Works in the background** on the plugin's page. After a crash it is not started at waking again until somebody uses it or Framey starts anew.
+- **What cannot be known is `null`**, and `sleep` is then `false`. So check before you promise anything on your page.
+- **Try it without going to sleep.** In the test room press **Change it**, then **Play sleep**. Your plugin hears both within two seconds, and Framey says whether it was quick enough.
+- When somebody sleeps is private. Framey writes it nowhere, and your plugin should have a reason if it does.
 
 ### Translations
 
@@ -299,9 +415,55 @@ You never learn where the folder lies. Your `backend.py` does, with `await fy.pi
 `api.fetch(url, {method, headers, body, timeout, max_bytes})` resolves to `{status, headers, text, b64, bytes, truncated, path}`.
 
 - Only `https` links to public addresses. Loopback, private, link-local and CGNAT addresses are refused. Redirects are followed for up to 5 hops and must stay on `https`. Developer mode also allows `http`.
-- `method` is GET, POST, PUT, DELETE or HEAD. The request body is at most 256 KiB. `body` is text; to send a file or bytes from a page, give `body_b64` (base64) instead, up to about 180 KiB. `max_bytes` defaults to and is capped at 512 KiB; `truncated` says when it was cut. `timeout` is 1 to 60 seconds (default 15).
+- `method` is GET, HEAD, POST, PUT, PATCH or DELETE. The request body is at most 256 KiB. `body` is text; to send a file or bytes from a page, give `body_b64` (base64) instead, up to about 180 KiB. `max_bytes` defaults to and is capped at 512 KiB; `truncated` says when it was cut. `timeout` is 1 to 60 seconds (default 15).
 - `text` is returned for text, JSON, XML and JavaScript responses, otherwise `b64`. `path` is always `null`: the page cannot write files. The `dest` option is backend only.
 - At most 2 downloads per plugin and 4 in total run at once. Errors reject with `code` set to values such as `scheme`, `blocked_address`, `timeout`, `network`, `too_large` or `busy`.
+
+### Large downloads
+
+These are new after 1.0.1: check for `api.download` first if your plugin should also run there.
+
+**A file.** Framey saves it straight to the disk, says how far it is, and goes on by itself after a break:
+
+```js
+const film = api.download("https://example.com/film.webm", {
+  to: "film.webm",
+  onprogress: now => (words.textContent = now.part === null ? "…" : Math.round(now.part * 100) + "%"),
+});
+stopButton.onclick = () => film.stop();
+try {
+  const { root, path } = await film;
+  video.src = await api.resource(root, path);
+} catch (error) {
+  if (error.code !== "cancelled") words.textContent = error.message; // "cancelled" is a press on Stop.
+}
+```
+
+- `to` is a plain file name in your data folder. A file of that name is replaced only when the new one is whole. Until then nothing half-finished has that name.
+- There is no fixed size limit. The headset always keeps 1 GB free. **For a file over 2 GB the person is asked first,** in Framey's window.
+- `onprogress` gets `{state, bytes, total, part}`, at most four times a second. `total` and `part` are `null` when the server does not say the size. `state` is `waiting` (for its turn, or for the connection to come back), `running`, `asking` or `done`.
+- After a break it goes on trying for about 10 minutes, at growing pauses of up to 30 seconds. If the file on the server has changed meanwhile, it begins anew: a file is never mixed from two versions.
+- While it loads, **the person sees it on your plugin's page in Framey**, "Downloading film.webm, 1.2 of 1.9 GB", and can stop it there. Your plugin then gets `cancelled`.
+- `sha256` is the fingerprint you expect. A file with another one never appears. **Give it when you know it:** some servers say neither the size nor where the file ends, and then nothing else can tell a whole file from one that broke off.
+- It goes on while Framey's window is closed, and ends when your plugin is turned off. **Ask for the same address and name again to join it,** for example when your page opens anew. After a restart of Framey the same call goes on where it stopped, if the server allows that.
+- `stop()` removes what has arrived. `stop(true)` keeps it, so that the same call goes on there later. Parts that nobody goes on with for a week are removed, a few minutes after Framey starts or when your plugin downloads again.
+- At most 2 of your downloads run at a time and 4 of all plugins. Up to 6 of yours may wait or run. They do not count towards the 64 MB for `fetch` with `dest`.
+- It rejects with `code` `no_space`, `fingerprint`, `said_no`, `no_window` (over 2 GB, and Framey's window is closed), `cancelled`, `http` (the server's answer was not a file), `compressed` (the server only sends it packed, and neither the name nor a `sha256` says that this is wanted), `busy`, `bad_dest`, `network` and the others of `api.fetch`.
+
+**An answer to read.** `api.stream(url, {method, headers, body, timeout, signal})` resolves to a [`Response`](https://developer.mozilla.org/docs/Web/API/Response) as soon as the answer begins:
+
+```js
+const games = await (await api.stream("https://example.com/all-games.json")).json();
+```
+
+- `text()`, `json()`, `blob()` and `arrayBuffer()` wait for all of it, and `body` gives it piece by piece. Up to 4 MB are fetched ahead, then the server waits for you. If you read nothing for 30 seconds, the rest does not come and reading on is an error.
+- `body` may be text, a file, bytes or a form of any size. `signal` takes an `AbortController`'s, to stop it.
+- One answer may have up to 128 MB, and text or JSON up to 32 MB, because it stands in the memory of Steam's page. The answer's `content-type` decides. A larger or endless one ends with the code `too_large`, and the message says which limit it was.
+- An answer that arrives compressed with gzip or deflate is unpacked for you. The limit counts what comes out.
+- `timeout` and `signal` count from the first moment, also while the server has not answered yet.
+- For what is larger, or what you want to keep, use `api.download`: it never fills the memory.
+
+The addresses and redirects that are allowed are the same as for `api.fetch`, `home://` included. There may be 16 headers, with 8 KB in all. If you give no `User-Agent`, Framey sends `Framey/` and its version, because some servers refuse a request without one.
 
 ### Devices at home
 
@@ -337,15 +499,29 @@ if (lamp) await api.fetch("home://lamp/api/on", {method: "POST"});
 
 ### Places in Steam
 
-`api.steam.open(place, {appId})` takes the person to a place in Steam. There are five, and an address of your own is not possible:
+`api.steam.open(place, options)` takes the person to a place in Steam. An address of your own is not possible, and no place does anything by itself: nothing starts, is bought, removed or switched off.
 
 | Place | Opens |
 |---|---|
 | `"game"`, with `{appId}` | The game's page in the library. The game must be in the library. |
-| `"store"`, with `{appId}` | The game's page in the Steam store. |
-| `"library"` | The library. |
+| `"properties"`, with `{appId}` | The game's own settings. With `page` one of their pages: `"general"`, `"compatibility"`, `"updates"`, `"localfiles"`, `"language"`, `"betas"`, `"controller"`, `"shortcut"`, `"dlc"`, `"workshop"`, `"feedback"`, `"privacy"`, `"gamerecording"`, `"customization"`, `"performance"`. |
+| `"achievements"`, with `{appId}` | The person's achievements in this game. |
+| `"controller"`, with `{appId}` | What the controllers do in this game. |
+| `"store"` | The front page of the Steam store. With `{appId}` the page of that game. |
+| `"search"`, with `{text}` | What the store finds for these words. |
+| `"library"` | The library. With `page` one of its tabs: `"allgames"`, `"installed"`, `"favorites"`, `"collections"`, `"greatonframe"`. |
+| `"collection"`, with `{id}` | One of the person's collections, by the `id` that Steam gives it. |
+| `"collections"` | All of them. |
 | `"downloads"` | Steam's downloads. |
-| `"settings"` | Steam's settings. |
+| `"settings"` | Steam's settings. With `page` one of their pages: `"system"`, `"internet"`, `"storage"`, `"bluetooth"`, `"display"`, `"power"`, `"audio"`, `"controller"`, `"keyboard"`, `"customization"`, `"accessibility"`, `"security"`, `"notifications"`, `"friends"`, `"downloads"`, `"cloud"`, `"ingame"`, `"compatibility"`, `"family"`, `"remoteplay"`, `"gamerecording"`, `"home"`, `"library"`, `"store"`, `"developer"`. Steam shows some of them only when they apply. |
+| `"screenshots"` | The person's screenshots and recordings. |
+| `"friends"` | Their friends, as a page of the Steam community. Steam has no chat window on the headset. |
+| `"invites"` | Invitations from friends. |
+| `"quick"` | The quick access card on Steam's bar. With `page` one of its pages: `"settings"`, `"performance"`, `"help"`, `"batteries"`. |
+| `"menu"` | Steam's menu at the left. |
+| `"power"` | Steam's menu for sleep, restart and shutting down. The person chooses there. |
+| `"plugin"` | Your own page in Framey's window. For a button that you have [inside Steam](#inside-steam). |
+| `"back"` | Back to where the person was before your plugin opened a place. |
 
 ```js
 box.append(
@@ -361,8 +537,9 @@ box.append(
 ```
 
 - It works only within 5 seconds after the person pressed something on your plugin, and one press opens one place. Otherwise it rejects with `not_pressed`. After `not_in_library` nothing was opened, so the same press still counts for the rest of the 5 seconds, as in the example. A click made by a script is not a press.
+- `"back"` works only while Steam is still at the place that your plugin opened last. If the person went on by themselves, it rejects with `moved_on` and Steam stays where it is.
 - It resolves to `{opened}`: `true` when Steam's page went there, `false` when Steam was asked but nothing changed, `null` when Steam did not say.
-- It rejects with `code` set to `bad_place`, `invalid_arguments`, `not_pressed`, `not_in_library`, `place_gone` (this version of Steam has no way in), `steam_unavailable`, `timeout`, `busy`, `rate_limited`, `not_allowed` or `unavailable` (a part of Framey is missing or does not answer). `message` is a sentence you can show. A plugin may open 4 places in 10 seconds.
+- It rejects with `code` set to `bad_place`, `invalid_arguments`, `not_pressed`, `not_in_library`, `moved_on`, `place_gone` (this version of Steam has no way in, or no such page), `steam_unavailable`, `timeout`, `busy`, `rate_limited`, `not_allowed` or `unavailable` (a part of Framey is missing or does not answer). `message` is a sentence you can show. A plugin may open 4 places in 10 seconds.
 - An update of Steam can take a place away. Keep your page useful without it.
 
 ### Steam facts
@@ -379,6 +556,32 @@ Each game is `{appId, steamDeckCategory, steamOsCategory, steamMachineCategory, 
 
 A reply is `{ok: true, available: true, source, data}`. A plugin may ask 10 times in 10 seconds. Failures reject with a `code` such as `rate_limited`, `target_unavailable` or `provider_timeout`. Be ready for them: this depends on Steam's own page, which can change.
 
+### Downloads and running games
+
+```js
+api.steam.downloads.on("done", ({ name }) => api.steam.notify({ title: name + " is ready" }));
+api.steam.games.on("started", ({ appId, name }) => api.call("profile", appId));
+const all = await api.steam.downloads.now();
+```
+
+| Call | What you get |
+|---|---|
+| `downloads.now()` | The list of Steam's downloads on this headset, each `{appId, name, state, part, bytes, total, speed, seconds, ended, error}`. |
+| `downloads.on("change", fn)` | The whole list, at once and each time something is different. |
+| `downloads.on("begun" \| "done" \| "failed", fn)` | The one download that it happened to, from now on. |
+| `games.now()` | The games that run, each `{appId, name}`. |
+| `games.on("change", fn)` | The whole list, at once and each time a game starts or ends. |
+| `games.on("started" \| "ended", fn)` | The one game. |
+
+- **`state`** is `loading`, `paused`, `waiting` (in Steam's queue), `later` (planned for a time, or not in the queue), `done` or `failed`. `part` goes from 0 to 1. `speed` is in bytes a second and `seconds` is what Steam thinks is left; only the download that loads has them. `error` is Steam's own short English text for your log.
+- **Each `on` gives back a function that ends it.** All of them end with your plugin. Without a listener nothing is asked of Steam.
+- **At most four pieces of news a second.** Under `change` something in between may be left out, never the last.
+- **It can only be read.** No plugin can start, pause or remove a download through Framey. `api.steam.open("downloads")` brings the person there.
+- **A page hears only while Framey's window is there.** A part [inside Steam](#inside-steam) hears it with the window closed. In `backend.py` it is not there; hand on what you need with `api.call`.
+- **Downloads of the person's other computers** are not in the list.
+- `now()` rejects with a `code`: `steam_unavailable` (Steam is starting, for example), `missing` or `changed` (this version of Steam has it no longer, or in another way), `timeout`, `busy` or `disposed`. A listener waits until Steam is there again, without a word. When Steam has changed it stays silent, so keep your page useful without it.
+- What somebody plays and loads is private. Framey writes it nowhere, and your plugin should have a reason if it does.
+
 ### Controls and trusted input
 
 `api.ui` builds controls that take focus and respond to Enter and Space; sliders and lists also respond to the arrow keys. Each returns an element you append to `box`. Their words are in Noto Sans, as in the rest of Framey's window; the list named Steam's own font first until 1.1, which the window does not have.
@@ -386,10 +589,12 @@ A reply is `{ok: true, available: true, source, data}`. A plugin may ask 10 time
 | Control | Options |
 |---|---|
 | `api.ui.button({label, onclick, disabled, primary, css})` | `primary` styles it as the main action. |
-| `api.ui.toggle({label, value, onchange, disabled})` | `onchange(boolean)`. |
-| `api.ui.slider({label, min, max, step, value, oninput, onchange, disabled, format})` | `format(value)` returns the shown text. |
+| `api.ui.toggle({label, value, onchange, disabled, note})` | `onchange(boolean)`. |
+| `api.ui.slider({label, min, max, step, value, oninput, onchange, disabled, format, note, marks, reset, exact})` | `format(value)` returns the shown text. The last three are explained [below](#what-a-slider-can-do-besides). |
 | `api.ui.list({items, selected, onselect, multi, empty})` | `items` are `{id, label, sub, disabled}`. |
 | `api.ui.group(...elements)`, `api.ui.focus(element)` | Row layout and focus helper. |
+
+The quickest way to see them all: in Framey, "Add-on dev? Check here", then "Every control". Each one stands there beside the few lines that make it, and "Copy" takes those lines with you.
 
 #### More controls
 
@@ -400,13 +605,34 @@ These are new after 1.0.1. Check for one before you use it if your plugin should
 | `api.ui.dropdown({label, items, value, placeholder, onchange, disabled})` | One line that opens a list over your page. `items` are plain words or `{id, label, sub, disabled}`. `onchange(id)`. | `value`, `items`, `disabled` |
 | `api.ui.text({label, value, placeholder, kind, lines, min, max, check, oninput, onchange, disabled})` | A field to type in. `kind` is `"text"`, `"number"` or `"password"`; `lines` above 1 makes room for longer text. `oninput(value)` runs while the person types, `onchange(value)` once when they press Enter or leave the field. `check(value)` returns what is wrong in words, or nothing: until it is right, `onchange` waits. `max` is the most letters, for a number the highest one. A `value` you set while the person is typing waits: what they type stays, and reaches you in `onchange`. Inside `oninput` you can change it at once. | `value`, `disabled` |
 | `api.ui.check({label, value, onchange, disabled})` | A check box, for agreeing to something or picking several. `onchange(boolean)`. For a setting that works at once, use `toggle`. | `value`, `disabled` |
-| `api.ui.order({label, items, value, onchange, disabled})` | A list the person can put in another order. `value` and `onchange(ids)` are the ids in their order. A saved order may be old: ids that are gone are left out, new items go to the end. | `value`, `items`, `disabled` |
+| `api.ui.order({label, items, value, onchange, disabled})` | A list the person can put in another order. `value` and `onchange(ids)` are the ids in their order. A saved order may be old: ids that are gone are left out, new items go to the end. `buttons` puts one or two small buttons of your own into each row, before its arrows: `[{label: "Remove", icon: "bin", onclick: id => …}]`. An item with `buttons` has those instead. Set `items` afterwards and the list stays open. | `value`, `items`, `disabled` |
 | `api.ui.color({label, value, items, onchange, disabled})` | A colour, written as `"#5585ff"`. The person picks one or mixes it. With your own `items`, only those are offered. `onchange(color)`. | `value`, `items`, `disabled` |
 | `api.ui.value({label, value})` | A label with a value beside it, to read. | `label`, `value` |
 | `api.ui.tabs({label, items, value, onchange})` | Parts of one page. `items` are `{id, label, render(box), disabled}`; only the open one is drawn, anew each time. `onchange(id)`. | `value`, `items` |
 | `api.ui.sections({label, items, value, onchange})` | A page with a list on its left and the open one's content beside it, for more parts than fit in tabs. Takes the same options as `tabs`, so you can change one word to try the other. In the small window the list is one line that opens. | `value`, `items` |
 | `api.ui.progress({label, value, max, note})` | How far something is. `max` is 100 unless you say otherwise. Without a `value` it shows that work is going on. | `label`, `value`, `max`, `note` |
 | `api.ui.spinner({label})` | Work that has no end to show. | `label` |
+| `api.ui.row({label, note, icon, end, onclick, disabled})` | A line of your page. `end` is what stands at its end: words, a control, or a list of them. With `onclick` the row itself can be pressed. `icon` is the name of one of Framey's drawings, for example `clock`, `folder`, `globe`, `link`, `store` or `wrench`, or an element of your own. | `label`, `note`, `icon`, `end`, `disabled` |
+| `api.ui.part({label, note, render, busy})` | A part of your page with a title. `render(box)` draws what is in it. If that goes wrong, only this part says so, with "Try again". `busy: true` shows beside the title that you are still working on it. | `label`, `note`, `busy`, `render` (draws it anew) |
+| `api.ui.picture({label, src, height})` | A picture that shows that it is loading, and says so in words when it does not come, with "Try again". `label` is what it shows, for people who hear the page. `src` is an address, a promise of one such as `api.resource("data", "sun.svg")`, or a function that gives either. `height` is 180 unless you say otherwise. | `label`, `src`, `height` |
+| `api.ui.pictures({label, items, value, height, onselect})` | A row of pictures to go through and pick from. `items` are `{id, label, src, disabled}`; only those on the screen are fetched. `onselect(id)`. | `value`, `items` |
+| `api.ui.scroll({label, height, text})` or `({label, height, render})` | An area of its own for much to read. The arrow keys move it, and lead out of it at its end. | `label`, `height`, `text` or `render` |
+| `api.ui.ticker({label})` | A name in one line. When it is too long, it moves while somebody points at it or at the control it stands on. It never moves by itself. | `label` |
+| `api.ui.hints({items})` | A line that says what the buttons do. `items` are `{button, key, label, onpress}`. `button` is `x`, `y`, `view` or `menu`, and `key` is the key that does the same. With `onpress` it can also be pressed on the page, so nobody needs to have that button. `a`, `b`, `lb` and `rb` belong to Framey: you can name them, not listen for them. | `items` |
+
+**Small things** that some of them take besides:
+
+| Option | Where | What it does |
+|---|---|---|
+| `icon` | `button`, `toggle`, `slider`, and each item of `tabs` and `sections` | A drawing in front of the name, as in `row`. |
+| `badge` | each item of `tabs` and `sections` | A small mark behind the name, such as `3`. It is read out too. |
+| `items` in an item | `dropdown` | A group: `{label: "Fancy", items: ["Curly", "Gothic"]}`. Its things stand in the same list, with the group's name under them. |
+| `render(box)` in an item | `pictures` | Draws the tile yourself, instead of `src`. |
+| `clear: true` | `text` | A cross beside the field that empties it. |
+| `alpha: true` | `color` | How much shows through can be chosen too. A mixed value then has eight digits, such as `"#5585ff80"`; one of the ready colours has six. |
+
+**A line that explains:** `toggle`, `slider`, `dropdown`, `text`, `check`, `color` and `order` take a `note`, which stands under them and is read out with them. You can set it later, too: `field.note = "Saved"`.
+
 
 ```js
 const size = api.ui.dropdown({
@@ -473,6 +699,43 @@ box.append(
 );
 ```
 
+```js
+box.append(
+  api.ui.part({
+    label: "Alarms",
+    render: async part => {
+      const alarms = await api.call("alarms");
+      part.append(
+        ...alarms.map(alarm =>
+          api.ui.row({
+            label: alarm.time,
+            note: alarm.days,
+            icon: "clock",
+            end: api.ui.button({ label: "Remove", onclick: () => api.call("remove", alarm.id) }),
+          }),
+        ),
+      );
+    },
+  }),
+);
+```
+
+#### What a slider can do besides
+
+```js
+api.ui.slider({
+  label: "Volume",
+  value: 30,
+  marks: [{ value: 0, label: "Quiet" }, 50, { value: 100, label: "Loud" }],
+  reset: 50,
+  exact: true,
+});
+```
+
+`marks` are places on the rail; a press on one goes there. `reset` is the usual value: an arrow on the slider goes back to it, and so does Backspace. With `exact: true` the person can press the number, or Enter, and type another. All three call `onchange` like any other change. Framey 1.0 leaves them out and shows the slider.
+
+#### Questions, menus and screens
+
 `api.ui.ask({title, text, yes, no, danger})` asks a question on top of your page and gives you a promise:
 
 ```js
@@ -512,11 +775,32 @@ box.append(
 );
 ```
 
-It is `null` when the person picks nothing: Back, Escape, a press beside it, leaving the page. Items take `id`, `label`, `sub`, `disabled` and `danger`, or are plain words. For a menu at a row, call it in the `onselect` of `api.ui.list`. A second press while a menu is open does nothing. There is no menu inside a menu: open a second `api.ui.menu` with what the first one gave you.
+It is `null` when the person picks nothing: Back, Escape, a press beside it, leaving the page. Items take `id`, `label`, `sub`, `disabled` and `danger`, or are plain words. For a menu at a row, call it in the `onselect` of `api.ui.list`. A second press while a menu is open does nothing. An item may have `items` of its own: it opens them, Back leads to where the person was, and you get the `id` that was picked in the end.
+
+`api.ui.screen({title, render})` puts a screen of your own on top of your page. `render(box, close)` draws what is on it, and you get a promise for what you give to `close`:
+
+```js
+async function add() {
+  const name = await api.ui.screen({
+    title: "New list",
+    render: (box, close) => {
+      const field = api.ui.text({ label: "Name", max: 40 });
+      box.append(field, api.ui.button({ label: "Add", primary: true, onclick: () => close(field.value) }));
+    },
+  });
+  if (name) await api.call("add", name);
+}
+```
+
+It is `null` when the person leaves it: Back, Escape, the X, leaving the page. The rules for questions hold here too: it opens only while your page is on the screen, your plugin's name stands above the title, and one that comes back again right after two noes closes your page.
 
 A choice made by the person calls `onchange`; a value you set does not. You can set the same values as often as you like, for example every second: an open list stays open. When a control is used wrongly, for example without `items`, it says so in its own place and in the console, and the rest of your page goes on.
 
 The panel is used with a laser pointer and a controller, so keep targets large (48 px or more). A plain range input gets the panel's large styling when it has the class `fy-r`. Whether the Steam controller moves focus into these controls was not verified on a headset.
+
+The arrow keys move between your controls by themselves, without anything from you. On your page Up and Down still change a number, a time, a slider or a choice, exactly as in Framey 1.0; Tab goes on from there. **Keys that your page uses are yours:** if your code reads which arrow was pressed, changes the page for it or moves the focus, Framey does nothing with that press, exactly as in Framey 1.0. `preventDefault()` is only needed where Framey cannot see it, for example when a listener was there before Framey's window opened and changes nothing on the page. Because reading is enough, a listener on the whole page keeps every arrow, even if it only waits for Escape; put such a listener on the control that it is for. In a web component, or any other text that can be written in, the arrows stay too. While a `<canvas>` or something with `role="application"` is in sight, Framey takes no key from your page and does not move between its controls.
+
+Escape is one step back, also from a field inside a frame (`<iframe>`) on your page. If Escape means something else there, call `preventDefault()`.
 
 Trusted input: `~/.config/framey/loader.json` may set `"trusted_input"` to `"off"`, `"auto"` or `"require"` (default `"auto"`). With `"auto"`, nothing is refused until the page has seen one real user input event (a click, key press or pointer press); after that, clicks and key presses that are not user input (synthetic events from a script) are ignored for `Framey.button`, `api.ui` buttons, toggles, sliders and lists, and notification action buttons, and counted as `untrusted_clicks` in diagnostics. `"require"` refuses them from the start. Whether controller input is a trusted event on the Steam Frame is unverified. The gate is not a security boundary: plugin code runs in the same page as the controls (see [Security model](#security-model)).
 
@@ -524,19 +808,29 @@ Trusted input: `~/.config/framey/loader.json` may set `"trusted_input"` to `"off
 
 `api.target(name)` returns `{css(key, text), js(key, code, teardown?), remove(key)}`. Items are added to the Steam page under your plugin's ownership and replaced when you call again with the same key. Keys match `[A-Za-z0-9_.-]{1,40}`. A plugin can hold at most 8 items, 64 KiB each and 256 KiB in total. `js` runs with `eval` in the page; `teardown` is evaluated when the item is removed or replaced.
 
-The targets `main` (Steam's main page) and `bar` (the bottom bar) are available to every plugin in the current code. Other target names come from the developer table `dev.targets` in `~/.config/framey/developer` and exist only in developer mode. Injected code has full access to Steam's page: install only plugins you trust.
+The targets `main` (Steam's main page) and `bar` (the bottom bar) are available to every plugin in the current code. Other target names come from the developer table `dev.targets` in `~/.config/framey/developer` and exist only in developer mode. For Steam's other windows see [Steam's other windows](#steams-other-windows). Injected code has full access to Steam's page: install only plugins you trust.
 
 ### Inside Steam
 
 > **Not switched on yet.** This version of Framey reads the field and never starts the file. What stands here was tried on a copy of Steam's pages, not in the headset, and may still change.
 
-A plugin can put something on the page of every game, and a tab into Steam's side menu. On the headset that menu is the small card that a button on Steam's bar opens. For this it has a file of its own, named in `plugin.json`: `"steam": "steam.js"`. [examples/inside-steam](../examples/inside-steam) is a whole plugin that does both.
+A plugin can put something on the page of every game and on Steam's home page, a tab into Steam's library, and a tab into Steam's side menu. On the headset that menu is the small card that a button on Steam's bar opens. For this it has a file of its own, named in `plugin.json`: `"steam": "steam.js"`. [examples/inside-steam](../examples/inside-steam) is a whole plugin that does all four.
 
 ```js
 Framey.register({
   start(steam, api) {
     steam.game((box, game) => {
       box.textContent = "You are looking at " + game.name;
+    });
+    steam.home(box => {
+      box.textContent = "Below your games";
+    });
+    steam.library({
+      id: "mine",
+      title: "My list",
+      draw(box) {
+        box.textContent = "A tab beside All games";
+      },
     });
     steam.tab({
       id: "main",
@@ -556,16 +850,68 @@ Framey.register({
 | Member | Use |
 |---|---|
 | `steam.game(draw)` | A place on the page of every game, below the button to play. `draw(box, {id, name})` fills it each time such a page opens. |
+| `steam.home(draw)` | A place on Steam's home page, below its first row of games. `draw(box)` fills it each time the page opens. |
+| `steam.library({id, title, draw})` | A tab in Steam's library, after Steam's own. `draw(box)` fills it each time the tab opens. |
 | `steam.tab({id, title, icon?, draw})` | A tab in the side menu, after Steam's own. `draw(box)` fills it. `icon` is up to three characters, or a function that draws into a small box. The same `id` again replaces the tab. |
-| `api.id`, `api.call`, `api.events.on`, `api.fetch`, `api.openURL`, `api.steam.notify` | As in [the api object](#the-api-object). Everything else is only in `main.js`. |
+| `api.steam.windows`, `api.steam.style`, `api.steam.run` | [Steam's other windows](#steams-other-windows). Only here, not in `main.js`. |
+| `api.id`, `api.call`, `api.events.on`, `api.fetch`, `api.stream`, `api.openURL`, `api.steam.notify`, `api.steam.open`, `api.steam.downloads`, `api.steam.games`, `api.headset` | As in [the api object](#the-api-object). `api.steam.open` counts a press in a box that you drew, also when the controller's OK button makes it. A question that you hang on Steam's page yourself, outside your boxes, counts only while its press is being handled, so open the place at once there. Everything else is only in `main.js`. |
 
 - **The person is asked first,** once, before the plugin is turned on. Until the yes nothing of it runs, `main.js` and `backend.py` neither. A new version goes on by itself, unless it asks for more of Steam than before.
-- `steam.game` and `steam.tab` give back a function that takes it away again. `draw` may give back a function too: it runs before Steam takes your box away.
-- `box` is an ordinary element. Use its own document for new elements, `box.ownerDocument.createElement(...)`, because a tab stands in another window than your file.
+- Each of them gives back a function that takes it away again. `draw` may give back a function too: it runs before Steam takes your box away.
+- `box` is an ordinary element. Use its own document for new elements, `box.ownerDocument.createElement(...)`, because a tab stands in another window than your file. Take out only what you put in yourself: when an element that Steam or React made is removed by hand, as with `element.remove()`, Steam shows an error in the place of its page as soon as that page closes. This holds for Decky plugins too.
 - What you draw belongs to you, and goes with your plugin: when it is turned off, breaks, freezes Steam, or Framey ends. If `draw` fails, its box vanishes and Steam goes on. After three failures within five minutes Framey takes all your changes in Steam away until the plugin is turned on again.
+- When something of yours fails to end as a page closes (for example the function that an effect gives back), three times, your plugin stays on, and its page in Framey says: "Part of it did not end. If Steam acts oddly, turn the plugin off and on." Tidy up first, and only then do what may fail.
 - If Framey cannot find the place, because Steam has changed, nothing is drawn, and the rest of your plugin works.
+- A page that is open already shows your place when it is opened next. The plugin's page in Framey says which of Steam's pages it changes.
 - `main.js` and `steam.js` do not see each other. They meet in the backend: both can call it, and both hear its [events](#events), while they are open.
+- Never keep Steam's page busy without a pause. A `MutationObserver` that changes what it watches is called again before Steam gets its turn: check first whether there is anything to change. After 100 rounds in one turn Framey calls yours only ten times a second, with all changes since, until it comes to rest.
+- If your plugin freezes Steam, Framey ends it after a few seconds and turns it off. Its log then names the functions that ran, with their lines: look for "froze Steam and was ended in".
 - `steam.js` is one plain script of at most 256 KB. It has a window of its own, and stays while Framey's window is closed.
+
+#### Steam's other windows
+
+Steam on the headset is about a dozen windows. From `steam.js` you can style each of them, and run code in it:
+
+```js
+Framey.register({
+  async start(steam, api) {
+    await api.steam.style("bar", "img { border-radius: 8px }");
+    await api.steam.run("bar", () => {
+      const hello = document.createElement("b");
+      hello.dataset.hello = "";
+      hello.textContent = "Hello";
+      document.body.append(hello);
+      return () => hello.remove(); // the way back
+    });
+  },
+});
+```
+
+| Member | Use |
+|---|---|
+| `api.steam.windows()` | A list of `{name, open}`. |
+| `api.steam.style(name, css)` | A style in every window of that name. |
+| `api.steam.run(name, code, ...given)` | Runs a function, or a text, in every window of that name. A function gets what you give after it, as JSON. It sees nothing else of your file, because it runs over there. The answer has the `value` that the first window gave, also that of a promise. |
+
+The names:
+
+| Name | Window |
+|---|---|
+| `main` | Steam's large window: home, library, settings |
+| `bar` | The bar below it |
+| `side-menu` | The card that a button on the bar opens, with your tab from `steam.tab` |
+| `main-menu` | Steam's own menu |
+| `menu` | The small menus that open at a button or a game |
+| `keyboard`, `notifications`, `volume`, `controllers`, `tooltip`, `footer` | What they say |
+| `game` | Steam over a running game |
+| `shared` | The hidden page in which Steam's code runs |
+
+- **Each call answers, and none throws:** `{ok, open, value?, code?, error?, remove()}`. A window that is closed now is no mistake: `ok` is true and `open` is false, and your style or code comes when Steam opens it. The same if Steam closes it while your code still runs. A window that Steam does not have gives `code: "no_window"`.
+- **Styles** come with the yes for your place in Steam. **Code** needs a question of its own, because it can reach everything in Steam, the login too. The first `run` puts that question on your plugin's card and answers `code: "asked"`. After the yes your plugin starts anew. After a no the answer is `"not_allowed"`, and the rest of your plugin works.
+- **All of it goes with your plugin.** Framey takes styles out by itself. What code did, only you can undo: if it gives back a function, that is its way back. Framey calls it when your plugin goes or the person takes the yes back, and runs the code again whenever Steam opens that window anew. Steam may not have drawn anything in it by then, so do not count on finding a part of Steam's at once: a mistake there counts like one in `draw`. Only after a freeze the way back is not called.
+- `remove()` takes one of them back earlier.
+- Code may take 30 seconds. Its answer may have 256 KB, and so may its text on the way to the window, where it is packed: up to 150 KB is safe for ordinary code.
+- Pages from the web, such as the Store, are not among the windows.
 
 ### Cleanup
 
@@ -613,10 +959,48 @@ Optional functions in `backend.py`. A hook receives its argument only if it decl
 |---|---|---|
 | `startup(ctx)` | When the worker starts (first call, or first use after an idle stop or reload). | `startup_timeout` (default 10 s) |
 | `migrate(ctx)` | Before `startup`, when the installed `version` or `data_version` differs from the last version that started successfully (not on the first start). The settings file is copied to `settings.json.premigrate` first and restored if the migration fails. | `startup_timeout` |
+| `headset_sleeps()`, `headset_wakes(slept)`, `headset_power(now)`, `headset_network(online)` | While your backend runs, see [Sleep, power and network](#sleep-power-and-network). | 0.8 s before sleep, else 10 s |
 | `unload(reason)` | Before the worker stops. `reason` is `reload`, `disable`, `update`, `idle`, `lru` (evicted for another worker), `shutdown` (loader stopping) or `uninstall`. | 3 s, or 1.5 s when Framey itself stops |
 | `uninstall(ctx)` | When the plugin is removed. `ctx.purge` is true for "Remove and delete data". | 10 s |
 
 `ctx` has `plugin`, `runtime`, `dirs`, `settings`, `log`, `from_version`, `to_version`, `data_from`, `data_to`, `purge` and `reason`. Stop the threads, sockets and subprocesses you started inside `unload`. When the worker exits, the loader also kills its process group on Linux, so child processes in that group are killed too.
+
+### Work from the start of the headset
+
+A backend normally starts with its first call. If yours has something to do before anybody opens its page, ask for that in `plugin.json`:
+
+```json
+"backend": {"start_with_framey": true}
+```
+
+```python
+import asyncio
+
+import framey_api as fy
+
+work = None
+
+
+async def look_after_things():
+    while True:
+        fy.settings.set("looked", fy.settings.get("looked", 0) + 1)
+        await asyncio.sleep(600)
+
+
+async def startup(ctx):
+    global work
+    work = asyncio.create_task(look_after_things())
+
+
+def call(method, arg):
+    return {"looked": fy.settings.get("looked", 0)}
+```
+
+- Framey starts it once Steam is up, one plugin after another, and only into memory that is free. It does not stop for being unused. If it had to rest for another plugin or found no room, it starts as soon as there is some.
+- If it fails or ends by itself, Framey tries again after 10 seconds, 1 minute and 5 minutes. Then the plugin's page says so, and it starts at its next call.
+- The plugin's page in Framey has a switch, **Works in the background**. Whoever turns it off can still use your plugin: it then starts with a call and stops after `idle` seconds, as without this line.
+- So wait between two looks, as here, and keep nothing only in memory. An older Framey ignores the line.
+- Decky plugins need no such line. Plugins made for Framey 1.0 start as they always did.
 
 ### framey_api
 
@@ -631,10 +1015,13 @@ Optional functions in `backend.py`. A hook receives its argument only if it decl
 | `fy.log.debug/info/warning/error(msg, *args)` | Writes `plugin.log` in `dirs.logs` (256 KiB, 3 files kept, 2048 characters per line, 20 lines per second; excess lines are counted and dropped). Warnings and errors are also echoed to stderr. |
 | `fy.events.emit(name, payload)` | Sends an event to the page (see [Events](#events)). Returns `False` when dropped. |
 | `await fy.fetch(url, method=, headers=, body=, timeout=, max_bytes=, dest=)` | Same rules as the page, plus `dest="data:<name>"` or `dest="runtime:<name>"` to save the body to a file (up to 20 MB per file, 64 MB per destination folder). Raises `FrameyApiError(code, message)`. |
+| `await fy.download(url, "film.webm", method=, headers=, body=, sha256=, on_progress=)` | Saves a file of any size in `dirs.data` and returns its path, see [Large downloads](#large-downloads). `on_progress` gets `{"state", "bytes", "total"}`. When your call is cancelled, for example because its time ran out, what has arrived stays, and the next `fy.download` goes on there. |
+| `fy.progress(part, text)`, `fy.Stopped` | How far a function is that the page runs, see [Long work](#long-work). Returns `False` outside of one. Works in threads that `asyncio.to_thread` starts, too. |
 | `await fy.resource_url(root, path, ttl=)`, `await fy.resource_revoke(url)` | URLs for files under `data`, `config` or `runtime`. |
 | `await fy.picked()` | What the person picked for this plugin: `[{root, path, name, write, here, files?}]`. `path` is the real one, for `open()`. |
 | `await fy.list_dir(root, path="", hidden=, dirs_only=, exts=)` | Lists a folder under `data`, `config`, `media` (`/run/media/<user>`) or a `file_roots` folder. The reply's top-level `roots` is a list of `{id, label}` and does not show `media`; `media` can still be listed by name. |
-| `await fy.steam_notify(title, body="")` | A message shown by Steam, also while Framey is closed, see [Messages in Steam](#messages-in-steam). Raises `FrameyApiError(code, message)`. |
+| `await fy.steam_notify(title, body="", picture=, press=, sound=, popup=, duration=)` | A message shown by Steam, also while Framey is closed, see [Messages in Steam](#messages-in-steam). Raises `FrameyApiError(code, message)`. |
+| `await fy.headset_state()` | How the headset is now, see [Sleep, power and network](#sleep-power-and-network). |
 | `fy.companion(name)` | Path of an installed companion, see [Companions](#companions). |
 | `fy.migrate.keys(mapping)`, `.move(src, dst, overwrite=)`, `.copy_once(src, dst, marker)`, `.snapshot()` | Idempotent helpers for migrations. `keys` renames settings keys that do not exist yet. |
 | `fy.FrameyApiError` | Exception with `.code` and `.message`. |
@@ -647,13 +1034,15 @@ Each plugin with a `backend.py` runs in its own worker process. Limits, with def
 
 | Limit | Value |
 |---|---|
-| Worker start | On the first call. Stopped after `backend.idle` seconds without calls (default 120, 10 to 3600), unless `keepalive` is true. |
+| Worker start | On the first call, or by itself with [`start_with_framey`](#work-from-the-start-of-the-headset). Stopped after `backend.idle` seconds without calls (default 120, 10 to 3600), unless `keepalive` or `start_with_framey` is true. |
+| Start on waking | `backend.start_on_wake`: true starts it when the headset wakes, if there is room, see [Sleep, power and network](#sleep-power-and-network). |
 | Call timeout | `backend.timeout`: 10 s by default, 1 to 60 s. |
 | Startup timeout | `backend.startup_timeout`: 10 s, 1 to 60 s. |
 | Concurrency | `backend.concurrency`: 1 call at a time by default, 1 to 8. Further calls wait in a queue of 16; then `busy`. |
 | Memory | `backend.memory_mb`: 32 by default, clamped to 16 to 64. It is the most your worker may grow by after it has started. While others run you may get less, see [Sharing memory](#sharing-memory). If the limit cannot be applied, the worker runs without it: `limits_applied` is false in the loader's status and Diagnostics shows `limits_warning`. |
-| Workers at once | At most 3. **Settings > Advanced > Memory** can lower it. |
+| Workers at once | As many as fit in memory: about eight small ones that are in use, and more when most of them are quiet. **Settings > Advanced > Memory** has a switch for one plugin at a time. |
 | Threads | Each gets a 1 MB stack, not the usual 8 MB. |
+| Long work | `api.run`: 32 at once and 96 waiting, without a time limit, see [Long work](#long-work). |
 | Host calls | At most 4 outstanding per worker (fetch, resource, files). |
 | Protocol lines | 1 MiB per line. Arguments and results at most 768 KiB. |
 | Stderr | Captured to `worker.err` in `dirs.logs`; rotated to `worker.err.1` after 64 KiB. |
@@ -725,9 +1114,9 @@ While you make the plugin, start your service by hand on your own headset. Every
 
 Framey and all backends together should stay under 120 MB, because the system slows down and then ends Framey as a whole when it uses too much. So the backends share what is free. Programs you start have no limit of their own. Framey, all backends and all programs together may use 150 MB; Linux moves what nobody used for longest to swap, so a large program is slow rather than stopped. If swap is full too, Linux ends a program first, then a backend, and Framey last. So keep programs few and small.
 
-- **A new backend needs room.** Framey stops an idle one (reason `lru`), the one unused for longest first. It keeps a backend that has run for less than 30 seconds. Those with `keepalive` come after ordinary ones, and those with threads or jobs of their own come last. One that answers a call or has a program running is never stopped for another plugin. If there is still no room, the call waits up to 5 seconds. Then Framey may also stop a backend that has only just started, if it has no job of its own. If that does not help either, the call fails with a message that says who is busy.
+- **A new backend needs room.** Before anybody has to stop, backends that nobody has called for ten seconds give memory they do not use back to Linux; they go on running, and their next answer takes about 0.01 seconds longer. If that is not enough, Framey stops an idle one (reason `lru`): **the one unused for longest first, those with work of their own after the others, one called in the last minute after these, and the one whose page is open last of all.** One that started by itself and was never used makes room before all of them. Framey keeps a backend that has run for less than 30 seconds. One with `keepalive`, one that answers a call and one that has a program running are never stopped for the memory of another plugin. So use `keepalive` only for work that has to go on: each one leaves less room for the others. If there is still no room, the call waits up to 5 seconds. Then Framey may also stop a backend that has only just started, if it has no job of its own. If that does not help either, the call fails with a message that says who is busy.
 - **Your backend runs out of memory.** The call fails with "This plugin ran out of memory. Framey is making more room for it: try again." Framey then starts your backend again with more room once nothing is running, so what it held only in memory is lost. While a program of yours runs, it gets the room without a new start. This happens at most 5 times in 5 minutes, and does not count as a crash. If there is no more room to give, the message is "This plugin needs more memory than the N MB it may use."
-- **So save what matters** with `fy.settings` or in your data folder, and be ready to be started again at any time. `keepalive` stops the idle timer. It does not promise that your backend is never stopped.
+- **So save what matters** with `fy.settings` or in your data folder, and be ready to be started again at any time. `keepalive` keeps it running while others need room, once it has been used. It still ends when the person turns it off or updates it, when it runs out of memory, or when only one plugin at a time may run.
 
 Protocol, for tool authors only: the loader and the worker exchange one JSON object per line on stdin and stdout. The loader sends `startup`, `migrate`, `call`, `uninstall`, `unload`, `ping`, `cancel` and `host_reply` with an integer `id`; the worker answers with `{"re": id, "ok": true, "result": ...}` or `{"re": id, "ok": false, "error": {...}}`, and sends `emit` and `host` messages of its own.
 
@@ -796,6 +1185,11 @@ Declare it in the `plugin.json` of your repository (at the source path, not the 
 - **Reload.** A plugin's **Reload** (or **Restart** on its **More** page, or **Reload modules** for all of them) disposes the page, stops the backend (reason `reload`) and evaluates `main.js` again. The backend starts again on its next call.
 - **Hide and freeze.** Hide removes the shortcut only; the plugin keeps running. Freeze blocks updates until it is unfrozen.
 - **Update.** Described above. The new files are loaded only after the swap.
+- **Settings and versions.** When another version of your plugin goes in, the settings folder stays as it is and the new version starts with it. If it does not start, the whole folder is put back, not only `settings.json`. So an update may convert the settings, and nobody loses them:
+  - Each version from before keeps a copy of the settings as they were. **Go back** brings them back when the two versions have a different `data_version`, or when the older one does not start with the newer settings. So raise `data_version` when the older version could not read what the new one writes.
+  - What is replaced or left behind gets a folder of its own beside the settings, `~/.config/framey/plugins/<id>.settings-<version>/`. For each plugin the ten newest stay, and the one that waits to come back. Your plugin need not do anything for this, and should leave these folders alone.
+  - An ordinary update from the plugin's own source makes no such folder. A file, a version picked on the page, and **Go back** do, whatever the numbers say.
+  - Only the config folder is kept this way. Data, runtime files and logs stay as the version before left them.
 - **Rollback.** Whenever a kept `.old-<id>` copy exists (after an update, repair, version install, downgrade or partial protected update), **Restore previous version** swaps it back. **Keep this version** deletes it.
 - **Uninstall (Remove).** Runs `uninstall(ctx)`, then deletes the folder (or removes the link, never its target). **Remove and delete data** also deletes the four standard folders (config, data, runtime, logs). Plain removal keeps them.
 - **Standard folders.** Created on first use with mode 0700, never inside `plugins/`: config `~/.config/framey/plugins/<id>/`, data `~/.local/share/framey/<id>/`, runtime `<runtime root>/framey/<id>/`, logs `~/.local/state/framey/<id>/`. The runtime root is `$XDG_RUNTIME_DIR` when it is set, otherwise `/run/user/<uid>` if that is a real directory owned by your user with mode 0700. If neither applies, the production supervisor refuses backend startup before launching a worker. There is no `/tmp` fallback. The SDK's lazy missing-runtime-path behavior in isolated tests does not bypass this production requirement.
@@ -816,12 +1210,13 @@ Framey is failure containment, not a security sandbox. Treat any installed plugi
 Developer mode is switched on in **Settings > Advanced > Developer mode**, or by the file `~/.config/framey/developer` (a JSON object, may be `{}`). A file that cannot be parsed, or is over 4 KB, still switches developer mode on, and its `targets` are then ignored. It adds the **Developer** page, which opens from **Developer tools** right under the switch, and enables:
 
 - **Hot reload** (per plugin, Developer page): reloads a plugin when its files change, watching with inotify where available and polling otherwise. Each switch turns itself off after an hour without changes; at most 8 plugins at a time. Files named `.stage-*`, `.old-*`, `.git`, `__pycache__`, `*.swp` and `*~` are ignored.
+- **Inspect from a computer** (Developer page): shows Steam's and Framey's pages in the inspector of Chrome or Edge on another computer, without a command. Turn the switch on and type the address that appears, such as `192.168.1.23:7070/abcd-efgh`, into the browser. It lists the pages by name: *Framey* is the window with your plugin's page in it, *Steam's shared page* is where most Decky plugins run. Press one, and its inspector opens. Whoever has the address can see and control what Steam shows, so use it only at home and only while you need it: nothing between the headset and the computer is encrypted. Only computers in the same home network get in, and only with the last part of the address, which is new each time. It ends after an hour, with the switch, with developer mode, when Framey ends, and when the headset joins another network. The page says whether a computer is connected. The way over SSH is behind **With SSH instead**.
 - **Inside Steam** (Developer page): three tools that show how Steam's pages are built. All go off when Framey or Steam starts again and when developer mode is turned off. Framey sends nothing of this to Steam for anybody who is not in developer mode.
   - *Valve's own menus* shows the parts of Steam that only Valve's staff see. They are unfinished and can go wrong. Some of them show only when Steam's own developer mode is on too. Your account is not changed; only Steam and SteamVR on this headset are told otherwise. What you change inside these menus stays changed when the switch goes off.
-  - *React in the console* adds `FrameyReact` to Steam's main window, for the inspector that you open with **Steam debug addresses**. `FrameyReact.of($0)` lists the React parts around the element you chose, the nearest first, each with its `name`, `props`, `state` and `element`. A selector works too: `FrameyReact.of(".some-class")`. `FrameyReact.find("text")` lists the parts with those words in their name or in a text they were given, in all of Steam's windows. It lists at most 100. Nothing in Steam is changed, and Steam does not have to start again.
+  - *React in the console* adds `FrameyReact` to Steam's main window, for the inspector that you open with **Inspect from a computer**. `FrameyReact.of($0)` lists the React parts around the element you chose, the nearest first, each with its `name`, `props`, `state` and `element`. A selector works too: `FrameyReact.of(".some-class")`. `FrameyReact.find("text")` lists the parts with those words in their name or in a text they were given, in all of Steam's windows. It lists at most 100. Nothing in Steam is changed, and Steam does not have to start again.
   - *React's own tools* shows the tree of React's parts in a window on your computer. The computer needs [Node.js](https://nodejs.org). There, run `npx react-devtools` and leave it open. In a second terminal run `ssh -L 8080:127.0.0.1:8080 -R 8097:127.0.0.1:8097 steamos@<headset>`, which also brings the inspector to `http://127.0.0.1:8080`. Close your game, then press **React's own tools**. Steam's windows close and open again. What your computer sends runs inside Steam with all its rights. Press it again to end it; Steam does not have to start again for that.
 - **Try a build** (Developer page): installs one change to Framey that is still being looked at, by the number or link of its pull request. Nobody has accepted such a build, and it runs as Framey itself, so go on only if you know and trust who made it. Framey shows the exact commit, checks the download like any update and keeps the version you had before you tried anything, also when you try a second build: **Settings > Updates > Versions and notes > Roll back**. If Framey does not open afterwards, press **Install / Update** in the Framey App on your computer. While you try a build, **Settings > Updates** says its number. **Check for updates** offers the finished version again. If that one has a lower number than the build, Framey asks first, and the daily check does not mention it.
-- **Debug targets** (Developer page): lists the pages of Steam's Chromium debugger on port 8080. The page reports whether the port listens beyond loopback.
+- **Steam debug addresses** (Developer page, **Inspect from a computer** > **With SSH instead**): lists the pages of Steam's Chromium debugger on port 8080. The page reports whether the port listens beyond loopback.
 - **Diagnostics** (Developer page): a JSON snapshot with the loader version, worker states, per-plugin counters and recent loader log lines. Recognized private paths and sensitive values are hidden; review the excerpt before sharing it. Plugin code cannot call it directly.
 - **Plain `http` links** are allowed in `api.fetch` and in backend `fetch`.
 - The developer table `dev.targets` (extra injection targets).

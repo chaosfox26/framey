@@ -21,6 +21,8 @@ class Record:
         self.checks = set()  # waiters that are only Framey's own check
         self.told = 0  # jobs no call waits for, as the worker reports
         self.program = None  # (number, name, when it began) of a program it runs, as last looked up
+        self.work = {}  # by number: functions that the page runs, see fy_backend_run
+        self.heard = 0  # when one of them last gave a sign, by the clock that only goes forward
         self.open = 0  # jobs that run on after their call has answered, as the worker reports
         self.errors = self.short = None  # its error output; what was said when memory ran out
         self.grown = collections.deque()  # when it was given more memory lately
@@ -38,12 +40,30 @@ class Record:
         self.last_error = self.last_used = self.limits_applied = self.limits_reason = self.why = (
             None
         )
+        self.split = False  # its process shares memory with others, see fy_backend_split
+        self.brings = 0  # MB that have to start with it, beside its own
         self.unasked = False  # Framey started it by itself, and nobody has called it since
+        self.hears = ()  # its functions for news of the headset, while it runs
+        self.unsaid = 0  # more than 0: nothing about it goes into the log, see Supervisor.unsaid
+        self.look_again = (
+            False  # the person changed its work in the background while it was starting
+        )
+        self.called = None  # when a page last called it, by the clock that only goes forward
+        self.shown = False  # its page is open, as last asked
+        self.packed = 0  # when it last packed what it did not use, see fy_backend_pack
         self.note = None  # why Framey itself rested this backend, in words
 
     @property
     def jobs(self):
-        return self.told + (self.program is not None)  # what no call waits for: it rests last
+        return (
+            self.told + len(self.work) + (self.program is not None)
+        )  # what no call waits for: it rests last
+
+    @property
+    def stays(self):
+        """Its maker asked with `keepalive` that it stays while others need room. For Decky plugins Framey itself says that,
+        for each of them, so they rest like others: otherwise the first few would keep all later ones out."""
+        return self.lim["keepalive"] and not self.unasked and "decky_compat" not in self.meta
 
     def status(self, rss_kb):
         """What the window and the diagnosis show of it."""

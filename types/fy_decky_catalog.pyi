@@ -32,6 +32,7 @@ class _Programs(TypedDict):
     why: str
     needs: List[Dict[str, Any]]
     left: List[str]
+    translated: List[str]
     words: List[str]
 
 class _ArchiveAssessment(TypedDict):

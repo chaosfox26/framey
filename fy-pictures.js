@@ -10,7 +10,7 @@
 	const RING = Object.freeze(["#4f79ea", "#7565dd", "#9b52cc", "#bb41b0"]);
 	const FILE = /^[^\\]{1,300}\.(?:png|jpe?g|webp)$/i;
 	/* What the service gives: the picture itself, or a short-lived link to the service on this headset. */
-	const GIVEN = /^(?:data:image\/(?:png|jpeg|webp)[;,]|http:\/\/127\.0\.0\.1:\d+\/m\/)/;
+	const GIVEN = /^(?:data:image\/(?:png|jpeg|webp|svg\+xml)[;,]|http:\/\/127\.0\.0\.1:\d+\/m\/)/;
 	const KEPT = 80,
 		SQUARE = [152, 152],
 		WIDE = [244, 152],

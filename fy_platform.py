@@ -23,6 +23,7 @@ SHARED_TITLES = (
     "SP",
 )
 OVERLAY_KEY = "vrOverlayKey"  # Steam puts it, with the window's name, in a window's address.
+STEAM_OVERLAYS = "valve.steam.gamepadui."  # How the names of all of Steam's windows begin.
 MAIN_OVERLAY = "valve.steam.gamepadui.main"
 BAR_OVERLAY = "valve.steam.gamepadui.bar"
 BAR_PICTURE = "avatar"  # Class of the picture in that bar; bar.js puts Framey's button beside it.
@@ -56,6 +57,10 @@ PAGE_NAMES = {
     "APP_STORE": "appStore",
     "APP_LIST": "allApps",
     "APP_LOOKUP": "GetAppOverviewByAppID",
+    "DOWNLOADS_STORE": "downloadsStore",
+    "DOWNLOADS": "m_DownloadItems",
+    "DOWNLOADS_NOW": "m_DownloadOverview",
+    "RUNNING": "RunningApps",
     "ADDRESSES": "URL",
     "RUN_ADDRESS": "ExecuteSteamURL",
     "WINDOWS_ROOT": "SteamUIStore",
@@ -64,30 +69,171 @@ PAGE_NAMES = {
     "FLAT_WINDOW": "GamepadUIMainWindowInstance",
     "WINDOW_PAGES": "m_history",
     "PAGE_ADDRESS": "state?.url",  # The web page that is on show there.
+    "GO_TO": "Navigate",
+    "GO_BACK": "NavigateBack",
+    "COLLECTIONS": "collectionStore",
+    "COLLECTION_LOOKUP": "GetCollection",
+    "MAIN_BROWSER": "BrowserWindow",
+    "POWER_MENU": "OpenPowerMenu",
+    "MENUS": "MenuStore",
+    "LEFT_MENU": "OpenMainMenu",
+    "CARD_PAGE": "OpenQuickAccessMenu",  # On the headset it only chooses the page of that card.
+    "BAR_WINDOW": "VRDashboardBarWindow",
+    "BAR_CARDS": "VRDashboardBarPopups",
+    "CARD_HANDLE": "refBarPopupHandle",
+    "CARD_CONTENT": "popupContents",
+    "CARD_SIGN": "showHeaderAndFooter",  # Only what the quick access card shows is given this.
+    "CARD_OPEN": "openPopup",
+    "CARD_CLOSE": "closePopup",
+    "CARD_FOCUS": "focusPopup",
+    "CARD_IS_OPEN": "BPopupOpen",
+    "DRAWN": "__reactFiber$",  # How React marks what it has drawn, and then some letters.
     "MESSAGE_STORE": "NotificationStore",
     "SHOW_MESSAGE": "ProcessNotification",
+    "MESSAGE_LIST": "GetNotificationsInTray",
+    "TAKE_FROM_LIST": "RemoveGroupFromTray",  # Each of Framey's messages is a group of its own.
+    "MESSAGE_KINDS": "GetNotificationTargets",
+    "INTO_LIST": "fnTray",  # Steam calls it with a new message and its list, before it asks whether to show it.
+    "MESSAGE_SEEN": "rtMenuFirstViewed",  # Steam sets it on a message once somebody has looked at the list.
     "ERROR_BOX": "ErrorBoundary",
     "SETTINGS_STORE": "settingsStore",
     "VALVE_FLAG": "bIsValveEmail",
 }
 # Steam's numbers for a general message: in its own list of kinds, and in the one its servers use.
 MESSAGE_KIND, MESSAGE_TYPE = 31, 10
+# What Steam looks at when somebody presses a message, and what names the sound of a kind. Too ordinary as words to be
+# among the names above.
+MESSAGE_PRESSED, MESSAGE_SOUND = "read", "sound"
 
 
 class Place(typing.NamedTuple):
-    address: str  # What Steam is asked to open. {app} is the number of a game.
-    path: str  # How the address of Steam's own page looks once it is there.
-    app: bool = False
+    # How Steam is asked for it: one of its own links, a page of its window ("/..."), or the name of a WAY.
+    # {app}, {id} and {text} are what the plugin gave.
+    address: str
+    path: str = ""  # How the address of Steam's own page looks once it is there.
+    app: bool = False  # Needs the number of a game.
+    sign: str = ""  # What stands in Steam's files for as long as there is such a place.
+    front: str = ""  # What opens without a game, where that is a place too.
+    pages: typing.Mapping = {}  # Its pages by name: (address, path), or a number for the quick access card.
+    gives: str = ""  # What it takes besides a game: "id" or "text".
 
 
-# The only places in Steam a plugin can send the person to.
+def _by_link(*names, **others):
+    """Pages of Steam's settings. `others`: where Steam's link has another name, or none and only a page."""
+    links = {name: "steam://open/settings/" + name for name in names} | others
+    return {name: (link, r"^/settings/%s(/|$)" % name) for name, link in links.items()}
+
+
+def _by_path(root, *names):
+    """Pages below one of Steam's own, by the names that Steam gives them, in small letters for us."""
+    looks = "^" + re.escape(root).replace(r"\{app\}", "{app}")
+    return {name.lower(): (root + name, looks + name + "(/|$)") for name in names}
+
+
+STEAM_WEB = r"^/steamweb(/|$)"
+STORE_SEARCH = "https://store.steampowered.com/search/?term={text}"
+PROPERTY_PAGES = (
+    "general compatibility updates localfiles language betas controller shortcut dlc workshop "
+    "feedback privacy gamerecording customization performance"
+).split()
+# The only places in Steam a plugin can send the person to. Opening is all that any of them does.
 PLACES = {
-    "game": Place("steam://open/library/details/{app}", r"^/library/app/{app}(/|$)", True),
-    "store": Place("steam://store/{app}", r"^/steamweb(/|$)", True),
-    "library": Place("steam://open/library", r"^/library(/home|/tab/[^/]*)?/?$"),
-    "downloads": Place("steam://open/downloads", r"^/library/downloads(/|$)"),
-    "settings": Place("steam://open/settings", r"^/settings(/|$)"),
+    "game": Place(
+        "steam://open/library/details/{app}",
+        r"^/library/app/{app}(/|$)",
+        True,
+        "open/library/details",
+    ),
+    "store": Place(
+        "steam://store/{app}", STEAM_WEB, sign="open/storefront", front="steam://open/storefront"
+    ),
+    "library": Place(
+        "steam://open/library",
+        r"^/library(/home|/tab/[^/]*)?/?$",
+        pages=_by_path(
+            "/library/tab/", "AllGames", "Installed", "Favorites", "GreatOnFrame", "Collections"
+        ),
+    ),
+    "downloads": Place(
+        "steam://open/downloads", r"^/library/downloads(/|$)", sign="open/downloads"
+    ),
+    "settings": Place(
+        "steam://open/settings",
+        r"^/settings(/|$)",
+        sign="open/settings",
+        pages=_by_link(
+            *"system storage bluetooth display power audio controller keyboard customization".split(),
+            *"accessibility security notifications friends downloads cloud ingame".split(),
+            *"compatibility family gamerecording home library store developer".split(),
+            internet="steam://open/settings/network",
+            remoteplay="/settings/remoteplay",
+        ),
+    ),
+    "properties": Place(
+        "/app/{app}/properties",
+        r"^/app/{app}/properties(/|$)",
+        True,
+        "/properties",
+        pages=_by_path("/app/{app}/properties/", *PROPERTY_PAGES),
+    ),
+    "achievements": Place(
+        "/library/app/{app}/achievements/my/individual",
+        r"^/library/app/{app}/achievements(/|$)",
+        True,
+        "/achievements/my/individual",
+    ),
+    "controller": Place(
+        "/app/{app}/controllerconfigurator/main",
+        r"^/app/{app}/controllerconfigurator(/|$)",
+        True,
+        "/controllerconfigurator",
+    ),
+    "collection": Place(
+        "/library/collection/{id}", r"^/library/collection/", sign="/collection", gives="id"
+    ),
+    "collections": Place(
+        "/library/collections", r"^/library/collections(/|$)", sign="/collections"
+    ),
+    "screenshots": Place("/media/grid", r"^/media(/|$)", sign="/media/grid"),
+    "friends": Place("steam://url/SteamIDFriendsList", STEAM_WEB, sign="SteamIDFriendsList"),
+    "invites": Place("/invites", r"^/invites(/|$)", sign="/invites"),
+    "search": Place("steam://openurl/" + STORE_SEARCH, STEAM_WEB, sign="openurl", gives="text"),
+    "quick": Place("card", pages={"settings": 4, "performance": 5, "help": 6, "batteries": 8}),
+    "menu": Place("menu"),
+    "power": Place("power"),
+    "back": Place("back"),
+    "plugin": Place(
+        "plugin"
+    ),  # Its own page in Framey's window, for a button that it has in Steam.
 }
+
+# Steam's link has another name for this one.
+PLACES["settings"].pages["network"] = PLACES["settings"].pages["internet"]
+
+# The same places as Decky plugins write them: a page of Steam's own, or a link. Whatever is not here is refused.
+_APP = r"(?P<appId>[1-9][0-9]{0,9})"
+ADDRESSES = tuple(
+    (re.compile("(?:%s)/?" % pattern.replace("APP", _APP)), name)
+    for pattern, name in (
+        (r"steam://(?:open/library|nav/games)/details/APP", "game"),
+        (r"/library/app/APP", "game"),
+        (r"steam://store/APP", "store"),
+        (r"steam://(?:store|open/storefront|url/StoreFrontPage)", "store"),
+        (r"steam://(?:open/library|open/games|nav/games)|/library(?:/home)?", "library"),
+        (r"/library/tab/(?P<page>\w+)", "library"),
+        (r"steam://(?:open|nav)/downloads|/library/downloads", "downloads"),
+        (r"(?:steam:/(?:/open)?)?/settings(?:/(?P<page>\w+))?", "settings"),
+        (r"/app/APP/properties(?:/(?P<page>\w+))?", "properties"),
+        (r"/library/app/APP/achievements(?:/my(?:/individual)?)?", "achievements"),
+        (r"steam://currentcontrollerconfig/APP", "controller"),
+        (r"/app/APP/controllerconfigurator(?:/main)?", "controller"),
+        (r"/library/collection/(?P<id>[^/?#]+)", "collection"),
+        (r"/library/collections", "collections"),
+        (r"steam://open/screenshots|/media(?:/grid)?", "screenshots"),
+        (r"steam://(?:open/friends|url/SteamIDFriendsList)", "friends"),
+        (r"/invites", "invites"),
+    )
+)
 
 # A web page, whose address follows. Steam shows its own sites in the first place and all others in the second.
 WEB_PAGE = Place("steam://openurl/", r"^/(steamweb|externalweb)(/|$)")
@@ -111,6 +257,7 @@ OVERLAY_SLOTS = {
 }
 
 STEAMVR_PROGRAM = "vrserver"  # The program that runs for as long as SteamVR does.
+STEAM_PROGRAM = "steam"  # The same for Steam. When only its pages break, it goes on.
 
 LINK_OPENER = "/usr/bin/xdg-open"
 # Where programs say what they open. SteamOS's own entry for web links only installs a browser: it leads to APP_SHOP.
@@ -178,6 +325,10 @@ CHECKS = {
         "Steam's record of the app in front", "Framey cannot tell which app is in front."
     ),
     "steam_data": Check("Steam's app list", "Plugins cannot read app details from Steam."),
+    "steam_news": Check(
+        "Steam's word on downloads and running games",
+        "Plugins cannot tell when a download is done or a game starts.",
+    ),
     "overlay_library": Check("SteamVR's library", "A SteamVR file is missing or has moved."),
     "overlay_interface": Check(
         "SteamVR's window interface", "SteamVR changed how it shows windows in the headset."
@@ -312,12 +463,21 @@ def shared_page(targets):
 
 def steamvr_started(proc="/proc"):
     """A mark that is new each time SteamVR starts, or None while it is off. Takes about 5 ms."""
+    return _started(STEAMVR_PROGRAM, proc)
+
+
+def steam_started(proc="/proc"):
+    """The same for Steam itself."""
+    return _started(STEAM_PROGRAM, proc)
+
+
+def _started(program, proc):
     try:
         for folder in Path(proc).iterdir():
             if not folder.name.isdigit():
                 continue
             try:
-                if (folder / "comm").read_text() == STEAMVR_PROGRAM + "\n":
+                if (folder / "comm").read_text() == program + "\n":
                     after_name = (folder / "stat").read_text().rpartition(")")[2].split()
                     return folder.name + "-" + after_name[19]  # When it began.
             except (OSError, ValueError, IndexError):

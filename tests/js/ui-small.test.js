@@ -67,6 +67,89 @@ test("order: a saved order is followed; what is new goes to the end and what is 
 	assert.equal(p.find("Tiles, only").getAttribute("aria-disabled"), "true", "nothing to put in order");
 });
 
+/* Rows with buttons of the plugin's own. */
+const withButtons = async (t, more = {}) => {
+	const pressed = [];
+	const p = await make(t, "order", {
+		label: "Tiles",
+		items: seven,
+		buttons: [
+			{ label: "Rename", icon: "wrench", onclick: id => pressed.push("rename " + id) },
+			{ label: "Remove", icon: "bin", onclick: id => (pressed.push("remove " + id), (p.e.items = p.e.items.filter(x => x !== id))) },
+		],
+		...more,
+	});
+	return Object.assign(p, { pressed });
+};
+test("order: the plugin's buttons stand in each row, and the arrows keep the first place", async t => {
+	const p = await withButtons(t);
+	await p.press("Tiles, One, Two, Three and 4 more");
+	assert.equal(p.document.activeElement, p.find("One down"), "a careless press moves a row and removes nothing");
+	const row = p.find("One down").parentNode;
+	assert.deepEqual(
+		[...row.querySelectorAll("[role='button']")].map(e => e.getAttribute("aria-label")),
+		["One Rename", "One Remove", "One up", "One down"],
+	);
+	await p.press("Two Rename");
+	assert.deepEqual([p.pressed, p.told], [["rename Two"], []], "it is told which row, and nothing moves");
+	p.find("Two down").focus();
+	await p.key("Enter");
+	assert.equal(p.document.activeElement, p.find("Two down"), "moving goes on as without them");
+});
+test("order: a row that its button removes leaves the list open, with the next row at hand", async t => {
+	const p = await withButtons(t);
+	await p.press("Tiles, One, Two, Three and 4 more");
+	p.find("Two Remove").focus();
+	await p.key("Enter");
+	assert.ok(p.screen(), "the list stays open");
+	assert.equal(p.find("Two down"), undefined);
+	assert.equal(p.document.activeElement, p.find("Three Remove"));
+	assert.deepEqual(p.told, [], "the plugin did that itself");
+	for (const name of ["Three", "Four", "Five", "Six", "Seven", "One"]) await p.press(p.find(name + " Remove"));
+	assert.deepEqual([...p.e.value], []);
+	assert.equal(p.document.activeElement, p.find("Back"));
+	await p.press("Back");
+	assert.equal(p.find("Tiles, Nothing here").getAttribute("aria-disabled"), "true");
+});
+test("order: the last page stays when its row goes, and one row alone can still be opened for its buttons", async t => {
+	const p = await withButtons(t, { items: seven.slice(0, 6) });
+	await p.press("Tiles, One, Two, Three and 3 more");
+	await p.press("Next page");
+	p.find("Six Remove").focus();
+	await p.key("Enter");
+	assert.ok(p.find("Five Remove"), "the page that is left");
+	p.e.items = ["Only"];
+	assert.equal(p.document.activeElement, p.find("Only Remove"));
+	await p.press("Back");
+	await p.press("Tiles, Only");
+	assert.equal(p.document.activeElement, p.find("Back"), "nobody chose to remove anything yet");
+	await p.press("Back");
+	assert.equal(p.find("Tiles, Only").getAttribute("aria-disabled"), "false");
+});
+test("order: a row may have buttons of its own, or none, and one may rest", async t => {
+	const p = await withButtons(t, {
+		items: [{ id: 1, label: "One", buttons: [] }, { id: 2, label: "Two", buttons: [{ label: "Lock", icon: "bin", disabled: true, onclick: () => p.pressed.push("no") }] }, { id: 3, label: "Three" }],
+	});
+	await p.press("Tiles, One, Two, Three");
+	assert.equal(p.find("One Rename"), undefined);
+	assert.equal(p.find("Two Lock").getAttribute("aria-disabled"), "true");
+	await p.press("Two Lock");
+	await p.press("Three Rename");
+	assert.deepEqual(p.pressed, ["rename 3"], "its id, not its name");
+});
+test("order: a mistake in the buttons is said in words", async t => {
+	const one = { label: "A", icon: "bin", onclick() {} };
+	for (const [buttons, says] of [
+		[[one, one, one], /at most 2 buttons in a row.*api\.ui\.menu/],
+		[[{ icon: "bin", onclick() {} }], /needs a label/],
+		[[{ label: "A", onclick() {} }], /"A" needs an icon/],
+		["bin", /buttons needs a list/],
+	]) {
+		const p = await withButtons(t, { buttons });
+		assert.match(p.box().textContent, says);
+	}
+});
+
 test("colour: chosen from the ones offered, and shown", async t => {
 	const p = await make(t, "color", { label: "Light", value: "#FF0000" });
 	assert.equal(p.e.value, "#ff0000");

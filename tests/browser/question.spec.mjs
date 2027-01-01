@@ -2,7 +2,8 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { backend, build, close, fits, instead, open, press, shot } from "./home-room.mjs";
+import { readFileSync } from "node:fs";
+import { backend, build, close, fits, instead, open, press, rebuilt, shot } from "./home-room.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 /* What the service really says, for the smallest and the largest question. */
@@ -42,27 +43,62 @@ for (const [size, name, uses, helper] of [
 	["usual", "Night Clock", ["Steam's pages", "your games", "the headset"], true],
 	["everything", "Night Clock With A Very Long Name That Never Ends", null, true],
 ])
-	test("the question before a plugin works inside Steam fits: " + size, async ({ page }) => {
+	for (const [width, height] of [
+		[754, 674],
+		[536, 561],
+		[488, 493],
+	])
+		test(`the question before a plugin works inside Steam fits: ${size}, ${width} x ${height}`, async ({ page }) => {
+			await open(page);
+			await page.setViewportSize({ width: width + 46, height: height + 46 });
+			await backend.call("disable", "clock");
+			await build(page);
+			await page.evaluate(() => window.Framey.open("#home"));
+			const ask = question(name, uses, helper);
+			instead.enable = arg =>
+				arg.yes === ask.answer ? { error: "The end of this test." } : { error: ask.elsewhere, ask };
+			await press(page, "Night Clock", "switch");
+			for (const words of [ask.trust, ask.may, ask.more, ...ask.out.map(x => x[1])]) {
+				const line = page.getByText(words, { exact: true });
+				await expect(line).toBeVisible();
+				/* One pixel is only the rounding of a letter's height. */
+				expect(
+					await line.evaluate(e => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1),
+				).toBe(true);
+			}
+			await expect(page.locator(".fyh-go")).toHaveCount(1);
+			await shot(page, "question-" + size + "-" + width);
+			await fits(page);
+			await page.waitForTimeout(550);
+			await press(page, "Yes, turn it on");
+			await expect(page.getByText("The end of this test.")).toBeVisible();
+		});
+
+const GERMAN = JSON.parse(readFileSync(resolve(root, "words/de.json"), "utf8"));
+for (const [width, height] of [
+	[536, 561],
+	[488, 493],
+])
+	test(`the longest question fits in German too, ${width} x ${height}`, async ({ page }) => {
 		await open(page);
+		await page.setViewportSize({ width: width + 46, height: height + 46 });
 		await backend.call("disable", "clock");
 		await build(page);
+		await backend.call("fixture_language", ["de", JSON.stringify(GERMAN)]);
+		await page.evaluate(() => window.Framey._k("test-token").call("language_set", { code: "de" }));
+		await rebuilt;
 		await page.evaluate(() => window.Framey.open("#home"));
-		const ask = question(name, uses, helper);
-		instead.enable = arg =>
-			arg.yes === ask.answer ? { error: "The end of this test." } : { error: ask.elsewhere, ask };
-		await press(page, "Night Clock", "switch");
-		for (const words of [ask.trust, ask.may, ask.more, ...ask.out.map(x => x[1])]) {
-			const line = page.getByText(words, { exact: true });
-			await expect(line).toBeVisible();
-			expect(await line.evaluate(e => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight])).toEqual([
-				0, 0,
-			]);
-		}
-		await expect(page.locator(".fyh-go")).toHaveCount(1);
-		await shot(page, "question-" + size);
-		await page.waitForTimeout(550);
-		await press(page, "Yes, turn it on");
-		await expect(page.getByText("The end of this test.")).toBeVisible();
+		const ask = question("Night Clock With A Very Long Name That Never Ends", null, true);
+		instead.enable = () => ({ error: ask.elsewhere, ask });
+		await page.getByRole("switch", { name: /^Night Clock/ }).click();
+		const texts = page.locator(".fyh-about :is(.fyh-text,.fyh-line)");
+		await expect(texts).toHaveCount(7);
+		await shot(page, "question-de-" + width);
+		await expect(page.locator(".fyh-about")).toContainText("Ohne Plugins starten");
+		expect(
+			await texts.evaluateAll(all => all.filter(e => e.scrollHeight > e.clientHeight + 1).map(e => e.textContent)),
+		).toEqual([]);
+		await fits(page);
 	});
 
 test("only a person can say yes, and not with the second half of a double press", async ({ page }) => {
@@ -134,7 +170,7 @@ test("the fullest screen of a plugin that goes on in the background fits", async
 			[
 				"-B",
 				"-c",
-				"import json; from decky_runtime import early as e; print(json.dumps([e.UNCHECKED, e.FAILED, e._waits(['A made-up lamp with a rather long name', 'A made-up shelf with a very long name', 'Radio', 'Clock'])]))",
+				"import json; import fy_early as e; print(json.dumps([e.ONLY_ONE, e.FAILED, e._waits(['A made-up lamp with a rather long name', 'A made-up shelf with a very long name', 'Radio', 'Clock'])]))",
 			],
 			{ cwd: root, encoding: "utf8" },
 		),

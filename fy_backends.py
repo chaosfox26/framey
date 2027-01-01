@@ -54,23 +54,64 @@ def sup(host):
             "files": hostcall(host, "fy_files"),
             "resource": hostcall(host, "fy_media"),
             "steam_message": hostcall(host, "fy_steam_messages"),
+            "headset": hostcall(host, "fy_headset"),
         }
         host.supervisor = m.Supervisor(host)
     return host.supervisor
 
 
-async def backend(host, pid, method, arg, taker=None):
+async def own_files(host, pid):
+    """Framey itself serves the files of a Decky plugin. When it cannot, the plugin's helper is asked, as before."""
+    part = host.MODS.get("fy_decky_runtime")
+    try:
+        return await part.files(host, pid) if hasattr(part, "files") else None
+    except Exception as problem:
+        host.log("Framey does not serve the files of", pid, "itself:", problem)
+        return None
+
+
+def allowed(host, pid):
+    """The plugin's manifest, or None without one. It fails when this plugin's program may not run now."""
     meta = host.manifest(host.plugin_dir(pid)) if host.ok_id(pid) else None
     if meta and not host.runtime_allows(meta):
         raise LookupError("backend not loaded")
+    return meta
+
+
+async def backend(host, pid, method, arg, taker=None):
+    if method == "framey_streams" and allowed(host, pid) and (served := await own_files(host, pid)):
+        return served
+
+    def call(s, meta):
+        return s.call(pid, method, arg, *([taker] if host.for_1_0(meta) else []))
+
+    return await asked(host, pid, call)
+
+
+async def run(host, pid, name, args, one):
+    """A function of its backend.py, for as long as it takes. `one`: see fy_backend_run."""
+
+    def call(s, _):
+        if not s.runs:
+            raise RuntimeError("fy_backend_run unavailable")
+        return s.runs.run(pid, name, args, one)
+
+    return await asked(host, pid, call)
+
+
+async def asked(host, pid, call):
+    """What `call(supervisor, manifest)` gives, if this plugin's program may run. Its card says when that failed."""
+    meta = allowed(host, pid)
     s = sup(host)
     if not s:
         raise RuntimeError("fy_supervisor unavailable")
     if not program_whole(host, meta):
         raise RuntimeError(DAMAGED)
     try:
-        r = await s.call(pid, method, arg, *([taker] if host.for_1_0(meta) else []))
+        r = await call(s, meta)
     except host.use("fy_supervisor").BackendError as e:
+        if getattr(e, "of_function", False):
+            raise  # The program itself is fine.
         if e.code == "no_backend":
             missing = LookupError("backend not loaded")
             missing.code = e.code
@@ -79,6 +120,8 @@ async def backend(host, pid, method, arg, taker=None):
         raise
     if host.FAILS.get(pid, {}).get("what") == "backend":
         del host.FAILS[pid]
+    if early := host.use("fy_early"):
+        early.used(host, pid)
     return r
 
 
@@ -199,7 +242,8 @@ async def decky_runtime_start(host):
             host.mark(pid, "load", e)
     if rooms := host.use("fy_rooms"):
         await rooms.follow(host, only=rooms.DECKY)
-    await service.follow(host)
+    if early := host.use("fy_early"):
+        early.want(host)
 
 
 def load_backends(host, only=None):
@@ -231,6 +275,15 @@ async def drop(host, only, done=()):
 
 
 async def reload(host, only=None, reason="reload"):
+    await _reload(host, only, reason)
+    if only and reason in ("enable", "disable", "uninstall"):
+        try:
+            host.switched(only)
+        except Exception as problem:  # What was asked for is done. The card in Steam turns plugins off this way too.
+            host.log("Framey's window was not told:", type(problem).__name__)
+
+
+async def _reload(host, only, reason):
     rooms = host.use("fy_rooms")
     if rooms:
         await rooms.leave(host, only)
@@ -247,7 +300,7 @@ async def reload(host, only=None, reason="reload"):
 
 async def begin_again(host, only, reason):
     """The part of a reload after the old callers were refused: ends the programs and loads them anew."""
-    rooms, decky = host.use("fy_rooms"), host.use("fy_decky_runtime")
+    rooms = host.use("fy_rooms")
     if rooms:
         # Its files may be new, and then nobody has said yes to them.
         try:
@@ -257,6 +310,8 @@ async def begin_again(host, only, reason):
     ids = [k for k in host.supervisor.status() if only in (None, k)] if host.supervisor else []
 
     def clean(pid):
+        if works := getattr(host, "works", None):
+            works.forget(pid)
         store, media = host.use("fy_store"), host.MODS.get("fy_media")
         if store:
             store.clean_tmp(host.dirs(pid).runtime)
@@ -289,5 +344,5 @@ async def begin_again(host, only, reason):
     load_backends(host, only)
     if rooms:
         await rooms.follow(host, only)
-    if decky:
-        await decky.follow(host, only)
+    if early := host.use("fy_early"):
+        early.want(host, only)

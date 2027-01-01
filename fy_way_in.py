@@ -101,12 +101,12 @@ async def open_inside(host, reason):
     return True
 
 
-async def launcher(host, anchor_x):
+async def launcher(host, anchor_x, **how):
     """What the button in Steam's bar does: Framey's own window, or else the panel in Steam."""
     controller = host.use("fy_panel")
     if controller:
         try:
-            return await controller.get(host).toggle_launcher(anchor_x)
+            return await controller.get(host).toggle_launcher(anchor_x, **how)
         except Exception as e:
             host.log("Framey's own window failed:", str(e) or type(e).__name__)
     if host.PANEL and host.ui_name() == "main":

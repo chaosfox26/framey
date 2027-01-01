@@ -13,7 +13,9 @@ import tempfile
 import zipfile
 
 REFUSED_ABOVE = 500  # by versions that people already have
-# Room to spare below that. It was 400 until plugins inside Steam and administrator rights came in, with 413 names in all.
+# Room to spare below that. On 31 December 2026 it was 488, too close for anybody's next piece. With the cards in one
+# file and without what nobody reads on a headset it is 409, and the pieces under way bring 5 to 10. Whoever reaches 450
+# has about 50 left: look first for what can stay out (.gitattributes), and do not raise this number.
 WANTED_AT_MOST = 450
 
 

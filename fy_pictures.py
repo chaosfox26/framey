@@ -5,9 +5,10 @@ is read from its folder. A Store picture is looked up in the list that is alread
 from the servers of those lists alone, checked, and kept in a small folder. Whatever goes wrong,
 the page gets no picture and draws its tile instead.
 
-A Decky plugin draws its icon with its own code. Once somebody has opened its page, that page sends
-a still picture of the icon, once for each package. Only that picture is kept here, outside the
-plugin's folder: a change in there would end the page that is open.
+A Decky plugin draws its icon with its own code. Mostly its text says plainly how the icon looks: then Framey writes it anew
+from there (decky_runtime/icon_text.py), once for each package and without running anything of the plugin. When somebody has
+opened its page, that page sends a still picture, which counts from then on. Both are kept outside the plugin's folder: a
+change in there would end the page that is open.
 """
 
 import asyncio
@@ -43,7 +44,7 @@ OWN = re.compile(r"[0-9a-f]{64}\.[a-z]+|\.new-\w+")
 NOT_THERE = "it is not in the plugin's folder"
 # The drawn icons of Decky plugins: the name the page sees, and the one shape in which they are taken.
 DRAWN, DRAWN_SIDE, DRAWN_BYTES = "decky-icon.png", 152, 64 * 1024
-DRAWN_START = "data:image/png;base64,"
+DRAWN_START, SVG_START = "data:image/png;base64,", "data:image/svg+xml;base64,"
 PACKAGE = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -97,6 +98,22 @@ def read_icon(folder, name):
     return fy_image.check(data, fy_image.ICON_BYTES, fy_image.ICON_SIDE)[0], data
 
 
+def for_message(folder, name):
+    """A picture for one of Steam's messages: a file of the plugin, or one that its page has painted and sends along.
+    Raises ImageError."""
+    if name.startswith("data:"):
+        try:
+            data = base64.b64decode(name.partition(";base64,")[2], validate=True)
+        except ValueError:
+            raise fy_image.ImageError(fy_image.DAMAGED) from None
+        return _inline(fy_image.check(data, side=fy_image.ICON_SIDE)[0], data)
+    if not fy_image.NAME.fullmatch(name):
+        raise fy_image.ImageError(
+            "it is not the name of a PNG, JPEG or WebP file in the plugin's folder"
+        )
+    return _inline(*read_icon(folder, name))
+
+
 def icon_problem(folder, manifest):
     """Why the icon a plugin names cannot be shown, or "" when it can or there is none."""
     name = fy_image.icon_name(manifest)
@@ -118,20 +135,29 @@ def _drawn_path(host, meta):
     return folder.resolve() / ("%s.%s.png" % (meta["id"], package))
 
 
+def _read_path(drawn):
+    """Where the icon is kept as the plugin's text describes it. An empty file says that the text does not."""
+    return drawn.with_suffix(".svg")
+
+
 def _is_kept(path):
     return bool(path) and path.is_file() and not path.is_symlink()
 
 
 def drawn(host, meta):
-    """The name of the icon that the plugin's page drew, for the list, or ""."""
-    return DRAWN if _is_kept(_drawn_path(host, meta)) else ""
+    """The name of a Decky plugin's icon for the list, or "" when it is known that there is none yet."""
+    path = _drawn_path(host, meta)
+    if path is None:
+        return ""
+    known = _is_kept(path) or not _is_kept(_read_path(path)) or _read_path(path).stat().st_size
+    return DRAWN if known else ""
 
 
 def forget(host, pid):
     """The plugin was removed, so its drawn icon goes too."""
     # The folder may be a link to a place with other things in it.
-    own = re.compile(re.escape(pid) + r"\.[0-9a-f]{64}\.png")
-    for path in (Path(host.HOME) / ".local/state/framey/.decky-icons").glob("*.png"):
+    own = re.compile(re.escape(pid) + r"\.[0-9a-f]{64}\.(?:png|svg)")
+    for path in (Path(host.HOME) / ".local/state/framey/.decky-icons").glob("*.*"):
         if own.fullmatch(path.name):
             path.unlink(missing_ok=True)
 
@@ -148,6 +174,13 @@ def _read_drawn(text):
     if fy_image.check(data, DRAWN_BYTES) != ("png", DRAWN_SIDE, DRAWN_SIDE):
         raise fy_image.ImageError("it must be a PNG of %d by %d points" % (DRAWN_SIDE, DRAWN_SIDE))
     return data
+
+
+def _keep_read(host, pid, path, data):
+    """Keeps what the plugin's text says, unless its page has sent the real picture meanwhile: that one counts."""
+    if _is_kept(path.with_suffix(".png")):
+        return
+    _keep_drawn(host, pid, path, data)
 
 
 def _keep_drawn(host, pid, path, data):
@@ -212,8 +245,10 @@ class Pictures:
         name = fy_image.icon_name(meta)
         if not name:
             path = _drawn_path(self.host, meta)
-            if not _is_kept(path):
+            if path is None:
                 raise Without(".none")
+            if not _is_kept(path):
+                return await self._read(pid, folder, _read_path(path))
             folder, name = path.parent, path.name
         try:
             kind, data = await asyncio.to_thread(read_icon, folder, name)
@@ -221,6 +256,21 @@ class Pictures:
             self._say("plugin", pid, name, "is not shown as its picture:", str(error))
             raise Without(".bad") from None
         return {"url": _inline(kind, data)}
+
+    async def _read(self, pid, folder, path):
+        """The icon as the plugin's text describes it. Read once for each package."""
+        if not _is_kept(path):
+            part = self.host.use("fy_decky_runtime")
+            data = await part.icon(self.host, folder / "vendor/decky") if part else None
+            if data is None:
+                raise Without(".none")  # Decky support is off. It is read when it is back.
+            await asyncio.to_thread(_keep_read, self.host, pid, path, data)
+            if not _is_kept(path):
+                return await self._own(pid)
+        data = await asyncio.to_thread(path.read_bytes)
+        if not data:
+            raise Without(".none")
+        return {"url": SVG_START + base64.b64encode(data).decode("ascii")}
 
     # Store pictures
 

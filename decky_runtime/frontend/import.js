@@ -115,13 +115,19 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 	};
 	const fetching = needs => {
 		if (!needs.length) return "";
-		const each = needs.map(
-			({ name, host, bytes }) =>
-				text(name, 100) +
-				" from " +
-				text(host, 100) +
-				(counted(bytes) ? " (" + megabytes(bytes) + ")" : " (up to 100 MB)"),
-		);
+		/* What each file for a PC game is called tells nobody anything. programs.py lets in only those from one place. */
+		const games = needs.filter(need => need.games),
+			many = games.length + " files for PC games from " + text(object(games[0]).host, 100);
+		const each = needs
+			.filter(need => !need.games)
+			.map(
+				({ name, host, bytes }) =>
+					text(name, 100) +
+					" from " +
+					text(host, 100) +
+					(counted(bytes) ? " (" + megabytes(bytes) + ")" : " (up to 100 MB)"),
+			)
+			.concat(games.length ? many : []);
 		const last = each.pop();
 		return "Framey also fetches " + (each.length ? each.join(", ") + " and " : "") + last + ".";
 	};
@@ -142,7 +148,7 @@ function createFrameyDeckyImport({ context, store, check, expect, report, canImp
 				? "Size not known"
 				: bytes > LARGEST
 					? "Over 100 MB, too large"
-					: (whole ? "" : "More than ") + megabytes(all);
+					: (whole ? "" : "Over ") + megabytes(all);
 		return size + (counted(free) ? " · " + (free / 1e9).toFixed(free < 1e10 ? 1 : 0) + " GB free" : "");
 	};
 	const stillAllowed = item =>

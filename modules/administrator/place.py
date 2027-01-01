@@ -43,9 +43,9 @@ OWN = (
 )
 # What the fetcher and a helper need to run. They lie beside framey.py; Decky support comes as a whole.
 CORE = (
-    "fy_admin_entry.py fy_admin_settings.py fy_worker.py fy_proto.py fy_sdk.py fy_store.py fy_give_back.py fy_catalog.py fy_catalog_compat.py fy_catalog_feed.py "
+    "fy_admin_entry.py fy_admin_settings.py fy_backend_kin.py fy_worker.py fy_worker_run.py fy_proto.py fy_sdk.py fy_store.py fy_give_back.py fy_catalog.py fy_catalog_compat.py fy_catalog_feed.py "
     "fy_catalog_format.py fy_catalog_install.py fy_catalog_job.py fy_fetch.py fy_net.py fy_pkg.py fy_receipts.py "
-    "fy_update_keep.py fy_update_words.py"
+    "fy_update_keep.py fy_update_words.py inside_steam/ready.py"
 ).split()
 
 

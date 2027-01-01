@@ -4,7 +4,9 @@ import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const helperPath = resolve(root, "decky_runtime/compat/decky-menus.js");
-const runtime = readFileSync(resolve(root, "decky_runtime/compat/framey-view.js"), "utf8");
+const runtime = ["framey-view-props", "framey-view"]
+	.map(name => readFileSync(resolve(root, `decky_runtime/compat/${name}.js`), "utf8"))
+	.join("\n");
 async function prepare(page) {
 	expect(existsSync(helperPath), "Framey must provide its independent menu helper").toBe(true);
 	await page.route("**/*", route => route.abort());

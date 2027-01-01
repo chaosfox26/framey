@@ -50,6 +50,9 @@ class Sealed(unittest.TestCase):
     def test_it_runs_as_administrator_and_is_told_what_decky_loader_tells(self):
         self.headset.start("it_runs_as_administrator_and_is_told_what_decky_loader_tells")
 
+    def test_its_page_reaches_its_own_program_and_no_other(self):
+        self.headset.start("its_page_reaches_its_own_program_and_no_other")
+
     def test_an_update_keeps_the_settings_and_can_be_undone_also_after_a_restart(self):
         self.headset.start("an_update_keeps_the_settings_and_can_be_undone")
         self.headset.start("after_a_restart")

@@ -71,6 +71,7 @@ class CoreArchive(unittest.TestCase):
         for name in [
             "decky_runtime/runtime.py",
             "compat/decky-host.js",
+            "compat/framey-view-props.js",
             "compat/framey-view.js",
             "fy_decky_import.py",
             "fy_code_http.py",

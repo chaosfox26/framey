@@ -6,8 +6,9 @@
  *   page:   tells the address of the page that Steam shows, and each new one
  *   sleep:  tells when the headset goes to sleep and wakes. It cannot bring that about, nor hold it up.
  *   reaction: tells when a value changes that the plugin can read anyway, through its views (steam-data.js)
- *   the menu of a game and the picture of a button: empty. Some plugins stop at their start without them. With these they
- *           start, what they add there does not appear, and the report calls it missing.
+ *   the menu of a game: an empty class. What a plugin changes on it, is changed on Steam's own (steam-menus.js)
+ *   the picture of a button: empty. Some plugins stop at their start without it. With it they start, what they add there
+ *           does not appear, and the report calls it missing. The menu is called that too, until Steam's can be changed.
  * What these are called in Steam stands in layout-table.json.
  *
  * A plugin can replace the methods of its own window. So nothing here calls one of the plugin's lists by a method: that
@@ -15,14 +16,24 @@
  *
  * styles()        -> the lists of style names: objects of the plugin's own window, in an array that is not for the plugin
  * parts()         -> two lists: the parts of which Steam has what they need now, and the empty ones
- * instead(found)  -> the line for the report, if what a search found is an empty one
+ * instead(found)  -> the line for the report, if what a search found is an empty one. came(line): now it is there after all
  * ready(name)     -> the list that Decky hands out under this name, or undefined
  * wanted(test)    -> what a search that found nothing was for: "Steam: in plain words [the plugin's own word]"
  * lacks(sign, word) -> the same for one word, in the plain words that belong to the sign
  * release()       -> the room ends: nobody is told anything any more, and what the plugin kept does nothing
  * refused(name) hears what a part was asked for and does not do.
  * blank()       is the room's own: a new empty function, made by the room's first script and so in its window */
-const createFrameyPartViews = function ({ room, table, lists, layout, blank, lend = fn => fn, refused = () => {} }) {
+const createFrameyPartViews = function ({
+	room,
+	table,
+	lists,
+	layout,
+	blank,
+	lend = fn => fn,
+	refused = () => {},
+	menus,
+	came = () => {},
+}) {
 	/* Before the plugin can put something else there. */
 	const { parse } = room.JSON;
 	const RoomError = room.Error,
@@ -287,7 +298,9 @@ const createFrameyPartViews = function ({ room, table, lists, layout, blank, len
 		["sleep", "sleep", makeSleep],
 		["reaction", "reaction", makeReaction],
 	];
-	const empties = new Map();
+	const empties = new Map(),
+		MENU = "LibraryContextMenu";
+	let waiting = null; // Takes back that this plugin waits for Steam's menus.
 	/* The class and the function that draws it, by which plugins look for it. */
 	function makeEmpty() {
 		const kind = (more = {}) => {
@@ -308,17 +321,23 @@ const createFrameyPartViews = function ({ room, table, lists, layout, blank, len
 		speaks(DrawButton, ".HomeMenu button: className: .className");
 		const menu = own({ DrawMenu, Menu });
 		const button = own({ DrawButton });
-		for (const it of [menu, DrawMenu, Menu, Menu.prototype]) empties.set(it, "LibraryContextMenu");
+		menus?.stand(Menu.prototype);
+		for (const it of [menu, DrawMenu, Menu, Menu.prototype]) empties.set(it, MENU);
 		for (const it of [button, DrawButton]) empties.set(it, "HomeMenu");
 		return [menu, button];
 	}
+	/* A Steam without these calls: then they come from the system (steam-data.js). */
+	const sleeps = () =>
+		!!table.parts?.sleep &&
+		["RegisterForOnSuspendRequest", "RegisterForOnResumeFromSuspend"].every(call => call in (client?.System ?? {}));
 	function parts() {
 		if (!layout) return [];
 		const all = {};
 		for (const [name, needs, make] of makers) {
 			const { answer } = layout.now(needs);
 			/* Only for its page can a plugin wait: the layout hangs its ear on Steam's window when that comes. */
-			if (answer !== "found" && !(name === "page" && answer === "not loaded yet")) continue;
+			if (answer !== "found" && !(name === "page" && answer === "not loaded yet") && !(name === "sleep" && sleeps()))
+				continue;
 			if (!made.has(name)) made.set(name, make());
 			all[name] = made.get(name);
 		}
@@ -343,13 +362,13 @@ const createFrameyPartViews = function ({ room, table, lists, layout, blank, len
 		parts,
 		instead(found) {
 			const word = empties.get(found);
-			return (
-				word &&
-				line(
-					plain(it => it === word),
-					word,
-				)
+			if (!word || (word === MENU && menus?.there())) return undefined;
+			const says = line(
+				plain(it => it === word),
+				word,
 			);
+			if (word === MENU) waiting ??= menus?.whenThere(() => came(says));
+			return says;
 		},
 		ready(name) {
 			const fit = styles().filter(list => list[signs[name]] !== undefined);
@@ -364,6 +383,7 @@ const createFrameyPartViews = function ({ room, table, lists, layout, blank, len
 		release() {
 			for (const stop of ears) quietly(stop); // One that fails does not keep the others.
 			ears.clear();
+			waiting?.();
 			empties.clear();
 			layout = client = null;
 		},

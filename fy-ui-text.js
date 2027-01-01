@@ -12,7 +12,10 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 .fy-tx-i[aria-invalid=true]{border-color:#ff9a9a}
 .fy-tx-i:disabled{opacity:.45}
 .fy-tx-n{padding:6px 4px 0;color:#ff9a9a;font-size:20px;line-height:1.25;overflow-wrap:anywhere}
-.fy-tx-n:empty{display:none}`;
+.fy-tx-n:empty{display:none}
+.fy-tx-b{display:flex;align-items:flex-start;gap:6px}
+.fy-tx-b>.fy-c{flex:none;justify-content:center;width:64px;height:64px;padding:0;background:none}
+.fy-tx-b svg{width:26px;height:26px}`;
 	const KINDS = ["text", "number", "password"];
 	const LONGEST = 5000;
 	const drafts = new WeakMap(); // A field that is drawn anew while a person types -> what they typed so far.
@@ -24,7 +27,7 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 		if (!KINDS.includes(kind)) t.wrong('kind can be "text", "number" or "password".');
 		if (o.check !== undefined && typeof o.check !== "function")
 			t.wrong("check needs a function that returns what is wrong, or nothing.");
-		let min, max, longest;
+		let min, max, longest, empty;
 		const field = document.createElement(lines > 1 ? "textarea" : "input");
 		if (lines > 1) field.style.height = lines * 30 + 32 + "px";
 		else field.type = kind === "password" ? "password" : "text";
@@ -66,6 +69,7 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 			};
 		};
 		const say = (words, bad) => {
+			if (empty) empty.style.visibility = field.value ? "" : "hidden";
 			note.textContent = words;
 			field.setAttribute("aria-invalid", String(!!bad));
 		};
@@ -111,8 +115,9 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 			inside = false;
 		});
 		field.addEventListener("keydown", event => {
-			if (event.key === "Escape") finish(); // It leads away from here, and what was typed goes along.
-			if (event.key !== "Enter" || event.isComposing || lines > 1) return;
+			const key = core.tools.keyOf(event);
+			if (key === "Escape") finish(); // It leads away from here, and what was typed goes along.
+			if (key !== "Enter" || event.isComposing || lines > 1) return;
 			event.preventDefault();
 			finish();
 		});
@@ -131,7 +136,21 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 			typed = false;
 			say("");
 		};
-		e.replaceChildren(field, note);
+		if (o.clear) {
+			empty = t.ui.button({
+				label: core.say("Clear"),
+				onclick: () => {
+					field.value = "";
+					field.dispatchEvent(new Event("input"));
+					finish();
+					field.focus();
+				},
+			});
+			empty.replaceChildren(t.icon("close"));
+			const row = t.node("fy-tx-b");
+			row.append(field, empty);
+			e.replaceChildren(row, note);
+		} else e.replaceChildren(field, note);
 		describe();
 		show();
 		const draft = drafts.get(e);
@@ -142,11 +161,13 @@ textarea.fy-tx-i{padding:14px 18px;resize:none;scrollbar-width:thin}
 			typed = true;
 		}
 		field.disabled = !!o.disabled;
+		if (empty) empty.disabled = !!o.disabled;
 		return {
 			value: show,
 			disabled: value => {
 				finish();
 				field.disabled = !!value;
+				if (empty) empty.disabled = !!value;
 			},
 			label: describe,
 			placeholder: describe,

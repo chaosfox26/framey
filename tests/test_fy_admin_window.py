@@ -83,7 +83,7 @@ class Window(unittest.IsolatedAsyncioTestCase):
         """The part: it keeps a note for each plugin that has a right, and puts its service in place."""
         self.asked.append(do)
         if not self.door.exists():
-            raise CatalogError("administrator_missing", fy_admin.MISSING + fy_admin.NOTHING)
+            raise fy_admin._failed("missing")
         if do in self.fails:
             raise fy_admin._failed(self.fails[do])
         now = self.home / "part" / str(id) / "now.json"
@@ -151,6 +151,24 @@ class Window(unittest.IsolatedAsyncioTestCase):
         self.asked.clear()
         self.assertEqual(await window.turn_off(self.host, PID), {"ok": PID})
         self.assertEqual((self.state(), self.asked), ((False, False, "", ""), ["remove"]))
+
+    async def test_with_framey_setup_on_the_headset_nobody_is_sent_to_a_computer(self):
+        self.door.unlink()
+        entry = self.home / ".local/share/applications/framey-setup.desktop"
+        with mock.patch.object(fy_admin, "SETUP", str(entry)):
+            await window.turn_on(self.host, PID)
+            self.assertEqual(self.state()[2], "app")
+            self.assertIn("On your computer", fy_admin._failed("missing").message)
+            entry.parent.mkdir(parents=True)
+            entry.touch()
+            self.assertEqual(await window.turn_on(self.host, PID), {"ok": PID, "waits": "setup"})
+            self.assertEqual(self.state(), (True, False, "setup", ""))
+            for code in ("missing", "silent"):
+                said = fy_admin._failed(code)
+                self.assertEqual(said.code, "administrator_" + code)
+                self.assertRegex(said.message, r"\+ on Steam's bar, then Framey setup")
+                self.assertNotRegex(said.message, "computer|Framey App|Install / Update")
+        self.assertTrue((self.host.CONF.parent / "administrator-wanted").exists())
 
     async def test_without_the_part_it_waits_for_the_app_as_long_as_that_takes(self):
         self.door.unlink()

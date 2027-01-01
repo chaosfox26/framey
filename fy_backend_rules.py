@@ -38,6 +38,9 @@ def limits(meta):
         "timeout": number(b.get("timeout", meta.get("timeout")), "timeout"),
         "idle": number(b.get("idle"), "idle"),
         "keepalive": b.get("keepalive") is True,
+        "on_wake": b.get("start_on_wake") is True,
+        # It never stops only because nobody uses it. For another plugin it may have to rest: see fy_early.
+        "goes_on": b.get("keepalive") is True or b.get("start_with_framey") is True,
         "concurrency": int(number(b.get("concurrency"), "concurrency")),
         "memory_mb": int(number(b.get("memory_mb"), "memory_mb")),
         "startup_timeout": number(b.get("startup_timeout"), "startup_timeout"),

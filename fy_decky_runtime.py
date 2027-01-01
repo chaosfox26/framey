@@ -207,16 +207,11 @@ def handle_of(host):
     return state.handle if state else None
 
 
-def why_late(host, pid):
-    """In words, if this plugin's helper has to wait for its first use. Else an empty text."""
+def starts_early(host):
+    """May the helpers of all Decky plugins start with the headset? See fy_early."""
     handle = handle_of(host)
-    ask = (
-        getattr(handle.entry, "why_late", None) if handle else None
-    )  # An older Decky part has none.
-    try:
-        return ask(host, pid) if ask else ""
-    except Exception:
-        return ""
+    ask = getattr(handle.entry, "starts_early", None) if handle else None
+    return bool(ask and ask())
 
 
 async def _asked(host, name, *what, other=None):
@@ -226,12 +221,14 @@ async def _asked(host, name, *what, other=None):
     return await ask(host, *what) if ask else other
 
 
-async def follow(host, pid=None):
-    """After this plugin, or all, were loaded anew or taken away: helpers with work of their own may start."""
-    try:
-        await _asked(host, "follow", pid)
-    except Exception as problem:
-        host.log("Decky helpers did not start:", type(problem).__name__)
+async def files(host, pid):
+    """{"address": …} for the page of a Decky plugin that asks for its own files, or None. Then its helper is asked."""
+    return await _asked(host, "files", pid)
+
+
+async def icon(host, package):
+    """The icon as the text of a Decky package describes it: an SVG, b"" when it does not say, None when nobody can look."""
+    return await _asked(host, "icon", package)
 
 
 async def _room(host, arg=None):
@@ -249,7 +246,7 @@ async def _scripts(host, arg=None):
         (arg.get(it) for it in ("id", "answer")) if isinstance(arg, dict) else (None, None)
     )
     meta = host.manifest(host.PLUGINS / pid) if host.ok_id(pid) else None
-    if not meta or not host.decky_managed(meta):
+    if not meta:  # One made for Framey asks the same (own-windows.js).
         return {"error": "unknown plugin"}
     rooms = host.use("fy_rooms")
     if not rooms:

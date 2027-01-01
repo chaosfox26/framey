@@ -9,6 +9,7 @@ const createFrameyDeckyBridge = function ({
 	unsupported,
 	errorMessage,
 	onBackend,
+	ownFile,
 }) {
 	const subscriptions = new Map(),
 		pending = new Set(),
@@ -211,12 +212,29 @@ const createFrameyDeckyBridge = function ({
 		for (let at = 0; at < bytes.length; at += 8192) letters += String.fromCharCode(...bytes.subarray(at, at + 8192));
 		return { ...rest, headers: sent, body_b64: realm().btoa(letters) };
 	};
+	/* As the browser writes it: many plugins put a game's name with its spaces into the address. */
+	const address = url => {
+		try {
+			return new (realm().URL)(url).href;
+		} catch {
+			return String(url); // Framey's service says what is wrong with it.
+		}
+	};
 	const fetchNoCors = async (url, init = {}) => {
 		active();
+		/* The plugin's own files are on this computer, where Framey's service fetches nothing. */
+		const own = ownFile?.(String(url), init);
+		if (own) return own;
+		if (typeof api.stream === "function") {
+			/* Decky sets no time limit. This one is for the beginning of the answer only, and Framey's longest. */
+			const { status, statusText, headers, body } = await api.stream(address(url), { timeout: 60, ...init });
+			active();
+			return new (realm().Response)(body, { status, statusText, headers });
+		}
 		if (typeof api.fetch !== "function") return unsupported("network.fetch");
 		const request = isText(init) ? init : await asText(init);
 		active();
-		const response = await api.fetch(String(url), request);
+		const response = await api.fetch(address(url), request);
 		active();
 		if (response?.error) throw bridgeError(response);
 		if (!response || !Number.isInteger(response.status)) throw new TypeError("Framey fetch returned no HTTP status");
@@ -281,6 +299,7 @@ const createFrameyDeckyBridge = function ({
 		removeEventListener,
 		fetchNoCors,
 		legacyFetchNoCors,
+		askDoor: () => inTurn(() => reach("framey_door", { door: true })), // decky_door.py answers.
 		askStreams: () => inTurn(() => reach("framey_streams", { streams: true })), // decky_streams.py answers.
 		forget,
 		dispose,

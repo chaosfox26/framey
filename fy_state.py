@@ -173,6 +173,13 @@ def _found_by_a_check(x):
     return r, bad
 
 
+def _module_record(x):
+    r, bad = _entry({**MSTATE, "gone": (_text(64), "")})(x)
+    if r is not None and not r["gone"]:
+        del r["gone"]
+    return r, bad
+
+
 def _map(rec):
     def run(v):
         if not isinstance(v, dict):
@@ -246,8 +253,9 @@ MODULES = {
     "hidden": (_ids, []),
     "names": (_map(_own_name), {}),
     "quiet": (_ids, []),
+    "by_hand": (_ids, []),
     "frozen": (_map(_entry(FROZEN)), {}),
-    "state": (_map(_entry(MSTATE)), {}),
+    "state": (_map(_module_record), {}),
 }
 UPDATES = {
     "last": (_number, 0),
@@ -644,7 +652,7 @@ def forget_module(state, pid, keep=False):
     lists = [state["prefs"]["dev"]["hot"]]
     records = [m["frozen"], u["plugins"], u["seen"]["plugins"], state.get("card_update", {})]
     if not keep:
-        lists += [m["pinned"], m["order"], m["hidden"], m["quiet"]]
+        lists += [m["pinned"], m["order"], m["hidden"], m["quiet"], m["by_hand"]]
         records += [m["names"], m["state"]]
     for lst in lists:
         while pid in lst:
@@ -662,7 +670,7 @@ def set_module_state(state, pid, rec):
     _need_id(pid)
     if not isinstance(rec, dict):
         raise StateError("record must be an object", "bad_value")
-    v, bad = _apply(MSTATE, rec)
+    v, bad = _module_record(rec)
     if bad:
         raise StateError("invalid module record", "bad_value")
     store = state["modules"]["state"]
@@ -733,6 +741,13 @@ def _m_quiet(host, s, a):
     set_quiet(s, a.get("id"), a.get("quiet"))
 
 
+def _m_background(host, s, a):
+    a = _obj(a)
+    if a.get("id") not in _names(_rows(host)):
+        raise StateError("module not found", "not_found")
+    _set_listed(s, "by_hand", a["id"], not _need_flag(a.get("on")))
+
+
 def _m_freeze(host, s, a):
     a = _obj(a)
     found = [m for m in host.manifests() if isinstance(m, dict) and m.get("id") == a.get("id")]
@@ -771,6 +786,7 @@ def _method(fn, write=True):
 
 
 rename = _method(_m_name)
+background = _method(_m_background)
 METHODS = {
     "state_get": _method(lambda host, s, a: None, False),
     "mod_order": _method(_m_order),

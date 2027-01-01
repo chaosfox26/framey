@@ -61,6 +61,32 @@ class Words(unittest.TestCase):
         }.items():
             self.assertEqual(words.question(plugin(uses))["may"], may)
 
+    def test_a_helper_that_reaches_steam_s_windows_is_said_with_what_that_means(self):
+        for uses, may, more in (
+            (
+                (home.PAGES, home.WINDOWS),
+                "It may change Steam's pages and windows.",
+                "Framey cannot see or undo that, and it can reach your login.",
+            ),
+            (
+                (home.WINDOWS,),
+                "It may change Steam's windows.",
+                "Framey cannot see or undo that, and it can reach your login.",
+            ),
+            (
+                (home.PAGES, home.GAMES, home.WINDOWS, home.OTHER),
+                "It may change Steam's pages and windows, and use your games.",
+                "Your login and other parts of Steam too. Framey cannot undo it.",
+            ),
+        ):
+            ask = words.question(plugin(uses))
+            self.assertEqual((ask["may"], ask["more"]), (may, more))
+            self.assertIn(home.WINDOWS, ask["answer"].split("|"))
+        self.assertEqual(
+            words.still_allowed((home.PAGES, home.WINDOWS), False)[1],
+            "It may still change Steam's pages and windows.",
+        )
+
     def test_a_long_list_says_your_once_and_leaves_nothing_out(self):
         for uses, helper, listed in (
             (home.ORDER[:-1], True, "your games, account, headset, settings and files."),
@@ -69,9 +95,9 @@ class Words(unittest.TestCase):
         ):
             self.assertTrue(words.question(plugin(uses, helper))["may"].endswith("use " + listed))
         self.assertTrue(
-            words.still_allowed((home.GAMES, home.ACCOUNT, home.DEVICE, home.OTHER), False)[1].endswith(
-                "use your games, account, headset and other parts of Steam."
-            )
+            words.still_allowed((home.GAMES, home.ACCOUNT, home.DEVICE, home.OTHER), False)[
+                1
+            ].endswith("use your games, account, headset and other parts of Steam.")
         )
 
     def test_a_part_of_steam_without_a_name_is_said_and_agreed_to(self):
@@ -177,6 +203,22 @@ class Asking(Service):
         self.decky(GAMES + ";x.addPatch('/', f)")
         self.assertIn("ask", await self.fy.core("enable", "clock"))
 
+    async def test_a_helper_that_reaches_steam_s_windows_by_itself_is_asked_about(self):
+        folder = self.decky("run()")
+        await self.off()
+        self.assertEqual(await self.fy.core("enable", "clock"), {"ok": True})
+        await self.off()
+        # Its new version does.
+        (folder / "vendor/decky/main.py").write_text(
+            "def f(tab):\n    return tab['webSocketDebuggerUrl']\n"
+        )
+        reply = await self.fy.core("enable", "clock")
+        self.assertIn("Steam's windows", reply["ask"]["may"])
+        self.assertIn("your login", reply["ask"]["more"])
+        self.assertFalse(self.is_on())
+        yes = {"id": "clock", "yes": reply["ask"]["answer"]}
+        self.assertEqual(await self.fy.core("enable", yes), {"ok": True})
+
     async def test_a_plugin_that_needs_nothing_of_steam_is_not_asked_about(self):
         self.decky("run()")
         await self.off()
@@ -215,7 +257,7 @@ class Asking(Service):
         with mock.patch.object(ready, "READY"):
             del ready.READY
             self.assertIn("const FRAMEY_DECKY_ROOMS = false;", runtime.frontend_bundle())
-            self.assertEqual(runtime.why_late(self.fy.host, "clock"), "")
+            self.assertIs(runtime.starts_early(), False)
 
     async def test_if_framey_cannot_ask_the_plugin_stays_off(self):
         self.decky()

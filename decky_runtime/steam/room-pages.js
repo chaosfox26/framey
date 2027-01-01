@@ -1,6 +1,7 @@
 /* What one plugin has for changing Steam's pages and its side menu, under the names it knows from Decky. Gone with its room.
  * draw(part, box): draws a part of the plugin in an element of Steam's page, and gives back what takes it down.
- * -> { router, parts, tabs, seen, windows }, for decky-host.js. `seen` tells a tab whether it is the open one */
+ * -> { router, parts, tabs, seen, windows, own }, for decky-host.js. `seen` tells a tab whether it is the open one, and
+ * `own` opens the plugin's own pages in Steam, and holds a place over Steam's window (decky-routes.js) */
 const createFrameyRoomPages = function ({
 	patches,
 	pages,
@@ -16,7 +17,8 @@ const createFrameyRoomPages = function ({
 	draw,
 }) {
 	/* The headset's window of Steam, in the numbers that Decky has for Steam's windows. A plugin may name another. */
-	const HERE = 4;
+	const HERE = 4,
+		OVER = Symbol("a place over Steam's window"); // No name that the plugin could give to a part of its own.
 	const mine = patches.of(id);
 	let redraw = () => {},
 		gone = false; // Its goodbye comes after this, and must not change anything anew.
@@ -30,6 +32,8 @@ const createFrameyRoomPages = function ({
 	whenClosing("redraw", () => redraw());
 
 	const missing = name => noted("missing", name);
+	/* The plugin's own changes, by address, under the name that Decky keeps every plugin's. A room knows no other's. */
+	const theirs = new Map();
 	/* Without a yes to it, or on a page that Framey cannot change yet, the rest of the plugin still works. */
 	const whenAllowed =
 		(name, change) =>
@@ -73,6 +77,15 @@ const createFrameyRoomPages = function ({
 			throw new Error("This plugin may not change Steam's pages now");
 		};
 	return Object.freeze({
+		own: {
+			offer: (path, draw) => void (may() && pages.own.offer(id, path, draw)),
+			open: async (path, to) => may() && pages.own.show(id, path, to),
+			close: path => pages.own.take(id, path),
+			over: draw => void (may() && onTop.put(id, OVER, draw)),
+			away: () => onTop.take(id, OVER),
+			back: pages.own.back,
+			pressed: pages.own.pressed,
+		},
 		tabs: tabsHook,
 		seen: tabs.Seen,
 		windows: {
@@ -81,10 +94,16 @@ const createFrameyRoomPages = function ({
 		},
 		router: {
 			addPatch(path, fn) {
+				/* Whether Steam has this page is known later, and noted then. */
 				if (!may() || !pages.add(id, path, fn)) missing("routerHook.addPatch " + path);
+				else theirs.set(path, (theirs.get(path) ?? new Set()).add(fn));
 				return fn;
 			},
-			removePatch: (path, fn) => pages.remove(id, path, fn),
+			removePatch(path, fn) {
+				theirs.get(path)?.delete(fn);
+				pages.remove(id, path, fn);
+			},
+			routerState: Object.freeze({ _routePatches: theirs }),
 			addGlobalComponent(name, part, where = HERE) {
 				if (where !== HERE) missing("routerHook.addGlobalComponent for a desktop");
 				else if (may()) onTop.put(id, name, box => draw(part, box));

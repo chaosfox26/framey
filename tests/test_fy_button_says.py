@@ -37,36 +37,44 @@ class ButtonSaysTests(returns.SteamVRReturnsCase):
         self.world.close_page("panel")
 
     async def test_a_close_that_steamvr_is_slow_to_follow_says_nothing(self):
+        self.comes_back()
         await self.press()
-        with mock.patch.object(self.panel._native, "own_visible", lambda: True):
+        with mock.patch.object(self.panel._window.native, "own_visible", lambda: True):
             self.person_closes()
             await self.loss_is_seen()
         await self.assert_silent()
 
     async def test_a_close_as_steamvr_quits_says_nothing(self):
+        self.comes_back()
         await self.press()
         self.world.steamvr = None
         self.person_closes()
         await self.assert_silent()
 
     async def test_after_a_close_the_window_can_go_without_a_word(self):
+        self.comes_back()
         await self.press()
         await self.press()
         self.lose_the_window()
         await self.assert_silent()
 
     async def test_after_a_close_steamvr_can_quit_without_a_word(self):
+        self.comes_back()
         await self.press()
         await self.press()
         self.world.steamvr = None
         self.lose_the_window()
         await self.assert_silent()
 
-    async def test_an_open_window_that_goes_is_explained_once(self):
+    async def test_an_open_window_that_goes_comes_back_and_is_explained_once(self):
+        self.comes_back()
         await self.press()
         self.lose_the_window()
+        words = "Framey's window had closed by itself, so it opened again."
+        told = lambda: [x for page in self.world.all("bar") for x in page.exprs() if words in x]
+        await self.settled(told, "nobody was told why")
         await self.quiet()
-        self.assertEqual(self.said(), ["Framey's window closed by itself. Press again."])
+        self.assertEqual((len(told()), self.said()), (1, []), "one line, and no other one")
 
     async def test_a_press_while_framey_starts_is_answered(self):
         config = self.fy.settings()
@@ -102,7 +110,7 @@ class ButtonSaysTests(returns.SteamVRReturnsCase):
         # By hand, since the loader looks such names up when asked, and mock cannot put them back.
         self.fy.host.switch_panel_surface = slow
         self.addCleanup(setattr, self.fy.host, "switch_panel_surface", switch)
-        with mock.patch.object(self.panel._native, "own_visible", lambda: True):
+        with mock.patch.object(self.panel._window.native, "own_visible", lambda: True):
             self.person_closes()
             await asyncio.wait_for(waiting.wait(), 5)
             self.press_now()

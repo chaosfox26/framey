@@ -12,6 +12,7 @@ NO_CARD = "(c=>c&&c.remove())(document.getElementById('framey-rescue'));delete w
 CLOSE = NO_CARD.split(";")[0]
 EVENTS_AT_ONCE = 30  # Ten times a second
 EVENT = "function(p,n,y,d){return this.event(p,n,y,d)}"
+WINDOW = "Framey's window could not follow:"
 
 
 def events_ready(host):
@@ -81,6 +82,55 @@ def tell_page(host, pid, name):
         host.spawn(call_core(sender, host.EVENT, [pid, name, None, 0]))
 
 
+def switched(host, pid):
+    """Somebody has turned this plugin on or off, or removed it. Whoever does that comes past here, see reload in
+    fy_backends: a person in Framey's window, the card in Steam, its search. So nobody else needs to tell the window."""
+    if not ui_sender(host):
+        return
+    waiting = host.SWITCHED = getattr(host, "SWITCHED", None) or set()
+    if not waiting:
+        host.loop().call_later(0.1, lambda: host.spawn(_window_follows(host)))
+    waiting.add(pid)
+
+
+async def _window_follows(host):
+    """An open window shows what is so now, and keeps what a person does there. If it was loaded anew meanwhile, as after a
+    press of its own, it knows."""
+    those, host.SWITCHED = getattr(host, "SWITCHED", None) or (), None
+    rooms = host.MODS.get("fy_rooms")
+    before = list(rooms.hearing(host)) if rooms else []
+    wrong = None
+    try:
+        for pid in those:
+            try:
+                await _page_follows(host, pid)
+            except Exception as e:  # The list and the other plugins follow all the same.
+                wrong = e
+        if those:
+            await host.notify_page("_core", "switched", {})
+        if rooms:  # It runs inside Steam only once its room is open, and that takes a while.
+            await rooms.settled(host)
+            if list(rooms.hearing(host)) != before:
+                await host.notify_page("_core", "switched", {})
+        _works(host, WINDOW, wrong)
+    except Exception as e:  # The window may just have been closed.
+        _works(host, WINDOW, e)
+
+
+async def _page_follows(host, pid):
+    """A plugin that was turned off has no key any more, so a page of it that stayed could do nothing."""
+    meta = host.manifest(host.PLUGINS / pid)
+    if host.for_1_0(meta):
+        host.use("fy_old_plugins").load_pages_again(host)
+    elif meta and host.may_load(meta):
+        await host.page_reload(pid)
+    else:
+        open_now = await host.open_plugin()
+        await call_core(ui_sender(host), host.DISPOSE, [pid])
+        if open_now == pid:  # To the list: the window by itself would show the next plugin's page.
+            await host.send(ui_name(host), "window.Framey&&Framey.open('#home')")
+
+
 def attached(host, target):
     return target in host.LIVE
 
@@ -110,6 +160,21 @@ async def show_card(host, text):
         await host.notify_page("_core", "notice", notice)
 
 
+async def room_for_card(host):
+    """Over the small menu, a card's title and its main button stand outside the window. So the menu becomes the window."""
+    try:
+        panel = host.use("fy_panel")
+        controller = panel.get(host) if panel and host.PANEL else None
+        if controller and controller.mode == "compact":
+            prepared = await controller.launch("#home")
+            if prepared.get("pending") and not prepared.get("error"):
+                await controller.apply_pending()
+    except (
+        Exception
+    ) as e:  # The part for the window may be the damaged one. The card is there all the same.
+        host.log("room for the card:", str(e) or type(e).__name__)
+
+
 async def draw_card(host, later_lasts=False, **said):
     """Steam's main page always has the card. Framey's own window has it too while it is open.
     later_lasts: if there is nothing to say now, somebody who said "Later" is still not asked again.
@@ -125,13 +190,20 @@ async def draw_card(host, later_lasts=False, **said):
             await send(host, name, script)
         except Exception as e:
             host.log("repair card:", str(e) or type(e).__name__)
+    if script is not none:
+        host.spawn(
+            room_for_card(host)
+        )  # By itself: this may be called while the window is being made.
     return script is not none
 
 
-async def call_core(f, fn, args):
+async def call_core(f, fn, args, part=None):
+    """part: the file of Framey's that this brings into the window, or files with a space between. When they fail,
+    fy_session names them: the browser does not say in which one the mistake is."""
     if f and getattr(f, "core", None):
         await f(
             "Runtime.callFunctionOn",
+            **({"_pid": "#" + part} if part else {}),
             objectId=f.core,
             functionDeclaration=fn,
             arguments=[{"value": a} for a in args],
@@ -180,6 +252,15 @@ async def capture_panel_state(host):
     return {"open": host.PANEL, "tab": None}
 
 
+async def open_plugin(host):
+    """The plugin whose page is open in Framey's window now, or an empty text. Asked only when one has to rest."""
+    sender = ui_sender(host) if host.PANEL else None
+    if not (sender and getattr(sender, "core", None) and callable(getattr(sender, "query", None))):
+        return ""
+    pid = await sender.query("function(){return this.shell?this.shell.owner():''}")
+    return pid if host.ok_id(pid) else ""
+
+
 async def launcher_width(host):
     sender = ui_sender(host)
     if sender and getattr(sender, "core", None) and callable(getattr(sender, "query", None)):
@@ -195,7 +276,9 @@ async def launcher_width(host):
 
 
 def only_framey(host):
-    """Would the menu above the icon hold nothing but Framey itself?"""
+    """Should the icon open the whole window? The small menu would hold only Framey, or a card that has no room there."""
+    if host.CARD or host.DOUBT:
+        return True
     hidden = host.settings().get("modules", {}).get("hidden", ())
     return host.safe() or not any(
         host.enabled(meta["id"]) and not host.waits(meta) and meta["id"] not in hidden
@@ -273,6 +356,9 @@ async def ui_panel_visibility(host, on):
         await sender(
             "Runtime.evaluate", expression="window.Framey&&Framey._panel(%s)" % json.dumps(on)
         )
+    reopen = host.use("fy_reopen") if on else None
+    if reopen:
+        await reopen.shown(host)
 
 
 def panel_route_allowed(host, route):
@@ -430,11 +516,15 @@ async def panel(host, on):
     steam_error = host.use("fy_steam_error") if on else None
     if steam_error:
         host.spawn(steam_error.say_removed(host))
+    messages = host.MODS.get("fy_message_box") if on else None
+    if messages:
+        host.spawn(messages.tell(host))
     if on and host.pref("autocheck") is True and host.upd():
         host.spawn(host.upd().on_panel_open())
 
 
 async def refresh(host):
+    host.SWITCHED = None  # The new window asks for everything itself.
     send = ui_sender(host)
     if send:
         await send("Runtime.evaluate", expression=host.WIPE)

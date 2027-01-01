@@ -36,8 +36,10 @@ test("a note, and the word at the button, are drawn in that font", async t => {
 	const { window, plugin } = makeDom({ loadFiles: ["fy-api.js"] });
 	t.after(() => window.close());
 	const drawnIn = words => {
-		const all = [...window.document.querySelectorAll("div")].filter(x => x.textContent.includes(words) && x.style.font.includes("serif"));
-		return all.map(x => x.style.font.replace(/^\d+px(?:\s*\/\s*\d+px)? /, "").replace(/, /g, ","));
+		/* Its own style or a style sheet: what counts is what the page draws with. The innermost box that holds the words. */
+		const all = [...window.document.querySelectorAll("div")].filter(x => x.textContent.includes(words)),
+			inner = all.filter(x => !all.some(y => y !== x && x.contains(y)));
+		return inner.map(x => window.getComputedStyle(x).fontFamily.replace(/, /g, ","));
 	};
 	window.Framey.toast("Clock was removed");
 	assert.deepEqual(drawnIn("Clock was removed"), [list]);

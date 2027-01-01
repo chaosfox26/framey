@@ -33,6 +33,7 @@ OSError: no lamp
 class Case(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.loader = H.Loader()
+        self.addAsyncCleanup(self.loader.close)
         self.fy = self.loader.fy
         self.loader.plugin("clock", {"name": "Night Clock", "version": "1.2.0"})
         self.logs = self.fy.dirs("clock").logs

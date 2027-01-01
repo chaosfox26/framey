@@ -1,7 +1,7 @@
 """Reads what stands beside an installed plugin about the Store it came from, and the rules for such a source.
 
-Front door: read_receipt for Framey's own Store, read_decky_receipt for Decky's. It loads nothing for downloads or
-packages, because Framey's window asks it each time it opens.
+Front door: read_receipt for Framey's own Store, read_decky_receipt for Decky's, build_of for any copy. It loads nothing
+for downloads or packages, because Framey's window asks it each time it opens.
 """
 
 import re
@@ -76,18 +76,20 @@ def _receipt(path):
 
 
 def read_decky_receipt(path):
-    """Which of Decky's lists an imported plugin came from ("list", as the Store is asked for it), its package's checksum,
+    """Which of Decky's lists an imported plugin came from ("list", as the Store is asked for it; None: a file), its package's checksum,
     and what was known when somebody agreed to it: its author and its administrator right, or "", and the checksums of the programs that were fetched
     for it. Or None."""
     raw = _receipt(path) or {}
     source, digest = raw.get("source", {}).get("id"), raw.get("hash")
     if (
         (raw.get("format"), raw.get("id")) != ("decky", Path(path).name)
-        or source not in ("decky_stable", "decky_testing", "decky_custom")
+        or source not in ("decky_stable", "decky_testing", "decky_custom", "decky_file")
         or not isinstance(digest, str)
     ):
         return None
     where = {"source": source}
+    if source == "decky_file":  # A person brought it as a file, and no list has it.
+        where = None
     if source == "decky_custom":
         where = {**list_of({"source": "custom", "url": raw["source"].get("url")}), "source": source}
         if "url" not in where:
@@ -158,3 +160,15 @@ def _wants(raw):
     except ValueError:
         return ""
     return raw
+
+
+def build_of(folder):
+    """What names exactly the code of this copy: its package or its commit. "" when nothing does."""
+    if decky := read_decky_receipt(Path(folder)):
+        return decky["hash"]
+    if receipt := read_receipt(folder):
+        return receipt["source"]["commit"]
+    try:
+        return (Path(folder) / ".version").read_text().strip()
+    except (OSError, ValueError):
+        return ""

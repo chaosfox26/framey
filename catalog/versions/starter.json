@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "starter",
+  "repository": "https://github.com/chaosfox26/framey",
+  "path": "examples/starter",
+  "versions": [
+    {
+      "version": "1.0.0",
+      "commit": "4247757951b8f2aa2f539ada93e416054a2137fc",
+      "updated": "2026-10-25",
+      "platform": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "api": 1,
+      "framey": {
+        "min": "1.0.2"
+      }
+    }
+  ]
+}

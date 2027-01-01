@@ -51,7 +51,7 @@
 		const fromKey = byKey && !key && event.detail === 0;
 		byKey = key;
 		if (fromKey || event.repeat) return;
-		const page = core.shell.panel.querySelector('[role="tabpanel"]');
+		const page = core.shell?.panel.querySelector('[role="tabpanel"]');
 		press = page && page.contains(event.target) ? { id: core.shell.owner(), at: performance.now() } : null;
 	};
 	["click", "keydown"].forEach(type => window.addEventListener(type, listen, true));

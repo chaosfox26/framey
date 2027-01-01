@@ -26,6 +26,7 @@
 		update: "M20 7a8 8 0 1 0 0 10M20 3v5h-5",
 		list: "M5 6h14M5 12h14M5 18h9",
 		sliders: "M5 4v16M12 4v16M19 4v16M2 8h6m1 8h6m1-8h6",
+		sort: "M7 5v14m-4-4 4 4 4-4M17 19V5m-4 4 4-4 4 4",
 		search: "M4 10.500a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0M15.500 15.500 20 20",
 		flag: "M6 21V4h12l-3 4 3 4H6",
 	};
@@ -55,13 +56,21 @@ ${S} .fys-b[hidden]{display:flex;visibility:hidden}
 .fys-top{display:flex;align-items:center;flex:none;height:72px}
 ${S} .fys-icon{width:72px;flex:none;justify-content:center;color:#a9a9bd}
 .fys-icon svg{width:28px}
+${S} .fys-tools .fys-icon{width:64px}
+.fys-snug .fys-title{font-size:19px;line-height:26px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .fys-title{flex:1;min-width:0;padding-left:6px;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fys-rows{flex:none;padding-top:4px}
 ${S} .fys-row{width:100%;height:84px;gap:18px;padding:0 11px}
+.fys-pairs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:8px 6px 0}
+${S} .fys-pairs .fys-b{height:84px;gap:10px;padding:0 14px;font-weight:600;line-height:24px;background:${LIFT}!important}
+${ringed("fys-pair")}{background:linear-gradient(${LIFT},${LIFT}) padding-box,${GLOW} border-box!important}
+${S} .fys-pairs .fys-b:first-child:nth-last-child(odd){grid-column:1/-1}
+.fys-pairs svg{width:24px;margin-left:auto}
 .fys-tile{flex:none;width:56px;height:56px;border-radius:17px;display:grid;place-items:center;font-size:26px;font-weight:700;color:#fff}
 .fys-tile svg{width:30px}
 .fys-plain{background:#33334a;color:#a9a9bd}
 .fys-wide{width:90px}
+${S} .fys-slim .fys-row{gap:12px}.fys-slim .fys-wide{width:68px}
 .fys-words{flex:1;min-width:0}
 .fys-name,.fys-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fys-name{font-size:24px;line-height:31px;font-weight:600}
@@ -83,6 +92,7 @@ ${S} .fys-count{padding:0 10px;color:#a9a9bd;white-space:nowrap}
 .fys-full{gap:4px}
 ${S} .fys-full .fys-act{padding:0 10px}
 ${S} .fys-full .fys-count{padding:0 4px}
+${S} .fys-full.fys-small .fys-act{padding:0 5px;font-size:20px!important}
 .fys-pages{margin-left:auto;flex:none;display:flex;align-items:center;color:#a9a9bd;white-space:nowrap}
 .fys-about{flex:1;min-height:0;padding:10px 14px 0;overflow:hidden}
 .fys-head{display:flex;align-items:center;gap:20px}
@@ -283,6 +293,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				after = iconButton("next", "Next page", () => turn(at + 1));
 			before.hidden = at <= 0;
 			after.hidden = at >= count - 1;
+			core.move?.pager(before, after, by => turn(at + by));
 			const place = at + 1 + " of " + count;
 			const middle =
 				pick && count > 3
@@ -320,7 +331,14 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			root.dataset.catalogWindow = "true";
 			box.replaceChildren(root);
 			core.kit?.fillLines(box, ".fys-maker");
+			/* What stands under a name is read whole: narrow windows with wide letters take the room from the pictures. */
+			const low = e => e.getBoundingClientRect().bottom;
+			if ([...box.querySelectorAll(".fys-row .fys-maker")].some(e => low(e) > low(e.parentNode) + 1))
+				root.classList.add("fys-slim");
 			if (screen.after) screen.after();
+			const tools = box.querySelector(".fys-tools"),
+				title = tools && tools.querySelector(".fys-title");
+			if (title && title.scrollWidth > title.clientWidth) tools.classList.add("fys-snug");
 			/* While the details loaded there was only Back to hold on to. Now the main button is there. */
 			const loaded = waited && !view.opening && was === say("Back");
 			waited = view.opening && view.at === "details";
@@ -479,6 +497,29 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				];
 			};
 		};
+		/* Every order on one page, each with its own press, two of a kind side by side. Then the list is there again. */
+		const sorting = () => {
+			const piece = view.sortPiece();
+			const each = ([value, name]) => {
+				const chosen = value === piece.value,
+					mark = chosen && node("fys-good");
+				if (mark) mark.append(icon("good"));
+				const e = button(
+					"fys-pair",
+					name,
+					() => {
+						above.length = 0;
+						if (chosen) paint(piece.choice, false);
+						else piece.pick(value);
+					},
+					node("", name),
+					mark,
+				);
+				e.setAttribute("aria-pressed", String(chosen));
+				return e;
+			};
+			return [top(piece.choice, goBack), add(node("fys-pairs"), ...piece.options.map(each))];
+		};
 		const choiceRow = piece => () => {
 			const now = piece.options.find(([value]) => value === piece.value);
 			return row(piece.choice, now ? now[1] : "", () => push(choose(piece)), { mark: tile("", 0, "sliders") });
@@ -609,9 +650,11 @@ ${S} .fys-field:focus{border-color:#5585ff}
 					? page.title
 					: say(page.titleShort || page.title) + ": " + say(sourceShort(data.form.source)),
 				goBack,
+				iconButton("sort", T("ht.sort"), () => push(sorting)),
 				iconButton("sliders", "Filters", () => push(filters)),
 				iconButton("more", "Catalog details", () => push(catalogMenu)),
 			);
+			heading.classList.add("fys-tools");
 			/* Beside the count of hidden ones and the page number there is no room for the word. */
 			const both = data.hidden > 0 && data.rows.length > 0;
 			const find = both ? iconButton("search", "Search", search) : act("Search", search);
@@ -669,8 +712,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 				const e = row(item.name, view.teaser(item) || say(view.summary(item)), () => view.open(item), {
 					label: "Details: " + item.name,
 					mark: plugin(item, index, data),
-					maker: madeBy(item),
-					first: core.storeData.facts.closed(item),
+					maker: data.why(item) ? "" : madeBy(item),
+					first: [data.why(item), core.storeData.facts.closed(item)].filter(Boolean).join(" · "),
 					theirs: true,
 					tag: now ? [now.tone === "up" ? "good" : now.tone, now.copy] : [known.tone, known.short],
 				});
@@ -819,7 +862,8 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			   message it has none to give, so the lines between the first reason and the last one, who tried it, go. */
 			screen.after = () => {
 				const under = about.nextSibling;
-				if (under.scrollWidth > under.clientWidth) under.classList.add("fys-full");
+				for (const closer of ["fys-full", "fys-small"])
+					if (under.scrollWidth > under.clientWidth) under.classList.add(closer);
 				const lines = [...about.querySelectorAll(".fys-line")],
 					tooTall = () => about.scrollHeight > about.clientHeight + 1;
 				if (lines.some(line => line.lastChild.scrollWidth > line.lastChild.clientWidth))
@@ -903,42 +947,12 @@ ${S} .fys-field:focus{border-color:#5585ff}
 
 		box.tabIndex = -1;
 		box.style.outline = "none";
-		box.dataset.by = "pointer";
-		box.onpointermove = () => {
-			box.dataset.by = "pointer";
-		};
+		box.dataset.by = core.move?.by() || "pointer";
 		box.onkeydown = event => {
-			if (event.key === "Escape") {
-				if (!above.length && view.at === "browse") return;
-				event.preventDefault();
-				event.stopPropagation();
-				if (__trusted(event)) goBack();
-				return;
-			}
-			const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-			if (!way || (event.target.tagName === "INPUT" && way[0])) return;
+			if (event.key !== "Escape" || (!above.length && view.at === "browse")) return;
 			event.preventDefault();
 			event.stopPropagation();
-			box.dataset.by = "keys";
-			const from = event.target.getBoundingClientRect(),
-				middle = r => [r.left + r.width / 2, r.top + r.height / 2],
-				[x, y] = middle(from);
-			let best = null,
-				least = Infinity;
-			for (const e of controls()) {
-				if (e === event.target) continue;
-				const r = e.getBoundingClientRect(),
-					[cx, cy] = middle(r);
-				const along = way[0] ? (cx - x) * way[0] : (cy - y) * way[1];
-				const beside = way[0] ? r.top < from.bottom && r.bottom > from.top : r.left < from.right && r.right > from.left;
-				if (along < 8 || (way[0] && !beside)) continue;
-				const score = along + (beside ? 0 : Math.abs(cx - x) * 2);
-				if (score < least) {
-					least = score;
-					best = e;
-				}
-			}
-			if (best) best.focus({ preventScroll: true });
+			if (__trusted(event)) goBack();
 		};
 		return {
 			show({ fresh = false, focus = "" }) {
@@ -973,7 +987,7 @@ ${S} .fys-field:focus{border-color:#5585ff}
 			reporting: () => paint(),
 			close() {
 				closed = true;
-				box.onkeydown = box.onpointermove = null;
+				box.onkeydown = null;
 				delete box.dataset.by;
 			},
 		};

@@ -10,8 +10,9 @@ from dataclasses import dataclass
 
 PAGES, GAMES, ACCOUNT = "Steam's pages", "your games", "your account"
 DEVICE, SETTINGS = "the headset", "settings"
+WINDOWS = "Steam's windows"  # Its own program reaches into them, and Framey is not in between.
 OTHER = "other parts of Steam"  # What its code asks for in a way that does not say which part.
-ORDER = (PAGES, GAMES, ACCOUNT, DEVICE, SETTINGS, OTHER)  # As the question lists them.
+ORDER = (PAGES, GAMES, ACCOUNT, DEVICE, SETTINGS, WINDOWS, OTHER)  # As the question lists them.
 
 # Changing what Steam draws: Decky's own ways, and React's private mark on Steam's elements.
 _CHANGES = re.compile(
@@ -43,6 +44,8 @@ _LISTS = {
 _AREA = {name: use for use, names in _AREAS.items() for name in names.split()}
 _LIST = {name: use for use, names in _LISTS.items() for name in names.split()}
 _STORES = re.compile(r"\b(%s)\b" % "|".join(_LIST))
+# "App" alone is anybody's word. This is Steam's record of who is using it.
+_PERSON = re.compile(r"\bApp\??\.(?:m_CurrentUser|GetCurrentUser)\b")
 # Work for somebody who does not look at the page: a message, news from its helper, sound, and Decky's own word for a page
 # that goes on. The browser's events are none: `window.addEventListener`.
 _STAYS = re.compile(
@@ -82,6 +85,8 @@ def choose(code, helper=False):
     found = {_LIST[name] for name in _STORES.findall(code)}
     if _CHANGES.search(code):
         found.add(PAGES)
+    if _PERSON.search(code):
+        found.add(ACCOUNT)
     found |= {_AREA.get(name, OTHER) for name in _CLIENT.findall(code)}
     uses = tuple(use for use in ORDER if use in found)
     stays = _STAYS.search(code) is not None
@@ -95,6 +100,8 @@ def look(folder, kind):
     code = kind.read(folder)
     found = choose(code.scripts, code.program)
     uses = {*found.uses, *kind.ALWAYS, *(() if code.whole else (OTHER,))}
+    if kind.reaches_windows(folder):
+        uses.add(WINDOWS)
     uses = tuple(use for use in ORDER if use in uses)
     return Home(
         found.steam or bool(kind.ALWAYS), uses, found.stays, found.helper, code.mark, code.whole

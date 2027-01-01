@@ -1,5 +1,5 @@
 {
-	"about": "The signs of each part of Steam that rooms use. layout.js looks for them in Steam's page; tools/check_steam.py looks for the same names in Steam's installed files. kind: global = a name in the shared page; export = handed out by a file Steam starts with; routes = Steam's list of pages, whose addresses Steam puts together from pieces (in_files); piece = a part that React has drawn, known by what is in the elements it was given (props). when: start = once Steam has started; window = once its main window draws; page:PATTERN = once that page has been open. sounds: Steam's names for its sounds, in the order of their numbers from 0. styles: the lists of style names that Decky has ready, each with one name that only this list has. words: the words by which plugins look for a part, under what a person calls it; tools/check_steam.py leaves these out, because many are gone.",
+	"about": "The signs of each part of Steam that rooms use. layout.js looks for them in Steam's page; tools/check_steam.py looks for the same names in Steam's installed files. kind: global = a name in the shared page; export = handed out by a file Steam starts with; routes = Steam's list of pages, whose addresses Steam puts together from pieces (in_files); piece = a part that React has drawn, known by what is in the elements it was given (props); handed = what Steam hands down to all parts inside another, known by the code of its class. when: start = once Steam has started; window = once its main window draws; page:PATTERN = once that page has been open. sounds: Steam's names for its sounds, in the order of their numbers from 0. styles: the lists of style names that Decky has ready, each with one name that only this list has. words: the words by which plugins look for a part, under what a person calls it; tools/check_steam.py leaves these out, because many are gone. pages: the addresses of Steam's pages that have a name in Framey's window; any other address in Steam's list works too. drawn: what a part looks like in Steam's own drawing.",
 	"schema": 1,
 	"started": ["SteamClient", "SteamUIStore"],
 	"parts": {
@@ -66,6 +66,12 @@
 			"code": ["fireImmediately", "requiresObservable"],
 			"when": "start"
 		},
+		"menus": {
+			"what": "what opens Steam's menus",
+			"kind": "handed",
+			"code": ["CreateContextMenuInstance", "GetHiddenMenus", "BShouldRenderMouseOverlay"],
+			"when": "window"
+		},
 		"router": {
 			"what": "Steam's list of pages",
 			"kind": "routes",
@@ -86,7 +92,30 @@
 			"what": "the box on a game's page that plugins put their parts into: one of its children has these properties, and in it a part with those",
 			"child": ["navRef", "childFocusDisabled"],
 			"inside": ["overview", "details"]
+		},
+		"home": { "what": "the row of games on Steam's home page", "given": ["autoFocus", "showBackground"] },
+		"library": { "what": "the tabs of Steam's library", "given": ["tabs", "activeTab", "onShowTab"] },
+		"menu of a game": {
+			"what": "what Steam gives to the menu of a game, and the methods of its class, by which plugins know it too",
+			"given": ["overview", "client", "launchSource"],
+			"methods": ["AddToNewCollection", "AddToFavorites", "BuildManageSubmenu"],
+			"line": "onSelected"
 		}
+	},
+	"pages": {
+		"/library/home": "home",
+		"/library": "library",
+		"/library/app/:appid": "game",
+		"/library/app/:appid/achievements": "achievements",
+		"/library/downloads": "downloads",
+		"/app/:appid/properties": "properties",
+		"/app/:appid/controllerconfigurator": "controls",
+		"/search": "search",
+		"/settings": "settings",
+		"/media": "media",
+		"/apprunning": "running",
+		"/app/:appid/overlay": "overlay",
+		"/keyboard": "keyboard"
 	},
 	"features": {
 		"rooms": ["react", "jsx", "page-part", "drawing"],

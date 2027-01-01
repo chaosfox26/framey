@@ -26,8 +26,9 @@ PYI = ROOT / "types" / "framey_api.pyi"
 POSIX = os.name == "posix"
 POSIX_ONLY = "POSIX only; run on Linux: python3 -I -m unittest discover -s tests -p test_fy_sdk.py"
 CONTRACT_MEMBERS = {
-    "PLUGIN", "API", "runtime", "dirs", "settings", "log", "events", "fetch", "resource_url",
-    "resource_revoke", "list_dir", "picked", "steam_notify", "migrate", "companion", "compat", "FrameyApiError",
+    "PLUGIN", "API", "runtime", "dirs", "settings", "log", "events", "fetch", "download", "resource_url",
+    "resource_revoke", "list_dir", "picked", "headset_state", "steam_notify", "migrate", "companion", "compat", "FrameyApiError",
+    "progress", "Stopped",
 }
 
 
@@ -41,6 +42,13 @@ def link_dir(target, link):
 
 
 class FakeRpc:
+    class Stopped(asyncio.CancelledError):
+        pass
+
+    def progress(self, part, text):
+        self.said = part, text
+        return True
+
     def __init__(self):
         self.emitted = []
         self.calls = []
@@ -159,10 +167,19 @@ class PyiAgreementTest(Base):
                 self.check_function(n, getattr(self.api, n.name), n.name)
             elif isinstance(n, ast.ClassDef) and not n.name.startswith("_"):
                 cls = getattr(self.api, n.name)
+                if n.name == "Stopped":  # An end that was asked for, so `except Exception` lets it pass.
+                    self.assertTrue(issubclass(cls, asyncio.CancelledError))
+                    continue
                 self.assertTrue(issubclass(cls, Exception))
                 init = next(m for m in n.body if isinstance(m, ast.FunctionDef) and m.name == "__init__")
                 self.assertEqual(sig_of_node(init), sig_of_object(cls))
                 self.check_members(n, cls("c", "m"), n.name)
+
+    def test_progress_goes_to_the_worker_and_is_no_error_where_nothing_follows_it(self):
+        self.assertTrue(self.api.progress(0.4, "Copying"))
+        self.assertEqual(self.rpc.said, (0.4, "Copying"))
+        self.rpc.progress = None
+        self.assertFalse(self.api.progress(0.5))
 
     def test_pyi_is_plain_declarations(self):
         for n in ast.walk(self.tree):
@@ -355,6 +372,34 @@ class EventsTest(Base):
 
 
 class FetchTest(Base):
+    def test_a_download_tells_its_news_and_gives_the_path(self):
+        news = iter((
+            {"job": "j", "turn": 1, "state": "running", "bytes": 5, "total": None},
+            {"job": "j", "turn": 2, "state": "done", "bytes": 9, "total": 9, "root": "data", "path": "a.bin"},
+        ))
+        self.rpc.replies["fetch"] = lambda arg: next(news)
+        heard = []
+        got = self.run_async(self.api.download("https://e.org/a", "a.bin", sha256="0" * 64, on_progress=heard.append))
+        self.assertEqual(got, self.api.dirs.data / "a.bin")
+        self.assertEqual([it["bytes"] for it in heard], [5, 9])
+        self.assertEqual([arg["do"] for _op, arg in self.rpc.calls], ["download", "watch"])
+        self.assertEqual(self.rpc.calls[1][1], {"do": "watch", "job": "j", "turn": 1})
+
+    def test_a_cancelled_download_keeps_what_has_arrived(self):
+        def reply(arg):
+            if arg["do"] == "watch":
+                raise asyncio.CancelledError
+            return {"ok": True} if arg["do"] == "end" else {"job": "j", "turn": 1, "state": "running", "bytes": 5, "total": 9}
+
+        self.rpc.replies["fetch"] = reply
+        with self.assertRaises(asyncio.CancelledError):
+            self.run_async(self.api.download("https://e.org/a", "a.bin"))
+        self.assertEqual(self.rpc.calls[-1][1], {"do": "end", "job": "j", "keep": True})
+        self.rpc.replies["fetch"] = {"error": "Full", "code": "no_space"}
+        with self.assertRaises(fy_sdk.FrameyApiError) as caught:
+            self.run_async(self.api.download("https://e.org/a", "a.bin"))
+        self.assertEqual(caught.exception.code, "no_space")
+
     def test_defaults_and_forwarding(self):
         reply = {"status": 200, "headers": {}, "text": "hi", "b64": None, "bytes": 2, "truncated": False, "path": None}
         self.rpc.replies["fetch"] = reply

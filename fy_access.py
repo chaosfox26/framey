@@ -14,6 +14,7 @@ SCOPED = frozenset(
         "files_write",
         "resource",
         "log",
+        "work",
         "locale",
         "target_add",
         "target_remove",
@@ -22,6 +23,10 @@ SCOPED = frozenset(
         "home_state",
         "steam_open",
         "steam_notify",
+        "steam_news",
+        "headset_state",
+        "headset_listen",
+        "headset_heard",
         "decky_code_issue",
         "decky_code_touch",
         "decky_code_revoke",
@@ -80,7 +85,7 @@ def invalidate_callers(host, pid=None):
         host.CALLER_GENERATIONS.clear()
     else:
         host.CALLER_GENERATIONS[pid] += 1
-    for name in ("fy_steam", "fy_decky_runtime"):
+    for name in ("fy_steam", "fy_decky_runtime", "fy_headset"):
         service = host.MODS.get(name)
         if service and hasattr(service, "invalidate"):
             service.invalidate(host, pid)

@@ -131,16 +131,16 @@ class GamePages(rooms_case.GameCase):
         self.assertEqual(await self.ask("steam.begun"), begun)
         self.assertEqual(await self.ask("steam.heard"), [])
 
-    async def test_other_pages_are_refused_in_words(self):
+    async def test_what_is_no_address_is_refused_in_words(self):
         code = (
             HEAD % {"name": "a"}
-            + "routerHook.addPatch('/library/home', tree => { said.push('called'); return tree; });\nexport default () => ({});"
+            + "routerHook.addPatch('library', tree => { said.push('called'); return tree; });\nexport default () => ({});"
         )
         self.assertEqual(await self.on("a", code), {"on": True})
         await self.open()
         await self.shows("Play  Notes")
         await self.look()
-        self.assertEqual(self.note("a")["missing"], ["routerHook.addPatch /library/home"])
+        self.assertEqual(self.note("a")["missing"], ["routerHook.addPatch library"])
         self.assertEqual(await self.ask("steam.said"), [])
 
     async def test_a_page_that_is_open_already_changes_when_it_is_opened_next(self):

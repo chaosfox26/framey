@@ -530,12 +530,13 @@
 						if (alive() && n === seq) failure(e && e.message);
 					});
 			};
-			view.addEventListener("keydown", ev => {
-				if (ev.key === "Escape") {
+			view.onkeydown = ev => {
+				const key = privateApi.tools.keyOf(ev);
+				if (key === "Escape") {
 					ev.preventDefault();
 					ev.stopPropagation();
 					finish(null);
-				} else if (ev.key === "Tab") {
+				} else if (key === "Tab") {
 					const targets = [...view.querySelectorAll("[tabindex],button,input,select,textarea,a[href]")].filter(
 						focusable,
 					);
@@ -553,7 +554,7 @@
 						});
 					}
 				}
-			});
+			};
 			let armed = false,
 				early = false;
 			try {
@@ -618,7 +619,7 @@
 		const here = () => framey.panelOpen !== false && privateApi.singleWindow() && (asked.aside || own());
 		const no = why => privateApi.call("choose_leave", { ticket: asked.ticket, why });
 		if (!here()) return no("not_shown");
-		if (!privateApi.chooseFiles) await privateApi.call("asset", { name: "choose" }).catch(() => {});
+		if (!privateApi.chooseFiles) await privateApi.call("asset", { name: "files" }).catch(() => {});
 		if (!privateApi.chooseFiles) return no("missing");
 		return here() ? privateApi.chooseFiles({ ...asked, aside: !own() }, framey) : no("not_shown");
 	});

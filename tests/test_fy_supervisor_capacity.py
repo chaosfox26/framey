@@ -1,6 +1,7 @@
 """Worker slots, memory, queues, idle stops and shutdown."""
 
 import asyncio
+import math
 import time
 import unittest
 from unittest import mock
@@ -17,7 +18,7 @@ class CapTests(SupCase):
         return sorted(p for p, s in self.sup.status().items() if s["state"] == "ready")
 
     async def test_lru_eviction_at_cap(self):
-        self.host.prefs["workers_max"] = 2
+        self.sup.places.most = lambda: 2  # as if no more had room
         for pid in "abc":
             self.reg(pid, "ok")
         await self.sup.call("a", "echo", 1)
@@ -31,18 +32,25 @@ class CapTests(SupCase):
         self.assertEqual(self.live(), ["b", "c"])
         self.assertIn("unload lru", self.hooks("a"))
 
-    async def test_an_early_start_makes_nobody_rest_and_leaves_a_place_free(self):
-        for pid in "abcd":
+    async def test_an_early_start_makes_nobody_rest_and_gives_way_to_a_person(self):
+        self.declared_sizes_only()  # three of 32 MB fit
+        for pid in "abcde":
             self.reg(pid, "ok")
         self.assertIs(await self.sup.early("a"), True)
         self.assertIs(await self.sup.early("a"), True, "it runs already")
         self.assertIs(await self.sup.early("b"), True)
-        self.assertIs(await self.sup.early("c"), False, "the third place is for whoever is called")
-        self.assertEqual(self.live(), ["a", "b"])
-        await self.sup.call("d", "echo", 1)
-        self.assertEqual(self.live(), ["a", "b", "d"])
-        self.assertIs(await self.sup.early("c"), False)
-        self.assertEqual(self.live(), ["a", "b", "d"])
+        self.assertIs(await self.sup.early("c"), True)
+        self.assertIs(await self.sup.early("d"), False, "nobody rests for it")
+        self.assertEqual(self.live(), ["a", "b", "c"])
+        await self.sup.call("e", "echo", 1)
+        self.assertEqual(self.live(), ["a", "b", "e"], "the one that started last gives way")
+        self.assertIs(await self.sup.early("d"), False)
+        self.assertEqual(self.live(), ["a", "b", "e"])
+
+    async def test_with_one_at_a_time_none_starts_before_it_is_used(self):
+        self.host.prefs["workers_max"] = 1
+        self.reg("a", "ok")
+        self.assertIs(await self.sup.early("a"), False)
 
     async def test_early_ones_that_nobody_used_give_way_to_a_person_at_once(self):
         """Also while they run programs of their own, and before one that a person has used."""
@@ -50,6 +58,7 @@ class CapTests(SupCase):
         async def programs(workers):
             return {pid: (1, "made-up", 0) for pid in workers.values() if pid.startswith("early")}
 
+        self.sup.places.most = lambda: 3  # as if no more had room
         for pid in ("early1", "early2", "a", "b", "c"):
             self.reg(pid, "ok")
         with mock.patch.object(self.sup.processes, "programs", programs):
@@ -75,6 +84,7 @@ class CapTests(SupCase):
 
     async def test_nobody_rests_for_an_early_start_of_one_that_was_used_before(self):
         self.opened_minutes_apart()  # so that each of them may have to rest
+        self.sup.places.most = lambda: 3  # as if no more had room
         for pid in "abcd":
             self.reg(pid, "ok")
         await self.sup.early("a")
@@ -96,8 +106,9 @@ class CapTests(SupCase):
         self.assertEqual(self.live(), ["a"], "it is idle, and stays all the same")
 
     async def test_who_uses_the_room_that_an_early_start_waits_for(self):
+        self.declared_sizes_only()
         for pid in "abc":
-            self.reg(pid, "ok")
+            self.reg(pid, "ok", memory_mb=48)
         self.assertIsNone(self.sup.holders("c"), "there is room")
         for pid in "ab":
             await self.sup.early(pid)
@@ -114,7 +125,7 @@ class CapTests(SupCase):
         self.assertEqual(self.sup.holders("b"), [fy_backend_room.title(self.worker("a"))])
 
     async def test_keepalive_is_evicted_last(self):
-        self.host.prefs["workers_max"] = 2
+        self.sup.places.most = lambda: 2  # as if no more had room
         self.reg("a", "ok", keepalive=True)
         self.reg("b", "ok")
         self.reg("c", "ok")
@@ -163,20 +174,21 @@ class CapTests(SupCase):
         self.assertTrue(any("memory_mb 500 clamped to 64" in line for line in self.host.logged))
 
     async def test_cap_values(self):
-        for value, expect in ((None, 3), (0, 3), (5, 3), (True, 3), ("2", 3), (1, 1), (3, 3), (4, 3)):
+        """The setting was a number up to 3 once. Only 1 still holds plugins back."""
+        fit = math.inf
+        for value, expect in ((None, fit), (0, fit), (5, fit), (True, fit), ("2", fit), (1, 1), (2, fit), (3, fit), (4, fit)):
             self.host.prefs.clear()
             if value is not None:
                 self.host.prefs["workers_max"] = value
             self.assertEqual(self.sup.places.most(), expect, value)
 
-    async def test_hard_cap_three_never_exceeded(self):
-        self.host.prefs["workers_max"] = 4
+    async def test_no_number_holds_them_back_only_memory(self):
         for pid in "abcde":
             self.reg(pid, "ok")
-        for pid in "abcde":
-            await self.sup.call(pid, "echo", 1)
-            self.assertLessEqual(len(self.live()), 3)
-        self.assertEqual(len(self.live()), 3)
+        with mock.patch.object(self.sup.memory, "refusal", lambda running, w: None):
+            for pid in "abcde":
+                await self.sup.call(pid, "echo", 1)
+        self.assertEqual(len(self.live()), 5)
 
     async def test_busy_workers_when_nobody_can_be_evicted(self):
         self.host.prefs["workers_max"] = 1

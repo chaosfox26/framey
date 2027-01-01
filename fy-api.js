@@ -18,8 +18,6 @@
 	try {
 		const NativePromise = Promise;
 		const PluralRules = Intl.PluralRules;
-		const scheduleTimeout = setTimeout;
-		const cancelTimeout = clearTimeout;
 		const requestFrame = requestAnimationFrame;
 		const cancelFrame = cancelAnimationFrame;
 		const NAME = /^[A-Za-z0-9_.-]{1,40}$/;
@@ -137,10 +135,6 @@
 			}
 			return { ok: true, available: true, source, data: snapshot };
 		};
-		const OPEN = new Map([
-			["open:modules", "#modules"],
-			["open:settings", "#settings"],
-		]);
 		const moduleStates = new WeakMap();
 		const noop = () => {};
 		const cut = (v, n) => String(v == null ? "" : v).slice(0, n);
@@ -350,161 +344,9 @@
 		addStr("core", "en", { "notify.dismiss": "Dismiss" });
 		Object.freeze(I18N);
 
-		const ns = { vis: [], q: [], n: 0, host: null };
-		const mk = (tag, css, text) => {
-			const e = document.createElement(tag);
-			e.style.cssText = css;
-			if (text) e.textContent = text;
-			return e;
-		};
-		const btn = (label, fn) => {
-			const b = mk(
-				"button",
-				"font:inherit;font-weight:700;color:#fff;border:3px solid transparent;border-radius:14px;padding:7px 18px;min-height:48px",
-				label,
-			);
-			b.className = "fy-note-b";
-			b.type = "button";
-			b.tabIndex = 0;
-			b.addEventListener("click", fn);
-			return b;
-		};
-		/* The Framey window begins at the top and has room under it, so a message goes there: it covers neither the title
-		   nor Close. Newer ones go on top of older ones. */
-		const NOTES = "position:fixed;z-index:100000;display:flex;gap:8px;";
-		const UNDER =
-			"bottom:11px;left:50%;transform:translateX(-50%);width:560px;max-width:calc(100vw - 22px);max-height:calc(100vh - 100px);overflow:hidden;flex-direction:column-reverse";
-		const CORNER = "top:11px;left:11px;width:460px;max-width:90vw;flex-direction:column";
-		const RING = `.fy-note-b{background:#2a2a3a}
-.fy-note-b:is(:hover,:focus-visible){outline:0;background:linear-gradient(#2a2a3a,#2a2a3a) padding-box,linear-gradient(135deg,#5585ff,#d940b8) border-box}`;
-		const stack = () => {
-			if (!ns.host || !ns.host.isConnected) {
-				const under = privateApi.singleWindow && privateApi.singleWindow();
-				ns.host = mk("div", NOTES + (under ? UNDER : CORNER));
-				ns.host.dataset.fy = "core";
-				ns.host.append(mk("style", "", RING));
-				document.body.append(ns.host);
-			}
-			return ns.host;
-		};
-		const room = r =>
-			ns.vis.length < 4 &&
-			(r.p === null || (ns.vis.filter(x => x.p !== null).length < 3 && ns.vis.filter(x => x.p === r.p).length < 2));
-		const pump = () => {
-			for (let i = 0; i < ns.q.length;) {
-				if (room(ns.q[i])) show(ns.q.splice(i, 1)[0]);
-				else i++;
-			}
-		};
-		const close = (r, reason, silent, byHand) => {
-			const i = ns.vis.indexOf(r);
-			const j = ns.q.indexOf(r);
-			if (i < 0 && j < 0) return;
-			if (i >= 0) ns.vis.splice(i, 1);
-			else ns.q.splice(j, 1);
-			cancelTimeout(r.t);
-			if (r.el) r.el.remove();
-			pump();
-			if (!ns.vis.length && ns.host) {
-				ns.host.remove();
-				ns.host = null;
-			}
-			if (!silent && r.onclose) {
-				invokeSafely("api.notification_failed", () =>
-					r.p === null ? r.onclose(reason, byHand === true) : r.onclose(reason),
-				);
-			}
-		};
-		const pick = (r, a, byHand) => {
-			/* Framey's own message is about a new Framey, so it leads to the button that updates it. */
-			const place = { "open:settings": { tab: "settings", section: "check" }, "open:modules": { tab: "plugins" } }[
-				a.id
-			];
-			const home = r.pid === "_core" && place && privateApi.openHome;
-			if (home) invokeSafely("api.notification_failed", () => home(place));
-			else if (OPEN.has(a.id)) invokeSafely("api.notification_failed", () => framey.open(OPEN.get(a.id)));
-			if (r.onaction) {
-				invokeSafely("api.notification_failed", () => r.onaction(a.id));
-			}
-			close(r, "action", false, byHand);
-		};
-		const draw = r => {
-			const b = mk(
-				"div",
-				"background:#101018;color:#fff;border-radius:22px;padding:10px 18px;font:20px/26px " +
-					privateApi.FONT +
-					";box-shadow:0 4px 18px rgba(0,0,0,.5)",
-			);
-			b.dataset.fy = r.pid;
-			b.setAttribute("role", "status");
-			if (r.from)
-				b.append(
-					mk(
-						"div",
-						"font-size:16px;line-height:20px;color:#a9a9bd;overflow-wrap:anywhere",
-						privateApi.say("From your plugin: " + r.from),
-					),
-				);
-			const h = mk("div", "display:flex;gap:10px;align-items:center;font-weight:700;font-size:22px");
-			if (r.icon) h.append(mk("span", "", r.icon));
-			if (r.title) h.append(mk("span", "word-break:break-word", r.title));
-			if (h.childNodes.length) b.append(h);
-			if (r.body)
-				b.append(
-					mk("div", "margin-top:6px;font-size:19px;white-space:pre-wrap;word-break:break-word;color:#d0d0e0", r.body),
-				);
-			const row = mk("div", "display:flex;flex-wrap:wrap;gap:10px;margin-top:8px");
-			r.acts.forEach(a =>
-				row.append(
-					btn(a.label, ev => {
-						if (__trusted(ev)) pick(r, a, __trusted(ev, true));
-					}),
-				),
-			);
-			row.append(btn(I18N.t("core", "notify.dismiss"), ev => close(r, "dismiss", false, __trusted(ev, true))));
-			b.append(row);
-			return b;
-		};
-		const show = r => {
-			r.el = draw(r);
-			stack().append(r.el);
-			ns.vis.push(r);
-			if (r.ms) r.t = scheduleTimeout(() => close(r, "timeout"), r.ms);
-		};
-		const notify = (p, pid, o, from) => {
-			o = o && typeof o === "object" ? o : {};
-			const say = words => (pid === "_core" ? privateApi.say(words) : words);
-			const title = cut(say(o.title), 80);
-			const body = cut(say(o.body), 400);
-			if (!title && !body) return { id: 0, dismiss: noop };
-			const acts = (Array.isArray(o.actions) ? o.actions.slice(0, 16) : [])
-				.map(a => (a && typeof a === "object" ? { id: cut(a.id, 40), label: cut(say(a.label), 40) } : null))
-				.filter(a => a && a.id && a.label)
-				.slice(0, 3);
-			const d = Number(o.duration);
-			const r = {
-				id: ++ns.n,
-				p,
-				pid,
-				title,
-				from: p ? from || pid : "",
-				body,
-				acts,
-				icon: cut(o.icon, 8),
-				ms: o.duration == null || !isFinite(d) || d < 0 ? 4000 : Math.min(d, 60000),
-				onaction: typeof o.onaction === "function" ? o.onaction : null,
-				onclose: typeof o.onclose === "function" ? o.onclose : null,
-			};
-			if (room(r)) show(r);
-			else {
-				ns.q.push(r);
-				const mine = ns.q.filter(x => x.p === p);
-				if (p !== null && mine.length > 3) close(mine[0], "dropped");
-				else if (ns.q.length > 8) close(ns.q.find(x => x.p !== null) || ns.q[0], "dropped");
-			}
-			return { id: r.id, dismiss: () => close(r, "dismiss") };
-		};
-		framey.notify = o => notify(null, "_core", o);
+		/* The messages themselves are fy-notes.js. Without that file nothing is shown, and everything else works. */
+		const notes = () => privateApi.notes || { notify: () => ({ id: 0, dismiss: noop }), forget: noop, count: () => 0 };
+		framey.notify = o => notes().notify(null, "_core", o);
 
 		framey.ext.push((api, p, res, io) => {
 			const s = { p, regs: 0, raf: new Set(), tok: new Map(), lt: 0, ln: 0 };
@@ -682,10 +524,7 @@
 				s.raf.clear();
 				s.tok.forEach(revokeToken);
 				s.tok.clear();
-				ns.vis
-					.concat(ns.q)
-					.filter(r => r.p === p)
-					.forEach(r => close(r, "dispose", true));
+				notes().forget(p);
 				if (p.id !== "core") strings.delete(p.id);
 			});
 			api.cleanup = fn => {
@@ -736,7 +575,7 @@
 					if (!p.dead) s.hub.off(name, fn);
 				},
 			};
-			api.notify = o => (p.dead ? { id: 0, dismiss: noop } : notify(p, key, o, from()));
+			api.notify = o => (p.dead ? { id: 0, dismiss: noop } : notes().notify(p, key, o, from()));
 			const tellWhen = now => fn => {
 				if (p.dead || typeof fn !== "function") return noop;
 				let off = noop;
@@ -824,6 +663,48 @@
 					if (!alive()) throw disposed();
 					return r;
 				});
+			/* What is too large for one answer. Its file comes with the first use. */
+			let mine;
+			const large = async () => {
+				if (!privateApi.downloads) await privateApi.call("asset", { name: "download" });
+				if (!alive()) throw disposed();
+				if (!privateApi.downloads)
+					throw Object.assign(new Error("Framey's part for large downloads is missing"), { code: "unavailable" });
+				return (mine ??= privateApi.downloads.of(what => rpc("fetch", { ...what, pid: key })));
+			};
+			api.stream = (url, o) => large().then(part => part.stream(url, o));
+			api.download = (url, o) => {
+				const begun = large().then(part => part.download(url, o));
+				return Object.assign(
+					begun.then(it => it.whole),
+					{ stop: keep => begun.then(it => it.stop(keep)) },
+				);
+			};
+			/* Any function of the plugin's Python, for as long as it takes. The file for it comes with the first use. */
+			let running;
+			const runs = async () => {
+				if (!privateApi.work) await privateApi.call("asset", { name: "work" });
+				if (!alive()) throw disposed();
+				if (!privateApi.work)
+					throw Object.assign(new Error("Framey's part for long work is missing"), { code: "unavailable" });
+				return (running ??= privateApi.work.runs({
+					ask: what => rpc("work", { ...what, pid: key }),
+					world: globalThis,
+				}));
+			};
+			api.run = (name, ...args) => {
+				const begun = runs().then(part => ({ job: part.run(name, args) }));
+				const result = begun.then(({ job }) => job);
+				let known;
+				begun.then(({ job }) => (known = job)).catch(noop); // Whoever asked hears of it from `result`.
+				return Object.defineProperties(result, {
+					name: { value: String(name) },
+					now: { get: () => known?.now ?? null },
+					progress: { value: fn => (begun.then(({ job }) => job.progress(fn)).catch(noop), result) },
+					stop: { value: () => begun.then(({ job }) => job.stop()) },
+				});
+			};
+			api.jobs = () => runs().then(part => part.jobs());
 			api.home = Object.freeze({
 				choose: name => {
 					if (!alive()) return NativePromise.reject(disposed());
@@ -924,7 +805,7 @@
 								: 0),
 						globals: x.globals | 0,
 						targets: x.targets | 0,
-						notifications: ns.vis.concat(ns.q).filter(r => r.p === p).length,
+						notifications: notes().count(p),
 						nodes: [...document.querySelectorAll("[data-fy]")].filter(e => e.dataset.fy === p.id).length,
 					};
 				});
@@ -937,7 +818,7 @@
 			return {
 				plugins,
 				calls,
-				notifications: ns.vis.length + ns.q.length,
+				notifications: notes().count(),
 				subs,
 				heap: mem ? mem.usedJSHeapSize : null,
 				untrusted_clicks: privateApi.untrusted(),

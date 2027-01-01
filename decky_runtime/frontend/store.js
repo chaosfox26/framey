@@ -272,7 +272,7 @@ function createFrameyDeckyStore(context) {
 				short: "Testing",
 				about: "Unfinished plugins. They may not work.",
 			},
-			{ id: "custom", label: "Custom", short: "Custom", about: "Somebody's own list. Framey does not check it." },
+			{ id: "custom", label: "Custom", short: "Custom", about: "Another list. Framey does not check it." },
 		],
 		sourceList: "decky_sources",
 		home: "Back to Decky's own list",

@@ -1,13 +1,17 @@
 """A Decky helper that reaches into Steam's page by itself stays closed until Framey can ask the person."""
 
 import json
+import subprocess
 import sys
+import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from decky_runtime import catalog, importer, runtime
+from decky_runtime import catalog, runtime
 from decky_runtime.compat import steam_door
+from inside_steam import ready
 from test_decky_flags import HELPER, Packages
 
 # Made-up helpers, each with one of the ways that the real ones use.
@@ -18,11 +22,14 @@ OPENS = {
     "the connection": "def find(tab):\n    return tab['webSocketDebuggerUrl']\n",
     "Decky's own way": "from injector import get_tab\n",
     "Decky's own way, inside a function": "def later():\n    import injector\n    return injector\n",
+    "Decky's own way, after another part": "import json, injector\n",
+    "Decky's own way, later in the line": "try: import injector\nexcept ImportError: pass\n",
+    "Decky's own way, by its name": "import importlib\nimportlib.import_module('injector')\n",
 }
 LEAVES_ALONE = {
     "an example in a library's words": "# For example 'localhost:8080'.\n",
     "a server of its own": "URL = 'http://" + "localhost" + ":18080/'\n",
-    "another part with such a name": "from my_injector import get_tab\nfrom injectors import x\n",
+    "another part with such a name": "from my_injector import get_tab\nfrom injectors import x\nimport json, my.injector\n",
 }
 
 
@@ -69,8 +76,54 @@ class SteamDoorTests(Packages):
         with self.assertRaisesRegex(ValueError, "Steam's own pages"):
             runtime.backend_adapter(root, None)
 
+    def test_once_framey_can_ask_it_comes_in_and_may_start(self):
+        data, sha = self.package([], {"main.py": OPENS["the connection"] + HELPER})
+        self.assertIn(steam_door.NOTE, self.refused(data, sha))
+        with mock.patch.object(ready, "READY", True):
+            root = self.bring_in(data, sha) / "vendor/decky"
+            runtime.closed_door(root)
+        with self.assertRaisesRegex(ValueError, "Steam's own pages"):
+            runtime.closed_door(root)
+
+    def test_a_missing_or_damaged_switch_means_that_it_cannot_ask(self):
+        for damage in (
+            mock.patch.object(ready, "READY", "yes"),
+            mock.patch.dict(
+                sys.modules, {"inside_steam": None, "inside_steam.ready": None, "fy_proto": None}
+            ),
+        ):
+            with damage:
+                self.assertIs(steam_door.framey_asks(), False)
+
+    def test_a_helper_s_own_process_finds_the_switch_by_its_place(self):
+        """There Framey's folder is not where Python looks for parts, so that a plugin cannot get at it by a name."""
+        core = self.base / "core"
+        (core / "inside_steam").mkdir(parents=True)
+        (core / "fy_proto.py").write_text("")
+        look = """
+            import sys
+            sys.path.insert(0, sys.argv[1]); import fy_proto; sys.path.remove(sys.argv[1])
+            sys.path.insert(0, sys.argv[2]); import steam_door; print(steam_door.framey_asks())
+        """
+        folder = Path(steam_door.__file__).parent
+        for text, said in (
+            ("READY = True\n", "True"),
+            ("READY = False\n", "False"),
+            ("READY =", "False"),
+            (None, "False"),
+        ):
+            file = core / "inside_steam/ready.py"
+            file.unlink(missing_ok=True)
+            if text:
+                file.write_text(text)
+            command = [sys.executable, "-I", "-B", "-c", textwrap.dedent(look), core, folder]
+            run = subprocess.run(command, capture_output=True, text=True, timeout=60)
+            self.assertEqual((run.stdout.strip(), run.stderr), (said, ""), text)
+
     def test_the_words_say_what_and_why(self):
-        self.assertIn("It looks as if its helper changes Steam's own pages by itself", steam_door.NOTE)
+        self.assertIn(
+            "It looks as if its helper changes Steam's own pages by itself", steam_door.NOTE
+        )
         self.assertIn("ask you", steam_door.NOTE)
         self.assertLess(len(steam_door.NOTE), 200)
         self.assertNotIn("8080", json.dumps(steam_door.NOTE))

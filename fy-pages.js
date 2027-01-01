@@ -87,7 +87,10 @@
 		/* Whose full page took the place of Framey's window, if any: then Framey is still open, and must not be hidden. */
 		privateApi.fullPage = () => opening || (full.find(e => e.panel) || {}).plugin || "";
 		/* The person closed Framey, so the end of a full page must not open it again. */
-		privateApi.forgetPanel = () => full.forEach(e => (e.panel = false));
+		privateApi.forgetPanel = () => {
+			full.forEach(e => (e.panel = false));
+			privateApi.move?.look();
+		};
 		/* The person left what this plugin has on the whole screen, however many pages that is. */
 		privateApi.leaveFull = plugin => full.filter(e => e.plugin === plugin).forEach(finish);
 	}
@@ -159,13 +162,14 @@
 		layer.setAttribute("aria-modal", "true");
 		layer.setAttribute("aria-label", e.title);
 		layer.tabIndex = -1;
-		layer.addEventListener("keydown", ev => {
+		layer.onkeydown = ev => {
 			if (e !== top()) return;
-			if (ev.key === "Escape") {
+			const key = privateApi.tools.keyOf(ev);
+			if (key === "Escape") {
 				ev.preventDefault();
 				ev.stopPropagation();
 				leave(e);
-			} else if (ev.key === "Tab") {
+			} else if (key === "Tab") {
 				const items = focusable(layer),
 					first = items[0] || layer,
 					last = items[items.length - 1] || layer;
@@ -178,7 +182,7 @@
 					isolateCallback(() => (ev.shiftKey ? last : first).focus(), undefined, "page.focus_failed");
 				}
 			}
-		});
+		};
 		const body = framey.el("");
 		const b = back(e);
 		layer.dataset.fy = body.dataset.fy = b.dataset.fy = e.plugin;

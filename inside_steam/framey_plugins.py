@@ -47,6 +47,11 @@ def read(folder):
     )
 
 
+def reaches_windows(folder):
+    """Whether its program works on Steam's windows by itself. Nobody has looked for that in one made for Framey."""
+    return False
+
+
 def main_files(folder):
     """What tells from outside that its code is another one."""
     return [Path(folder) / it for it in ("plugin.json", _part(folder), "main.js", "backend.py")]

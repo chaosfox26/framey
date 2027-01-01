@@ -63,6 +63,7 @@ class Host:
                 "url": "https://steamloopback.host/routes/",
             }
         ]
+        self.parts = {}
         host = self
 
         class WS:
@@ -72,6 +73,10 @@ class Host:
                 return host.links[-1]
 
         self.WS = WS
+
+    def use(self, name):
+        """The parts of Framey that are there. A test puts in what it is about."""
+        return self.parts.get(name)
 
     def cdp_owner_ok(self):
         return True

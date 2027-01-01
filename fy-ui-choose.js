@@ -15,8 +15,16 @@
 .fy-tb [aria-selected=true]:is(:hover,:focus-visible){background:linear-gradient(#33334a,#33334a) padding-box,linear-gradient(115deg,#5585ff,#ff66c4) border-box}
 .fy-tb-in{padding-top:12px}`;
 
+	/* A thing with items of its own is a group. What is in it stands in the one list, with the group's name under it. */
+	const ungrouped = given => {
+		if (!Array.isArray(given)) return given;
+		const within = group => x =>
+			x && typeof x === "object" ? { sub: group.label, ...x } : { id: x, label: x, sub: group.label };
+		return given.flatMap(x => (Array.isArray(x?.items) ? x.items.map(within(x)) : [x]));
+	};
+
 	const dropdown = (e, o, t) => {
-		const items = t.itemsOf(o.items),
+		const items = t.itemsOf(ungrouped(o.items)),
 			chosen = () => items.find(x => x.id === o.value);
 		if (!chosen()) o.value = null;
 		let mark = () => {};
@@ -98,6 +106,7 @@
 				},
 			});
 			button.setAttribute("role", "tab");
+			t.dress(button, item);
 			button.addEventListener("focus", () => rove(item));
 			return button;
 		});
@@ -118,11 +127,11 @@
 		const controls = () =>
 			[...inside.querySelectorAll("[tabindex='0'],input,textarea,button")].filter(x => !x.disabled);
 		const go = event => {
-			const at = buttons.indexOf(event.target);
-			if (at < 0)
-				return event.key === "ArrowUp" && event.target === controls()[0] ? buttons[items.indexOf(open)] : null;
-			if (event.key === "ArrowDown") return controls()[0];
-			const way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+			const at = buttons.indexOf(event.target),
+				key = core.tools.keyOf(event);
+			if (at < 0) return key === "ArrowUp" && event.target === controls()[0] ? buttons[items.indexOf(open)] : null;
+			if (key === "ArrowDown") return controls()[0];
+			const way = key === "ArrowRight" ? 1 : key === "ArrowLeft" ? -1 : 0;
 			return way ? buttons[items.indexOf(usable[usable.indexOf(items[at]) + way])] : null;
 		};
 		const gone = new AbortController();

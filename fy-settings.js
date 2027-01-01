@@ -165,9 +165,10 @@
 					row(btn(T("c.retry"), draw), k.reportButton(context)),
 				);
 			};
-			const write = (method, key, value, el, previous, apply, after) => {
+			/* shows: what the control has to say for a saved value, where that is not the value itself. */
+			const write = (method, key, value, el, previous, apply, after, shows = v => v) => {
 				if (saving.has(key)) {
-					if (el) el.value = previous;
+					if (el) el.value = shows(previous);
 					return;
 				}
 				saving.add(key);
@@ -184,13 +185,13 @@
 						el.removeAttribute("aria-busy");
 					}
 					if (r.error || typeof saved !== typeof value) {
-						if (el) el.value = previous;
+						if (el) el.value = shows(previous);
 						supportError(r.error, "settings_save_failed");
 						warn(r.error || T("c.noanswer"));
 						return;
 					}
 					apply(saved);
-					if (el) el.value = saved;
+					if (el) el.value = shows(saved);
 					if (after) after();
 				};
 				return call(method, { [key]: value }).then(
@@ -204,7 +205,7 @@
 					},
 				);
 			};
-			const savePref = (key, value, el, after) =>
+			const savePref = (key, value, el, after, shows) =>
 				write(
 					"prefs_set",
 					key,
@@ -215,6 +216,7 @@
 						st = { ...st, prefs: { ...obj(st.prefs), [key]: saved } };
 					},
 					after,
+					shows,
 				);
 			const pref = (label, key, value, after) => sw(label, value, (v, el) => savePref(key, v, el, after));
 			const lazyDev = () => {
@@ -255,18 +257,10 @@
 			const workerBox = () => {
 				const value = obj(st.prefs).workers_max;
 				if (!Number.isInteger(value) || value < 1 || value > 3) return [];
-				const control = ui().slider({
-					label: T("s.workers"),
-					min: 1,
-					max: 3,
-					step: 1,
-					value,
-					onchange: v => savePref("workers_max", v, control),
-				});
-				control.style.flexWrap = "wrap";
-				control.style.rowGap = "0";
-				control.querySelector(".fy-l").style.flex = "0 0 100%";
-				return [control, col(GREY, T("s.workers_text"), 16)];
+				/* 3 is the word for "as many as fit", from the time when three was the most. */
+				const alone = v => v === 1;
+				const one = sw(T("s.workers"), alone(value), (v, el) => savePref("workers_max", v ? 1 : 3, el, null, alone));
+				return [one, col(GREY, T("s.workers_text"), 16)];
 			};
 			const categoryHome = () => {
 				settingsCategory = "";

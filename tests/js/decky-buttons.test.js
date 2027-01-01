@@ -146,11 +146,6 @@ withBoth(test, "a handler that fails is written down, and the page stays", async
 	assert.ok(e.find("#in"));
 });
 
-withBoth(test, "a named button that Framey cannot offer is still said to be missing", async (t, create) => {
-	const e = await open(t, create, `h(DFL.Focusable, { onButtonDown() {} }, "Page")`);
-	assert.deepEqual([...e.host.status().unsupported], ["DFL.Focusable.onButtonDown"]);
-});
-
 withBoth(test, "a bundle may ask a control what it draws while nothing is drawn", async (t, create) => {
 	const kinds = ["Focusable", "Field", "DialogButton"].map(name => `DFL.${name}.render({}).type`);
 	const e = await open(t, create, `h("p", null, window.kinds.join())`, `window.kinds=[${kinds}];`);

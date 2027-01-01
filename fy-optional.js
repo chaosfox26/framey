@@ -107,6 +107,7 @@
 					version,
 					attach: context => loaded.attach(context),
 					...(loaded.store ? { store: context => loaded.store(context) } : {}),
+					...(typeof loaded.expected === "function" ? { expected: seen => loaded.expected(seen) } : {}),
 				});
 				return provider;
 			})

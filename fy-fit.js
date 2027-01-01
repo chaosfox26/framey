@@ -9,6 +9,7 @@
 	const T = core.word;
 	const SHORT = { bad: "f.will_not_work", likely: "f.should_work", ask: "f.not_checked", good: "f.running" };
 	const LABEL = { good: "f.running_here", likely: "f.should_work_here", ask: "f.not_checked_here" };
+	const JUDGED = { later: ["f.not_ready", "f.not_yet"], tried: ["f.opened_in_test_room", "f.opened_once"] };
 	/* The service's own words, in English whatever Framey speaks, and what a newcomer reads instead. */
 	const PLAIN = [
 		[/not found on GitHub|GitHub could not find/, "f.no_release_found"],
@@ -59,13 +60,17 @@
 			lines.push(["ask", T("f.on_but_may_do_nothing")]);
 		else if (installed && item.enabled) lines.push(["good", T("f.no_problems")]);
 		else lines.push(["ask", T("f.no_test_in_vr")]);
+		/* The Store's own word about this package. That it is on and shows no problem does not make it ready. */
+		const judged = installed && !blocked && Object.hasOwn(JUDGED, item.judged) && JUDGED[item.judged];
 		const status = lines.some(x => x[0] === "bad")
 			? "bad"
-			: lines[2][0] === "good"
-				? "good"
-				: compat.state === "ok" && !lines.slice(0, 2).some(x => x[0] === "ask")
-					? "likely"
-					: "ask";
+			: judged
+				? "ask"
+				: lines[2][0] === "good"
+					? "good"
+					: compat.state === "ok" && !lines.slice(0, 2).some(x => x[0] === "ask")
+						? "likely"
+						: "ask";
 		/* When only Framey's version is in the way, that is what to say. The headset is fine. */
 		const tooOld = chip ? "" : needsNew ? "f.needs_a_newer_framey" : needsOld ? "f.made_for_an_older_framey" : "";
 		const whyNot =
@@ -77,8 +82,8 @@
 					: "f.not_working_now");
 		return {
 			status,
-			label: T(status === "bad" ? whyNot : LABEL[status]),
-			short: T(tooOld || SHORT[status]),
+			label: T(status === "bad" ? whyNot : judged ? judged[0] : LABEL[status]),
+			short: T(tooOld || (status !== "bad" && judged ? judged[1] : SHORT[status])),
 			lines,
 			wantsNewer: !chip && !!needsNew,
 		};

@@ -1,6 +1,7 @@
 """Installing, replacing, restoring and removing a plugin folder, in steps a power cut cannot break."""
 
 import asyncio
+import contextlib
 import json
 import os
 import pathlib
@@ -13,6 +14,7 @@ UNSIGNED = (
 )
 
 
+NOT_KEPT = "Settings from an earlier version could not be kept, so nothing was changed. The storage may be damaged."
 CHECKOUT = "%s is a git checkout. Framey never replaces or deletes one. Move it, then try again."
 
 
@@ -57,6 +59,7 @@ def remove(host, p):
     """
     claim(host, p)
     if p.is_dir() and not host._link(p):
+        give_up_settings(host, p)
         rest = [x for x in host.entries(p) if x.name != ".version"]
         if rest and p.parent != host.PLUGINS:
             return set_aside(host, p)
@@ -68,6 +71,15 @@ def remove(host, p):
     host.rmtree(p)
 
 
+def give_up_settings(host, p):
+    """A copy of a plugin goes. The settings that lie with it do not, unless the plugin has the very same or a folder has.
+    An OSError when they cannot get a folder: then the copy must stay too. See rule 2 in fy_version_settings."""
+    part = p.parent == host.PLUGINS and (p / ".framey-settings").is_dir()
+    if part and (part := host.use("fy_version_settings")):
+        pid = p.name.partition("-")[2].removesuffix(".kept") if p.name[0] == "." else p.name
+        part.drop(host, pid, p)
+
+
 def discard(host, old):
     """Forget a kept copy. It loses its name first, so a cut never leaves half of it to restore."""
     if not os.path.lexists(old):
@@ -77,6 +89,7 @@ def discard(host, old):
     claim(host, old)
     if old.parent != host.PLUGINS:
         return remove(host, old)
+    give_up_settings(host, old)  # While it still has its name.
     spent = old.with_name(".drop-" + old.name.partition("-")[2])
     remove(host, spent)
     old.rename(spent)
@@ -292,6 +305,7 @@ def stage_swap(host, pid, fill, dest=None, keep=False, new_only=False):
         reserved = None
         try:
             fill(stage)
+            make_way(host, pid, stage)
             if (
                 not owned(stage, stage_identity)
                 or os.path.lexists(dest)
@@ -332,6 +346,8 @@ def stage_swap(host, pid, fill, dest=None, keep=False, new_only=False):
         fix_identity(host, stage)
         check_icon(host, pid, stage)
         had = dest.exists()
+        if dest.parent == host.PLUGINS:
+            make_way(host, pid, stage, dest if had else None)
         if hasattr(os, "sync"):
             os.sync()
         discard(host, old)
@@ -350,6 +366,12 @@ def stage_swap(host, pid, fill, dest=None, keep=False, new_only=False):
             discard(host, old)
     finally:
         host.rmtree(stage)
+
+
+def make_way(host, pid, stage, dest=None):
+    """The settings of now stay with the copy in `dest`. See rule 1 in fy_version_settings."""
+    if part := host.use("fy_version_settings"):
+        part.make_way(host, pid, stage, dest)
 
 
 def guard(host, path):
@@ -390,7 +412,12 @@ def restore(host, dest):
         raise
     if own_copy(dest):
         (dest / ".version").unlink()
-    remove(host, bad)
+    for copy, done in ((dest, give_up_settings), (bad, remove)):
+        try:
+            done(host, copy)
+        except OSError as e:
+            # The version is back all the same. The next start looks at the other copy again.
+            host.log("restore", dest.name, "left something beside it:", e)
 
 
 def vet(host, data, loader=False):
@@ -485,9 +512,11 @@ def forget_yes(host, pid):
 
 
 async def swap_in(host, pid, fill):
+    part = None if priv(host.manifest(host.PLUGINS / pid)) else host.use("fy_version_settings")
     try:
         forget_yes(host, pid)
-        await asyncio.to_thread(host.stage_swap, pid, fill)
+        async with part.still(host, pid) if part else contextlib.nullcontext():
+            await asyncio.to_thread(host.stage_swap, pid, fill)
     except Exception as e:
         return {"error": str(e) or "install failed"}
     await host.reload(pid)
@@ -630,6 +659,23 @@ def fit_devices(host, pid, meta=None):
                 kept.forget(pid, device["key"])
 
 
+def forget_messages(host, pid):
+    """What it said through Steam, also what still stands in Steam's list: a press on that would lead nowhere."""
+    if os.path.lexists(host.CONF.parent / "messages.json"):
+        part = host.use("fy_message_box")
+        if part is None:
+            raise RuntimeError("that part of Framey is missing")
+        part.forget(host, pid)
+
+
+def forget_starts(host, pid):
+    """How it started, and with which code Steam's page held. A part that is missing uses its notes for nothing."""
+    for name, file in (("fy_early", "early.json"), ("fy_way_out", "steam-page.json")):
+        part = os.path.lexists(host.CONF.parent / file) and host.use(name)
+        if part:
+            part.forget(host, pid)
+
+
 def forget_picked(host, pid):
     """The next plugin of this name must ask for its files anew, also when the settings of this one are kept."""
     if os.path.lexists(host.CONF.parent / "picked.json"):
@@ -656,6 +702,14 @@ def arrived(host, pid, folder=None):
             )
 
 
+def settings_stay(host, pid):
+    """The plugin goes and its settings stay, also those that lie with its copies. What to note about it afterwards."""
+    live, part = host.PLUGINS / pid, host.use("fy_version_settings")
+    if not part or live.is_symlink() or priv(host.manifest(live)):
+        return {}
+    return part.stay(host, pid, live)
+
+
 async def uninstall(host, arg):
     a = arg if isinstance(arg, dict) else {"id": arg}
     pid, wipe, left, warnings = a.get("id"), a.get("purge") is True, [], []
@@ -671,6 +725,11 @@ async def uninstall(host, arg):
     rooms = host.use("fy_rooms")
     if rooms:
         await rooms.leave(host, pid)
+    try:
+        gone = {} if wipe else await asyncio.to_thread(settings_stay, host, pid)
+    except OSError as e:
+        host.log("uninstall", pid, "settings that lie with its copies got no folder:", e)
+        return {"error": NOT_KEPT}
     # Plugins from the time of 1.0 had no clean-up, whatever their functions are called.
     old = host.for_1_0(host.manifest(p))
     said, cleans_up = {}, not old and await asyncio.to_thread(_cleans_up, p)
@@ -714,8 +773,10 @@ async def uninstall(host, arg):
         "data",
         "settings",
         "icon",
+        "messages",
         "devices at home",
         "files",
+        "starts",
         "administrator switch",
     )
     for step in steps:
@@ -726,13 +787,19 @@ async def uninstall(host, arg):
                 forget_yes(host, pid)
             elif step == "settings":
                 host.forget(pid, not wipe)
+                if gone and host.dirs(pid).config.is_dir():
+                    host.set_module_state(pid, {**host.module_state(pid), **gone})
             elif step == "icon":
                 if pictures:
                     pictures.forget(host, pid)
+            elif step == "messages":
+                forget_messages(host, pid)
             elif step == "devices at home":
                 fit_devices(host, pid)
             elif step == "files":
                 forget_picked(host, pid)
+            elif step == "starts":
+                forget_starts(host, pid)
             elif wipe:
                 left = host.purge(pid)["failed"]
         except Exception as e:

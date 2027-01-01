@@ -344,6 +344,31 @@ def build(pid, meta, dirs, runtime, rpc):
             raise FrameyApiError("bad_result", "unexpected fetch reply")
         return r
 
+    async def download(
+        url, to, *, method="GET", headers=None, body=None, sha256=None, on_progress=None
+    ):
+        arg = {"do": "download", "url": url, "to": to, "method": method}
+        for name, value in (("headers", headers), ("body", body), ("sha256", sha256)):
+            if value is not None:
+                arg[name] = dict(value) if isinstance(value, Mapping) else value
+        said = await host("fetch", arg)
+        try:
+            while True:
+                if on_progress:
+                    news = {name: said[name] for name in ("state", "bytes", "total")}
+                    if inspect.isawaitable(answer := on_progress(news)):
+                        await answer
+                if said["state"] == "done":
+                    return paths.data / said["path"]
+                watch = {"do": "watch", "job": said["job"], "turn": said["turn"]}
+                said = await host("fetch", watch)
+        except BaseException:
+            try:
+                await host("fetch", {"do": "end", "job": said["job"], "keep": True})
+            except FrameyApiError:
+                pass
+            raise
+
     resource_tokens = {}
 
     async def resource_url(root, path, ttl=600):
@@ -385,8 +410,15 @@ def build(pid, meta, dirs, runtime, rpc):
             raise FrameyApiError("bad_result", "unexpected files reply")
         return r["picked"]
 
-    async def steam_notify(title, body=""):
-        return await host("steam_message", {"title": title, "body": body})
+    async def steam_notify(
+        title, body="", *, picture=None, press=None, sound=None, popup=None, duration=None
+    ):
+        how = {"picture": picture, "press": press, "sound": sound, "popup": popup}
+        how = {name: it for name, it in {**how, "duration": duration}.items() if it is not None}
+        return await host("steam_message", {"title": title, "body": body, **how})
+
+    async def headset_state():
+        return await host("headset", None)
 
     def keys(mapping):
         out = {}
@@ -427,6 +459,10 @@ def build(pid, meta, dirs, runtime, rpc):
         exe = best[1] / name
         return exe if exe.is_file() and not exe.is_symlink() else best[1]
 
+    def progress(part=None, text=None):
+        say = getattr(rpc, "progress", None)
+        return say(part, text) if callable(say) else False
+
     descriptor = runtime_metadata.get("decky_runtime")
     descriptor = dict(descriptor) if type(descriptor) is dict else None
     compat_adapter = None
@@ -464,11 +500,15 @@ def build(pid, meta, dirs, runtime, rpc):
         _jobs=getattr(rpc, "jobs", None),
         _programs=getattr(rpc, "programs", None),
         fetch=fetch,
+        download=download,
         resource_url=resource_url,
         resource_revoke=resource_revoke,
         list_dir=list_dir,
         picked=picked,
         steam_notify=steam_notify,
+        progress=progress,
+        Stopped=getattr(rpc, "Stopped", None),
+        headset_state=headset_state,
         migrate=types.SimpleNamespace(
             move=fy_store.migrate_move,
             keys=keys,

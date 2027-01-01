@@ -412,7 +412,7 @@ t("each registration gets its own ui bound to its own id; re-register replaces",
   assert.notEqual(a.ui, b.ui);
   assert.equal(mount(a.ui.button({ label: "x" })).dataset.fy, "a");
   assert.equal(mount(b.ui.button({ label: "x" })).dataset.fy, "b");
-  assert.deepEqual(Object.keys(a.ui).sort(), ["ask", "button", "check", "color", "dropdown", "focus", "group", "list", "menu", "order", "progress", "sections", "slider", "spinner", "tabs", "text", "toggle", "value"]);
+  assert.deepEqual(Object.keys(a.ui).sort(), ["ask", "button", "check", "color", "dropdown", "focus", "group", "hints", "list", "menu", "order", "part", "picture", "pictures", "progress", "row", "screen", "scroll", "sections", "slider", "spinner", "tabs", "text", "ticker", "toggle", "value"]);
 });
 
 t("trusted_input off: plugin control handlers run on a synthetic click and on Enter", () => {

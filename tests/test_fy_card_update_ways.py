@@ -434,7 +434,7 @@ class SmallerTests(Ways):
         self.assertNotIn("update", steam)
         self.assertIn(NEW[:7], self.fy.use("fy_card_update").broken(self.fy)["clock"])
         await self.pressed("suspect_off")
-        self.assertEqual(self.card()["problem"], "Clock is off, and Steam's error is gone.")
+        self.assertEqual(self.card()["problem"], "Clock is off now.")
 
     async def test_a_window_that_closes_at_the_end_does_not_leave_the_card_updating(self):
         self.published()

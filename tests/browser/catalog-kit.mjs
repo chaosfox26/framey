@@ -11,9 +11,12 @@ const files = [
 	"fy-shell.js",
 	"fy-launcher.js",
 	"fy-api.js",
+	"fy-move.js",
+	"fy-notes.js",
 	"fy-ui.js",
 	"fy-pages.js",
 	"fy-strings-en.js",
+	"fy-words-home.js",
 	"fy-page-kit.js",
 	"fy-window-kit.js",
 	"fy-page-results.js",
@@ -44,7 +47,8 @@ const script =
 ${readFileSync(resolve(root, "fy-said.js"), "utf8")}
  core.str('de', window.fixtureGerman.words); core.saying(window.fixtureGerman.said); }
  window.fixtureSay = words => core.say(words);
- const FRAMEY_DECKY_HELD = { "made-up plugin": "It changes the picture of the whole screen, to correct a fault of one Steam Deck screen. Nobody has tried that on this headset" };
+ const FRAMEY_DECKY_HELD = { "made-up plugin": "It changes the picture of the whole screen, to correct a fault of one Steam Deck screen. Nobody has tried that on this headset", ...window.fixtureHeld };
+ const FRAMEY_DECKY_ROOMS = !!window.fixtureRooms;
  const FRAMEY_DECKY_NOTES = ${JSON.stringify(Object.fromEntries(Object.entries(NOTED).map(([hash, { note }]) => [hash, note])))};
 ${deckyFrontend.SOURCE}
 

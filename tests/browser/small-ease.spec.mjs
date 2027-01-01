@@ -15,7 +15,7 @@ test.describe("in the window", () => {
 		await press(page, "Settings");
 		await press(page, "Check for updates");
 		await shot(page, "1-older-version");
-		const back = page.getByRole("button", { name: "Use the older one", exact: true });
+		const back = page.getByRole("button", { name: /^Use (the older one|older)$/ }); // The short words, where letters are wide.
 		await expect(back).not.toHaveClass(/fyh-go/);
 		await expect(page.getByText("Framey v1.0.1 is older than yours")).toBeVisible();
 		await press(page, /^Updates/);

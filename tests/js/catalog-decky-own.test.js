@@ -38,10 +38,8 @@ const start = (item = plugin("Volume Mixer"), replies = {}, saved = {}) => {
 	c.w.sessionStorage.fyDeckyShows = "all";
 	return c;
 };
-/* Decky's Filters have one row more than Framey's, so the address stands on their second page. */
 const address = async c => {
 	await c.click("Filters");
-	await c.click("Next page");
 	await c.click("Custom catalog URL");
 };
 const choose = async (c, url) => {

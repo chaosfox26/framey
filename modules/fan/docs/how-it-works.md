@@ -94,7 +94,7 @@ The loader runs `backend.py` in a separate worker process (one per plugin, start
 
 What that means for this backend, which was written before the worker existed and was not changed for it: it does not print, does not call `sudo` or anything setuid (which `NO_NEW_PRIVS` would refuse), keeps no background task or thread between calls (each call reads the sysfs files, `applied.json` and the saved profiles again), and writes only `fan.json` and `fan-profiles.json` in `~/.config/frame-fan`. That folder is not the per-plugin config folder the loader offers other plugins: it stays where it is because the root path unit watches `fan.json`, and nothing is moved. A crashing or hung backend leaves the page showing an error and the root parts untouched: they run from systemd, not from the worker.
 
-The loader and its workers (at most 3, the loader's `MAX_WORKERS`) share the one 150 MB limit of the Framey service (`MemoryMax=150M`, as set in the unit the Framey App writes). It runs that way on a Steam Frame.
+The loader and its workers (as many as fit in memory) share the one 150 MB limit of the Framey service (`MemoryMax=150M`, as set in the unit the Framey App writes). It runs that way on a Steam Frame.
 
 ## Updates
 

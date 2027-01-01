@@ -14,7 +14,6 @@ IDS_MAX = 64
 COUNT_MAX = (1 << 63) - 1
 PID = re.compile(r"[a-z0-9_-]{1,32}\Z")
 CAPS = {
-    "workers_hard": 3,
     "worker_idle_s": 120,
     "calls_queued_per_worker": 16,
     "event_queue_per_plugin": 64,

@@ -22,7 +22,7 @@ const plugin = (id, name, hash, more = {}) =>
 		...more,
 	});
 const GOOD = plugin("good", "Volume Mixer", hashOf("Volume Mixer")),
-	LATER = plugin("later", "Wine Cellar", hashOf("Wine Cellar")),
+	LATER = plugin("later", "MagicPods", hashOf("MagicPods")),
 	WAITS = plugin("waits", "Steamback", hashOf("Steamback")),
 	RIGHTS = plugin("rights", "SSH Switch", hashOf("SSH Switch")),
 	TRIED = plugin("tried", "Simple Timer", hashOf("Simple Timer")),
@@ -63,7 +63,7 @@ t("what will hardly work is left out at first, and one press shows it", async ()
 	assert.doesNotMatch(c.text(), /works here/i);
 	assert.equal(c.filled(), 0, "nothing on the list asks to be pressed");
 	await c.click("Show 2 hidden plugins");
-	assert.deepEqual(names(c), ["Volume Mixer", "Night Lamp", "Wine Cellar", "Fantastic"]);
+	assert.deepEqual(names(c), ["Volume Mixer", "Night Lamp", "MagicPods", "Fantastic"]);
 	assert.doesNotMatch(c.text(), /hidden/);
 });
 
@@ -93,18 +93,16 @@ t("what waits for Framey is on the list with its reason, and what works stands f
 
 t("a search keeps what fits exactly in front, whatever works better", async () => {
 	const found = { extra: { found: [1, 1, 1] }, all: true };
-	assert.deepEqual(names(await show([NEVER, LATER, GOOD], found)), ["Fantastic", "Wine Cellar", "Volume Mixer"]);
+	assert.deepEqual(names(await show([NEVER, LATER, GOOD], found)), ["Fantastic", "MagicPods", "Volume Mixer"]);
 	const only = { extra: { found: [0, 0, 3] }, all: true };
-	assert.deepEqual(names(await show([NEVER, LATER, GOOD], only)), ["Volume Mixer", "Wine Cellar", "Fantastic"]);
+	assert.deepEqual(names(await show([NEVER, LATER, GOOD], only)), ["Volume Mixer", "MagicPods", "Fantastic"]);
 });
 
 t("another order the person chose is left as it is", async () => {
 	const c = await show([WAITS, GOOD]);
-	await c.click("Filters");
 	await c.click("Sort");
 	assert.match(c.text(), /What works first, then by name/);
-	await c.click("Recently updated");
-	await c.click("Back");
+	await c.click("Newest first");
 	assert.deepEqual(names(c), ["Steamback", "Volume Mixer"]);
 });
 
@@ -122,7 +120,7 @@ t("no plugin on the list names a program for PC chips as something Framey will s
 	const both = [];
 	for (const [, hash, needs, name] of known.matchAll(/^([0-9a-f]{12}) (\S+) ([^|\n]+?)(?: \|.*)?$/gm)) {
 		const { out, reasons } = ask(hash, name),
-			chips = reasons.findIndex(reason => /\bPC\b/.test(reason));
+			chips = reasons.findIndex(reason => /\bPC\b/.test(reason) && !/translates it|^For PC games/.test(reason));
 		if (chips < 0) continue;
 		assert.equal(out, true, name + " is left out at first");
 		assert.equal(chips, 0, name + " says it before anything that Framey may learn");
@@ -149,7 +147,7 @@ t("a program for PC chips that a check found is still known after Refresh", asyn
 
 t("the way back is under Filters, and the choice is kept while Framey's window loads again", async () => {
 	const c = await show([LATER, GOOD], { all: true });
-	assert.deepEqual(names(c), ["Volume Mixer", "Wine Cellar"]);
+	assert.deepEqual(names(c), ["Volume Mixer", "MagicPods"]);
 	await c.click("Filters");
 	assert.match(c.text(), /ShowAll plugins/);
 	await c.click("Show");
@@ -161,23 +159,23 @@ t("the way back is under Filters, and the choice is kept while Framey's window l
 	assert.deepEqual(names(c), ["Volume Mixer"]);
 	await c.click("Show 1 hidden plugin");
 	await c.rebuild();
-	assert.deepEqual(names(c), ["Volume Mixer", "Wine Cellar"]);
+	assert.deepEqual(names(c), ["Volume Mixer", "MagicPods"]);
 });
 
 t("one that is on the headset is never hidden", async () => {
 	const c = await show([{ ...LATER, installed: true, catalog_managed: true, installed_version: "1" }]);
-	assert.deepEqual(names(c), ["Wine Cellar"]);
+	assert.deepEqual(names(c), ["MagicPods"]);
 	assert.doesNotMatch(c.text(), /hidden/);
 });
 
 t("a search that finds only hidden ones says so and offers them", async () => {
 	const c = await show([LATER, GOOD]);
-	await c.search("wine");
+	await c.search("magic");
 	assert.match(c.text(), /1 plugin matches, but Framey does not expect it to work here\./);
 	assert.doesNotMatch(c.text(), /Nothing matches/);
 	assert.ok(!c.has("Reset filters"), "one way on beside Search is enough; this one is under Filters");
 	await c.click("Show 1 hidden plugin");
-	assert.deepEqual(names(c), ["Wine Cellar"]);
+	assert.deepEqual(names(c), ["MagicPods"]);
 	await c.search("no such thing");
 	assert.match(c.text(), /Nothing matches/);
 });
@@ -208,9 +206,9 @@ t("only the first of several answers asks the server again", async () => {
 });
 
 t("where nothing can be imported, nothing is hidden, and the old panel has no such filter", async () => {
-	assert.deepEqual(names(await show([LATER, GOOD], { runtime: false })), ["Wine Cellar", "Volume Mixer"]);
+	assert.deepEqual(names(await show([LATER, GOOD], { runtime: false })), ["MagicPods", "Volume Mixer"]);
 	const old = await show([LATER, GOOD], { layout: "compact" });
-	assert.ok(old.has("Details: Wine Cellar"));
+	assert.ok(old.has("Details: MagicPods"));
 	assert.doesNotMatch(old.text(), /hidden/);
 });
 

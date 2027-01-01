@@ -39,8 +39,22 @@ export default [
 		},
 	},
 	{
-		files: ["compat/*.js", "decky_runtime/**/*.js", "examples/decky-style/main.js"],
+		files: [
+			"compat/*.js",
+			"decky_runtime/**/*.js",
+			"examples/decky-style/main.js",
+			"fy-headset.js",
+			"fy-steam-news.js",
+		],
 		languageOptions: { globals: { module: "readonly" } },
+	},
+	{
+		files: ["fy-download.js", "fy-work.js"], // Framey sends each of them as one with the file it needs.
+		languageOptions: { globals: { createFrameyPieces: "readonly", createFrameyRuns: "readonly" } },
+	},
+	{
+		files: ["decky_runtime/compat/framey-view.js"],
+		languageOptions: { globals: { createFrameyViewProps: "readonly" } },
 	},
 	{
 		files: ["decky_runtime/compat/decky-host.js"],
@@ -51,20 +65,28 @@ export default [
 				createFrameyDeckyDialogs: "readonly",
 				createFrameyDeckyFields: "readonly",
 				createFrameyDeckyFiles: "readonly",
+				createFrameyDeckyOldCalls: "readonly",
 				createFrameyDeckyFrame: "readonly",
 				createFrameyDeckyWorld: "readonly",
 				createFrameyDeckyIcon: "readonly",
 				createFrameyDeckyLooks: "readonly",
 				createFrameyDeckyNames: "readonly",
+				createFrameyDeckyPlaces: "readonly",
 				createFrameyDeckyButtons: "readonly",
 				createFrameyDeckyReorder: "readonly",
 				createFrameyDeckyRoutes: "readonly",
+				createFrameyDeckySleep: "readonly",
 				createFrameyDeckyStreams: "readonly",
+				createFrameyDeckyDoor: "readonly",
 				createFrameyDeckyTabs: "readonly",
 				createFrameyDeckyToasts: "readonly",
 				frameyDeckySteamWords: "readonly",
 			},
 		},
+	},
+	{
+		files: ["decky_runtime/compat/decky-door.js"],
+		languageOptions: { globals: { frameyDeckyAddress: "readonly" } },
 	},
 	{
 		files: ["decky_runtime/steam/*.js", "inside_steam/*.js"],
@@ -81,11 +103,17 @@ export default [
 				createFrameyOnTop: "readonly",
 				createFrameySteamWindows: "readonly",
 				createFrameyWindowStyles: "readonly",
+				createFrameyLeftBehind: "readonly",
+				createFrameyOwnWindows: "readonly",
 				createFrameyWindowScripts: "readonly",
 				createFrameyCareful: "readonly",
 				createFrameyMistakes: "readonly",
 				createFrameyQuietParts: "readonly",
 				createFrameyPatchList: "readonly",
+				createFrameyHeadset: "readonly",
+				createFrameySteamNews: "readonly",
+				createFrameyPieces: "readonly",
+				createFrameyRuns: "readonly",
 				createFrameyRoomApi: "readonly",
 				createFrameyRoomPages: "readonly",
 				createFrameyKeptPage: "readonly",
@@ -114,6 +142,7 @@ export default [
 				createFrameyDeckyPlace: "readonly",
 				createFrameyDeckySidebar: "readonly",
 				createFrameyDeckyStore: "readonly",
+				frameyDeckyFile: "readonly",
 				createFrameyViewRuntime: "readonly",
 				FRAMEY_DECKY_ROOMS: "readonly",
 			},
@@ -123,13 +152,13 @@ export default [
 		files: ["decky_runtime/frontend/known.js"],
 		/* The importer's lists, put before this file. */
 		languageOptions: {
-			globals: { FRAMEY_DECKY_HELD: "readonly", FRAMEY_DECKY_NOTES: "readonly" },
+			globals: { FRAMEY_DECKY_HELD: "readonly", FRAMEY_DECKY_NOTES: "readonly", FRAMEY_DECKY_ROOMS: "readonly" },
 		},
 		rules: {
 			"no-unused-vars": [
 				"error",
 				{
-					varsIgnorePattern: "^(FRAMEY_DECKY_(HARMLESS|ASKABLE)|frameyDecky(Expected|Note|Asks))$",
+					varsIgnorePattern: "^(FRAMEY_DECKY_(HARMLESS|ASKABLE)|frameyDecky(Expected|Note|Asks|Facts|Built))$",
 					args: "none",
 					caughtErrors: "none",
 				},
@@ -148,6 +177,8 @@ export default [
 				frameyDeckyExpected: "readonly",
 				frameyDeckyNote: "readonly",
 				frameyDeckyAsks: "readonly",
+				frameyDeckyBuilt: "readonly",
+				frameyDeckyFacts: "readonly",
 				createFrameyDeckyReport: "writable",
 				createFrameyDeckyCheck: "writable",
 				createFrameyDeckyExpect: "writable",
@@ -159,7 +190,7 @@ export default [
 			"no-unused-vars": [
 				"error",
 				{
-					varsIgnorePattern: "^createFrameyDecky(Report|Check|Expect|Import|Store)$",
+					varsIgnorePattern: "^(createFrameyDecky(Report|Check|Expect|Import|Store)|frameyDeckyFile)$",
 					args: "none",
 					caughtErrors: "none",
 				},

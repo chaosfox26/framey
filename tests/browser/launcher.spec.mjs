@@ -5,7 +5,16 @@ const root = resolve(import.meta.dirname, "../..");
 const icon = "data:image/svg+xml," + encodeURIComponent(readFileSync(resolve(root, "icon.svg"), "utf8"));
 const script =
 	"(function(__fyt){" +
-	["inject.js", "fy-registry.js", "fy-shell.js", "fy-launcher.js", "fy-api.js", "fy-pages.js"]
+	[
+		"inject.js",
+		"fy-registry.js",
+		"fy-shell.js",
+		"fy-launcher.js",
+		"fy-api.js",
+		"fy-move.js",
+		"fy-notes.js",
+		"fy-pages.js",
+	]
 		.map(file => readFileSync(resolve(root, file), "utf8"))
 		.join("\n") +
 	"\n})('launcher-fixture-token');";

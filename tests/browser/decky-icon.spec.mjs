@@ -52,6 +52,11 @@ const look = (page, url, points) =>
 		},
 		[url, points],
 	);
+const pictures = () =>
+	readFileSync(resolve(root, "fy-pictures.js"), "utf8")
+		.replace("__FY", "window.Framey")
+		.replace('typeof __fyt === "string" ? __fyt : ""', '""')
+		.replace("core.pictures = ", "window.pictures = ");
 const quiet = page => {
 	expect(page.asked).toEqual([]);
 	expect(page.problems).toEqual([]);
@@ -102,6 +107,61 @@ test("only the plain shapes come along: nothing runs, nothing is fetched", async
 	expect(await page.evaluate(() => new Promise(done => setTimeout(() => done(window.ran), 200)))).toBe(undefined);
 	/* The plugin's own frame may try to load its pictures, and its rules stop that. Framey's page asks for nothing. */
 	expect(page.asked).toEqual([]);
+});
+
+test("gradients and masks of the drawing come along, but no mask inside a mask", async ({ page }) => {
+	const { picture } = await drawn(
+		page,
+		`h("svg",{viewBox:"0 0 10 10"},h("defs",null,
+			h("linearGradient",{id:"g:1"},h("stop",{offset:"0",stopColor:"#00f"}),h("stop",{offset:"1",stopColor:"#00f"})),
+			h("mask",{id:"m"},h("rect",{width:5,height:10,fill:"#fff",mask:"url(#m)"}))),
+			h("rect",{width:10,height:10,fill:"url(#g:1)",mask:"url(#m)"}))`,
+	);
+	expect(
+		await look(page, picture, [
+			[40, 76],
+			[110, 76],
+		]),
+	).toEqual([152, 152, [0, 0, 255, 255], CLEAR]);
+	quiet(page);
+});
+
+test("an icon that is a picture of the plugin is painted as it is", async ({ page }) => {
+	const { picture } = await drawn(
+		page,
+		`h("img",{src:made})`,
+		`const canvas=document.createElement("canvas");canvas.width=40;canvas.height=20;const pen=canvas.getContext("2d");
+			pen.fillStyle="#0f0";pen.fillRect(0,0,40,20);const made=canvas.toDataURL()`,
+	);
+	expect(
+		await look(page, picture, [
+			[76, 76],
+			[76, 40],
+		]),
+	).toEqual([152, 152, [0, 255, 0, 255], CLEAR]);
+	quiet(page);
+});
+
+test("the list takes the drawing that Framey read from the plugin's text", async ({ page }) => {
+	await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+	await page.goto("https://framey.test/");
+	const svg =
+		'<svg xmlns="http://www.w3.org/2000/svg" width="152" height="152"><rect width="152" height="152" fill="#f00"/></svg>';
+	const shown = await page.evaluate(
+		async ([source, url]) => {
+			window.Framey = { _k: () => ({ ended: () => false, plugins: () => [], call: async () => ({ url }) }) };
+			(0, eval)(source);
+			const tile = document.createElement("span");
+			document.body.append(tile);
+			window.pictures.dress(tile, { id: "clock", version: "1", icon: "decky-icon.png" });
+			while (!tile.dataset.shown && !tile.querySelector("img")) await new Promise(requestAnimationFrame);
+			return tile.querySelector("img").src;
+		},
+		[pictures(), "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64")],
+	);
+	expect(shown).toMatch(/^data:image\/webp/);
+	const [, , [red, green, blue]] = await look(page, shown, [[76, 76]]);
+	expect(red > 240 && green < 20 && blue < 20).toBe(true);
 });
 
 test("very fine dashes do not hold up Framey's window: the line is drawn whole", async ({ page }) => {
@@ -161,13 +221,7 @@ test("in the list it stands on the plugin's own colour, beside the name", async 
 			document.body.firstChild.append(tile, "Made-up clock");
 			window.pictures.dress(tile, { id: "clock", version: "1", icon: "decky-icon.png" });
 		},
-		[
-			readFileSync(resolve(root, "fy-pictures.js"), "utf8")
-				.replace("__FY", "window.Framey")
-				.replace('typeof __fyt === "string" ? __fyt : ""', '""')
-				.replace("core.pictures = ", "window.pictures = "),
-			picture,
-		],
+		[pictures(), picture],
 	);
 	await expect(page.locator("span[data-shown] > img")).toBeVisible();
 	expect(await page.locator("span > img").evaluate(image => [image.width, image.height])).toEqual([56, 56]);

@@ -202,7 +202,7 @@ for (const decky of [false, true]) {
 const LONG = "Catalog module with quite a long name, as some of them really have one";
 /* All that a yes can allow, as inside_steam/words.py says it. */
 const LIST =
-	"It may still change Steam's pages, and use your games, account, headset, settings, files and other parts of Steam.";
+	"It may still change Steam's pages and windows, and use your games, account, headset, settings, files and other parts of Steam.";
 const MORE = " If Framey finds that it wants more, it waits for your yes.";
 const STILL = [LIST + MORE, LIST, "It may still change Steam's pages, and more."];
 const USUAL = ["It may still change Steam's pages, and use your games."];
@@ -392,7 +392,7 @@ for (const [width, height] of [
 			await press("All details");
 			await press("Change version");
 			await expect(box).toContainText("Change to this older version?");
-			await expect(box).toContainText("and you can go back to it.");
+			await expect(box).toContainText(/and you can go back to (it|version 2)\./); // The second, where letters are wide.
 			await expect(box).toContainText("It may still change Steam's pages");
 			await fitsIn(page);
 			const cut = await box
@@ -479,6 +479,14 @@ const ONE_LONG = need({
 	name: "a-program-with-a-long-name-".padEnd(40, "x"),
 	url: `https://${"host-".padEnd(41, "y")}.example.com/tool`,
 });
+/* Files for PC games are one line, however many they are. */
+const { files: PARTS, words: GAMES } = JSON.parse(readFileSync(resolve(root, "decky_runtime/programs.json"), "utf8"))
+	.for_games[0];
+const FOR_GAMES = PARTS.map((sha256, n) => ({
+	short: `${PARTS.length} files for PC games from github.com`,
+	words: n ? "" : `${GAMES} Framey fetches ${PARTS.length} files for PC games from github.com and checks them.`,
+	needs: { name: `made-up-${n}.exe`, host: "github.com", bytes: null, games: true, sha256 },
+}));
 const THREE_USUAL = ["ffmpeg", "yt-dlp", "deno"].map(name =>
 	need({ name, url: "https://github.com/tool", bytes: 30e6 }),
 );
@@ -493,9 +501,10 @@ for (const [width, height] of [
 		["Three programs", MOST],
 		["One long program", [ONE_LONG]],
 		["Usual programs", THREE_USUAL],
+		["LetMeReShade", FOR_GAMES],
 	])
 		test(`${name}: what is fetched is read whole before the yes at ${width} × ${height}`, async ({ page }) => {
-			const real = name === "Decky Cloud Save" || name === "Game Theme Music",
+			const real = ["Decky Cloud Save", "Game Theme Music", "LetMeReShade"].includes(name),
 				hash = hashOf(real ? name : "TunnelDeck").padEnd(64, "0");
 			const errors = await open(page, { width, height }, true, {
 				name: real ? name : LONG,
@@ -517,7 +526,12 @@ for (const [width, height] of [
 				error:
 					"Nothing was changed yet. This plugin also needs programs from elsewhere. Press Install again to see which, before anything is fetched.",
 				code: "programs_first",
-				programs: { why: "", left: [], needs: all.map(each => each.needs), words: all.map(each => each.words) },
+				programs: {
+					why: "",
+					left: [],
+					needs: all.map(each => each.needs),
+					words: all.map(each => each.words).filter(Boolean),
+				},
 			});
 			await expect(box).toContainText("Install this plugin?");
 			await box.getByLabel("Cancel", { exact: true }).click();
@@ -530,7 +544,10 @@ for (const [width, height] of [
 			await picture("question");
 			const said = await box.locator(".fys-about").textContent();
 			for (const each of all)
-				expect(said.includes(each.short) || said.includes(each.words), each.short + " in: " + said).toBe(true);
+				expect(
+					said.includes(each.short) || (each.words && said.includes(each.words)),
+					each.short + " in: " + said,
+				).toBe(true);
 			expect(said).toContain("This plugin can do anything you can do on this headset.");
 			expect(await cut(), "nothing in the question is cut off").toEqual([]);
 			await fitsIn(page);

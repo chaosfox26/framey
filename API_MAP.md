@@ -11,7 +11,7 @@ A `?` marks something you may leave out.
 | Part | Promise |
 |---|---|
 | `Framey`, `api` and `framey_api` | **Stable** for API generation 1. A plugin that works today keeps working. |
-| `plugin.json` fields | **Stable** for API generation 1. |
+| `plugin.json` fields | **Stable** for API generation 1. New: `backend.start_with_framey`, true or false: the backend starts with Framey and does not stop for being unused. |
 | `api.compat`, `fy.compat` | **Experimental.** Used by converted Decky plugins. Do not build on them. |
 | Requests between the page and the service | **Internal.** May change in any version. |
 | Command-line tools | Their options and exit codes are kept; the wording of their output is not. |
@@ -66,9 +66,16 @@ def call(method, arg):
 | `events.off(name, fn)` | Stops a function you gave to `events.on`. |
 | `i18n.add(lang, dict)` | Adds words for one language. |
 | `i18n.load(lang)` | Loads the words in `locales/<lang>.json`. |
+| `steam.downloads` | Steam's downloads: `now()` for the list, `on(what, fn)` for `change`, `begun`, `done` or `failed`. Only reads. |
+| `steam.games` | The games that run: `now()` for the list, `on(what, fn)` for `change`, `started` or `ended`. |
 | `steam.read(operation, args?)` | Asks one of three fixed questions about Steam's games. Changes nothing. |
 | `steam.open(place, options)` | Opens a named place in Steam: a game, its store page, the library, downloads or settings. Only right after a press. |
 | `steam.notify(message)` | Shows a message through Steam, also while Framey is closed. Your plugin's name is on it. |
+| `headset.onSleep(fn)` | Runs your function before the headset sleeps. It has 0.8 seconds. |
+| `headset.onWake(fn)` | Runs your function when the headset wakes, with the seconds it slept. |
+| `headset.onPower(fn)` | Runs your function when the headset comes on or off the charger, or the charge changes. |
+| `headset.onNetwork(fn)` | Runs your function when the internet can be reached, or no longer. |
+| `headset.state()` | How it is now: `{sleep, plugged, charge, online}`. What is not known is `null`. |
 | `compat.modules` | For converted Decky plugins only. |
 | `timeout(fn, ms)` | Runs a function once, later. Cancelled when your plugin stops. |
 | `interval(fn, ms)` | Runs a function again and again. Cancelled when your plugin stops. |
@@ -76,6 +83,8 @@ def call(method, arg):
 | `on(target, type, fn, options?)` | Listens to a button or another page event. Removed when your plugin stops. |
 | `cleanup(fn)` | Runs your function when your plugin stops. |
 | `call(method, arg?, timeoutMs?)` | Asks your backend, and gives back its answer or `{error}`. |
+| `run(name, ...args)` | Runs a function of your `backend.py`, for as long as it takes, with progress and a stop. |
+| `jobs()` | What still runs, also from an earlier page, and what ended while no page listened. |
 | `raf(fn)` | Runs a function before the next picture is drawn. For animation. |
 | `notify(options)` | Shows a message, with up to three buttons. |
 | `onVisible(fn)` | Tells you when Framey is opened or closed. |
@@ -83,6 +92,8 @@ def call(method, arg):
 | `t(key, vars?)` | Gives the words for a key in the person's language. |
 | `openURL(url)` | Opens an `https` page in Steam's window, or in a browser that the person has installed. |
 | `fetch(url, options?)` | Downloads from a public `https` address, or from a device at home that the person allowed (`home://`). |
+| `stream(url, options?)` | Gives an answer from the internet as the browser's own `Response`, up to 128 MB. |
+| `download(url, options)` | Saves a file of any size in your plugin's data folder, says how far it is, and goes on after a break. |
 | `home.choose(key)` | Asks the person which device at home your plugin may use. Gives its name, or `null` for "Not now". |
 | `home.state(key)` | Says how the last request to that device ended, or that it is not allowed or far away. |
 | `resource(root, path, ttl?)` | Gives a link to one of your files, for a picture, sound or video. |
@@ -105,6 +116,14 @@ def call(method, arg):
 | `ui.value(options?)` | A label with a value beside it. |
 | `ui.progress(options?)` | Shows how far something is, or that it is working. |
 | `ui.spinner(options?)` | Shows that something is going on. |
+| `ui.row(options)` | A line of your page, with something at its end. It can be one that is pressed. |
+| `ui.part(options)` | A part of your page with a title. A fault in it stays in it. |
+| `ui.picture(options)` | A picture that says when it is loading and when it did not come. |
+| `ui.pictures(options)` | A row of pictures to go through and pick from. |
+| `ui.scroll(options)` | An area of its own for much to read. |
+| `ui.ticker(options)` | A name in one line that moves when it is too long and somebody points at it. |
+| `ui.hints(options)` | Says what the buttons do, and listens for them. |
+| `ui.screen(options)` | A screen of your own on top of the page. Gives what it was closed with, or null. |
 | `ui.focus(element)` | Moves the focus to a control. |
 | `pages.register(options)` | Adds an extra page, in the window or full screen. |
 | `pages.open(id)` | Opens one of your extra pages. |
@@ -159,12 +178,15 @@ Your `backend.py` provides `call(method, arg)` and, if you want them, `startup(c
 | `migrate.copy_once(src, dst, marker)` | Copies something only the first time. |
 | `migrate.snapshot()` | Keeps a copy of your settings before you change them. |
 | `compat.backend(*, original_root, profile?, rpc_result_version?)` | For converted Decky plugins only. |
+| `progress(part?, text?)` | Says how far a function is that the page runs with `api.run`. |
 | `await fetch(url, *, method?, headers?, body?, timeout?, max_bytes?, dest?)` | Downloads from a public `https` address, also straight into a file. |
+| `await download(url, to, *, method?, headers?, body?, sha256?, on_progress?)` | Saves a file of any size in your plugin's data folder, and goes on after a break. |
 | `await resource_url(root, path, ttl?)` | Gives a link to one of your files, for your page to show. |
 | `await resource_revoke(url)` | Ends such a link early. |
 | `await list_dir(root, path?, *, hidden?, dirs_only?, exts?)` | Lists a folder that you may read. |
+| `await headset_state()` | How the headset is now: charger, charge and network. What is not known is `None`. |
 | `await picked()` | What the person picked for your plugin, with real paths. |
-| `await steam_notify(title, body?)` | Shows a message through Steam, also while Framey is closed. |
+| `await steam_notify(title, body?, *, picture?, press?, sound?, popup?, duration?)` | Shows a message through Steam, also while Framey is closed. |
 | `companion(name)` | Where the helper program that your plugin asked for is installed. |
 <!-- /maps -->
 
@@ -250,6 +272,9 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `dev_status` | Whether developer mode is on, and what it watches. | `fy_dev` | Framey |
 | `devtools_info` | The list of Steam's pages. | `fy_dev` | Framey |
 | `diag` | A snapshot of how Framey is doing. Developer mode only. | `fy_diag` | Framey |
+| `download_answer` | The person's answer about a really large file. | `fy_download` | Framey |
+| `download_stop` | Stop a plugin's download, from the line on its page. | `fy_download` | Framey |
+| `mod_background` | Whether a plugin that starts with the headset may do so: `{id, on}`. | `fy_early` | Framey |
 | `file_install` | Installs the ZIP that file_look showed, from `{place, path, identity, confirm}`, or with `link` instead of the place and path. Refuses a file whose content changed since. Keeps the version before, and puts it back when the new one does not start. Loads the window again. | `fy_file_install` | Framey |
 | `file_look` | What is inside one chosen ZIP: name, version, maker (only its own claim), what it brings, whether it fits, `replaces` when it is another plugin with the id of an installed one, and `identity` for file_install. A Decky package answers `format: "decky"`. Changes nothing. | `fy_file_install` | Framey |
 | `file_places` | The folders and ZIP names in Downloads, on the Desktop or on a memory card, for Framey's own file picker. Plugins use files_list, which has none of these. | `fy_file_install` | Framey |
@@ -259,6 +284,10 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `try_cards` | The cards in "Make your own", with their code. | `fy_guest` | Framey |
 | `try_start` | Runs one card beside your plugins. | `fy_guest` | Framey |
 | `try_stop` | Ends what is being tried. A card's data goes with it. | `fy_guest` | Framey |
+| `headset_heard` | A page says that its functions for one piece of news are through. | `fy_headset` | plugins |
+| `headset_listen` | What a page wants to hear of the headset from now on. | `fy_headset` | plugins |
+| `headset_play` | Plays sleep and waking to the plugin in the test room. | `fy_headset` | Framey |
+| `headset_state` | Charger, charge, network, and whether sleep can be heard. | `fy_headset` | plugins |
 | `home_answer` | The person allowed what the newest question shows. Counts once | `fy_home_ask` | Framey |
 | `home_ask` | Who asks for a device at home, what for, and what it has now | `fy_home_ask` | Framey |
 | `home_forget` | Takes a device back from a plugin, at once | `fy_home_ask` | Framey |
@@ -268,6 +297,8 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `home_state` | How the last request to the plugin's device ended, or that it is not allowed or far away. Asks the device nothing | `fy_home_ask` | plugins |
 | `inside_look` | Whether Valve's own menus and `FrameyReact` are on in Steam's pages now; `tools` for React's own tools once they are offered. A page that does not answer is left out, with `error`. Only in developer mode. | `fy_inside` | Framey |
 | `inside_set` | Turns them on or off, until Framey ends, developer mode is turned off or Steam's page loads again. Only in developer mode. | `fy_inside` | Framey |
+| `inspect_look` | Whether Steam's pages are open to a computer in the home network, the address to type, the seconds left and how many pages are open there. Only in developer mode. | `fy_inspector` | Framey |
+| `inspect_set` | Turns that on, for an hour, or off at once: `{on}`. Only in developer mode. | `fy_inspector` | Framey |
 | `check` | Looks for updates of all plugins. | `fy_jobs` | Framey |
 | `finish` | Keeps this version of a plugin: deletes the older copy. | `fy_jobs` | Framey |
 | `retry` | Tries the signed step of a protected update again. | `fy_jobs` | Framey |
@@ -306,6 +337,7 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `remote_on` | Turns remote access on with SteamOS's own program, after a yes. | `fy_remote` | Framey |
 | `remote_seen` | The person has read that remote access was turned on. | `fy_remote` | Framey |
 | `remote_state` | Whether computers in the network can sign in to this headset, and whether something else turned that on. | `fy_remote` | Framey |
+| `window_page` | The window says which page it shows, so that Framey can open there again. | `fy_reopen` | Framey |
 | `report_draft` | Writes a draft of a problem report, or of a report how a plugin did. | `fy_report` | Framey |
 | `report_link` | Makes the link that opens the report on GitHub. | `fy_report` | Framey |
 | `report_open` | Opens that link. You still press send yourself. | `fy_report` | Framey |
@@ -318,7 +350,8 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `state_get` | Your saved choices, which plugins are off, hidden or frozen, the names you gave them, and how each is called in a question about trust when that differs. | `fy_state` | Framey |
 | `steam_read` | Asks one of three fixed questions about Steam's games. | `fy_steam` | plugins |
 | `steam_notify` | Shows a plugin's message through Steam, within the limits. | `fy_steam_messages` | plugins |
-| `steam_open` | Opens one of five named places in Steam. | `fy_steam_places` | plugins |
+| `steam_news` | Answers as soon as Steam's downloads or the running games are newer than `turn`: `{what, turn}`. | `fy_steam_news` | plugins |
+| `steam_open` | Opens a named place in Steam after a press: `{place, appId, page, id, text}`, or `address` from a Decky plugin. `moved_on` when the person went elsewhere meanwhile. | `fy_steam_places` | plugins |
 | `dev_mode` | Turns developer mode on or off. | `fy_switches` | Framey |
 | `start_plain` | Starts Framey again, without plugins or with them. | `fy_switches` | Framey |
 | `target_add` | Adds a plugin's styles or scripts to a Steam page. | `fy_targets` | plugins |
@@ -336,4 +369,9 @@ A page asks, and one file answers. A secret token in the request says who asks, 
 | `repair` | Installs the same version of a plugin again. | `fy_updates` | Framey |
 | `ver_install` | Installs a version you chose. | `fy_updates` | Framey |
 | `ver_list` | Which versions of a plugin exist. | `fy_updates` | Framey |
+| `versions_back` | Changes the installed version and the kept one, with one press and no connection. | `fy_versions` | Framey |
+| `versions_list` | Which versions of a plugin there are where it came from, one page at a time. | `fy_versions` | Framey |
+| `versions_take` | Puts one of these versions in place, also the same one again. | `fy_versions` | Framey |
+| `work` | Begins a function of the plugin's Python, brings its news and asks it to end. | `fy_work` | plugins |
+| `work_stop` | Stop a plugin's long work, from the line on its page. | `fy_work` | Framey |
 <!-- /maps -->

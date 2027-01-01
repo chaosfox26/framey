@@ -165,6 +165,16 @@ class Shares(SharesCase):
         self.shares.share([one])
         self.assertAlmostEqual(self.limits[1], 90 + 20, delta=0.1)
 
+    def test_who_was_called_in_the_last_minute_rests_after_those_with_work_of_their_own(self):
+        """And the one whose page is open last of all, however long ago it was called."""
+        page, called, timer, before = self.idle("page", "called", "timer", "before")
+        page.shown, timer.jobs = True, 1
+        called.called, before.called = self.now - 59, self.now - 61
+        everybody = [page, called, timer, before]
+        for one in (before, timer, called, page):
+            self.assertEqual(self.shares.rests_first(everybody), (one, None))
+            everybody.remove(one)
+
     def test_the_plugin_unused_for_longest_rests_first(self):
         one, two = self.idle("one", "two")
         self.assertEqual(self.shares.rests_first([two, one]), (one, None))
@@ -759,6 +769,54 @@ class RealProcess(unittest.TestCase):
             hard = resource.prlimit(child.pid, resource.RLIMIT_DATA)[1]
             self.assertEqual(hard, resource.RLIM_INFINITY)
             child.stdin.close()
+
+
+class SplitShares(SharesCase):
+    """Programs of today's plugins that were split off from a ready one, see fy_backend_split."""
+
+    def split(self, *held, fetched=0):
+        found = []
+        for number, own in enumerate(held, 1):
+            one = worker("split%d" % number, self.uses(number, 17 + fetched, 15))
+            (self.root / f"proc/{number}/smaps_rollup").write_text(f"Pss_Anon: {int(own * 1024)} kB\nAnonymous: {15 * 1024} kB\n")
+            one.split, one.state = True, "ready"
+            found.append(one)
+        return found
+
+    def test_only_its_own_part_counts_and_what_it_could_use_at_any_moment(self):
+        self.assertEqual(self.shares._used(self.split(5)), {"split1": 5})
+        self.assertEqual(self.shares._used(self.split(5, fetched=4)), {"split1": 9})
+
+    def test_eight_small_ones_fit_and_a_ninth_does_not(self):
+        new = worker("new")
+        new.split = True
+        for count, fits in ((7, True), (8, False)):
+            self.service("/user.slice/framey.service", anon=36 + 7 + count * 6.2)  # The ready program holds 7 of its own.
+            self.assertIs(self.shares.fits(self.split(*[6.2] * count), new), fits, count)
+
+    def test_the_first_one_brings_the_ready_program_along(self):
+        new = worker("new")
+        new.split, new.brings = True, 15
+        self.assertEqual(self.shares._used([new]), {"new": memory.SPLIT_START_MB + 15})
+
+    def test_whatever_they_take_all_together_stay_within_the_limit(self):
+        for count in range(1, 9):
+            running = self.split(*[6.2] * count)
+            self.shares.share(running)
+            most = sum(self.limits[w.os_pid] - 17 for w in running)
+            self.assertLessEqual(memory.FRAMEY_MB + 6.2 * count + most, memory.SERVICE_MB + 0.1, count)
+
+    def test_the_ready_program_is_not_taken_for_files_left_behind(self):
+        """A greedy one was told to restart the headset."""
+        one, *others = running = self.split(*[6] * 5)
+        self.service("/user.slice/framey.service", anon=36 + 7 + 5 * 6)
+        (self.root / "proc/99").mkdir()
+        (self.root / "proc/99/smaps_rollup").write_text(f"Pss_Anon: {7 * 1024} kB\n")
+        self.shares.ready = lambda: 99
+        self.shares.share(running)
+        self.shares.given[one.pid] = self.shares.alone[one.pid]
+        words, _ = self.shares.ran_out(one, "MemoryError")
+        self.assertNotIn("Restart the headset", words)
 
 
 if __name__ == "__main__":

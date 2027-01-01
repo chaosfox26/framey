@@ -16,7 +16,7 @@ import stat
 import fy_decky_runtime
 import fy_pkg
 
-from . import wrapper
+from . import programs, wrapper
 from .compat import decky_flags
 
 LONGEST = 10  # Seconds for all. Everything about Decky has 30 when Framey starts.
@@ -160,8 +160,10 @@ def _renew(folder, path, marker):
         raise Changed("decky-provenance.json")
     files = _Unpacked(folder, record["original_files"])
     copied = {"original_files": record["original_files"], "left_out": record.get("left_out", 0)}
+    translated = False
     if "programs" in record:
         copied["programs"] = record["programs"]
+        translated = any(row.get("translated") for row in record["programs"])
     report = {key: value for key, value in record.items() if key not in ADDED}
     asked = json.loads(files["plugin.json"])
     decision = decky_flags.decide(asked.get("flags", []), report["sha256"], asked.get("name"))
@@ -169,7 +171,7 @@ def _renew(folder, path, marker):
         return "refused"
     # This gives nothing: a right counts only while the person's switch is on.
     report["administrator"] = decision["right"] if report["has_backend"] else ""
-    report["note"] = decision["note"]
+    report["note"] = programs.note(decision["note"], translated)
     new = wrapper.texts(report, files, path.name, copied)
     last = new.pop("plugin.json")
     for name, text in new.items():

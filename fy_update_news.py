@@ -9,7 +9,9 @@ from fy_receipts import FRAMEYS, read_decky_receipt, read_receipt
 def _from_decky(host, manifests):
     """{plugin: the one of Decky's lists that it came from}: its name, or for somebody's own one what the Store is asked."""
     receipts = {m["id"]: read_decky_receipt(host.PLUGINS / m["id"]) for m in manifests}
-    named = {pid: receipt["list"] for pid, receipt in receipts.items() if receipt}
+    named = {
+        pid: receipt["list"] for pid, receipt in receipts.items() if receipt and receipt["list"]
+    }
     return {pid: where if "url" in where else where["source"] for pid, where in named.items()}
 
 

@@ -21,8 +21,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[0]), str(HERE / "fixtures")]
 
 import fy_devices
+import fy_download
 import fy_home_fetch
 import fy_net
+import fy_pieces
 from fy_home_net import NoWay
 from made_up_home import LAMP, ME, ROUTER, TV, HomeNet, Lan
 
@@ -78,6 +80,9 @@ class Case(unittest.IsolatedAsyncioTestCase):
             log=lambda *_: None,
             settings=lambda: {"prefs": {}},
             manifest=lambda path: {"id": path.name, "home": self.asks},
+            plugin_dir=lambda pid: file.parent / pid,
+            decky_managed=lambda meta: False,
+            ui_sender=lambda: None,  # Framey's window is not there.
             dirs=lambda pid: types.SimpleNamespace(
                 runtime=file.parent / "rt", data=file.parent / "data"
             ),
@@ -121,6 +126,28 @@ class RequestTests(Case):
         self.assertEqual((method, path, body), ("POST", "/state?room=1", b"on"))
         self.assertEqual((headers["Host"], headers["X-Key"]), (LAMP, "made-up"))
         self.assertNotIn("192.168", json.dumps(reply))
+
+    async def test_a_large_answer_and_a_file_come_from_it_only_with_the_same_agreement(self):
+        self.host.use = {
+            "fy_home_fetch": fy_home_fetch,
+            "fy_pieces": fy_pieces,
+            "fy_download": fy_download,
+        }.get
+        self.host.enabled = lambda pid: True
+        for ask in ({"do": "open"}, {"do": "download", "to": "film.webm"}):
+            await self.refused("home_not_allowed", **ask)
+            await self.refused("blocked_address", "https://%s/film" % LAMP, **ask) if "to" not in ask else None
+        self.agree()
+        reply = await self.get(do="open")
+        self.assertEqual((reply["status"], reply["b64"]), (200, "eyJvbiI6dHJ1ZX0="))
+        reply = await self.get(do="download", to="film.webm")
+        while reply.get("state") != "done":
+            self.assertNotIn("error", reply)
+            reply = await self.get(do="watch", job=reply["job"], turn=reply["turn"])
+        file = self.host.dirs("switch").data / "film.webm"
+        self.assertEqual(file.read_bytes(), b'{"on":true}')
+        self.net.really[LAMP] = TV
+        await self.refused("home_changed", do="open")
 
     async def test_ways_to_write_it(self):
         self.agree()

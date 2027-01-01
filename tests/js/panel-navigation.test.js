@@ -262,3 +262,14 @@ test("missing compact catalog keeps recovery reachable through pages without scr
   e.button("Open Plugin tools").click();
   assert.equal(e.K.tab(), "#modules");
 });
+
+test("a page that is gone leads to its own plugin, not to the one that was open last", t => {
+  const e = makeDom({ loadFiles: ["fy-api.js", "fy-pages.js"], before(w) { w.FY_RUNTIME = { panel_layout: "full", trusted_input: "off" }; } });
+  t.after(() => e.window.close());
+  const F = e.window.Framey;
+  for (const id of ["clock", "lamp"])
+    e.window.__bindFramey(id, "tok-" + id + "-0000", { name: id, short: id }).register({ render(box) { box.textContent = id; } });
+  F.open("clock");
+  F.open("lamp:gone");
+  assert.equal(F._k(TOK).tab(), "lamp");
+});

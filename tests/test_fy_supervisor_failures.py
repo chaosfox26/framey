@@ -10,6 +10,7 @@ from supervisor_fixture import LINUX, SupCase
 import harness
 import fy_proto
 import fy_backend_process
+import fy_backend_talk
 import fy_supervisor
 from fy_supervisor import BackendError, Supervisor
 
@@ -44,7 +45,7 @@ class TimeoutTests(SupCase):
         self.assertEqual(ctx.exception.code, "timeout")
         self.assertTrue(self.sup.stuck("a"))
         await self.until(lambda: self.state("a") == "crashed", 10)
-        bound = fy_supervisor.PING_GRACE + fy_backend_process.TERM_WAIT + fy_backend_process.KILL_WAIT + 2.5
+        bound = fy_backend_talk.PING_GRACE + fy_backend_process.TERM_WAIT + fy_backend_process.KILL_WAIT + 2.5
         self.assertLess(time.monotonic() - started, 0.3 + bound)
         st = self.sup.status()["a"]
         self.assertEqual((st["crashes"], st["os_pid"]), (1, None))
@@ -77,8 +78,8 @@ class TimeoutTests(SupCase):
             await self.sup.call("a", "x", None)
         await self.until(lambda: self.state("a") == "crashed", 10)
         elapsed = time.monotonic() - started
-        self.assertGreater(elapsed, 0.3 + fy_supervisor.PING_GRACE + fy_backend_process.TERM_WAIT - 0.2)
-        self.assertLess(elapsed, 0.3 + fy_supervisor.PING_GRACE + fy_backend_process.TERM_WAIT + fy_backend_process.KILL_WAIT + 2.5)
+        self.assertGreater(elapsed, 0.3 + fy_backend_talk.PING_GRACE + fy_backend_process.TERM_WAIT - 0.2)
+        self.assertLess(elapsed, 0.3 + fy_backend_talk.PING_GRACE + fy_backend_process.TERM_WAIT + fy_backend_process.KILL_WAIT + 2.5)
 
     @LINUX
     async def test_children_die_with_the_worker_process_group(self):

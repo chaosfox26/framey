@@ -369,7 +369,7 @@ class ButtonTests(Case):
         refresh.assert_called_once()  # Framey's own window must show that it is off.
         self.assertEqual(self.off(), ["clock"])
         self.assertEqual(self.main.refreshed, 1)
-        self.assertEqual(self.card()["problem"], "Clock is off, and Steam's error is gone.")
+        self.assertEqual(self.card()["problem"], "Clock is off now.")
         self.assertEqual(self.card()["steam"]["over"], True)
         self.assertEqual(self.card()["steam"]["done"], "off")
         await self.look(3)
@@ -473,7 +473,7 @@ class ButtonTests(Case):
         await self.pressed("suspect_remove")
         self.assertFalse((self.loader.plugins / "clock").exists())
         self.assertTrue(kept.is_file())
-        self.assertIn("Clock is removed", self.card()["problem"])
+        self.assertIn("Clock was removed", self.card()["problem"])
         self.assertEqual(self.card()["steam"]["done"], "removed")
 
     async def test_try_again_only_presses_steam_s_refresh(self):

@@ -10,12 +10,19 @@ BIND = "function(i,t,m){return this.bind(i,t,m)}"
 RUN = "function(p){return this(p)}"
 NO_BAR = "Its button in Steam's bar could not load."
 LEFT_OUT = "Part of its window is missing or damaged and was left out: %s."
+PART_LOST = "Part of Framey is missing or damaged. Update Framey in Settings to repair it."  # As in fy_update_words.
 DISPOSE = "function(p){return this.dispose(p)}"
+FAILED = "function(){return this.lostFiles()}"
 WIPE = "document.querySelectorAll('[data-fy]').forEach(e=>e.remove());delete window.Framey"
 WIPE_BAR = (
     "window.FYBar&&window.FYBar.dispose&&window.FYBar.dispose();window.FYObs&&window.FYObs.disconnect();"
     "document.querySelectorAll('[data-fy]').forEach(e=>e.remove());delete window.FYBar;delete window.FYObs"
 )
+TICK = 5  # Seconds between two looks at a page.
+# Looks after its last answer at which a page is asked again: each pause is longer than the one before.
+ASK_AT = (1, 3, 6)
+SILENT = 6  # Looks without an answer after which Framey begins anew with that page.
+PAUSES = (5, 10, 15)  # Seconds before it looks for a page again, while Steam says nothing at all.
 WIPES = {"main": WIPE, "bar": WIPE_BAR, "panel": WIPE}
 
 
@@ -41,6 +48,13 @@ def cleanup_request(host, req):
         and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", arg["revoke"]))
         and set(arg) <= {"pid", "revoke"}
     )
+
+
+def after_silence(host, seconds):
+    """A page answers again. After a long silence the log says so, with what Framey had just done."""
+    part = host.use("fy_panel_window") if seconds > 2 * TICK else None
+    if part:
+        host.spawn(part.steam_answers(host, seconds))
 
 
 async def session(host, name, tab, code, probe_expr, marker=None):
@@ -74,10 +88,15 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
     pending = {}
     source_tokens = {}
     waiters = {}
-    probe = missed = empty = same = 0
+    probes = {}  # The questions that are open whether Framey is in the page, and the world each was asked in.
+    asked = None  # Since when the page owes an answer.
+    missed = empty = same = 0
+    untold = False  # What plugins have put into this page waits for its first answer.
     loading = refused = None
     blamed = ""
-    probe_world = None
+    looking = False  # Is the file that all others need being looked at again?
+    unsure = ""  # Why nobody could tell whether it is damaged. It is then looked at again later.
+    failed = []  # Files of Framey's that this window has to do without
     load_epoch = 0
     held = checking = ours = False  # ours: what Framey put into the page was seen there.
     ui = name == host.ui_name()
@@ -160,27 +179,91 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                     host.log(name, "could not look for the damaged file:", str(e) or repr(e))
                 finally:
                     checking = False
-                if first in bad:
-                    blamed = first
-                elif bad:
-                    host.leave_out(bad)
+                host.leave_out(bad)
+                if bad and first not in bad:
                     await ping()
                     return
+                # The others cannot stop the window: each may fail as it starts. This one is not kept from it.
+                if bad or refused and not why.startswith("SyntaxError"):
+                    blamed = first
+                    host.log(name, "its first file is damaged:", first)
+        await (settle(first) if first_lost() else say_refused(why))
+
+    async def settle(first):
+        """The file that all others need seems lost. One failed read or one odd answer is no damage, so it is looked at
+        again before the version of before comes back, or the card says so."""
+        nonlocal refused, blamed, looking, unsure
+        if looking:
+            return
+        rescue, looking, end, before = host.use("fy_rescue"), True, "damaged", unsure
+        try:
+            unsure = ""
+            end = await rescue.go_back(host, first, no_script) if rescue else end
+        except Exception as e:  # The disk or the page does not answer. It is asked again.
+            unsure = str(e) or type(e).__name__
+            if unsure != before:
+                host.log(name, "cannot tell yet whether", first, "is damaged:", unsure)
+        finally:
+            looking = False
+        if end == "whole":
+            host.SKIPPED.pop(first, None)
+            refused, blamed = None, ""  # The next look at the page finds no window, and sends it.
+        elif end == "damaged":
+            await say_refused(refused)
+
+    async def say_refused(why):
+        if host.LIVE.get(name) is not send:
+            return  # The page was loaded again, and its new session knows better.
         where = blamed + " is missing or damaged. " if blamed else ""
         await host.show_card("Its window could not load: %s%s." % (where, why.rstrip(".")))
 
+    def first_lost():
+        """Is the file that all others need missing, or no script? Until it changes, sending it again is no use."""
+        return bool(refused and blamed and blamed in host.absent_parts())
+
+    async def part_answered(part, result):
+        """A file of Framey's that went in by itself has run, or the window says which of its own failed as they started."""
+        nonlocal failed
+        startup = host.use("fy_startup")
+        if part == FAILED:
+            said = (result.get("result") or {}).get("value")
+            said = said if isinstance(said, list) else ()
+            failed = [f for f in host.MANIFEST if f in said]
+            if set(failed) - set(host.absent_parts()):
+                host.log(
+                    name, "left out files that are missing, damaged or failed:", ", ".join(failed)
+                )
+                await host.show_card(LEFT_OUT % ", ".join(failed))
+        elif result.get("exceptionDetails") and startup:
+            await startup.name_damaged(host, part.split())
+
+    async def mistake_in(text):
+        """What the page says against this as a script, or None."""
+        world = {"contextId": iso.ctx} if iso and iso.on else {}
+        script = host.parse_check(text)
+        reply = await rpc("Runtime.evaluate", expression=script, returnByValue=True, **world)
+        d = reply.get("exceptionDetails") or {}
+        why = (d.get("exception") or {}).get("description") or d.get("text")
+        return why or ("refused" if d else None)
+
+    async def no_script(text):
+        """Is this damaged? Raises when the page cannot tell: one that is loading again may refuse everything."""
+        if not await matches():
+            raise ConnectionError("debugger target no longer matches")
+        wrong = await mistake_in(text)
+        if not wrong:
+            return False
+        if not wrong.startswith("SyntaxError") or await mistake_in(""):
+            raise RuntimeError("the page refuses more than this file")
+        return True
+
     async def unreadable_parts(first):
         """The files this page cannot parse. Only asked once, after the window was refused."""
-        world, bad = {"contextId": iso.ctx} if iso and iso.on else {}, []
-        absent = host.absent_parts()
+        bad, absent = [], host.absent_parts()
         for file in host.wanted_parts():
             if file in absent:
                 continue
-            if not await matches():
-                raise ConnectionError("debugger target no longer matches")
-            script = host.parse_check(file)
-            reply = await rpc("Runtime.evaluate", expression=script, returnByValue=True, **world)
-            if reply.get("exceptionDetails"):
+            if await no_script(host.js(file)):
                 bad.append(file)
                 if file == first:
                     break
@@ -202,7 +285,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
         return (iso.ctx, getattr(iso, "epoch", None)) if iso and iso.on else None
 
     async def ping():
-        nonlocal probe, probe_world
+        nonlocal asked
         if held or checking:
             return
         if not await matches():
@@ -214,10 +297,28 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
             if iso.dead:
                 await fallback("the isolated world could not be renewed")
             return
-        probe_world = world_now()
-        probe = await send("Runtime.evaluate", expression=probe_expr, returnByValue=True)
+        asked = asked or host.mono()
+        world = world_now()
+        probes[await send("Runtime.evaluate", expression=probe_expr, returnByValue=True)] = world
+
+    def answered():
+        """The page is alive. After a silence that is worth a line in the log."""
+        nonlocal missed, asked
+        silence = host.mono() - asked if asked else 0
+        missed, asked = 0, None
+        after_silence(host, silence)
+
+    async def bring_targets(target):
+        await target.reconcile(name)
+        if name == "main":
+            await send(
+                "Runtime.evaluate",
+                expression="window.__framey_targets=window.__framey_targets||Object.create(null)",
+                _main=True,
+            )
 
     async def legacy():
+        nonlocal untold
         if not await matches():
             ws.close()
             return
@@ -229,13 +330,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 await send("Runtime.evaluate", expression=host.WIPE, _main=True)
             target = getattr(host, "targets", None)
             if target and hasattr(target, "reconcile"):
-                await target.reconcile(name)
-                if name == "main":
-                    await send(
-                        "Runtime.evaluate",
-                        expression="window.__framey_targets=window.__framey_targets||Object.create(null)",
-                        _main=True,
-                    )
+                untold = True
             else:
                 for expression, pid in code():
                     await send("Runtime.evaluate", _pid=pid, expression=expression)
@@ -283,7 +378,12 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
             else "not loaded"
         ).split("\n")[0]
         host.log("plugin", pid, "failed:", msg)
-        host.mark(pid, "load", msg, place=host.page_place(d))
+        # It may be for want of these files, so that is said first: on its card with what it met, and in the window's
+        # small notice with its first sentence alone. But no lost file causes a mistake in its own code.
+        ours = failed and not msg.startswith("SyntaxError")
+        full = " ".join([PART_LOST, *[msg] * bool(d)]) if ours else msg
+        msg = PART_LOST.partition(" Update")[0] if ours else msg
+        host.mark(pid, "load", full, place=host.page_place(d))
         await send(
             "Runtime.evaluate",
             expression="Framey.fail(%s,{message:%s})" % (json.dumps(pid), json.dumps(msg)),
@@ -399,6 +499,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
     send.query = query
     send.coming = coming
     send.evaluate = evaluate
+    send.untold = lambda: untold  # What plugins put into this page comes with its first answer.
     send.close = ws.close
     send.ui = ui
     send.accepting = True
@@ -487,18 +588,24 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
 
     async def ticker():
         nonlocal missed
+        said = False
         while True:
-            await asyncio.sleep(5)
+            await asyncio.sleep(TICK)
             missed += 1
-            if missed > 6:
+            if missed > SILENT:
                 way_out(host, name, "ended", "silent")
                 getattr(ws, "abort", ws.close)()
                 return
+            if asked and missed not in ASK_AT:
+                continue  # Its last question is still open. Another one would only wait behind it.
             try:
                 await ping()
                 steam_error(host, name)
             except Exception as e:
-                host.log(name, "probe failed:", str(e) or type(e).__name__)
+                said = said and missed > 1  # An answer came in between, so this is a new silence.
+                if not said:
+                    said = True
+                    host.log(name, "does not answer, probe failed:", str(e) or type(e).__name__)
 
     t = None
     try:
@@ -529,7 +636,7 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 continue
             m = host.parse(raw)
             if m.get("id") in waiters:
-                missed = 0  # While Framey looks for a broken script, these are the only answers.
+                answered()  # While Framey looks for a broken script, these are the only answers.
                 if not waiters[m["id"]].done():
                     waiters[m["id"]].set_result(m)
                 continue
@@ -540,15 +647,20 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                 answer = ((m.get("result") or {}).get("result") or {}).get("value")
                 way_out(host, name, "same", answer is True)
                 continue
-            if m.get("id") == probe:
+            if m.get("id") in probes:
+                probe_world = probes[m["id"]]
+                probes.clear()  # It answers all of them at once when it wakes up. One is enough.
                 if (
                     probe_world is not None
                     and iso
                     and iso.on
                     and probe_world != (iso.ctx, getattr(iso, "epoch", None))
                 ):
+                    asked = (
+                        None  # The page is not silent, but this says nothing about the new world.
+                    )
                     continue
-                missed = 0
+                answered()
                 v = m.get("result", {}).get("result", {}).get("value")
                 if iso and iso.on:
                     if "error" in m:
@@ -575,16 +687,18 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                     await host.show_card(NO_BAR)
                 elif name == "bar" and not empty and host.CARD == NO_BAR:
                     await host.show_card(host.UNREPAIRED)
-                if v == "undefined" and not host.stopping:
+                if (v == "undefined" or untold) and not host.stopping:
                     target = getattr(host, "targets", None)
                     if not owns_surface and target and hasattr(target, "reconcile"):
-                        await target.reconcile(name)
-                        if name == "main":
-                            await send(
-                                "Runtime.evaluate",
-                                expression="window.__framey_targets=window.__framey_targets||Object.create(null)",
-                                _main=True,
-                            )
+                        first, untold = untold, False
+                        await bring_targets(target)
+                        if first:
+                            await ping()  # So that Framey soon knows its own things are there.
+                    elif first_lost():
+                        if unsure:
+                            host.spawn(settle(blamed))
+                        else:
+                            await say_refused(refused)
                     else:
                         load_epoch += 1
                         todo[:] = [
@@ -614,21 +728,25 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                     await release(result_object, source_object, api_object)
                     continue
                 if pid == "#core":
-                    loading = None
-                    send.core = result_object
+                    loading, failed = None, []
+                    mistake = res.get("exceptionDetails")
+                    if mistake:  # The error is an object too. Its handle is not the window's.
+                        await release(result_object)
+                    send.core = None if mistake else result_object
                     if send.core:
                         refused = None
                         absent = ", ".join(host.absent_parts())
                         if absent:
                             host.log(name, "left out missing or damaged files:", absent)
                         await host.show_card(LEFT_OUT % absent if absent else host.UNREPAIRED)
+                        await host.call_core(send, FAILED, [], part=FAILED)
                         await step()
                         startup = host.use("fy_startup")
                         if startup:
                             host.spawn(startup.name_damaged_parts(host))
                     else:
                         todo.clear()
-                        d = res.get("exceptionDetails") or {}
+                        d = mistake or {}
                         why = (d.get("exception") or {}).get("description") or d.get("text")
                         why = (why or "no handle").split("\n")[0]
                         await send("Runtime.evaluate", expression=host.WIPES[name])
@@ -675,6 +793,10 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                         await page_ended(who)
                         await registered(generation, world, who if redraw else None)
                     continue
+                if pid.startswith("#"):
+                    await release(result_object)
+                    await part_answered(pid[1:], res)
+                    continue
                 d = res.get("exceptionDetails")
                 if d:
                     await fail_load(pid, d)
@@ -708,9 +830,12 @@ async def _surface_session(host, name, tab, code, probe_expr, marker=None):
                     continue
                 req = host.request(payload)
                 if req:
-                    task = asyncio.create_task(handle(req, len(host.TASKS) >= 32))
-                    host.TASKS.add(task)
-                    task.add_done_callback(host.TASKS.discard)
+                    # Who waits for a long function takes no place from what Framey itself answers: fy_work.
+                    long = req.get("plugin") == "_core" and req.get("method") == "work"
+                    places = host.BG if long else host.TASKS
+                    task = asyncio.create_task(handle(req, not long and len(places) >= 32))
+                    places.add(task)
+                    task.add_done_callback(places.discard)
         way_out(host, name, "ended", "closed")
     except OSError:
         way_out(host, name, "ended", "closed")
@@ -754,10 +879,15 @@ async def watch(host, name, marker, code, probe_expr):
 
 
 async def keep_attached(host, name, marker, code, probe_expr):
-    last = absent = None
+    last = absent = silent = None
+    tries = 0  # One after the other to which Steam said nothing. A Steam that is not there refuses at once.
     while True:
         try:
+            began = host.mono()
             pages = await host.tabs()
+            if silent is not None:
+                after_silence(host, began - silent)
+            tries, silent = 0, None
             found = [t for t in pages if marker(t.get("url", ""))]
             if found and (name != "panel" or len(found) == 1):
                 absent = None
@@ -768,7 +898,11 @@ async def keep_attached(host, name, marker, code, probe_expr):
             else:
                 absent = await host.page_absent(name, pages, absent)
         except Exception as e:
+            if isinstance(e, TimeoutError):
+                tries, silent = tries + 1, began if silent is None else silent
+            else:  # That is no silence. A Steam that hung may have been ended, and the next one is found as fast as ever.
+                tries, silent = 0, None
             if repr(e) != last:
                 last = repr(e)
                 host.log(name, "attach failed:", last)
-        await asyncio.sleep(5)
+        await asyncio.sleep(PAUSES[min(max(tries, 1), len(PAUSES)) - 1])

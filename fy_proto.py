@@ -7,6 +7,7 @@ import re
 LINE_MAX = 1048576
 PAYLOAD_MAX = 786432
 EVENT_MAX = PAYLOAD_MAX
+SPLIT = "FRAMEY_SPLIT"  # Where a process that was split off finds what a program of its own would have been given.
 EXIT_MEMORY = 4
 EVENT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}\Z")
 

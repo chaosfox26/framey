@@ -7,12 +7,14 @@ than its share fails by itself. Nothing here runs unless a backend starts, stops
 Front door: MemoryShares, with fits, rests_first, share, look, lend, ran_out, call_ran_out, fetched,
 gives and forget. Its workers have a
 `pid` (the plugin), an `os_pid` (None until it runs) and `lim["memory_mb"]`, the most it may grow
-by. For rests_first also `meta["name"]`, `used` (higher means used later) and, when the worker
-reports it, `jobs`: how many jobs the plugin runs by itself. `cut_short` is explained there.
+by. For rests_first also `meta["name"]`, `used` (higher means used later), `called` (when, by `clock`), `shown` (its page
+is open) and, when the worker reports it, `jobs`: how many jobs the plugin runs by itself. `cut_short` is explained there.
 For share also `state`, `inflight` (the calls it answers), and `renew`: it ran out of memory and will be started again.
 
 Backends of plugins made for 1.0 (`lim["old"]`) are split off from one program and share its memory. Linux counts what
 is shared once for the service but shows it for each process, so for them only their part (Pss) is taken.
+The others that were split off from it (`split`, see fy_backend_split) count that way too, and what they have fetched
+and not used yet beside it. Nothing else is different for them: they never pass SERVICE_MB, and never go on in swap.
 
 Programs that plugins start have no limit of their own, as in 1.0. While there is swap for one, the plugins keep
 their shares beside it: Linux moves what nobody has used for longest to swap. Without swap it counts as in use.
@@ -47,8 +49,13 @@ GROWN_MB, SHRUNK_MB = (
 FRAMEY_MB = 36  # Kept free for Framey even while it uses less.
 START_MB = 18  # What a backend uses before its plugin does anything, until we have seen it.
 WORK_FIRST = 30  # Seconds a plugin may work after a start before it can be rested for another.
+LATELY = 60  # Seconds after a call in which a plugin rests only after those that nobody called.
 OWN_THREADS = 2  # What Framey's part of every backend runs: the plugin's loop and a reader.
 GROWTH_MB = 6  # The least room to work in. A backend that needs more is given it, see ran_out.
+SPLIT_START_MB = 6  # The same two for one that is split off. The largest answer to a call, 768 KB, takes less than 3.
+SPLIT_GROWTH_MB = 3
+SPLIT_UNUSED_MB = 2  # What it was split off with and never used. It is the same in each.
+BACK_MB = 1  # So much of what fy_backend_pack had packed comes back with an ordinary call.
 # A program that a plugin runs: `mb` in memory, `swap` MB in swap, the plugin's worker, and which process it is.
 Program = collections.namedtuple("Program", "mb swap owner number began name")
 # What programs that count in full take (`mb`), and the largest. `over`: MB missing for the least room of every plugin
@@ -73,6 +80,7 @@ class MemoryShares:
         self.needs = {}  # MB of growth a plugin turned out to need.
         self.loads = {}  # The same for one that ran out while loading, so less is no use to it.
         self.given, self.alone = {}, {}  # The growth it has now, and would have by itself.
+        self.took = {}  # MB each held when memory was last shared.
         self.start = {}  # MB it uses when it has just started.
         self.began = {}  # Its process, and when that was first given a share.
         self.bound = {}  # MB it may show in all, as last told to Linux.
@@ -96,6 +104,9 @@ class MemoryShares:
         self.whole = 0  # MB of the programs that count in full.
         # MB used by neither Framey, its plugins nor their programs, such as files kept in memory.
         self.files = 0
+        # Gives the number of the program that others are split off from, while it runs.
+        self.ready = lambda: None
+        self.ready_mb = 0  # Its part of what it shares with them.
         self.full = None  # Why nothing would fit even if every other plugin rested.
 
     def fits(self, running, new):
@@ -133,7 +144,10 @@ class MemoryShares:
             return None, self.full
 
         def order(w):
-            return self._works_alone(w), w.lim.get("keepalive", False), w.used
+            """The sentence that docs/plugins.md tells makers. (`stays` counts here only when one at a time may run.)"""
+            lately = self.clock() - (getattr(w, "called", None) or -LATELY) < LATELY
+            stays = getattr(w, "stays", w.lim.get("keepalive", False))
+            return getattr(w, "shown", False), lately, self._works_alone(w), stays, w.used
 
         ready = [w for w in idle if self._seconds_left(w) <= 0]
         if waited and not ready:
@@ -166,12 +180,14 @@ class MemoryShares:
         old = [w for w in running if w.lim.get("old")]
         for w in old:
             self.past.setdefault(w.pid, 0)  # so that each counts before swap is divided among them
-        shows = self._shows(old)
+        split = [w for w in running if self._split(w)]
+        shows = self._shows(split)
         used = self._used(running)
         if not running or used is None:
             return self._hold_the_new(running)
+        self.took.update(used)
         fetched = self._fetched(old)
-        now = self._shows(old)
+        now = self._shows(split)
         self.twice = sum(abs(now[pid] - mb) for pid, mb in shows.items())
         # What one gave back meanwhile is not in its own part any more, so it must not stay in its limit either.
         shows = {pid: min(mb, now[pid]) for pid, mb in shows.items()}
@@ -372,7 +388,7 @@ class MemoryShares:
                 continue
             held = self._status(w.os_pid, "VmData")
             if held is not None:
-                self._limit(w, (held if w.lim.get("old") else START_MB) + GROWTH_MB)
+                self._limit(w, (held if self._split(w) else START_MB) + GROWTH_MB)
 
     def _past(self, w):
         """MB that `w` may take beyond what is free. The service never holds more than its own limit for that: Linux
@@ -394,8 +410,10 @@ class MemoryShares:
         self.past[w.pid] = self._past(w)
         may = most + self.past[w.pid]
         if w.lim.get("old"):
+            may = min(may, self._ceiling(w))
+        if self._split(w):
             # What it shows contains its stack. Linux does not count that for this limit.
-            may = min(may, self._ceiling(w)) - (self._status(w.os_pid, "VmStk") or 0)
+            may -= self._status(w.os_pid, "VmStk") or 0
         try:
             self.limit(w.os_pid, may * (1 << 20))
         except (ImportError, AttributeError, OSError, ValueError):
@@ -411,7 +429,7 @@ class MemoryShares:
         if not RAN_OUT.search(text or ""):
             return None
         had, most = self.given.get(w.pid, GROWTH_MB), self.alone.get(w.pid, w.lim["memory_mb"])
-        if had >= most - 1 and self.outside > FRAMEY_MB + GROWTH_MB:
+        if had >= most - 1 and self.outside - self.ready_mb > FRAMEY_MB + GROWTH_MB:
             loading = self._is_loading(w)
             if loading:
                 # It would run out again, so it waits for more room instead of counting as broken.
@@ -443,6 +461,7 @@ class MemoryShares:
             self.given,
             self.alone,
             self.start,
+            self.took,
             self.began,
             self.shown,
             self.past,
@@ -486,7 +505,11 @@ class MemoryShares:
         return max(0, min(GROWTH_MB, self.bound.get(w.pid, SERVICE_MB) - self._shows([w])[w.pid]))
 
     def _need(self, w):
-        return min(self.needs.get(w.pid, w.lim.get("claim_mb", GROWTH_MB)), w.lim["memory_mb"])
+        least = w.lim.get("claim_mb", SPLIT_GROWTH_MB if self._split(w) else GROWTH_MB)
+        return min(self.needs.get(w.pid, least), w.lim["memory_mb"])
+
+    def _split(self, w):
+        return w.lim.get("old", False) or getattr(w, "split", False)
 
     def _room(self, workers, used):
         return SERVICE_MB - self._framey(workers) - sum(used.values())
@@ -498,8 +521,10 @@ class MemoryShares:
             data = 0 if w.os_pid is None else self._held(w, "VmData")
             if data is None:
                 return None
-            first = w.lim.get("start_mb", START_MB)
-            least = self.start.get(w.pid, first) if self._is_loading(w) else 0
+            first = w.lim.get("start_mb", SPLIT_START_MB if self._split(w) else START_MB)
+            least = (
+                self.start.get(w.pid, first) + getattr(w, "brings", 0) if self._is_loading(w) else 0
+            )
             used[w.pid] = max(data, least)
         return used
 
@@ -525,7 +550,9 @@ class MemoryShares:
         self.counted = self._largest([(min(most, held - self.apart), whose), full])
         self.whole = whole
         outside = stat["anon"] + stat["shmem"] + swapped - sum(own) - self.apart
-        self.files = outside - (held - self.apart) - whole - FRAMEY_MB
+        number = self.ready()
+        self.ready_mb = self._parts(number).get("Pss_Anon", 0) if number else 0
+        self.files = outside - (held - self.apart) - whole - self.ready_mb - FRAMEY_MB
         return max(FRAMEY_MB, outside)
 
     def _counts(self, w):
@@ -642,10 +669,17 @@ class MemoryShares:
     def _held(self, w, key):
         """MB that count as this backend's own: `key` as Linux says it, or its part of what is shared."""
         shown = self._status(w.os_pid, key)
-        if not shown or not w.lim.get("old"):
+        if not shown or not self._split(w):
             return shown
         parts = self._parts(w.os_pid)
-        self._note_unused(w, parts)
+        if w.lim.get("old"):
+            self._note_unused(w, parts)
+        elif key == "VmData" and "Pss_Anon" in parts:
+            # Linux would let it use these without its size growing, so they count from the start.
+            # What lies in swap could come back too. While there is plenty of swap, Linux then moves something else there.
+            packed = max(0, parts.get("Swap", 0) - BACK_MB) if self._spare_swap() > 0 else 0
+            unused = (self._data(w.os_pid) or 0) - parts["Anonymous"] - packed - SPLIT_UNUSED_MB
+            return parts["Pss_Anon"] + max(0, unused)
         return parts.get("Pss_Anon", shown)
 
     def _status(self, os_pid, key):

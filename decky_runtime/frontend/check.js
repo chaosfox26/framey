@@ -81,7 +81,11 @@ function createFrameyDeckyCheck({ storeView }) {
 			mixed,
 			settled:
 				settled &&
-				(list(brings.needs).length ? "Framey fetches its program for this headset" : "Its parts for PCs stay off here"),
+				(!list(brings.needs).length
+					? "Its parts for PCs stay off here"
+					: list(brings.needs).some(need => object(need).games)
+						? "Framey fetches its files for PC games"
+						: "Framey fetches its program for this headset"),
 			wrongChip: !settled && !mixed && !arm && (x86 || result.architecture_status === "incompatible"),
 		};
 	};

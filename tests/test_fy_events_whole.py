@@ -1,6 +1,7 @@
 """Events of plugins arrive whole and in order, or somebody is told: real supervisor, workers and Decky support."""
 
 import asyncio
+import re
 import shutil
 import sys
 import threading
@@ -113,7 +114,11 @@ class OwnEvents(SupCase):
         )
         (log,) = self.host.HOME.rglob("plugin.log")
         self.assertEqual(log.read_text().count("was not sent"), 1)
-        self.assertIn(" %d events were dropped" % (20000 - sent), log.read_text())
+        # On a slow computer the flood still goes on when the log names it. It names the rest at the end.
+        await self.sup.stop("a", "test")
+        named = re.findall(r" (\d+) events were dropped", log.read_text())
+        self.assertLessEqual(len(named), 2)
+        self.assertEqual(sum(map(int, named)), 20000 - sent)
 
     async def test_a_flood_right_before_the_end_is_still_said(self):
         self.reg("a", "emit_flood")

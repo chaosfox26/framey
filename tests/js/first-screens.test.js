@@ -10,7 +10,7 @@ const { open, plugin, settle } = require("./home-fixture");
 const core = env => env.window.__S.K;
 const read = file => readFileSync(join(__dirname, "../..", file), "utf8");
 const LIST = () => read("fy-strings-en.js") + read("fy-words-home.js");
-const FILES = ["fy-home-kit.js", "fy-home.js", "fy-fit.js", "fy-news.js", "fy-home-plugins.js", "fy-home-settings.js", "fy-home-store.js", "fy-home-file.js", "fy-home-own.js", "fy-home-devices.js", "fy-home-dev.js", "fy-home-logs.js", "fy-home-rename.js", "fy-home-verdict.js", "fy-picker.js"];
+const FILES = ["fy-home-kit.js", "fy-home.js", "fy-fit.js", "fy-news.js", "fy-home-plugins.js", "fy-home-back.js", "fy-home-settings.js", "fy-home-store.js", "fy-store-data.js", "fy-home-file.js", "fy-home-own.js", "fy-home-devices.js", "fy-home-dev.js", "fy-home-logs.js", "fy-home-rename.js", "fy-home-verdict.js", "fy-picker.js"];
 const ok = { state: "ok" };
 const no = (...reasons) => ({ state: "incompatible", reasons });
 const RUNS = "No problems reported",

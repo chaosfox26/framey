@@ -43,7 +43,9 @@
         "8cb7a66c028a81f5ed67460d0ae7bb9996ff439451514c8586463eaa905d6f82": 60776600
       },
       "with": "c0dae337d0818c8750bd6874615e5965470c7a733243a8bac586a3d81eb6bb28",
-      "started_by": ["bin/rcloneLauncher"],
+      "started_by": [
+        "bin/rcloneLauncher"
+      ],
       "settings": "settings/decky-cloud-save"
     }
   ],
@@ -86,6 +88,15 @@
         "58e4390d4e5b5f82414c5ef019cefccd18f2e4e72b00de0235821962d5a5827d": 806296
       },
       "words": "Its part for PC processors cannot run here, so it does not recognise games by their files."
+    },
+    {
+      "plugin": "Decky-Framegen 0.11.15",
+      "files": {
+        "1d75e7c1f37f966517f625aa3cc9602ff89d42ad2a7fcbdfa5fc91dab4674149": 49012784,
+        "f4c9e3d35510f2c8b14a41e47721487d3f6663b85441e1be574c45d906b95f06": 404992,
+        "7ff6a5e11f85e64a0a89dc9527a22f55485068f8bf9425ab6571137daf0f586a": 3040768
+      },
+      "words": "It puts files for PC games into a game's folder, and some of the game's own may go. Nobody has seen it in a game on this headset. If one no longer starts, empty its launch options and let Steam check its files. Take it out of each game before you remove the plugin."
     }
   ],
   "never": [
@@ -95,6 +106,54 @@
         "72aad3d8ef2f483adb78911ada7db92071e9c4bdaa77f6c3b6f314ce7c1aca57": 227824
       },
       "words": "Cannot work on the Steam Frame: TeamSpeak 3 has no version for its processor"
+    }
+  ],
+  "translate": [
+    {
+      "plugin": "Controller Tools",
+      "program": "bin/backend"
+    },
+    {
+      "plugin": "DeckyFileServer",
+      "program": "bin/backend"
+    },
+    {
+      "plugin": "Syncthing",
+      "program": "bin/decky-syncthing-watchdog"
+    },
+    {
+      "plugin": "Wine Cellar",
+      "program": "bin/backend"
+    },
+    {
+      "plugin": "MicroSDeck",
+      "program": "bin/backend"
+    },
+    {
+      "plugin": "Decky Localsend",
+      "program": "bin/localsend-core"
+    }
+  ],
+  "for_games": [
+    {
+      "plugin": "LetMeReShade 1.8",
+      "files": [
+        "c384e89427865e119db4daf18c2c225b951a4cd07dbff92b65caf68c2a95ace0",
+        "3be164186103dcf126af3d75d8efdf850c4ed9f88919505c16a52e6d0ef135a7",
+        "503a2cef5a3a24400759d9559b36b9100574c09525d8ef1dba7b91b001ff1845",
+        "9ac89947607ebe01724f4f7a71788023fa458d12beed0435c8362190af1e5a6b",
+        "4432bbd1a390874f3f0a503d45cc48d346abc3a8c0213c289f4b615bf0ee84f3",
+        "cf19618185645ffdd4f70e2f4f0b4c6bcd060a6eeb867e18da7758f6d6efc412",
+        "f873957ee6a48fdf2e62e94d3f875f4565b40c6c0dc5ae8d6a336b4b554d96cc",
+        "667f1e617bcb5a679e50afd8820867e03a10229f4084bf3b06e2d68fdc9a0716",
+        "469b32e5cd8d51bec95d8c1a561d23a85caf8604a722de560c4fb3c34bef3291",
+        "03546f110c60ccae995aa06eaeadc6ab06d79d139b2f4487017188e7d289fa98",
+        "f8f370bb95f5501be40adcf8ab5aefdbb5475d0d73062b374f8e02c20ce8cb02",
+        "25d8c03326f7ff7a0baf0e081c3a2ac8b1e8f12fb14914a2e1225d8df024bbb5",
+        "6389cf9be76e6c0358adea593c3391e7cfac0e0ce229cd1ed6683b3689c9f690",
+        "97a0594baaa0ac780a15f0cbeb5535fe0bea269015084132a2510966fc25fc5c"
+      ],
+      "words": "It changes how a PC game looks, by files in the game's folder, and some of the game's own may go. Nobody has seen it in a game on this headset. If one no longer starts, empty its launch options and let Steam check its files. Take it out of each game before you remove the plugin."
     }
   ]
 }

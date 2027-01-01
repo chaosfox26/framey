@@ -53,7 +53,9 @@
 	const color = (e, o, t) => {
 		const right = given => {
 			const hex = String(given).toLowerCase();
-			return /^#[0-9a-f]{6}$/.test(hex) ? hex : t.wrong(`"${t.txt(given)}" is not a colour such as "#5585ff".`);
+			return (o.alpha ? /^#[0-9a-f]{6}([0-9a-f]{2})?$/ : /^#[0-9a-f]{6}$/).test(hex)
+				? hex
+				: t.wrong(`"${t.txt(given)}" is not a colour such as "#5585ff".`);
 		};
 		const own = o.items !== undefined,
 			items = own ? t.itemsOf(o.items).map(x => ({ ...x, id: right(x.id) })) : SET;
@@ -78,13 +80,23 @@
 			return button;
 		};
 		const mix = screen => {
-			const parts = fromHex(o.value || "#5585ff"),
-				use = foot(screen, "Use this colour", "Use", () => take(screen, toHex(...parts)), true),
-				seen = swatch(toHex(...parts));
+			/* The fourth is how much of it is there, in the two last digits. */
+			const from = o.value || "#5585ff",
+				parts = [...fromHex(from), Math.round(parseInt(from.slice(7) || "ff", 16) / 2.55)];
+			const mixed = () =>
+				toHex(...parts) +
+				(o.alpha
+					? Math.round(parts[3] * 2.55)
+							.toString(16)
+							.padStart(2, "0")
+					: "");
+			const use = foot(screen, "Use this colour", "Use", () => take(screen, mixed()), true),
+				seen = swatch(mixed());
 			const sliders = [
 				["Colour", 359],
 				["Strength", 100],
 				["Brightness", 100],
+				...(o.alpha ? [["Opacity", 100]] : []),
 			].map(([label, max], i) =>
 				t.ui.slider({
 					label: core.say(label),
@@ -92,7 +104,7 @@
 					value: parts[i],
 					oninput: value => {
 						parts[i] = value;
-						seen.style.background = toHex(...parts);
+						seen.style.background = mixed();
 					},
 				}),
 			);

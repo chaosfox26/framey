@@ -24,6 +24,7 @@ from fresh_fixture import MODULES, FreshCase
 STEAM = "https://steamloopback.host/routes/?vrOverlayKey=valve.steam.gamepadui."
 LOST = ("missing", "empty", "damaged", "zeros")
 PROGRAM = "def call(method, arg):\n    return 'hello'\n"
+PATIENCE = 60  # Seconds until a wait gives up. It ends at once when the answer comes, so only a fault takes this long.
 CARD = re.compile(r"\}\)\((\{.*\})\)$", re.S)
 
 
@@ -59,8 +60,10 @@ class LostCase(FreshCase):
         return loader
 
     async def connected(self):
-        self.assertTrue(await H.settle(lambda: {"main", "bar"} <= set(self.fy.LIVE), 10))
-        self.assertTrue(await H.settle(lambda: getattr(self.fy.LIVE["main"], "core", None), 10))
+        self.assertTrue(await H.settle(lambda: {"main", "bar"} <= set(self.fy.LIVE), PATIENCE))
+        self.assertTrue(
+            await H.settle(lambda: getattr(self.fy.LIVE["main"], "core", None), PATIENCE)
+        )
 
     def problems(self):
         """What each repair card drawn so far says is wrong."""
@@ -71,7 +74,7 @@ class LostCase(FreshCase):
 
     async def card_names(self, name):
         part = name.rsplit(".", 1)[0]
-        return await H.settle(lambda: any(part in text for text in self.problems()), 15)
+        return await H.settle(lambda: any(part in text for text in self.problems()), PATIENCE)
 
     def notices(self):
         """The messages in Framey's own window."""
@@ -79,18 +82,23 @@ class LostCase(FreshCase):
 
     async def press(self):
         """Press Framey's button. Return the new scripts that reached each of Steam's pages."""
-        before = {name: len(page.exprs()) for name, page in self.pages.items()}
+        before = {name: len(page.told()) for name, page in self.pages.items()}
         self.pages["bar"].bind(id=0, plugin="_core", method="toggle", arg={"anchor_x": 0.5}, t=None)
 
         def new(name):
-            return self.pages[name].exprs()[before[name] :]
+            return self.pages[name].told()[before[name] :]
 
-        await H.settle(lambda: new("bar") and (not self.fy.CARD or len(new("main")) > 1), 3)
+        def answered():
+            return self.words(new("bar")) and (not self.fy.CARD or len(new("main")) > 1)
+
+        await H.settle(answered, PATIENCE)
         return new("bar"), new("main")
 
     def words(self, scripts):
         """What the button itself was told to say."""
-        return [json.loads(t[t.index("FYBar.say(") + 10 : -1]) for t in scripts if "FYBar.say(" in t]
+        return [
+            json.loads(t[t.index("FYBar.say(") + 10 : -1]) for t in scripts if "FYBar.say(" in t
+        ]
 
 
 class ButtonTests(LostCase):
@@ -136,7 +144,9 @@ class ButtonTests(LostCase):
                 with self.subTest(card=card, kind=kind):
                     await self.started("fy_way_in.py+" + card, kind)
                     await self.connected()
-                    self.assertTrue(await H.settle(lambda: self.fy.CARD, 15))
+                    # Not just any card: a slow bar has one of its own for a moment.
+                    named = lambda: "fy_way_in" in (self.fy.CARD or "")
+                    self.assertTrue(await H.settle(named, PATIENCE), "the damage is not named")
                     self.fy.MODS["fy_panel"] = None
                     said = self.words((await self.press())[0])
                     self.assertEqual(len(said), 1, "the button stays silent")
@@ -213,7 +223,7 @@ class CardTests(LostCase):
         def looking():
             return [t for t in self.fy.BG if t.get_coro().__name__ == "name_damaged_parts"]
 
-        self.assertTrue(await H.settle(looking, 5), "nothing looks for damaged parts")
+        self.assertTrue(await H.settle(looking, PATIENCE), "nothing looks for damaged parts")
         await asyncio.wait_for(asyncio.gather(*looking()), 20)
         self.assertEqual((self.problems(), self.fy.CARD, self.fy.UNREPAIRED), ([], None, None))
 
@@ -223,10 +233,13 @@ class CardTests(LostCase):
                 with self.subTest(part=name, kind=kind):
                     await self.started(name, kind)
                     await self.connected()
-                    self.assertTrue(await H.settle(self.notices, 15), "nobody is told")
-                    self.assertIn(name, self.notices()[0]["body"])
-                    self.assertIn("Framey App", self.notices()[0]["body"])
-                    self.assertEqual(self.notices()[0]["duration"], 0, "it stays until dismissed")
+
+                    def told(name=name):
+                        return [n for n in self.notices() if name in n["body"]]
+
+                    self.assertTrue(await H.settle(told, PATIENCE), "nobody is told")
+                    self.assertIn("Framey App", told()[0]["body"])
+                    self.assertEqual(told()[0]["duration"], 0, "it stays until dismissed")
 
     async def test_without_the_start_up_part_and_the_card_the_window_opens_and_says_so(self):
         """A power cut can empty several files. Waiting for a card that cannot come would be silent."""
@@ -235,7 +248,7 @@ class CardTests(LostCase):
                 with self.subTest(card=card, kind=kind):
                     await self.started("fy_startup.py+" + card, kind)
                     await self.connected()
-                    self.assertTrue(await H.settle(self.notices, 15), "nobody is told")
+                    self.assertTrue(await H.settle(self.notices, PATIENCE), "nobody is told")
                     self.assertIn("fy_startup", self.notices()[0]["body"])
                     self.assertIn("Framey App", self.notices()[0]["body"])
                     self.assertFalse(self.task.done())

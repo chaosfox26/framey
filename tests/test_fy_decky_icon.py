@@ -39,14 +39,19 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
             status=lambda host: {"enabled": True},
             invalidate=lambda host, pid=None: None,
             goes_on=lambda host, pid: False,
-            why_late=lambda host, pid: "",
+            icon=self.read,
         )
+        self.described, self.asked = b"", []  # What the plugin's text says about its icon, and who asked.
         self.kept = self.loader.home / ".local/state/framey/.decky-icons"
         self.decky("lamp")
         self.picture = png(152, 152)
 
     async def look_again(self, host, pid=None):
         """Nothing waits for an answer here, and nothing runs inside Steam."""
+
+    async def read(self, host, package):
+        self.asked.append(package.relative_to(host.PLUGINS).as_posix())
+        return self.described
 
     def decky(self, pid, package=ONE, **manifest):
         return self.loader.plugin(pid, {"decky_compat": {"profile": 1, "sha256": package}, **manifest})
@@ -65,8 +70,8 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_drawn_icon_is_kept_once_and_then_shown_in_the_list(self):
         self.assertEqual(await self.ask(), {"wanted": True})
-        self.assertNotIn("icon", await self.row())
         self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), {"none": "none"})
+        self.assertNotIn("icon", await self.row())  # Its text was read, and does not say how it looks.
 
         self.assertEqual(await self.ask(picture=sent(self.picture)), {"wanted": False})
         self.assertEqual((await self.row())["icon"], "decky-icon.png")
@@ -77,6 +82,44 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
         other = png(152, 152, colour=(1, 2, 3))
         self.assertEqual(await self.ask(picture=sent(other)), {"wanted": False})
         self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), shown)
+
+    async def test_the_icon_is_there_before_the_plugin_was_ever_opened(self):
+        self.described = b"<svg>lamp</svg>"
+        self.assertEqual((await self.row())["icon"], "decky-icon.png")
+        shown = {"url": "data:image/svg+xml;base64," + base64.b64encode(self.described).decode()}
+        for _ in range(2):
+            self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), shown)
+        self.assertEqual(self.asked, ["lamp/vendor/decky"])  # Read once, and then kept.
+        self.assertEqual((await self.row())["icon"], "decky-icon.png")
+        # The picture that its page draws counts from then on.
+        self.assertEqual(await self.ask(), {"wanted": True})
+        await self.ask(picture=sent(self.picture))
+        self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), {"url": sent(self.picture)})
+        self.assertEqual(self.files(), ["lamp.%s.png" % ONE])
+
+    async def test_a_picture_that_the_page_sends_meanwhile_is_not_written_over(self):
+        async def slow(host, package):
+            await self.ask(picture=sent(self.picture))  # The page opens while the text is still being read.
+            return b""
+
+        self.fy.MODS["fy_decky_runtime"].icon = slow
+        self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), {"url": sent(self.picture)})
+        self.assertEqual(self.files(), ["lamp.%s.png" % ONE])
+
+    async def test_a_new_version_is_read_anew(self):
+        self.described = b"<svg>one</svg>"
+        await self.loader.core("picture", {"plugin": "lamp"})
+        self.decky("lamp", TWO, version="2.0.0")
+        self.described = b"<svg>two</svg>"
+        shown = await self.loader.core("picture", {"plugin": "lamp"})
+        self.assertEqual(base64.b64decode(shown["url"].partition(",")[2]), self.described)
+        self.assertEqual(self.files(), ["lamp.%s.svg" % TWO])
+
+    async def test_while_decky_support_is_off_nothing_is_noted(self):
+        self.described = None
+        self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), {"none": "none"})
+        self.assertEqual(self.files(), [])
+        self.assertEqual((await self.row())["icon"], "decky-icon.png")
 
     async def test_nothing_changes_in_the_folder_whose_change_would_end_the_open_page(self):
         token = self.fy.new_tok("lamp")
@@ -123,6 +166,7 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
     async def test_another_package_gets_a_new_one_and_the_old_one_goes(self):
         await self.ask(picture=sent(self.picture))
         self.decky("lamp", TWO, version="2.0.0")
+        self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), {"none": "none"})
         self.assertNotIn("icon", await self.row())
         self.assertEqual(await self.ask(), {"wanted": True})
         await self.ask(picture=sent(self.picture))
@@ -153,8 +197,8 @@ class DeckyIconTests(unittest.IsolatedAsyncioTestCase):
         private.write_bytes(self.picture)
         self.kept.mkdir(parents=True)
         os.symlink(private, self.kept / ("lamp.%s.png" % ONE))
-        self.assertNotIn("icon", await self.row())
         self.assertEqual(await self.loader.core("picture", {"plugin": "lamp"}), {"none": "none"})
+        self.assertNotIn("icon", await self.row())
         await self.ask(picture=sent(png(152, 152, colour=(9, 9, 9))))
         self.assertEqual(private.read_bytes(), self.picture)
         self.assertEqual((await self.row())["icon"], "decky-icon.png")

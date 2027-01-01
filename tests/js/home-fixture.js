@@ -14,6 +14,8 @@ const PAGES = [
 	"fy-home-file.js",
 	"fy-home-remote.js",
 	"fy-home-rights.js",
+	"fy-home-back.js",
+	"fy-home-background.js",
 	"fy-news.js",
 	"fy-home-settings.js",
 	"fy-home-devices.js",
@@ -148,4 +150,4 @@ const watchPresses = env => {
 	};
 };
 
-module.exports = { watchPresses, settle, plugin, prefs, open, kept, later, installRain };
+module.exports = { PAGES, watchPresses, settle, plugin, prefs, open, kept, later, installRain };

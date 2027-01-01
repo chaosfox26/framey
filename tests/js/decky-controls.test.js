@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { makeDom } = require("./harness");
-const { createFrameyViewRuntime } = require("../../decky_runtime/compat/framey-view.js");
+const createFrameyViewRuntime = require("./decky-compat-source.cjs").loadView();
 const { createFrameyDeckyControls } = require("../../decky_runtime/compat/decky-controls.js");
 
 function setup(t) {
@@ -256,4 +256,11 @@ test("a text field tells the plugin when it is entered and left, where many plug
 	input.focus();
 	input.blur();
 	assert.deepEqual(heard, ["focus", "blur Example"]);
+});
+
+test("a plugin that goes through the running games still draws where Framey does not know them", t => {
+	const { ui, missing } = setup(t);
+	assert.deepEqual(ui.Router.RunningApps, []);
+	assert.equal(ui.Router.MainRunningApp, undefined);
+	assert.deepEqual(missing, ["Router.RunningApps", "Router.MainRunningApp"]);
 });

@@ -2,13 +2,20 @@
 
 import asyncio
 import inspect
+import weakref
 
 import fy_proto
 from fy_backend_rules import BackendError
 
-HOST_OPS = ("fetch", "resource", "files", "log", "steam_message")
+HOST_OPS = ("fetch", "resource", "files", "log", "steam_message", "headset")
 HOST_TIMEOUT = 65.0
 HOST_MAX = 4
+# A large download, news about it and its end. A question for news stays open, so these take none of the places above.
+FOLLOWS, FOLLOWS_MAX = ("download", "watch", "end"), 16
+
+
+def follows(op, arg):
+    return op == "fetch" and isinstance(arg, dict) and arg.get("do") in FOLLOWS
 
 
 class Requests:
@@ -19,9 +26,12 @@ class Requests:
 
     def __init__(self, host, send, task, known):
         self.host, self._send, self._task, self._known = host, send, task, known
+        self._following = weakref.WeakSet()
 
     def take(self, w, m):
         op, rid = m.get("host"), m.get("id")
+        beside = follows(op, m.get("arg"))
+        running = sum((task in self._following) is beside for task in w.host_tasks)
         if not isinstance(rid, int) or isinstance(rid, bool):
             return
         if op == "part" and w.lim.get("old"):
@@ -30,11 +40,13 @@ class Requests:
             self._reply(w, rid, error=fy_proto.error("unavailable", "module removed"))
         elif op not in HOST_OPS:
             self._reply(w, rid, error=fy_proto.error("bad_op", "unknown host call"))
-        elif len(w.host_tasks) >= HOST_MAX:
+        elif running >= (FOLLOWS_MAX if beside else HOST_MAX):
             self._reply(w, rid, error=fy_proto.error("busy", "too many host calls running"))
         else:
             task = self._task(self._run(w, w.proc, op, rid, m.get("arg")))
             w.host_tasks.add(task)
+            if beside:
+                self._following.add(task)
             task.add_done_callback(w.host_tasks.discard)
 
     def _reply(self, w, rid, result=None, error=None):

@@ -1,6 +1,7 @@
 /* Tabs: a row of titles with one page below it, as Steam's library and media pages have. */
-const createFrameyDeckyTabs = function ({ React: R }) {
+const createFrameyDeckyTabs = function ({ React: R, buttons }) {
 	const h = R.createElement;
+	const NONE = {};
 	const css = `
 .fy-decky-tabs{display:flex;flex-direction:column;box-sizing:border-box;width:100%;height:100%;min-width:0;min-height:0}
 .fy-decky-tab-row{display:flex;gap:4px;flex:none;overflow-x:auto;padding:4px;scrollbar-color:#738b9e #0e141b}
@@ -22,6 +23,8 @@ const createFrameyDeckyTabs = function ({ React: R }) {
 			byKey = R.useRef(false);
 		const wanted = p.activeTab === undefined ? own : p.activeTab;
 		const active = tabs.find(tab => tab.id === wanted) || tabs[0];
+		/* What the controller's buttons do while this tab is open, unless something in it wants them itself. */
+		const ref = buttons?.useControl(active?.footer || NONE);
 		R.useEffect(() => {
 			// Somebody walking along the titles with the arrow keys must not be pulled off them.
 			if (p.autoFocusContents && !byKey.current) page.current?.querySelector(reachable)?.focus({ preventScroll: true });
@@ -71,7 +74,7 @@ const createFrameyDeckyTabs = function ({ React: R }) {
 			);
 		return h(
 			"div",
-			{ className: "fy-decky-tabs" },
+			{ className: "fy-decky-tabs", ref },
 			h("style", null, css),
 			h("div", { role: "tablist", className: "fy-decky-tab-row" }, tabs.map(title)),
 			active

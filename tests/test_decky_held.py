@@ -19,8 +19,14 @@ from test_fy_decky_import_flow import ImportCase, decky, original_package
 from decky_runtime import runtime
 from decky_runtime.compat import decky_flags
 
-HELD = {"Quick User Switcher": "closes Steam", "MuraDeck": "whole screen", "AutoFlatpaks": "another look",
-        "DeckyParty File Manager": "whole home folder", "Decky LSFG-VK": "how games draw", "Decky-SpoofDPI": "no internet"}
+HELD = {
+    "Quick User Switcher": "sign in to Steam again",
+    "MuraDeck": "whole screen", "Web Browser": "a window of Steam's own",
+    "AutoFlatpaks": "another look",
+    "DeckyParty File Manager": "all of your home folder",
+    "Decky LSFG-VK": "Lossless Scaling",
+    "Decky-SpoofDPI": "no internet",
+}
 SIMILAR = ("Quick User Switcher Lite", "User Switcher", "Mura Deck", "MuraDeck 2", "Quick")
 
 
@@ -131,7 +137,9 @@ class OneListTests(unittest.TestCase):
         line = "const FRAMEY_DECKY_NOTES = " + json.dumps(notes) + ";"
         self.assertEqual(runtime.frontend_bundle().count(line), 1)
         for sha256, note in notes.items():
-            with self.subTest(note=note):  # What can happen, and what to do; short enough to be read.
+            with self.subTest(
+                note=note
+            ):  # What can happen, and what to do; short enough to be read.
                 self.assertLessEqual(len(note), 125)
                 self.assertEqual(note.count(". ") + note.endswith("."), 2)
 

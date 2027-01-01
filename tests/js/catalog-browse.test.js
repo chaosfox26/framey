@@ -3,7 +3,7 @@ const assert = require("assert");
 const { makeDom } = require("./harness");
 const catalogDriver = require("./catalog-fixture-driver.test");
 
-const FILES = ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-modules.js", "fy-catalog.js"];
+const FILES = ["fy-api.js", "fy-ui.js", "fy-pages.js", "fy-strings-en.js", "fy-words-home.js", "fy-modules.js", "fy-catalog.js"];
 const settle = async () => {
 	for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r));
 };
@@ -263,7 +263,6 @@ test("Refresh asks for a fresh response while preserving the current browse filt
 	await c.click("Search");
 	await c.click("Filters");
 	await c.set("Category", "appearance");
-	await c.set("Sort", "relevance");
 	c.R.catalog_list = listing([entry("new", "New palette", { category: "appearance" })]);
 	await c.click("Refresh");
 	assert.deepEqual(c.last("catalog_list").arg, {
@@ -277,7 +276,7 @@ test("Refresh asks for a fresh response while preserving the current browse filt
 	});
 	assert.equal(c.find("Search modules").value, "palette");
 	assert.equal(c.find("Category").value, "appearance");
-	assert.equal(c.find("Sort").value, "relevance");
+	assert.equal(c.find("Sort").selectedOptions[0].textContent, "Best match first", "a search begins with that");
 	assert.ok(c.has("Details: New palette"));
 	assert.equal(c.sent("catalog_install").length, 0);
 });
@@ -291,7 +290,7 @@ test("only forgiven typing mistakes are announced in the small panel too", async
 	assert.doesNotMatch(c.text(), /Did you mean/);
 });
 
-test("Reset filters clears query, category and sort and shows the unfiltered response", async () => {
+test("Reset filters clears query, category and the order of the search and shows the unfiltered response", async () => {
 	const c = boot();
 	await c.open();
 	await c.set("Search modules", "missing item", "input");

@@ -1,5 +1,6 @@
 /* The line above a plugin's page. A plugin that works needs no words. Otherwise: that its helper is starting, that a
- * part is missing, or that its page broke. `opened` and `broke(why)` hear once that the page opened, or broke. */
+ * part is missing, that its older files were moved, or that its page broke. `opened` and `broke(why)` hear once that the
+ * page opened, or broke. */
 const createFrameyDeckyNotice = function ({
 	current = () => true,
 	again = "Leave it and open it again.",
@@ -14,6 +15,8 @@ const createFrameyDeckyNotice = function ({
 	let line = null,
 		about = "",
 		waiting = "",
+		news = "",
+		seen = null,
 		wasOpen = false,
 		isBroken = false;
 	/* What the plugin looked for in Steam and did not find (part-views.js), without its technical word. */
@@ -24,8 +27,13 @@ const createFrameyDeckyNotice = function ({
 	};
 	const say = () => {
 		if (!line || !current()) return;
-		line.textContent = isBroken ? about : waiting || about; // After a break nobody takes the waiting words back.
+		const calm = [about, news].filter(Boolean).join(" ");
+		line.textContent = isBroken ? about : waiting || calm; // After a break nobody takes the waiting words back.
 		line.style.display = line.textContent ? "" : "none";
+		if (!seen || isBroken || waiting) return;
+		const tell = seen;
+		seen = null;
+		tell();
 	};
 	return Object.freeze({
 		/* Puts the line into this element. Returns the place for the page itself. */
@@ -62,6 +70,12 @@ const createFrameyDeckyNotice = function ({
 				]
 					.filter(Boolean)
 					.join(" ");
+			say();
+		},
+		/* A sentence from Framey itself. `shown` hears once that a person can read it, which may be later. */
+		onNews(text, shown) {
+			news = text;
+			seen = shown;
 			say();
 		},
 		onBackend(state, why) {

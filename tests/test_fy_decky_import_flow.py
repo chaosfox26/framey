@@ -714,8 +714,12 @@ class NewOnlyTransaction(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="fy-decky-new-transaction-")
         self.addCleanup(self.temporary.cleanup)
-        self.plugins = Path(self.temporary.name)
-        patcher = mock.patch.multiple(FRAMEY, PLUGINS=self.plugins, pending=lambda pid: False)
+        self.plugins = Path(self.temporary.name) / "plugins"
+        self.plugins.mkdir()
+        conf = Path(self.temporary.name) / "conf" / "settings.json"  # an install also looks at a plugin's settings
+        patcher = mock.patch.multiple(
+            FRAMEY, PLUGINS=self.plugins, CONF=conf, pending=lambda pid: False
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 

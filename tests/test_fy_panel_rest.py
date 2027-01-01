@@ -151,7 +151,7 @@ class WaitingTests(Rest):
 
     async def test_another_question_does_not_end_the_waiting(self):
         await self.menu_closes()
-        self.assertIs(await self.panel._native_call("own_visible"), False)
+        self.assertIs(await self.panel._window.ask("own_visible"), False)
         await asyncio.sleep(0.7)
         self.assertEqual((await self.woken(1))[1], [], "it sleeps again")
         self.steamvr()

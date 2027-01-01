@@ -128,5 +128,32 @@ class FromALink(unittest.IsolatedAsyncioTestCase):
         self.assertIn("code", await self.loader.core("file_places", {}))
 
 
+class LargeFiles(unittest.TestCase):
+    def test_a_silent_server_is_given_up_long_before_a_slow_one(self):
+        """A large package may take minutes, but nobody waits minutes for a server that says nothing any more."""
+        import io
+        import socket
+        import time
+        from types import SimpleNamespace
+
+        import fy_fetch
+
+        waits = []
+        sock = SimpleNamespace(settimeout=waits.append)
+
+        def silent(size):
+            raise socket.timeout
+
+        reply = SimpleNamespace(
+            headers={},
+            fp=SimpleNamespace(raw=SimpleNamespace(_sock=sock)),
+            isclosed=lambda: False,
+            read1=silent,
+        )
+        with self.assertRaises(TimeoutError):
+            fy_fetch.read_body(reply, time.monotonic() + 600, 100, None, io.BytesIO(), 45)
+        self.assertEqual(waits, [45])
+
+
 if __name__ == "__main__":
     unittest.main()

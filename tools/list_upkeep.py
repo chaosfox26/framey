@@ -3,6 +3,9 @@
     python3 -B tools/list_upkeep.py            say what is out of date in catalog/index.json
     python3 -B tools/list_upkeep.py --write    and put it right
 
+With --write the version of each plugin is also kept in catalog/versions/, so that people can still choose it when the
+next one takes its place: see list_version.py.
+
 It asks GitHub two things: whether a project was closed ("archived"), and from which day the copy
 on the list is ("updated"). So nobody's headset has to ask. Without a login GitHub answers 60
 questions an hour; this needs at most two for each plugin. Run it before a release and when a
@@ -20,6 +23,9 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from fy_catalog_format import decode_json  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import list_version  # noqa: E402
 
 LIST = ROOT / "catalog/index.json"
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
@@ -114,6 +120,18 @@ def run(file, ask, write):
     return said
 
 
+def keep_versions(file, write):
+    """One line for each plugin whose listed version is not kept yet. With write it is kept."""
+    said = []
+    for pid in list_version.missing(file):
+        if write:
+            said.append("kept: " + list_version.run(["--list", str(file), "keep", pid]))
+        else:
+            said.append("%s: its version is not kept. Run %s" % (pid, list_version.line(pid, file)))
+    return said
+
+
 if __name__ == "__main__":
-    found = run(LIST, ask_github, "--write" in sys.argv[1:])
+    writes = "--write" in sys.argv[1:]
+    found = run(LIST, ask_github, writes) + keep_versions(LIST, writes)
     print("\n".join(found) or "all up to date")

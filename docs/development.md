@@ -16,7 +16,7 @@ Read these first:
 - **No code file over 1000 lines**, tests included. Split by job, not to reach a number.
 - **Python's standard library only** on the headset. Everything in `package.json` and `requirements-dev.txt` is for your computer.
 - **Existing plugins keep working.** Anything marked stable in the API map is a promise.
-- **What people download stays under 500 files and folders.** Older versions of Framey refuse a bigger update. Tests and most tools are left out of the download, in `.gitattributes`.
+- **What people download stays under 500 files and folders.** Older versions of Framey refuse a bigger update. Tests, most tools and what nobody reads on a headset are left out of the download, in `.gitattributes`. `python3 tools/structure.py` says how many are in it.
 - **A SteamOS update needs nothing from the person.** No reinstalling and no command. A warning is a stopgap, not the fix.
 - **Never claim a test nobody ran**, in the window or in these pages. A test in a pretend browser says nothing about the headset.
 - **Made-up data in tests.** No real names, addresses, serial numbers or home folders.
@@ -112,9 +112,21 @@ For a page script `fy-lamp.js`, add it to `MANIFEST` in `framey.py` and to `PANE
 - Words a newcomer understands.
 - A reply that arrives after the person has moved on is dropped. Give each screen a turn number, as `fy-home-kit.js` does.
 
-Framey's window is a browser popup it creates through Steam and shows as its own SteamVR overlay. `fy_panel.py` decides where it goes, `fy_overlay_browser.py` owns the popup and `fy_overlay.py` makes the SteamVR calls, in a small process of its own (`fy_overlay_helper.py`). While the window waits for Steam's menu, that small process looks for the menu by itself and Framey sleeps until it hears that something changed. Framey never moves, adopts or closes a window it did not make.
+Framey's window is a browser popup it creates through Steam and shows as its own SteamVR overlay. `fy_panel.py` decides where it goes, `fy_panel_window.py` makes it and puts it away, `fy_overlay_browser.py` owns the popup and `fy_overlay.py` makes the SteamVR calls, in a small process of its own (`fy_overlay_helper.py`). While the window waits for Steam's menu, that small process looks for the menu by itself and Framey sleeps until it hears that something changed. Framey never moves, adopts or closes a window that is not Framey's. When Framey ends, it leaves its window hidden, and the next Framey takes it. Before a start without plugins it closes the window instead, because a timer or a drawing of a plugin would live on in it. If none comes within 30 seconds, Steam's page closes it by itself.
 
 `examples/decky-style/main.js` is generated. Change `source.js` or `compat/decky-source.js`, then run `python3 examples/decky-style/build.py`.
+
+## The cards in "Make your own"
+
+A card is one small plugin that a person can try, read and copy.
+
+1. Write `starters/NAME.js`, and `starters/NAME.py` if it needs a Python part. Lines have at most 52 letters, so that they can be read in the headset.
+2. Give it a row in `starters/index.json`: its title, one sentence, and the calls it shows.
+3. Run `python3 tools/pack_cards.py`. It puts all cards into `starters/cards.jsonl`, the only one of these files that people download and that an installed Framey reads. Commit it too, and never change it by hand. If Git finds a conflict in it, run the tool again.
+
+A Framey that runs from your git checkout shows a changed card at once, also before step 3. If a card has a mistake that stops step 3, it shows the cards of before, and Framey's log says why.
+
+`MANIFEST` and `core-files.txt` stay as they are. `tests/test_pack_cards.py` says when step 3 was forgotten.
 
 ## Words and languages
 
@@ -137,14 +149,16 @@ Framey depends on private parts of Steam that can change in any update. The name
 | Steam's popup maker in its shared page | `fy_overlay_browser.py` |
 | The bottom bar's layout | `bar.js` |
 | SteamVR overlay interface `IVROverlay_027` | `fy_overlay.py`. Version 028 has a different layout. Never mix them. |
-| `appStore` and `FocusedAppWindowStore` | `fy_steam_data.py` |
+| `appStore`, `FocusedAppWindowStore`, `downloadsStore` and the running games | `fy_steam_data.py` |
 
-What else is known about Steam, how sure we are, and what was looked for but not found is in [Steam's insides](steam-parts.md). Read it before you use a new part. How to stop listening again was not confirmed for most of Steam's messages, so Framey uses none.
+What else is known about Steam, how sure we are, and what was looked for but not found is in [Steam's insides](steam-parts.md). Read it before you use a new part. Framey itself listens to three of Steam's messages, for downloads and running games, and only while a plugin wants them. Steam's own files end them with `unregister()`.
 
 ## Traps
 
 - **Tests replace names on `framey`.** Before moving a function, run `grep -rn "fy\.NAME" tests`. `fy_names.py` says which file owns each shared name.
-- **A call that timed out may still finish.** `fy_panel.py` lets a late SteamVR call end before it starts another. Do not shorten that wait.
+- **A call that timed out may still finish.** `fy_panel_window.py` lets a late SteamVR call end before it starts another. Do not shorten that wait.
+- **A window is closed in one order.** SteamVR says that it does not show it any more, Steam hides it, a tenth of a second passes, Steam closes it. `Window.put_away` and `putAway` in `fy_overlay_browser.py` are the only ways. Steam's graphics process has ended twice soon after a window was closed that had just been drawn.
+- **A silent Steam is asked less often, not more.** A small question goes first, and nothing large before its answer.
 - **A lost reply is not a failed action.** `fy_overlay_browser.py` looks again for its own window instead of making a second one.
 - **Capture before plugins run.** `inject.js` saves the browser functions it needs before any plugin can replace them.
 - **Logging can fail too.** An error while reporting an error must stop there.

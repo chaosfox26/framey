@@ -110,3 +110,11 @@ test("examples that do not load are explained, with a way back", async t => {
 	const env = await into(t, { try_cards: { cards: [] } });
 	assert.match(env.said(), /The examples did not load\./);
 });
+
+test("without examples, one's own plugins stay, and the page does not invite to try something", async t => {
+	const mine = { id: "my-lamp", name: "My lamp", path: "~/framey/plugins/TEST/my-lamp" };
+	const env = await into(t, { try_cards: { cards: [] }, own_list: { plugins: [mine] } });
+	assert.match(env.said(), /My lamp/);
+	assert.match(env.said(), /The examples did not load\./);
+	assert.doesNotMatch(env.said(), /try something new/);
+});

@@ -50,7 +50,7 @@ test("a new Framey is one press, and the window says that it comes back", async 
 	await press(page, /^Updates/);
 	await expect(page.getByText("Framey v9.0.0 is ready. The old one is kept")).toBeVisible();
 	await shot(page, "3-update-page");
-	await press(page, "Update");
+	await press(page, /^Update( Framey)?$/); // Wide letters leave room for the short word only.
 	await expect(page.getByText("Installed. Framey opens again soon")).toBeVisible();
 	await shot(page, "3-update-pressed");
 });

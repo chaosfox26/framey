@@ -76,7 +76,7 @@ const boot = (over = {}, trusted = "off", connected = false) => {
     "Check for updates": "Updates", Update: "Updates", "Release notes": "Updates", History: "Updates", "Keep this version": "Updates", "Go back a version": "Updates",
     "Panel status": "Support",
     "Check automatically": "Preferences", "Tell me about Framey updates": "Preferences", "Tell me about plugin updates": "Preferences",
-    "Counts as recent": "Upkeep checks", "Check if plugins are still maintained": "Upkeep checks", "Plugins running at once": "Memory",
+    "Counts as recent": "Upkeep checks", "Check if plugins are still maintained": "Upkeep checks", "One plugin at a time": "Memory",
     "Developer tools": "Developer", Diagnostics: "Developer", "Reload plugins": "Support", "Report to Framey": "Support",
   };
   const find = (label, n = 0) => {

@@ -9,6 +9,8 @@ const files = [
 	"fy-shell.js",
 	"fy-launcher.js",
 	"fy-api.js",
+	"fy-move.js",
+	"fy-notes.js",
 	"fy-ui.js",
 	"fy-pages.js",
 	"fy-strings-en.js",
@@ -164,7 +166,7 @@ for (const [category, title, control] of [
 	["preferences", "More settings", "Check automatically"],
 	["updates", "Versions and notes", "Check for updates"],
 	["maintenance", "Upkeep checks", "Check if plugins are still maintained"],
-	["worker", "Memory", "Plugins running at once"],
+	["worker", "Memory", "One plugin at a time"],
 	["decky", "Decky support package", "Use Decky plugins"],
 	["support", "Status", /^Panel status/],
 ]) {
@@ -242,7 +244,9 @@ test("the repair card and its question about Framey 1.0.1 stay inside the card",
 				rows = [...node.querySelectorAll("button")].filter(b => b.offsetParent).map(b => b.getBoundingClientRect());
 			return (
 				around.top >= 0 &&
-				rows.every(r => r.right <= around.right && r.bottom <= around.bottom && r.top === rows[0].top)
+				rows.every(r => r.right <= around.right && r.bottom <= around.bottom) &&
+				/* Wide letters need a second row, and nothing may lie over another. */
+				rows.every((r, i) => !i || r.left >= rows[i - 1].right || r.top >= rows[i - 1].bottom)
 			);
 		});
 	expect(await inside()).toBe(true);

@@ -22,7 +22,7 @@ PARTS = sorted(
     if f.suffix in (".py", ".js") and f.name != "framey.py"
 )
 PACKAGE = H.whole_package("framey-" + NEXT)
-# The Python files in starters/ are shown and copied, never loaded as a part of Framey.
+# Python files in folders are not loaded by name as a part of Framey.
 MODULES = [name for name in PARTS if name.endswith(".py") and "/" not in name]
 
 

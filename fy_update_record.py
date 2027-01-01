@@ -193,6 +193,18 @@ class Record:
         plugins, loader = self.waiting(state)
         return {"n": len(plugins) + int(loader), "loader": loader}
 
+    def not_again(self):
+        """This version of Framey was damaged, and the one from before is back. It is not offered again by itself for a
+        day, and no message comes about it. Another version still counts, and so does a look that somebody asks for."""
+
+        def mutate(u):
+            tag, loader = "v" + self.host.VERSION, u["loader"]
+            if loader["state"] and parse_version(loader["tag"]) in (None, parse_version(tag)):
+                loader.update(tag=loader["tag"] or tag, state="")
+            u["seen"]["loader"], u["last"] = tag, self.host.now()
+
+        self.store(mutate)
+
     async def forget(self):
         """Nobody looks any more, so nothing found earlier is shown. The next look starts afresh."""
         try:

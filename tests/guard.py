@@ -22,6 +22,7 @@ import pwd
 import socket
 import sys
 import tempfile
+from shutil import which  # Its own copy: a test may put another one in shutil's place.
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STEAM_PORT = 8080
@@ -122,10 +123,33 @@ class _Rules:
         if address[1] == STEAM_PORT:
             _refuse("contact Steam's debugger on port %d" % STEAM_PORT)
 
-    def program(self, executable):
-        name = os.path.basename(os.fsdecode(executable))
-        if name in SYSTEM_PROGRAMS and not _inside(os.path.abspath(os.fsdecode(executable)), self.writable):
-            _refuse("run the system program " + name)
+    def program(self, executable, env=None, searched=False):
+        """`searched`: a bare name is looked up in PATH. Otherwise the system takes it from the working folder."""
+        asked = os.fsdecode(executable)
+        name = os.path.basename(asked)
+        if name not in SYSTEM_PROGRAMS:
+            return
+        places = [asked if "/" in asked else which(asked, path=os.pathsep.join(os.get_exec_path(env)))]
+        if not searched:
+            places.append(asked)
+        for place in places:
+            if not place or not _inside(os.path.abspath(place), self.writable) or self.starts_another(place):
+                _refuse("run the system program " + name)
+
+    def starts_another(self, place):
+        """A link to the real one, or a file that cannot start: then the system goes on to the next folder of PATH."""
+        real = os.path.realpath(place)
+        if not _inside(real, self.writable):
+            return os.path.basename(real) in SYSTEM_PROGRAMS
+        try:
+            with open(real, "rb") as file:
+                first = file.readline(256)
+        except FileNotFoundError:
+            return False  # Named with its folder, and not there: nothing starts.
+        except OSError:
+            return True
+        words = first[2:].split() if first.startswith(b"#!") else []
+        return not words or not os.path.exists(words[0])
 
     def hook(self, event, args):
         if event == "open":
@@ -151,7 +175,8 @@ class _Rules:
             if host is not None and not _loopback(host):
                 _refuse("look up the network name %s" % host)
         elif event in ("subprocess.Popen", "os.posix_spawn", "os.exec"):
-            self.program(args[0])
+            popen = event == "subprocess.Popen"
+            self.program(args[0], args[3] if popen else None, popen)
 
 
 def install(folder=None, lent=None):

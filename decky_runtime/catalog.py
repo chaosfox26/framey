@@ -261,6 +261,7 @@ def _inspect(file, size, platform):
                 {name: info.file_size for name, info in files.items()},
                 lambda name: _fingerprint(archive, files[name], file),
                 decky_flags.right(flags),
+                manifest["name"] if isinstance(manifest.get("name"), str) else "",
             )
             dependencies = about.get("dependencies", {})
             if not isinstance(dependencies, dict) or len(dependencies) > 128:
@@ -838,15 +839,22 @@ class CatalogService(DeckyCatalog):
         return brought, [need["sha256"] for need in needs], right
 
     async def _import(self, source, record, chosen, arg, job, folder):
-        from .install import install_import
-        from .update import install_update
-
         with naming_full_storage():
             file = await job.wait(
                 asyncio.wait_for(
                     self._download_version(source, chosen, folder, job.measure), DOWNLOAD_TIMEOUT
                 )
             )
+        return await self.bring(file, source, record, chosen, arg, job, folder)
+
+    async def bring(self, file, source, record, chosen, arg, job, folder):
+        """Put a package that is on this headset in place, as this version of this plugin. Also for install.from_file."""
+        import fy_hold  # Not above, as in fy_catalog_install.
+
+        from .install import install_import
+        from .update import install_update
+
+        with naming_full_storage():
             brought, agreed, right = await self._look_inside(file, chosen["hash"], arg, job, folder)
         receipt = {
             "v": 1,
@@ -869,8 +877,20 @@ class CatalogService(DeckyCatalog):
         }
         put = install_update if arg.get("update") is True else install_import
         await fetch_along(self.host, record["id"], right, chosen["hash"], job)
+        newest = chosen["hash"] == record["versions"][0]["hash"]
         async with job.changing(), moved_along(self.host, record["id"], right):
-            return await finish(put(self.host, file, receipt, self._check, job, brought))
+            with fy_hold.updating(record["id"] if newest else None):
+                return await finish(put(self.host, file, receipt, self._check, job, brought))
+
+    async def file_look(self, arg):
+        from .install import look_at
+
+        return await look_at(self, arg["file"], arg["hash"])
+
+    async def file_import(self, arg):
+        from .install import from_file
+
+        return await from_file(self, arg["file"], arg["hash"], arg.get("programs"))
 
     async def import_decky(self, arg=None):
         arg = arg if isinstance(arg, dict) else {}
@@ -911,6 +931,13 @@ class CatalogService(DeckyCatalog):
             if isinstance(error, fy_net.NetError) and error.code == "too_large":
                 raise CatalogError(
                     "too_large", "The package is over 100 MB, which is the most that Framey takes"
+                )
+            silent = isinstance(error, fy_net.NetError) and error.code in ("timeout", "network")
+            if silent and error.status is None:  # With a status, the server did answer.
+                raise CatalogError(
+                    "network",
+                    "The internet connection dropped, or the server did not answer. "
+                    "Nothing was changed. Try again in a moment",
                 )
             raise CatalogError(
                 "import_failed", "The package could not be installed; existing files were kept"

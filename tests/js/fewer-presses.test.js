@@ -17,7 +17,7 @@ const byDots = async (t, answers) => {
 
 test("the dots on a plugin's page open its list at once", async t => {
 	const env = await byDots(t, { list: [plugin("clock", "Night Clock", { held: true }), plugin("lamp", "Desk Lamp")] });
-	for (const name of [/^Update/, /^Restart/, /^Go back a version/, /^Remove/]) assert.ok(env.find(name), env.said());
+	for (const name of [/^Update/, /^Restart/, /^Versions/, /^Remove/]) assert.ok(env.find(name), env.said());
 	await env.press("Back");
 	assert.ok(env.find("Open"), "Back leads to the page about the plugin: " + env.said());
 	assert.ok(env.find("More for Night Clock"));

@@ -14,13 +14,14 @@ const PAGE_PARTS = here(["fy-page-kit.js", "fy-window-kit.js", "fy-page-results.
 const SETTINGS_PARTS = here(["fy-settings-updates.js", "fy-settings-decky.js", "fy-settings-panel.js", "fy-settings-window.js"]);
 const STORE_PARTS = here(["fy-store-data.js", "fy-store-job.js", "fy-store-view.js", "fy-store-panel.js", "fy-store-window.js", "fy-catalog.js", "fy-decky-store.js"]);
 const PARTS = {
+  "fy-api.js": here(["fy-api.js", "fy-move.js", "fy-notes.js"]),
   "fy-modules.js": [...PAGE_PARTS, "fy-modules.js"],
   "fy-settings.js": [...PAGE_PARTS, ...SETTINGS_PARTS, "fy-settings.js"],
   "fy-catalog.js": STORE_PARTS,
 };
-const LAZY = { picker: "fy-picker.js", dev: "fy-dev.js", search: "fy-search.js" };
+const LAZY = { picker: "fy-picker.js", dev: "fy-dev.js", search: "fy-search.js", stick: "fy-stick.js" };
 /* The families of controls: the service loads one when a page asks for it. */
-["base", "layer", "choose", "text", "show", "ask", "order", "color", "menu", "sections"].forEach(name => { LAZY[name] = "fy-ui-" + name + ".js"; });
+fs.readdirSync(path.join(__dirname, "../..")).forEach(file => { const name = /^fy-ui-(\w+)\.js$/.exec(file); if (name) LAZY[name[1]] = file; });
 const nativeLike = f => (typeof f === "function" ? f.bind(null) : f);
 const winOf = new WeakMap();
 
@@ -86,6 +87,8 @@ const makeDom = (options = {}) => {
     clock,
     load,
     loadOnly,
+    /* As send_part in fy_frontend.py brings a part of several files: read as one. */
+    loadAsOne: (...files) => (0, ev)(wrap(files.map(text).join("\n"))),
     answer(call, value) {
       window.Framey._reply(call.gen, call.id, value);
     },

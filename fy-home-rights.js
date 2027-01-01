@@ -40,6 +40,7 @@
 		if (about.still) return [line("rights.still"), why];
 		if (about.on && about.has) return [warning(about, "on"), why];
 		if (about.waits === "app") return [line("rights.app")];
+		if (about.waits === "setup") return [line("rights.setup")];
 		if (about.waits === "now") return [line("rights.coming")];
 		if (wrong) return [warning(about, "short"), why];
 		if (about.on) return [line("rights.coming")];

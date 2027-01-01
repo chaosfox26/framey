@@ -118,6 +118,21 @@ class Windows(rooms_case.RoomsCase):
         self.rooms.scripts.decide("a", False)
         self.assertIs((await self.code("a", "1"))["success"], False)
 
+    async def test_a_name_from_the_steam_deck_finds_the_window_that_does_this_here(self):
+        """On the headset the side menu is a window with a key of its own and quite another title."""
+        await self.ask("""(() => { const popups = g_PopupManager.GetPopups;
+            const card = { window: window.open("about:blank", "card", "width=300,height=200"),
+                params: { strVROverlayKey: "valve.steam.gamepadui.barpopup" } };
+            card.window.document.title = "SteamVR - valve.steam.gamepadui.barpopup (0)";
+            g_PopupManager.GetPopups = () => [...popups(), card].values(); steam.card = card.window; })(), 1""")
+        await self.one("a")
+        self.rooms.scripts.decide("a", True)
+        self.assertEqual(await self.ask("steam.a.css('QuickAccess', 'i{}')"), "in")
+        self.assertEqual(await self.styles("steam.card"), ["i{}"])
+        said = await self.code("a", "document.title", tab="QuickAccess_uid2")
+        self.assertIn("barpopup", said["result"])
+        self.assertIn("no window", await self.ask("steam.a.css('SteamLibraryWindow', 'i{}')"))
+
     async def test_an_answer_that_is_too_long_harms_no_other_plugin(self):
         """5 MB are more than Framey's line to Steam takes: it broke, and all plugins there began anew."""
         await self.one("a")

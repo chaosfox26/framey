@@ -6,18 +6,20 @@ The plugin's own file and what the import found out about it stand in the main.j
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 
-from .. import code, wrapper
+from .. import code, own_files, wrapper
 from . import style_names
+from ..compat import steam_door
 from inside_steam import page_code
 from inside_steam.shown import SCRIPTS, digest
 
 HERE = Path(__file__).parent
 # What Framey's window uses for Decky plugins too. There runtime.py joins them, with a drawing library of Framey's own.
 COMPAT = (
-    "assets navigation menus sidebar bridge toasts files streams routes dialogs names tabs fields reorder looks icon "
-    "buttons controls frame world notice host"
+    "assets navigation places menus sidebar bridge toasts files streams door routes dialogs names tabs fields reorder looks icon "
+    "buttons controls frame world notice old-calls host"
 ).split()
 ONLY_ROOMS = "part-views room-pages kept-page decky-room".split()
 
@@ -69,6 +71,14 @@ def read(folder):
     )
 
 
+def reaches_windows(folder):
+    """Whether its program works on Steam's windows by itself, past the room. Not known counts as yes."""
+    try:
+        return steam_door.installed(Path(folder).resolve() / "vendor" / "decky")
+    except OSError:
+        return True
+
+
 def main_files(folder):
     """What tells from outside that its code is another one."""
     package = Path(folder) / "vendor" / "decky"
@@ -89,7 +99,7 @@ def script():
 
 
 async def _large_files(host, pid):
-    """Where this plugin's helper serves its large files, or "". Then the plugin says itself what is missing."""
+    """Where this plugin's files are served, or "". Then the plugin says itself what is missing."""
     try:
         asked = host.backend(pid, "framey_streams", {"streams": True})
         return (await asyncio.wait_for(asked, HELPER)).get("address") or ""
@@ -114,6 +124,8 @@ async def _opening(host, pid):
     elif about["format"] not in ("esm", "modern"):
         # An older kind of file, which is no module: its last value is the plugin.
         text = "export default (0, eval)(%s);\n" % json.dumps(text)
+    if text:
+        text = own_files.in_text(text, about["name"], about.get("assets"))
     if text and about.get("streams"):
         address = await _large_files(host, pid)
         text = text.replace(wrapper.DECKY, address + "/plugins/") if address else text
@@ -122,7 +134,7 @@ async def _opening(host, pid):
         "format": "esm",
         **{
             name: about[name]
-            for name in ("name", "apiVersion", "rpcResultVersion", "streams", "assets")
+            for name in ("name", "apiVersion", "rpcResultVersion", "streams", "door", "assets")
             if about.get(name)
         },
     }
@@ -130,3 +142,27 @@ async def _opening(host, pid):
 
 def end(host, pid, all_read=False):
     code.end_room(host, pid, all_read)
+
+
+NEED_ROOMS = set("567D")  # Of the steps in known.js: what a plugin gets from its room
+
+
+def judged(digest, rooms):
+    """What the Store says about exactly this package, from the Store's own table: "should", "tried", "later" or "never". "" for a
+    package that nobody has judged, and for one that only waited for `rooms` while there are some: nobody has seen it work."""
+    table = (HERE.parent / "frontend" / "known.js").read_text(encoding="utf-8")
+    line = re.search(r"^%s (\S+)" % re.escape(digest[:12].lower()), table, re.M)
+    if not line or len(digest) < 12:
+        return ""
+    needs = line[1]
+    if said := re.fullmatch(r"(ok|tried|later)(D?)", needs):
+        if said[2] and not rooms:
+            return "later"  # Somebody tried it, but it is let in only where Framey can ask.
+        return "should" if said[1] == "ok" else said[1]
+    elsewhere = table.partition("FRAMEY_DECKY_ELSEWHERE = ")[2].partition("}")[0]
+    if re.search(r"^\t%s: " % needs[0], elsewhere, re.M):
+        return "never"
+    built = set(re.search(r'FRAMEY_DECKY_BUILT = "(\w*)"', table)[1])
+    if set(needs) - (built | NEED_ROOMS if rooms else built):
+        return "later"
+    return "" if NEED_ROOMS & set(needs) else "should"

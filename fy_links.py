@@ -24,6 +24,7 @@ async def in_steam(host, url):
         "address": place.address + url,
         "path": place.path,
         "web": url,
+        "way": "link",
         "installed": False,
         "wait": WAIT_MS,
     }

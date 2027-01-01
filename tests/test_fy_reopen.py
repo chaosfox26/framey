@@ -1,6 +1,7 @@
 """Framey's window comes back by itself after a restart that somebody asked for in it."""
 
 import asyncio
+import json
 import pathlib
 import sys
 import types
@@ -55,7 +56,31 @@ class WishTests(ReopenCase):
     async def test_starting_without_plugins_always_leads_back_to_framey(self):
         reply = await self.loader.core("start_plain", True)
         self.assertTrue(reply["restart"])
-        self.assertEqual(len(self.wishes()), 1, "also from the card over a window that did not open")
+        self.assertEqual(
+            len(self.wishes()), 1, "also from the card over a window that did not open"
+        )
+
+    async def test_the_page_where_the_person_was_waits_with_the_wish(self):
+        reopen = self.fy.use("fy_reopen")
+        self.fy.PANEL = True
+        for shown, kept in (("#home", "#home"), ("lamp:timers", "lamp:timers"), ("#launcher", "")):
+            reopen.page(self.fy, shown)
+            await self.fy.before_restart()
+            self.assertTrue(self.wishes()[-1].endswith("fyReopenPage=%s" % json.dumps(kept)))
+
+    async def test_starting_with_or_without_plugins_leads_to_the_window_never_to_the_strip(self):
+        reopen = self.fy.use("fy_reopen")
+        for on, shown, kept in (
+            (True, "#home", "#home"),
+            (False, "#launcher", "#home"),
+            (True, "lamp", "#home"),
+            (False, "#modules", "#modules"),
+        ):
+            reopen.page(self.fy, shown)
+            await self.fy.use("fy_switches").start_plain(self.fy, on)
+            self.fy.PANEL = True
+            await self.fy.before_restart()  # It wishes for an open window once more.
+            self.assertTrue(self.wishes()[-1].endswith("fyReopenPage=%s" % json.dumps(kept)), shown)
 
     async def test_a_page_that_hangs_holds_no_restart_up(self):
         async def never(*args):
@@ -73,10 +98,45 @@ class WishTests(ReopenCase):
 
 
 class AgainTests(ReopenCase):
-    async def again(self):
+    async def again(self, **more):
         return await asyncio.wait_for(
-            self.fy.core("toggle", {"again": True, "anchor_x": 0.25}), 10
+            self.fy.core("toggle", {"again": True, "anchor_x": 0.25, **more}), 10
         )
+
+    async def test_it_opens_the_window_on_the_page_where_the_person_was(self):
+        self.fy.STARTED = True
+        routes = []
+
+        async def route(page):
+            routes.append(page)
+            return True
+
+        async def opens(*args, **how):
+            self.fy.PANEL = True
+            return {"mode": "expanded"}
+
+        self.controller.toggle_launcher.side_effect = opens
+        with mock.patch.object(self.fy, "ui_panel_route", route):
+            for page, whole, asked in (
+                ("#home", True, []),  # The page itself knows which of its tabs was open.
+                ("lamp", True, ["lamp"]),
+                ("", False, []),
+                ("#launcher", False, []),
+                ("alert('x')", False, []),
+                (7, False, []),
+            ):
+                self.fy.PANEL = False
+                routes.clear()
+                await self.again(page=page)
+                called = self.controller.toggle_launcher.await_args
+                self.assertEqual(called.kwargs.get("whole", False), whole, page)
+                self.assertEqual(routes, asked, page)
+
+    async def test_a_window_that_did_not_open_is_led_nowhere(self):
+        self.fy.STARTED = True
+        with mock.patch.object(self.fy, "ui_panel_route", mock.AsyncMock()) as route:
+            await self.again(page="lamp")
+        route.assert_not_called()
 
     async def test_it_opens_where_the_button_is(self):
         self.fy.STARTED = True

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test } = require("node:test");
 const { JSDOM } = require(path.join(process.env.FRAMEY_JSDOM || "", "node_modules/jsdom"));
-const { createFrameyViewRuntime } = require("../../decky_runtime/compat/framey-view.js");
+const createFrameyViewRuntime = require("./decky-compat-source.cjs").loadView();
 
 const setup = (t, options) => {
 	const window = new JSDOM('<!doctype html><div id="app"></div>').window,

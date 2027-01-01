@@ -2,9 +2,12 @@
 
 look() reads a package and says what may stay, what has to be fetched, and why it is refused.
 fetch() brings what is missing and checks it, place() puts it into the plugin's folder.
+translate() lets Steam's own translator run a PC program that has no version for this headset.
 programs.json is the list a person made by reading: which program stands in for a PC one, and which
 PC ones a plugin does without. It goes by fingerprint, so a plugin's update keeps working as long as
-its program is the same.
+its program is the same. Only what is translated goes by the plugin's name and the program's place:
+an update brings another program there, and it is translated just as well.
+Files for PC games are let in by fingerprint too. A plugin puts them into a game's folder; here nothing starts them.
 """
 
 import asyncio
@@ -13,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import zipfile
 import zlib
 from pathlib import Path
@@ -28,6 +32,13 @@ FETCHING = True
 
 LIST = Path(__file__).with_name("programs.json")
 LIST_MAX = 65536
+# Knows where the translator is, and how to start it. See its first lines.
+TRANSLATE = Path(__file__).with_name("translate.sh")
+BESIDE = "-for-pc"  # What the program itself is called then. Its starter has its place.
+STARTER = """#!/bin/sh
+# Made by Framey. The program beside this file is for PC processors; Steam's translator runs it.
+exec /bin/sh "${FRAMEY_TRANSLATE:?is only set while Framey runs the plugin}" "$0%s" "$@"
+"""
 # The question has to show every program whole: how many, and how long their names and hosts may be.
 NAMED_MAX, NAME_MAX, HOST_MAX = 3, 40, 60
 # Letters of the whole sentence in frontend/store.js. More has no room in the smallest window. No plugin of the
@@ -47,6 +58,11 @@ _PROGRAM = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_+-]*(?:\.(?:py|sh|so))?\Z")  # Ne
 _HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+\Z")
 
 FOR_PC = "Uses a program made for PC processors. There is no version for this headset yet"
+TRANSLATED = "Made for PC processors. The headset translates it, which costs some battery"  # known.js says it with the same words.
+NO_TRANSLATOR = (
+    "Its program is made for PC processors, and Steam's translator for those (FEX) is not on this headset. Steam brings it "
+    "for PC games"
+)
 FOR_OTHERS = "Uses a program that this headset's processor cannot run"
 BAD_LIST = "Its list of programs to fetch is damaged"
 OTHER_FILE = "A program in it is not the one it names"
@@ -61,19 +77,38 @@ WITH_RIGHTS = (
 MAY = "It can read and change your files, as you can. It never gets administrator rights, and it goes when you remove the plugin."
 
 
+# For the plugin's log: the exit code of translate.sh, and that of a program without its library.
+ENDED = {"126": NO_TRANSLATOR, "127": "SteamOS lacks a PC library that it needs"}
+
+
 def _reviewed():
-    """The list, as programs by fingerprint and PC files by fingerprint. A damaged list knows none."""
+    """Programs by fingerprint, PC files by fingerprint, what is translated, and the words for files that are fetched for
+    PC games, by fingerprint. A damaged list knows none."""
     try:
         with LIST.open("rb") as stream:
             raw = stream.read(LIST_MAX + 1)
         value = json.loads(raw) if len(raw) <= LIST_MAX else {}
         if value.get("schema") != 1:
-            return {}, {}
+            return {}, {}, set(), {}
         rows = [(kind, row) for kind in ("replace", "leave", "never") for row in value[kind]]
         files = {sha: (size, kind, row) for kind, row in rows for sha, size in row["files"].items()}
-        return dict(value["programs"]), files
+        translated = {
+            (row["plugin"].casefold(), row["program"]) for row in value.get("translate", ())
+        }
+        games = {sha: row["words"] for row in value.get("for_games", ()) for sha in row["files"]}
+        return dict(value["programs"]), files, translated, games
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return {}, {}
+        return {}, {}, set(), {}
+
+
+def _translator():
+    """Whether Steam's translator for PC programs is on this headset."""
+    try:
+        return not subprocess.run(
+            ["/bin/sh", TRANSLATE], capture_output=True, timeout=10
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def _named(value):
@@ -122,26 +157,43 @@ def _words(need, may=MAY):
     return " ".join(filter(None, (*said, may)))
 
 
+def _shown(needs):
+    """As the page says it: files for PC games are one line, for what each is called tells a person nothing."""
+    games = [need for need in needs if need.get("games")]
+    line = (
+        [{"name": "%d files for PC games" % len(games), "host": games[0]["host"]}] if games else []
+    )
+    return [need for need in needs if not need.get("games")] + line
+
+
 def _said(needs):
     """How long "Framey also fetches NAME from HOST (up to 100 MB), …" becomes at most."""
     return 20 + sum(len("%s from %s (up to 100 MB), " % (x["name"], x["host"])) for x in needs)
 
 
-def look(natives, about, sizes, digest, right=""):
+def _has_own(path, natives):
+    """Whether the package brings this same program for the headset too, such as bin/arm64/tool or bin/tool-arm64."""
+    name = path.rpartition("/")[2]
+    return any(kind == HERE and name in other.rpartition("/")[2] for other, kind in natives.items())
+
+
+def look(natives, about, sizes, digest, right="", plugin=""):
     """What becomes of a package's programs.
 
     natives: {path: what headers.made_for said}. about: its package.json. sizes: {path: bytes} of all
-    its files. digest(path) is a file's fingerprint, and is asked only where it matters.
+    its files. digest(path) is a file's fingerprint, and is asked only where it matters. plugin: its name.
 
-    "why" is the reason to refuse the package, or "". "needs" goes to fetch() and place(). "left"
-    are PC programs that stay as they came and are never made runnable. "words" are for the person.
+    "why" is the reason to refuse the package, or "". "needs" goes to fetch() and place(), and
+    "translated" to translate(). "left" are PC programs that stay as they came and are never made
+    runnable. "words" are for the person.
     """
     # Most plugins bring no program, and then the list is not even read.
-    programs, listed = _reviewed() if natives or about.get("remote_binary") else ({}, {})
-    needs, left, words = [], [], []
+    asked = natives or about.get("remote_binary")
+    programs, listed, translatable, games = _reviewed() if asked else ({}, {}, set(), {})
+    needs, left, translated, words = [], [], [], []
 
     def refused(why):
-        return {"why": why, "needs": [], "left": [], "words": []}
+        return {"why": why, "needs": [], "left": [], "translated": [], "words": []}
 
     try:
         named = _named(about.get("remote_binary"))
@@ -153,6 +205,9 @@ def look(natives, about, sizes, digest, right=""):
         if path in sizes:
             if digest(path) != sha:
                 return refused(OTHER_FILE)
+        elif sha in games:
+            needs.append({**_need(path, sha, None, url), "games": True})
+            words += [games[sha]] if games[sha] not in words else []
         elif sha not in programs and not _PROGRAM.match(path[4:]):
             return refused(NOT_PROGRAMS)
         else:
@@ -164,27 +219,54 @@ def look(natives, about, sizes, digest, right=""):
             continue
         sha = digest(path) if sizes[path] in lengths else ""
         _, kind, row = listed.get(sha, (0, "", {}))
+        may_translate = (
+            kind_of == PC[0]
+            and not right  # Nobody has tried one as administrator.
+            and (plugin.casefold(), path) in translatable
+            and path + BESIDE not in sizes
+            and not _has_own(path, natives)
+        )
         if kind == "never":
             return refused(row["words"])
         if kind == "replace" and row["with"] in programs:
             need = _need(path, row["with"], programs[row["with"]], was=sha)
             needs.append({**need, **{key: row[key] for key in OF_PLUGIN if key in row}})
-        elif (kind == "leave" or mixed) and len(left) < LEFT_MAX:
+        elif (kind == "leave" or mixed and not may_translate) and len(left) < LEFT_MAX:
             left.append(path)
             said = row["words"] if kind == "leave" else ALSO_PC
             words += [said] if said not in words else []
+        elif may_translate:
+            translated.append(path)
         else:
             return refused(FOR_PC if kind_of in PC else FOR_OTHERS)
-    long = any(len(need["name"]) > NAME_MAX or len(need["host"]) > HOST_MAX for need in needs)
-    if long or len(needs) > NAMED_MAX or _said(needs) > SAID_MAX:
+    shown = _shown(needs)
+    long = any(len(need["name"]) > NAME_MAX or len(need["host"]) > HOST_MAX for need in shown)
+    apart = len({need["host"] for need in needs if need.get("games")}) > 1
+    if long or apart or len(shown) > NAMED_MAX or _said(shown) > SAID_MAX:
         return refused(TOO_MUCH)
+    if translated:
+        if not _translator():
+            return refused(NO_TRANSLATOR)
+        words.append(TRANSLATED + ".")
+    if shown != needs:
+        words.append(
+            "Framey fetches %s from %s and checks them." % (shown[-1]["name"], shown[-1]["host"])
+        )
     if needs and not FETCHING:
-        return refused(TURNED_OFF % (needs[0]["name"], needs[0]["host"]))
+        return refused(TURNED_OFF % (shown[0]["name"], shown[0]["host"]))
     return {
         "why": "",
         "needs": needs,
         "left": left,
-        "words": [*(_words(need, WITH_RIGHTS if right else MAY) for need in needs), *words],
+        "translated": translated,
+        "words": [
+            *(
+                _words(need, WITH_RIGHTS if right else MAY)
+                for need in needs
+                if not need.get("games")
+            ),
+            *words,
+        ],
     }
 
 
@@ -221,7 +303,7 @@ def _checked(need, packed):
             package.need_room(packed.parent, need["size"], "unpack")
             with zipfile.ZipFile(file) as archive, archive.open(need["member"]) as source:
                 found = _write(source, program, need["size"])
-    if found[0] != need["sha256"] or not runs_here(found[1]):
+    if found[0] != need["sha256"] or not (need.get("games") or runs_here(found[1])):
         raise ValueError("another program")
     packed.unlink()
     return program
@@ -267,9 +349,42 @@ def place(root, needs, brought):
         target = root.joinpath(*need["path"].split("/"))
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(brought[need["path"]], target)
-        target.chmod(0o755)
+        target.chmod(0o644 if need.get("games") else 0o755)
         placed.append({key: need[key] for key in RECORDED if key in need})
     return placed
+
+
+def translate(root, paths, files):
+    """Give each of these PC programs a starter in its place; returns what to write into the plugin's record.
+
+    files: {path: fingerprint} of what lies in root, which is brought up to date.
+    """
+    starter, placed = (STARTER % BESIDE).encode(), []
+    for path in paths:
+        target = root.joinpath(*path.split("/"))
+        beside = target.with_name(target.name + BESIDE)
+        target.rename(beside)
+        target.write_bytes(starter)
+        for file in (target, beside):
+            file.chmod(0o755)
+        was = files[path + BESIDE] = files[path]
+        files[path] = hashlib.sha256(starter).hexdigest()
+        placed.append(
+            {
+                "path": path,
+                "name": target.name,
+                "sha256": files[path],
+                "was": was,
+                "translated": True,
+                "fails": ENDED,
+            }
+        )
+    return placed
+
+
+def note(own, translated):
+    """What a plugin's card always says: its own note, or that a program of it is translated."""
+    return own or (TRANSLATED + "." if translated else "")
 
 
 def link_settings(folder, placed, config):

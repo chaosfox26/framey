@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import fy_pkg  # noqa: E402
 import rooms_case  # noqa: E402
+import steam_standin  # noqa: E402
 
 START = """
 const page = parent.steam, said = page.said ||= [];
@@ -103,6 +104,74 @@ class OwnPlugins(rooms_case.GameCase):
         self.assertEqual(await self.ask("steam.said"), ["tidy tab", "bye a"])
         await self.quiet()
 
+    async def test_a_place_on_steams_home_page(self):
+        await self.go("/settings")
+        for name in "ab":
+            await self.own_on(
+                name,
+                "page.home_%s = steam.home(box => { box.append('[%s]'); return () => said.push('tidy %s'); });"
+                % (name, name, name),
+            )
+        await self.ready()
+        await self.go("/library/home")
+        await self.shows("home[b][a]")
+        await self.ask("steam.redrawHome(); 1")
+        await self.shows("home[b][a]")
+        await self.ask("steam.home_a(); 1")
+        await self.shows("home[b]")
+        await self.rooms.turn_off("b")
+        await self.shows("home")
+        self.assertEqual(await self.ask("steam.said"), ["tidy a", "tidy b", "bye b"])
+        await self.quiet()
+
+    async def test_a_tab_in_steams_library(self):
+        await self.go("/settings")
+        tab = "page.lib_%s = steam.library({ id: 'my tab', title: '%s', draw(box) { box.append('mine %s'); return () => said.push('tidy %s'); } });"
+        for name in "ab":
+            await self.own_on(name, tab % (name, name.upper(), name, name))
+        await self.ready()
+        await self.go("/library/tab/AllGames")
+        await self.shows("All* Here A B 3 games")
+        await self.ask("steam.pressTab('B'); 1")
+        await self.shows("All Here A B* mine b")
+        await self.ask("steam.redrawLibrary(); 1")
+        await self.shows("All Here A B* mine b")
+        self.assertEqual(await self.ask("steam.way.location.pathname"), "/library/tab/framey-b-my_tab")
+        await self.rooms.turn_off("b")  # Its tab is open meanwhile.
+        await self.shows("All* Here A 3 games")
+        self.assertEqual(await self.ask("steam.said"), ["tidy b", "bye b"])
+        await self.go("/settings")
+        await self.rooms.turn_off("a")
+        await self.go("/library/tab/AllGames")
+        await self.shows("All* Here 3 games")
+        await self.quiet()
+
+    async def test_places_that_steam_does_not_have_any_more(self):
+        """The plugin goes on, and the report says what it does not get."""
+        self.other = await asyncio.to_thread(steam_standin.StandIn("other pages").__enter__)
+        self.addCleanup(self.other.__exit__)
+        self.steam = self.other
+        self.rooms = self.framey()
+        await self.go("/settings")
+        await self.own_on(
+            "a",
+            "steam.home(() => said.push('never')); steam.library({ id: 'x', title: 'X', draw() {} });"
+            + BADGE % {"name": "a"},
+        )
+        await self.ready()
+        await self.go("/library/home")
+        await self.shows("another home")
+        await self.go("/library/tab/AllGames")
+        await self.shows("another library")
+        await self.open()
+        await self.shows("Play [a1] Notes")
+        await self.look()
+        self.assertEqual(
+            sorted(self.note("a")["missing"]),
+            ["the games on Steam's home page", "the tabs of Steam's library"],
+        )
+        await self.quiet()
+
     async def test_the_example(self):
         folder = Path(__file__).resolve().parents[1] / "examples/inside-steam"
         about = json.loads((folder / "plugin.json").read_text())
@@ -112,6 +181,10 @@ class OwnPlugins(rooms_case.GameCase):
         await self.ready()
         await self.open()
         await self.shows("Play Inside Steam says hello to Invented Game A Notes")
+        await self.go("/library/home")
+        await self.shows("homeInside Steam is on your home page")
+        await self.go("/library/tab/framey-inside-steam-main")
+        await self.shows("All Here Inside Steam* A tab of a plugin in your library")
         await self.ask("steam.bar.open(false)")
         await self.ask("steam.bar.open(true)")
         await self.has("buttons()", "S* H IS")

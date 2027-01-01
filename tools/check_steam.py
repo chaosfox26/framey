@@ -17,22 +17,22 @@ import fy_platform as platform  # noqa: E402
 from decky_runtime.steam import style_names  # noqa: E402
 
 FILE_MAX = 64 * 1024 * 1024
+NOT_ALONE = (
+    "network",
+    "library",
+)  # Pages of the settings whose names are part of others, or stand only in a link.
 PAGE_NAMES = (
     *(
         # "Close" alone is an ordinary word; Steam's scripts name this one in full.
         "Window.Close" if key == "WINDOW_CLOSE" else name
         for key, name in platform.PAGE_NAMES.items()
         # "URL" is one too, and what Framey uses in it has a name of its own.
-        if key not in ("FOCUS_GETTERS", "ADDRESSES")
+        if key not in ("FOCUS_GETTERS", "ADDRESSES", "DRAWN")
     ),
     *platform.FOCUS_GETTERS,
     *platform.APP_CATEGORIES.values(),
-    # "store" is an ordinary word too, and "open/library" is part of the address of a game.
-    *(
-        place.address.removeprefix("steam://").removesuffix("/{app}")
-        for name, place in platform.PLACES.items()
-        if name not in ("store", "library")
-    ),
+    *(place.sign for place in platform.PLACES.values() if place.sign),
+    *("/" + page for page in platform.PLACES["settings"].pages if page not in NOT_ALONE),
     platform.SHARED_TITLES[0],
     platform.OVERLAY_KEY,
     platform.MAIN_OVERLAY,
@@ -54,6 +54,11 @@ def layout_names(table=None):
     """What rooms for Decky plugins look for in Steam's page, from the same table that they use."""
     table = table or json.loads(LAYOUT.read_text(encoding="utf-8"))
     names = set(table["started"])
+    # Steam puts the address of a page together from pieces. The last one that is a word is in one piece.
+    for address in table["pages"]:
+        names.add("/" + [it for it in address.split("/") if it and not it.startswith(":")][-1])
+    for part in table["drawn"].values():
+        names |= {name for signs in part.values() if isinstance(signs, list) for name in signs}
     for part in table["parts"].values():
         places = part.get("in_files") or part.get("path", "").split(".")
         texts = part.get("text", {}).values()

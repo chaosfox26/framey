@@ -53,9 +53,21 @@ test("above a plugin that works stands nothing; it says when it starts, was refu
 	assert.equal(line(), "Part of this plugin may not work in Framey. Scroll to see everything.");
 	shown.onStatus({ panel: "mounted", unsupported: [] });
 	assert.ok(empty());
+	const news = "This plugin's older files were moved to their new place.";
+	let read = 0;
+	shown.onBackend("starting");
+	shown.onNews(news, () => read++);
+	assert.equal(read, 0, "other words stand there");
+	shown.onBackend("ready");
+	assert.equal(line(), news);
+	assert.equal(read, 1, "a person can read it now");
+	shown.onStatus({ panel: "mounted", unsupported: ["layout.overflow"] });
+	assert.equal(line(), "Scroll to see everything. " + news);
 	const old = shown;
 	await mount(container, descriptor);
 	old.onBackend("starting", "");
+	old.onNews(news, () => read++);
+	assert.equal(read, 1, "its page has gone");
 	assert.ok(empty());
 });
 

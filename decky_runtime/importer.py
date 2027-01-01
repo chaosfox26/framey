@@ -121,8 +121,37 @@ def inspect_package(data, expected_hash):
         return _report(_contents(file, expected_hash), expected_hash)
 
 
+# What Framey lacks, by the numbers of frontend/known.js, and the words in a page that need it. Read in the 121 pages of
+# Decky's store: no plugin that worked in the test room has the first, and some with the second worked in part.
+LACKS = {
+    "7": re.compile(rb"\b(?:addPatch|addGlobalComponent|injectCssIntoTab|executeInTab)\("),
+    "5": re.compile(rb"\b(?:appStore|appDetailsStore|collectionStore)\b"),
+}
+
+
+def look(data, expected_hash):
+    """What inspect_package says, and what a person should know before a package from elsewhere goes in."""
+    with opened(data) as file:
+        contents = _contents(file, expected_hash)
+        report, files, here = _report(contents, expected_hash), contents[1], contents[0]["programs"]
+        page = files.get("dist/index.js", b"") if report["eligible"] else b""
+        try:
+            page.decode(
+                "utf-8"
+            )  # _put asks for it too, and a person should hear of it before the press.
+        except UnicodeError:
+            report = {**report, "eligible": False, "reasons": ["Its page is not UTF-8 text"]}
+        return {
+            **report,
+            "author": contents[2].get("author"),
+            "programs": {k: here[k] for k in ("needs", "words")},
+            "lacks": [step for step, words in LACKS.items() if words.search(page)],
+        }
+
+
 def _report(contents, expected_hash):
     assessment, files, manifest, package = contents
+    here = assessment["programs"]
     decision = decky_flags.decide(manifest.get("flags", []), expected_hash, manifest.get("name"))
     reasons = []
     name, version = manifest.get("name"), package.get("version")
@@ -135,10 +164,10 @@ def _report(contents, expected_hash):
         reasons.append("This backend API version is not supported by the initial profile")
     if not decision["allowed"]:
         reasons.append(decision["note"])
-    if assessment["steam_door"]:
+    if assessment["steam_door"] and not steam_door.framey_asks():
         reasons.append(steam_door.NOTE)
-    if assessment["programs"]["why"]:
-        reasons.append(assessment["programs"]["why"])
+    if here["why"]:
+        reasons.append(here["why"])
     if not assessment["has_frontend"]:
         reasons.append("An original dist/index.js frontend is required")
     elif files.size("dist/index.js") > PAGE_MAX:
@@ -160,7 +189,7 @@ def _report(contents, expected_hash):
         "eligible": not reasons,
         "state": "experimental" if not reasons else "unsupported",
         "reasons": reasons,
-        "note": decision["note"] if decision["allowed"] else "",
+        "note": programs.note(decision["note"], here["translated"]) if decision["allowed"] else "",
         # Without a helper there is nothing that could run as administrator.
         "administrator": decision["right"] if assessment["has_backend"] else "",
         "runtime_verified": False,
@@ -281,6 +310,11 @@ def _put(contents, expected_hash, dest, pid, brought):
         if brought:
             copied["programs"] = programs.place(original, here["needs"], brought)
             copied["original_files"].update({x["path"]: x["sha256"] for x in copied["programs"]})
+        if here["translated"]:
+            copied["programs"] = [
+                *copied.get("programs", ()),
+                *programs.translate(original, here["translated"], copied["original_files"]),
+            ]
         wrapper.write(stage, report, files, pid, copied)
         # Reserve rather than replacing any preexisting destination, including empty directories.
         try:

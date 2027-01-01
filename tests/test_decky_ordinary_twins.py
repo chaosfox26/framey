@@ -202,14 +202,17 @@ class OldFilesTwinTests(Twins):
         self.assertEqual(list(self.home.iterdir()), [])
         self.assertFalse((self.base / "state/data/pictures").exists())
 
-    async def test_old_files_that_are_there_are_refused_and_left_alone(self):
+    async def test_old_files_that_are_there_are_moved_and_the_helper_starts(self):
         old = self.home / "homebrew/pictures"
         old.mkdir(parents=True)
         (old / "one.txt").write_text("made up")
-        before = self.tree(self.home)
-        with self.assertRaisesRegex(Exception, "existing legacy Decky state"):
-            await self.helper().start()
-        self.assertEqual(self.tree(self.home), before)
+        backend, state = self.helper(), self.base / "state/data"
+        await backend.start()
+        new = str(state / "pictures")
+        self.assertEqual(await backend.call("answer", []), {str(old): new, str(old) + "-2": ""})
+        for folder in (state / "pictures", state / "older-files/pictures"):
+            self.assertEqual((folder / "one.txt").read_text(), "made up")
+        self.assertFalse(old.exists())
 
     async def test_a_target_or_a_source_that_is_no_path_is_refused(self):
         backend = self.helper()

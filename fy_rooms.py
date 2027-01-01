@@ -20,6 +20,7 @@ GIVE_UP = 60  # Seconds
 _ROOMS = weakref.WeakKeyDictionary()
 _JOBS = weakref.WeakKeyDictionary()
 _CLOSING = weakref.WeakSet()
+_WORK = {}  # The mark of a plugin's code -> is its work inside Steam?
 
 
 # ---------- the parts, and the kinds ----------
@@ -85,6 +86,9 @@ def rooms(host):
             # Framey's window asks again for the panel, if it shows this plugin.
             host.tell_page(pid, "decky_room")
             host.events_ready()  # Some of its helper's events may have come before its room was open.
+            headset = host.MODS.get("fy_headset")
+            if headset:
+                headset.invalidate(host, pid)
 
         _ROOMS[host] = _inside("rooms").Rooms(host, news=news, kinds=lambda name: _kind(host, name))
     return _ROOMS[host]
@@ -96,6 +100,8 @@ async def _look(host, pid, name, kind, folder=None):
     folder = folder or host.plugin_dir(pid)
     found = await asyncio.to_thread(_inside("home").look, folder, _kind(host, kind))
     answers = rooms(host).answers
+    if not folder.is_dir():  # It was removed meanwhile.
+        return None
     if not found.uses:
         answers.needs_no_question(pid, found)
     if found.uses or found.stays:
@@ -122,6 +128,30 @@ def waits(host, meta):
         return rooms(host).answers.waits(meta["id"], _mark(host, meta["id"], kind))
     except Exception:
         return host.decky_managed(meta)
+
+
+async def judged(host, meta):
+    """What the card of an installed Decky plugin has to say because the Store says it: "later", it is not ready for Framey yet,
+    or "tried", nobody has had it in the headset. "" for anything else. The Store's own table decides; a package that is not in
+    it waits while no room opens and its work is inside Steam. Its code is read once."""
+    try:
+        if not host.decky_managed(meta) or not (kind := _kind(host, DECKY)):
+            return ""
+        origin = host.use("fy_receipts").read_decky_receipt(host.plugin_dir(meta["id"]))
+        known = (
+            origin and origin["source"] == "decky_stable" and kind.judged(origin["hash"], ready())
+        )
+        if known:
+            return known if known in ("later", "tried") else ""
+        if ready():
+            return ""
+        mark = _mark(host, meta["id"], DECKY)
+        if mark not in _WORK:
+            found = await asyncio.to_thread(_inside("home").look, host.plugin_dir(meta["id"]), kind)
+            _WORK[mark] = bool(found.uses)
+        return "later" if _WORK[mark] else ""
+    except Exception:
+        return ""  # Its card then says what it says about any other.
 
 
 def why_waiting(host, pid):
@@ -151,6 +181,11 @@ async def question(host, meta, answer=None):
     except BROKEN as problem:
         _damaged(host, problem)
         return {"error": DAMAGED} if kind == DECKY else None
+
+
+def changes(host, pid):
+    """For the card of a plugin: which of Steam's pages it changes now, and which it wanted and Steam does not have."""
+    return _ROOMS[host].changes(pid) if host in _ROOMS else None
 
 
 def scripts(host, pid):
@@ -309,9 +344,41 @@ def only_there(host):
     return _ROOMS[host].on(DECKY) if host in _ROOMS else []
 
 
+def there(host):
+    """All whose rooms are open, or opening."""
+    return _ROOMS[host].state()["open"] if host in _ROOMS else []
+
+
 def hearing(host):
     """All whose rooms are open."""
     return _ROOMS[host].hearing() if host in _ROOMS else []
+
+
+async def in_page(host, page):
+    """For the card about an error that Steam shows in this page: those inside Steam that may be its cause, and what speaks
+    for it, {plugin: {"here", "failed", "touches"}}. See signs() in inside_steam/rooms.py. Nobody else has a sign, so
+    nobody else may be named. Nothing is loaded for this while no plugin wanted a room."""
+    if page != "main" or host not in _ROOMS:
+        return {}
+    try:
+        return await _ROOMS[host].signs()
+    except (
+        Exception
+    ) as problem:  # The card is there all the same, for plugins with scripts in that page.
+        _damaged(host, problem)
+        return {}
+
+
+async def draw_anew(host):
+    """Have Steam draw the page anew that it shows now, as if somebody had left it and come back. A plugin that was just
+    turned on is in an open page only after that. False: it could not be done."""
+    return await _ROOMS[host].draw_anew() if host in _ROOMS else False
+
+
+async def settled(host):
+    """Until everything that was turned on or off before this has its room, or has none."""
+    while jobs := [job for job in _JOBS.get(host, ()) if job is not asyncio.current_task()]:
+        await asyncio.wait(jobs)
 
 
 def tell(host, pid, name, payload):

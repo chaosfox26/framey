@@ -625,10 +625,12 @@ async def devtools_info(host, arg=None, *, port=None):
 
 def status(host):
     hot = getattr(host, "hot", None)
+    inspector = getattr(host, "MODS", {}).get("fy_inspector")
     return {
         "enabled": dev_prefs(host).get("enabled") is True,
         "hot": hot.status() if hot is not None else [],
         "exposure": exposure_now(port=steam_facts(host)[0]),
+        "inspector": bool(inspector and inspector.is_on(host)),
         "warning": (
             hot.warning
             or next(

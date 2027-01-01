@@ -56,6 +56,10 @@ print("started", framey.VERSION, framey.__file__, [p["id"] for p in framey.manif
 """
 
 
+def is_ours(source):
+    return str(source.get("repository")).lower().endswith("chaosfox26/framey")
+
+
 def with_entries(data, count):
     """The same download, filled up to this many entries."""
     filled = io.BytesIO(data)
@@ -206,6 +210,18 @@ def entries_of_tar(package):
 
 class Download(unittest.TestCase):
     WHOLE = ("catalog", "examples", "modules", "types", ":(glob)docs/*.md")
+    # Nobody reads these on a headset, and no program asks for them. They are in the project itself.
+    ONLY_IN_THE_PROJECT = (
+        "catalog/README.md",
+        "catalog/versions/",
+        "examples/decky-style/",
+        "examples/home-lamp/",
+        "examples/inside-steam/",
+        "modules/fan/.gitattributes",
+        "modules/fan/.gitignore",
+        "modules/fan/docs/",
+        "modules/fan/tools/",
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -218,12 +234,30 @@ class Download(unittest.TestCase):
         wanted |= {"tools/framey_plugin.py", "tools/framey_decky.py", "compat/decky-source.js"}
         listed = download.git(ROOT, "ls-files", "-co", "--exclude-standard", *self.WHOLE).decode()
         listed = [name for name in listed.splitlines() if not TESTS_OF_A_MODULE.match(name)]
+        listed = [name for name in listed if not name.startswith(self.ONLY_IN_THE_PROJECT)]
         wanted |= {name for name in listed if (ROOT / name).is_file()}
         self.assertEqual(sorted(wanted - self.names), [])
 
     def test_it_leaves_out_what_only_developers_use(self):
         for name in ("tests/", ".github/", "package.json", "tools/check.py", "tools/maps.py"):
             self.assertNotIn(name, self.names)
+        self.assertEqual([x for x in self.names if x.startswith(self.ONLY_IN_THE_PROJECT)], [])
+
+    def test_the_cards_are_one_file(self):
+        """Each of them counted, and every new one brought an update closer to being refused."""
+        cards = {name for name in self.names if name.startswith("starters")}
+        self.assertEqual(cards, {"starters/", "starters/cards.jsonl"})
+
+    def test_a_plugin_of_ours_on_the_store_list_can_be_installed_from_it(self):
+        """The Store installs one from GitHub's copy of a commit, which leaves out the same files."""
+        rows = json.loads((ROOT / "catalog/index.json").read_text(encoding="utf-8"))["plugins"]
+        ours = [row["source"]["path"] for row in rows if is_ours(row.get("source") or {})]
+        self.assertIn("examples/starter", ours)
+        for path in ours:
+            here = download.git(ROOT, "ls-files", "-co", "--exclude-standard", "--", path)
+            there = {name for name in here.decode().splitlines() if (ROOT / name).is_file()}
+            self.assertTrue(there, path)
+            self.assertEqual(there - self.names, set(), path)
 
     def test_of_decky_support_it_has_only_what_the_part_for_administrator_rights_needs(self):
         """The rest is a package of its own. This part runs with what the download holds, and nothing else."""

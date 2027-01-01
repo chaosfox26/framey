@@ -58,7 +58,9 @@ MARK = ".framey-test-room"  # The file by which a room knows its own box.
 MARK_TEXT = "Made by a Framey test room, which will delete this folder:\n%s\n"
 
 # The caller's other settings are dropped, so nothing leads back to the desktop session or Steam.
-KEPT = ("PATH", "LANG", "LC_ALL", "TERM", "CI", "PLAYWRIGHT_BROWSERS_PATH")
+# FONTCONFIG_FILE says which letters a browser draws with, and TZ where the clock stands: tools can ask for those of
+# another machine.
+KEPT = ("PATH", "LANG", "LC_ALL", "TERM", "CI", "PLAYWRIGHT_BROWSERS_PATH", "FONTCONFIG_FILE", "TZ")
 KEPT_PREFIX = "FRAMEY_"
 DEPTH = "FRAMEY_ROOMS"  # How many rooms this is in. A mistake must not open them without end.
 DEEPEST = 3

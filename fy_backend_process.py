@@ -185,14 +185,16 @@ class Processes:
     """Starts and ends workers, each in a process group of its own. `spawn` replaces it in tests."""
 
     def __init__(self, spawn=None):
-        self._spawn = spawn
+        self._spawn, self.real = spawn, spawn is None
         self._searches = spawn is None and hasattr(os, "pidfd_open")
         # One thread of its own: a search that hangs must not use up those the rest of Framey needs.
         self._searcher = concurrent.futures.ThreadPoolExecutor(1)
         self.run, self.count = secrets.token_hex(8), 0  # together they mark what a start brings
 
-    async def launch(self, root, pid, folder, logs, before=(), split=None):
+    async def launch(self, root, pid, folder, logs, before=(), split=None, share=None):
         """Start a worker. `before` are words before its command, for a program that becomes it.
+
+        `share` takes the environment and the folder and splits a process off, or returns None.
 
         `split` is given for a plugin made for 1.0: it takes the environment and returns the process.
         """
@@ -211,6 +213,10 @@ class Processes:
         if self._spawn is not None:
             proc = self._spawn(argv, env, str(folder))
             return await proc if inspect.isawaitable(proc) else proc
+        if share is not None and not before:
+            proc = await share(env, str(folder))
+            if proc is not None:
+                return proc
         return await asyncio.create_subprocess_exec(
             *argv,
             stdin=asyncio.subprocess.PIPE,

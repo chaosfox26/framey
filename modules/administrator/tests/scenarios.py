@@ -431,6 +431,38 @@ def it_runs_as_administrator_and_is_told_what_decky_loader_tells():
     )
 
 
+def answer(address):
+    """(number, words) of what the person's own programs get there, as the plugin's page would."""
+    look = "import sys, urllib.request as u, urllib.error as e\ntry: r = u.urlopen(sys.argv[1], timeout=20)\nexcept e.HTTPError as x: r = x\nprint(r.status, r.read().decode())"
+    who = ("setpriv", "--reuid=steamos", "--regid=steamos", "--clear-groups")
+    done = do(*who, sys.executable, "-I", "-c", look, address)
+    same(done.returncode, 0, done.stderr)
+    number, _, words = done.stdout.strip().partition(" ")
+    return int(number), words
+
+
+def its_page_reaches_its_own_program_and_no_other():
+    placed()
+    installed()
+    other = subprocess.Popen(
+        [sys.executable, "-I", "-c", made_up.SERVE, "somebody else"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    foreign = int(other.stdout.readline())
+    same(answer("http://127.0.0.1:%d/" % foreign), (200, "somebody else"), "it does answer")
+    helper = Helper()
+    own = helper.call("serve")
+    said = helper.ask(op="call", method="", arg={"door": True})
+    same(said["ok"], True, "the helper opens the door: %r" % said)
+    door = said["result"]["address"]
+    same(answer("%s/%d/" % (door, own)), (200, "its own"))
+    same(answer("%s/%d/" % (door, foreign)), (403, ""), "of somebody else")
+    helper.close()
+    other.kill()
+    other.wait()
+
+
 def an_update_keeps_the_settings_and_can_be_undone():
     placed()
     installed("1.0.0")

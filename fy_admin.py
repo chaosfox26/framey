@@ -4,7 +4,7 @@ That part keeps a checked copy of such a plugin and runs its helper. Framey asks
 through a door that only this account can open. A plugin without its rights runs as every other one does.
 
 Front door: asks, refused and has for what a plugin wants, cannot have and has, give and take_back for its switch, moves_along,
-fetch and swap for an update, concerns and leaves for its removal, before_start for its start, settle_at_start for
+fetch and swap for an update, copy_settings and rest before another version comes, concerns and leaves for its removal, before_start for its start, settle_at_start for
 the start of Framey, and settle after going back.
 """
 
@@ -39,13 +39,13 @@ VERSION = 1  # The requests this file uses. The part may be newer.
 ANSWER_MAX = 1 << 16
 SILENT = 90  # Seconds without a word.
 NOTHING = " Nothing was changed."
-MISSING = (
-    "Framey needs your password once for this. On your computer, get the newest Framey App from "
-    "github.com/chaosfox26/framey-app, press Install / Update and enter it."
-)
+# The line that the Framey App leaves on a headset where it was used without a computer. See waits_for().
+SETUP = os.path.expanduser("~/.local/share/applications/framey-setup.desktop")
 ONLY_ORDINARY = "It asks for administrator rights. Framey can give those only to plugins from Decky's ordinary list."
 CLOSED = "its part with administrator rights is not there. Restart the headset"
 WORDS = {
+    "missing": "Framey needs your password once for this. On your computer, get the newest Framey App from "
+    "github.com/chaosfox26/framey-app, press Install / Update and enter it.",
     "offline": "The Store could not be reached. Check the Wi-Fi and try again.",
     "full": "There is not enough free space for it.",
     "fingerprint": "The file is not the one the Store names, so it was not used.",
@@ -65,6 +65,18 @@ WORDS = {
     "not_started": "Its part with administrator rights did not start.",
     "settings": "Its settings could not be brought along.",
 }
+# The same with Framey setup on the headset: then nobody needs a computer.
+WORDS_HERE = {
+    "missing": "Framey needs your password once for this. Press + on Steam's bar, then Framey setup. Press Update or "
+    "repair there and enter it.",
+    "silent": "The part for administrator rights does not answer. Restart the headset. If that does not help, press + "
+    "on Steam's bar, then Framey setup, and press Update or repair there.",
+}
+
+
+def waits_for():
+    """What can set up the part for administrator rights: "setup" on this headset, or "app" on a computer."""
+    return "setup" if os.path.exists(SETUP) else "app"
 
 
 def asks(host, pid):
@@ -152,7 +164,7 @@ async def ask(do, far=None, **more):
     except CatalogError:
         raise  # It is a ValueError too.
     except FileNotFoundError:
-        raise CatalogError("administrator_missing", MISSING + NOTHING) from None
+        raise _failed("missing") from None
     except (OSError, ValueError, TypeError, asyncio.TimeoutError):
         raise _failed("silent") from None
     finally:
@@ -163,6 +175,8 @@ async def ask(do, far=None, **more):
 def _failed(code):
     code = code if isinstance(code, str) else ""
     words = WORDS.get(code, "The part for administrator rights could not do it.")
+    if waits_for() == "setup":
+        words = WORDS_HERE.get(code, words)
     return CatalogError("administrator_" + (code or "failed"), words + NOTHING)
 
 
@@ -172,7 +186,7 @@ async def ready(host):
         said = await ask("version")
         await _renewed(host, said)
         if said.get("version", 0) < VERSION and (await ask("version")).get("version", 0) < VERSION:
-            raise CatalogError("administrator_missing", MISSING + NOTHING)
+            raise _failed("missing")
     except CatalogError as error:
         if error.code in ("administrator_missing", "administrator_silent"):
             wanted(host, True)
@@ -233,10 +247,10 @@ async def _end(host, pid):
     if supervisor and pid in supervisor.status():
         await finished(supervisor.stop(pid, "update"))
         supervisor.forget(pid)
-    await _rest(host, pid)
+    await rest(host, pid)
 
 
-async def _rest(host, pid):
+async def rest(host, pid):
     """One that hangs would keep its settings from us until it ends."""
     if has(host, pid) != BACKEND:
         return
@@ -305,14 +319,21 @@ async def _bring_settings(host, pid):
     return False
 
 
-def _carry(host, pid, way):
-    """`way`: fetch or hand_over of fy_admin_settings."""
+def copy_settings(host, pid, folders):
+    """Lay a copy of the settings and files that the part has into `folders`. Its helper rests: see rest."""
+    if not os.path.exists(HELPERS + pid):
+        raise _failed("no_way_in")
+    _carry(host, pid, fy_admin_settings.fetch, folders)
+
+
+def _carry(host, pid, way, folders=None):
+    """`way`: fetch or hand_over of fy_admin_settings. Without `folders`: those of the plugin."""
     try:
         with socket.socket(socket.AF_UNIX) as line:
             line.settimeout(SILENT)
             line.connect(HELPERS + pid)
             with line.makefile("rwb", buffering=0) as raw:
-                if said := way(fy_admin_settings.Line(raw), _folders(host, pid)):
+                if said := way(fy_admin_settings.Line(raw), folders or _folders(host, pid)):
                     host.log("plugin", pid, "its settings with administrator rights:", said)
     except (OSError, ValueError, TypeError) as error:
         host.log(
@@ -330,7 +351,7 @@ async def leaves(host, pid, wipe):
     Returns what to say when they did not, or ""."""
     brought, said = False, ""
     if not wipe:
-        await _rest(host, pid)
+        await rest(host, pid)
         try:
             brought = await _bring_settings(host, pid)
         except CatalogError as error:
@@ -432,7 +453,7 @@ async def follow_switch(host, pid, on):
     if (right := has(host, pid)) == SERVICE:
         await ask("wake" if on else "rest", id=pid)
     elif right and not on:
-        await _rest(host, pid)
+        await rest(host, pid)
 
 
 def package(host, pid):

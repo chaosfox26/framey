@@ -7,6 +7,9 @@ from functools import partial
 NEW = 600  # Seconds since .version was written.
 SETTLED = 60  # Seconds after the start until anything about updates is loaded.
 
+# Seconds after the start until files that plugins began to load and left are looked for.
+TIDY = 300
+
 PARTS = "Parts of Framey are missing or damaged: "
 
 
@@ -23,6 +26,20 @@ def start_optional(host):
         host.MODS["fy_dev"].get(host).resume()
     if host.dev_on() and host.use("fy_inside"):
         host.spawn(host.MODS["fy_inside"].end(host, left_over=True))
+
+
+async def clear_downloads(host):
+    """Up to several GB can lie hidden when a plugin never goes on with a file. Only once, and beside everything else.
+    The part for downloads is loaded only if there is such a file."""
+
+    def there(folder):
+        return any(folder.glob("*/.fy-part-*"))
+
+    folder = host.dirs("any").data.parent
+    part = host.use("fy_download") if await asyncio.to_thread(there, folder) else None
+    if part:
+        busy = {it.place.part.name for it in part.of(host).jobs.values() if not it.over}
+        await asyncio.to_thread(part.clear_all, folder, busy)
 
 
 def reads_whole(host, name):
@@ -62,6 +79,9 @@ def name_lost_files(host):
 
 async def name_damaged(host, names):
     """Put these files on the card, with those found before. Another reason that is there stays."""
+    names = [name for name in names if ("damaged", name) not in host.NOTED]
+    if not names:
+        return
     host.log("damaged files:", ", ".join(names))
     host.NOTED.update(("damaged", name) for name in names)
     lost = lost_files(host)
@@ -155,6 +175,8 @@ async def start_parts(host):
     admin = host.use("fy_admin")
     if admin:
         host.spawn(admin.settle_at_start(host))
+    if early := host.use("fy_early"):
+        early.want(host)
     if rooms:  # Those made for Framey. Decky's follow when Decky is ready.
         try:
             await rooms.follow(host, only=rooms.FRAMEY)
@@ -171,6 +193,7 @@ async def start_parts(host):
     rights = host.use("fy_admin_window")
     if rights:
         host.spawn(rights.go_on(host))
+    asyncio.get_running_loop().call_later(TIDY, lambda: host.spawn(clear_downloads(host)))
     host.STARTED = True
 
 
@@ -193,10 +216,19 @@ async def down(host):
     controller = getattr(host, "panel_controller", None)
     parts = {
         name: host.MODS.get(name)
-        for name in ("fy_browser", "fy_steam", "fy_rooms", "fy_decky_runtime")
+        for name in (
+            "fy_browser",
+            "fy_steam",
+            "fy_steam_news",
+            "fy_rooms",
+            "fy_decky_runtime",
+            "fy_headset",
+        )
     }
     media, dev = host.MODS.get("fy_media"), host.MODS.get("fy_dev")
     inside = host.MODS.get("fy_inside")
+    if inspector := host.MODS.get("fy_inspector"):
+        inspector.end(host)
     if host.updates:
         host.updates.disarm()
     if dev:
@@ -212,4 +244,6 @@ async def down(host):
         steps.append(media.close())
     if inside:
         steps.append(inside.end(host))
+    if early := host.MODS.get("fy_early"):
+        early.shutdown(host)
     await asyncio.wait_for(asyncio.gather(*steps, return_exceptions=True), 6)

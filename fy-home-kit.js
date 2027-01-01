@@ -82,7 +82,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-options{flex:1;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(64px,84px);column-gap:8px}
 .fyh-options>.fyh-row{grid-column:1/-1;height:auto}
 .fyh-options .fyh-open{height:100%}
-.fyh-half{width:auto;height:auto;gap:14px;padding:0 8px 0 23px;font-size:20px;line-height:24px;font-weight:600}
+.fyh-half{width:auto;height:auto;gap:12px;padding:0 0 0 23px;font-size:20px;line-height:24px;font-weight:600}
 .fyh-half:last-child{grid-column:2}
 .fyh-half svg{width:28px;color:#a9a9bd}
 .fyh-half>div:not(.fyh-track){min-width:0;overflow-wrap:anywhere}
@@ -118,7 +118,15 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-act{flex:none;padding:0 23px;font-size:22px;font-weight:600;background:#1d1d2b;white-space:nowrap}
 .fyh-foot>.fyh-icon~.fyh-act{padding:0 13px}
 .fyh-foot.fyh-tight{gap:8px}
+.fyh-foot>.fyh-act.fyh-slim{padding:0 10px}
 .fyh-tight>.fyh-act{padding:0 11px;font-size:19px}
+/* Still too wide: the letters stay as they are, the room between them goes. */
+.fyh-tighter>.fyh-tab,.fyh-tighter>.fyh-act{padding:0 4px}
+.fyh-tighter>.fyh-tab[aria-selected="true"]::after{left:4px;right:4px}
+.fyh-tighter>.fyh-icon{width:64px}
+.fyh-foot.fyh-tighter{gap:4px;padding:0}
+/* Three buttons with long words: a label takes a second line before one of them leaves the window. */
+.fyh-foot.fyh-tight:not(:has(.fyh-said))>.fyh-act{flex:0 1 auto;min-width:0;white-space:normal;line-height:23px}
 [data-by] .fyh-act:hover,[data-by] .fyh-act:focus{background-color:#1d1d2b}
 [data-by] .fyh-b.fyh-go{background:#4168d8}
 [data-by] .fyh-b.fyh-stop{background:#b93449}
@@ -133,13 +141,21 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-head .fyh-name{font-size:28px;line-height:36px}
 .fyh-text{margin:14px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .fyh-why{-webkit-line-clamp:7}
-.fyh-whole{-webkit-line-clamp:5}
+.fyh-whole{-webkit-line-clamp:6}
 .fyh-long{margin:0;font-size:22px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 .fyh-card{margin-top:14px;padding:12px 18px 14px;border-radius:22px;background:#1d1d2b}
 .fyh-bare{margin-top:4px;padding:0;background:none}
 .fyh-bare .fyh-line{margin-top:0;line-height:26px}
 .fyh-card b{display:block;font-size:22px;line-height:30px;font-weight:600}
 .fyh-bare b{line-height:26px}
+/* Where all of it does not fit, a size smaller. */
+.fyh-dense{padding-top:4px;font-size:18px;line-height:24px}
+.fyh-dense .fyh-tile{width:48px;height:48px;border-radius:15px;font-size:24px}
+.fyh-dense .fyh-name{font-size:22px;line-height:26px}
+.fyh-dense :is(.fyh-sub,.fyh-line,b){font-size:18px;line-height:24px}
+.fyh-dense>.fyh-text{margin-top:8px}
+/* What a person says yes to is never cut off. */
+.fyh-about:has(.fyh-bare)>.fyh-text{-webkit-line-clamp:4}
 .fyh-line{display:flex;align-items:center;gap:12px;margin-top:4px;line-height:28px}
 .fyh-line svg{width:22px}
 .fyh-line span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -256,9 +272,8 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			busy = false,
 			goBack = null,
 			pressed = null;
-		/* The ring follows whatever is used to point: the pointer, or the arrow keys once one is pressed. */
-		box.dataset.by = "pointer";
-		box.addEventListener("pointermove", () => (box.dataset.by = "pointer"));
+		/* The ring follows whatever is used to point: the pointer, or the keys and the stick. fy-move.js says which. */
+		box.dataset.by = core.move?.by() || "pointer";
 		const setBusy = on => {
 			busy = on;
 			if (on) box.setAttribute("aria-busy", "true");
@@ -280,6 +295,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 				/* A text in it gives way before the row itself is too wide. */
 				if ([e, ...e.querySelectorAll(".fyh-said")].some(x => x.scrollWidth > x.clientWidth))
 					e.classList.add("fyh-tight");
+				if (e.scrollWidth > e.clientWidth) e.classList.add("fyh-tighter");
 			});
 		const show = (nodes, back = null) => {
 			left();
@@ -297,8 +313,12 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			core.kit?.fillLines(box, ".fyh-maker");
 			if (!had || box.contains(had)) return;
 			const same = name => e => e.getAttribute(name) === had.getAttribute(name);
+			/* The line of a plugin also says how it is, so it is known by its plugin. */
+			const line = e => had.dataset.of && had.dataset.of === e.dataset.of;
 			/* Never to a red button: the key that opened a question with the same word would answer it as well. */
-			const again = controls().find(e => same("aria-label")(e) && same("role")(e) && !e.classList.contains("fyh-stop"));
+			const again = controls().find(
+				e => (line(e) || same("aria-label")(e)) && same("role")(e) && !e.classList.contains("fyh-stop"),
+			);
 			if (again) again.focus({ preventScroll: true });
 			else focusFirst();
 		};
@@ -362,7 +382,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			return e;
 		};
 		const row = (item, index, run, extra) => {
-			return add(
+			const e = add(
 				node("fyh-row" + (item.off ? " fyh-off" : "")),
 				button(
 					"fyh-open" + (item.byHand ? " fyh-hand" : ""),
@@ -374,6 +394,13 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 				),
 				extra,
 			);
+			if (item.id) e.firstChild.dataset.of = item.id;
+			/* While the plugin works, fy-work.js says so here. Whatever needs the person comes before that. */
+			if (item.id && !item.off && !item.tone) {
+				e.dataset.works = item.id;
+				core.work?.row(e);
+			}
+			return e;
 		};
 		const rows = (...kids) => add(node("fyh-rows"), ...kids);
 		const about = (item, index, sub, tone, ...kids) =>
@@ -400,6 +427,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 				after = iconButton("next", T("h.next_page"), () => go(at + 1));
 			before.hidden = at === 0;
 			after.hidden = at === count - 1;
+			core.move?.pager(before, after, by => busy || go(at + by));
 			return add(node("fyh-pages"), before, !quiet && node("", T("h.page_of", { page: at + 1, total: count })), after);
 		};
 		/* Long text turns pages, because nothing in Framey scrolls. */
@@ -542,9 +570,30 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		/* A message must be readable to its end. If it is cut off, these controls give it their room, one after the other. */
 		const makeRoom = (line, ...others) =>
 			others.filter(Boolean).forEach(e => cutOff(line) && keepFocus(() => e.remove()));
+		/* On the page of one plugin no text is cut in half. Where they do not all fit, the line about Steam's pages says fewer
+		   of them. Then these go, one after another: the lines of its checks when all is well, the box of its checks if
+		   nothing is wrong, all but the first thing below its name, all but the first sentence beside the switch for the
+		   background, the others as they are given. Its switches and buttons never go. */
+		const wholeLines = (x, status, checks, changes, runs, ...others) => {
+			const lines = checks && status === "good" && [...checks.querySelectorAll(".fyh-line")],
+				sub = box.querySelector(".fyh-head .fyh-sub"),
+				why = box.querySelector(".fyh-goes .fyh-soft");
+			if (changes) shorter(changes, x);
+			makeRoom(
+				box.querySelector(".fyh-about"),
+				lines && { remove: () => lines.forEach(e => e.remove()) },
+				status !== "bad" && checks,
+				runs,
+				changes,
+				sub && { remove: () => (sub.textContent = sub.textContent.split(" · ")[0]) },
+				why && { remove: () => (why.textContent = /^.+?[.!。](?=\s|$)|.*/.exec(why.textContent)[0]) },
+				...others,
+			);
+		};
 
 		/* Where the message is cut off beside a button that has a shorter word for itself, the button says that. */
 		const shorten = (line, button, label) => {
+			if (cutOff(line)) button.classList.add("fyh-slim");
 			if (!cutOff(line)) return;
 			button.setAttribute("aria-label", label);
 			button.lastChild.textContent = label;
@@ -565,41 +614,12 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 					if (line && (cutOff(line) || line.textContent !== error)) problem(title, error, back, again, plugin, code);
 				});
 
-		/* Arrow keys go to the nearest control that way, so a controller works as well as a pointer. */
+		/* The arrow keys are fy-move.js's. */
 		box.onkeydown = ev => {
-			if (ev.key === "Escape" && goBack) {
-				ev.preventDefault();
-				ev.stopPropagation();
-				if (__trusted(ev)) goBack();
-				return;
-			}
-			const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
-			if (!way || (ev.target.tagName === "INPUT" && way[0])) return;
+			if (core.tools.keyOf(ev) !== "Escape" || !goBack) return;
 			ev.preventDefault();
 			ev.stopPropagation();
-			box.dataset.by = "keys";
-			const from = ev.target.getBoundingClientRect(),
-				middle = r => [r.left + r.width / 2, r.top + r.height / 2],
-				[x, y] = middle(from);
-			let best = null,
-				least = Infinity;
-			controls().forEach(e => {
-				if (e === ev.target) return;
-				const r = e.getBoundingClientRect(),
-					[cx, cy] = middle(r);
-				const along = way[0] ? (cx - x) * way[0] : (cy - y) * way[1];
-				if (along < 8) return;
-				const overlap = way[0]
-					? r.top < from.bottom && r.bottom > from.top
-					: r.left < from.right && r.right > from.left;
-				if (way[0] && !overlap) return;
-				const score = along + (overlap ? 0 : Math.abs(way[0] ? cy - y : cx - x) * 2);
-				if (score < least) {
-					least = score;
-					best = e;
-				}
-			});
-			if (best) best.focus({ preventScroll: true });
+			if (__trusted(ev)) goBack();
 		};
 		return {
 			close() {
@@ -642,10 +662,55 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 			failedOn,
 			failedLine,
 			makeRoom,
+			wholeLines,
 			shorten,
 			tell,
 			onScreen,
 		};
+	};
+	/* Which of Steam's pages a plugin changes, and which it wanted and this Steam does not have; or that something of it did
+	 * not end there. The service sends these
+	 * names, and an address of Steam's for a page without a name. */
+	const PAGES = {
+		home: "hp.steam_home",
+		library: "hp.steam_library",
+		game: "hp.steam_game",
+		achievements: "hp.steam_achievements",
+		downloads: "hp.steam_downloads",
+		properties: "hp.steam_properties",
+		controls: "hp.steam_controls",
+		search: "hp.steam_search",
+		settings: "hp.steam_settings",
+		media: "hp.steam_media",
+		running: "hp.steam_running",
+		overlay: "hp.steam_overlay",
+		keyboard: "hp.steam_keyboard",
+		menu: "hp.steam_menu",
+	};
+	/* With at most so many names in each of the two lists, and how many more there are. An address may be cut to `long`. */
+	const pagesInWords = (x, most, long = 40) => {
+		const say = (key, all) => {
+			const named = (Array.isArray(all) ? all : []).map(it =>
+					Object.hasOwn(PAGES, it) ? T(PAGES[it]) : short(text(it, 40), long),
+				),
+				list = named.slice(0, most).join(", "),
+				n = named.length - most;
+			return named.length ? T(key, { list: n > 0 ? T("hp.and_more", { list, n }) : list }) : "";
+		};
+		const { changes, lacks, goes_on: goesOn } = obj(x.in_steam);
+		if (goesOn === true) return T("hp.goes_on_in_steam"); // It has the room to itself: it is what the person can act on.
+		return [say("hp.changes_in_steam", changes), say("hp.not_in_this_steam", lacks)].filter(Boolean).join(" ");
+	};
+	const MOST_PAGES = 12;
+	const short = (it, long) => (it.length > long ? it.slice(0, long - 1) + "…" : it);
+	const steamPages = x => {
+		const words = pagesInWords(x, MOST_PAGES);
+		return words && node("fyh-text fyh-soft", words);
+	};
+	/* Once it is on the screen: fewer names, until its end is seen too. What this Steam lacks stands there. */
+	const shorter = (line, x) => {
+		for (let most = MOST_PAGES; most > 1 && cutOff(line);) line.textContent = pagesInWords(x, --most);
+		for (const long of [14, 11]) if (cutOff(line)) line.textContent = pagesInWords(x, 1, long);
 	};
 	core.homeKit = Object.freeze({
 		tellLate,
@@ -664,6 +729,7 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 		node,
 		add,
 		trustedName,
+		steamPages,
 		make,
 	});
 })();

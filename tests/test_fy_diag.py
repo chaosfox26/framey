@@ -104,7 +104,7 @@ class ShapeTests(unittest.TestCase):
         snap = fy_diag.snapshot(make_host(), 0)
         self.assertEqual(snap["modules"], {"count": 2, "disabled": 1, "hidden": 1, "frozen": 1, "safe": False, "ids": ["a", "bad"]})
         self.assertEqual(snap["caps"]["workers_max"], 2)
-        self.assertEqual((snap["caps"]["workers_hard"], snap["caps"]["worker_idle_s"]), (3, 120))
+        self.assertEqual(snap["caps"]["worker_idle_s"], 120)
         self.assertEqual(snap["caps"]["event_queue_per_plugin"], 64)
         self.assertEqual(snap["caps"]["calls_queued_per_worker"], 16)
         for bad in (0, 9, "3", True, None):

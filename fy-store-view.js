@@ -15,6 +15,7 @@
 	if (!core || !core.storeData || !core.storeJob || core.storeView) return;
 	const { text, object, facts } = core.storeData;
 	const T = (key, vars) => framey.i18n.t("core", key, vars);
+	const INSTALLATION = "Installation"; /* the group on a card that both of its buttons stand in */
 	const REPORT = "Report to Framey";
 	const CUSTOM =
 		"A catalog is a list of plugins that anyone can make. Framey does not check what is on it. A plugin can do anything you can do on this headset, so only use the address of someone you trust.";
@@ -328,6 +329,14 @@
 						run: guard(() => data.filter("source", page.sources[0].id)),
 					}
 				: null;
+		/* The order of the list. Framey's own window has a button of its own for it. */
+		const sortPiece = () => ({
+			label: FILTERS,
+			choice: "Sort",
+			options: data.orders,
+			value: data.orders.some(([value]) => value === data.order) ? data.order : "name",
+			pick: value => alive() && data.sortBy(value),
+		});
 		const filterPieces = () => {
 			const choice = (name, key, options) => ({
 				label: FILTERS,
@@ -344,11 +353,7 @@
 					"source",
 					data.sources.map(source => [source.id, source.label, about(source.id)]),
 				),
-				choice("Sort", "sort", [
-					["name", data.sorts ? T("ease.best_first") : "Name"],
-					["updated", "Recently updated"],
-					["relevance", "Relevance"],
-				]),
+				!windowed && sortPiece(),
 				data.sorts && {
 					label: FILTERS,
 					choice: T("ease.show"),
@@ -403,16 +408,30 @@
 				text(item.homepage, 2000),
 			]);
 		};
+		/* Every version of it, on the page that all plugins share. Decky's own menu of versions is enough where it is. The
+		   address of somebody's own list goes from hand to hand: other plugins can write in the storage. */
+		const withVersions = (item, pieces) => {
+			if (!manage || pieces.some(piece => piece.choice)) return [];
+			const run = guard(() => {
+				const route = page.store === "decky" ? "#decky-store" : "#discover";
+				const { id, name, installed } = item;
+				core.homeVersionsOf = { x: { id, name, installed }, where: data.sourceArgs(item), route };
+				manage();
+			});
+			return [{ label: INSTALLATION, button: T("vs.versions"), run, first: true, aside: true }];
+		};
 		/* Not while it is being installed or updated. Beside another button of the page it stands under "All details". */
 		const withRemove = (item, pieces) => {
 			const { state } = object(core.storeJob.latest(page.store, item.id, item.installed === true));
-			if (!manage || item.installed !== true || (state && state.pending)) return pieces;
+			if (!manage || (state && state.pending)) return pieces;
+			if (item.installed !== true) return [...pieces, ...withVersions(item, pieces)];
 			const crowded =
 				!!detailError || pieces.some(piece => piece.button && !piece.primary && !piece.report && !piece.aside);
 			const run = guard(() => removal.ask(item.id, { ...seat.place(), direct }));
 			return [
 				...pieces,
-				{ label: "Installation", button: "Remove " + item.name, short: "Remove", run, first: true, aside: crowded },
+				...withVersions(item, pieces),
+				{ label: INSTALLATION, button: "Remove " + item.name, short: "Remove", run, first: true, aside: crowded },
 			];
 		};
 		const detailPieces = () => {
@@ -483,6 +502,7 @@
 			provenance,
 			catalogPieces,
 			filterPieces,
+			sortPiece,
 			homeward,
 			detailPieces,
 			confirmPieces,

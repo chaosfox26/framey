@@ -1,8 +1,8 @@
-"""The program that backends made for Framey 1.0 are split off from, and what 1.0 gave such a backend.
+"""The program that plugins' backends are split off from, and what Framey 1.0 gave those that were made for it.
 
 It loads what most backends need and then waits. For each backend it splits in two, so all of them share that memory and
 each one is still a process of its own. A helper in between ends at once, which makes the backend a child of Framey
-itself: fy_old_backends has asked Linux for that. So a backend does not need this program any more once it runs.
+itself: fy_backend_ready has asked Linux for that. So a backend does not need this program any more once it runs.
 """
 
 import asyncio
@@ -13,6 +13,7 @@ import inspect
 import json
 import os
 import pathlib
+import re
 import socket
 import sys
 import threading
@@ -214,9 +215,26 @@ def backend(order, pipes, tell, line):
             os._exit(3)
         time.sleep(0.002)
     os.environ.update(order["env"])
+    sign(
+        json.loads(order["env"][fy_proto.SPLIT])[0]
+        if fy_proto.SPLIT in order["env"]
+        else order["env"]
+    )
     os.chdir(order["cwd"])
     sys.path.append(HERE)  # Framey's own folder was on it.
     fy_worker.main(OldWorker, limit=lambda: None)
+
+
+def sign(env):
+    """Linux shows for a process the surroundings it began with, and here those are the ready program's. So its marks are
+    written over the room kept there. By them Framey finds what a plugin left running, also a copy of the plugin itself."""
+    with open("/proc/self/stat") as f:
+        begin, end = map(int, f.read().rpartition(")")[2].split()[47:49])
+    there = ctypes.string_at(begin, end - begin)
+    for name in ("FRAMEY_RUN", "FRAMEY_PLUGIN"):
+        room, mark = re.search(rb"\b%s=( +)\0" % name.encode(), there), env[name].encode()
+        if room and len(mark) <= len(room[1]):
+            ctypes.memmove(begin + room.start(1), mark.ljust(len(room[1]), b"\0"), len(room[1]))
 
 
 def split(order, pipes, line):

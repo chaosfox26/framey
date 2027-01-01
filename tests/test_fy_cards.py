@@ -19,12 +19,17 @@ SAME = "the same as a call that has a card, with a small difference"
 INSIDE = "Framey does it for you, or only an update or an import needs it"
 FILES = "it opens the person's own files; docs/plugins.md shows it"
 STEAM = "it acts in Steam itself; its card comes when it was seen in the headset"
+READS = "it reads what Steam does now; its card comes when it was seen in the headset"
 WITHOUT = {
     "files": FILES,
+    "download": FILES,
+    "fy.download": FILES,
+    "stream": SAME,
     "fy.picked": FILES,
     "steam.open": STEAM,
-    "steam.notify": STEAM,
-    "fy.steam_notify": STEAM,
+    "steam.downloads": READS,
+    "steam.games": READS,
+    "fy.steam_notify": SAME,
     "runtime.api": SAME,
     "runtime.plugin": SAME,
     "events.once": SAME,
@@ -32,6 +37,7 @@ WITHOUT = {
     "i18n.load": SAME,
     "pages.list": SAME,
     "compat.modules": INSIDE,
+    "fy.headset_state": SAME,
     "fy.PLUGIN": SAME,
     "fy.API": SAME,
     "fy.runtime.framey": SAME,
@@ -123,7 +129,8 @@ class CardsTests(GuestCase):
         await self.window()
         for card in await self.cards():
             asked = re.findall(r'api\.call\("(\w+)"(, )?', card["code"]["main.js"])
-            self.assertEqual(bool(asked), "backend.py" in card["code"], card["id"])
+            runs = re.search(r'api\.run\("(\w+)"', card["code"]["main.js"])
+            self.assertEqual(bool(asked or runs), "backend.py" in card["code"], card["id"])
             if not asked:
                 continue
             self.assertNotIn("error", await self.loader.core("try_start", card["id"]))
@@ -133,6 +140,23 @@ class CardsTests(GuestCase):
                     self.assertNotIn("error", reply, card["id"])
         await self.loader.core("try_stop")
         self.assertEqual(self.data(), [])
+
+    async def test_the_card_for_long_work_counts_says_how_far_it_is_and_stops(self):
+        await self.window()
+        self.assertNotIn("error", await self.loader.core("try_start", "job"))
+        ask = {"pid": ID, "do": "run", "name": "count", "args": [500]}
+        said = await self.loader.core("work", ask)
+        while not said["text"].startswith("Star "):
+            jobs = {said["job"]: said["turn"]}
+            news = await self.loader.core("work", {"pid": ID, "do": "watch", "jobs": jobs})
+            self.assertTrue(news["jobs"])
+            said = news["jobs"][0]
+        self.assertGreater(said["part"], 0)
+        await self.loader.core("work", {"pid": ID, "do": "end", "job": said["job"]})
+        job = self.fy.host.works.jobs[said["job"]]
+        self.assertTrue(await H.settle(lambda: job.over))
+        self.assertEqual(job.state, "stopped")
+        await self.loader.core("try_stop")
 
 
 if __name__ == "__main__":

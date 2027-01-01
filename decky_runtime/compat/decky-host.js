@@ -38,6 +38,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		page = null,
 		frame = null,
 		streamRoot = "",
+		doorRoot = "",
 		buttons = null,
 		view,
 		root,
@@ -145,12 +146,19 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		options.onMissing?.(publicCapability(name));
 		publish();
 	};
+	/* Something that was missing has come. */
+	const found = name => {
+		unavailable.delete(name);
+		options.onMissing?.(name, true);
+		publish();
+	};
 	const unsupported = name => {
 		missing(name);
 		if (options.moduleGraph === true) throw graphFailure({ code: "module_capability_unsupported" });
 		throw new Error("Framey compatibility: unsupported " + name);
 	};
 	let closing = false;
+	let sleep = null; // SteamClient as this window has it: only the calls that tell of sleep and waking.
 	const active = () => {
 		if (disposed && !closing) throw new Error("Framey Decky host disposed");
 	};
@@ -247,7 +255,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	};
 	const openContextMenu = (element, anchor, creationOptions) => {
 		active();
-		const focus = anchor?.ownerDocument === page ? anchor : page?.activeElement;
+		const focus = anchor?.ownerDocument === livePage() ? anchor : livePage()?.activeElement;
 		const owner = focus?.closest?.("dialog") || null;
 		const epoch = menuUnsupportedEpoch;
 		try {
@@ -262,7 +270,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	};
 	const isDisposed = () => disposed,
 		liveRealm = () => realm,
-		livePage = () => page,
+		livePage = () => routes.where() ?? page, // The panel, or a page of the plugin's own in Steam.
 		liveView = () => view;
 	const bridge = createFrameyDeckyBridge({
 		api,
@@ -274,10 +282,14 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		unsupported,
 		errorMessage,
 		onBackend: options.onBackend,
+		ownFile: (url, init) =>
+			streams?.mine(url) || url.startsWith("data:") ? browserFetch?.(url, init) : door?.fetch(url, init, browserFetch),
 	});
 	const { call, request, addEventListener, removeEventListener, fetchNoCors } = bridge;
 	const files = createFrameyDeckyFiles({ api });
-	let streams = null; // Only for a plugin that has large files or asks for some.
+	let streams = null, // Only for a plugin that has large files or asks for some.
+		door = null, // Only for a plugin that asks programs on this headset.
+		browserFetch = options.world?.window.fetch?.bind(options.world.window); // Before a plugin has its own.
 	const toaster = createFrameyDeckyToasts({
 		api,
 		name: options.name,
@@ -289,6 +301,14 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		own,
 		safely,
 		recordError,
+		inSteam: !!options.world,
+		paint: drawing =>
+			createFrameyDeckyIcon({
+				icon: drawing,
+				view,
+				page: realm.document,
+				document: (options.world?.window ?? window).document,
+			}),
 	});
 	const surface = {
 		name: options.name,
@@ -308,9 +328,40 @@ const createFrameyDeckyHost = function (api, options = {}) {
 	routes = createFrameyDeckyRoutes({
 		...surface,
 		enabled: nativeRoutesEnabled,
+		page: () => page,
+		inSight: () => api.visible !== false,
+		tell: words => api.notify?.(words),
+		steams: options.pages?.own,
+		openFrame,
 		finishDialogsOwnedBy: modal => dialogs.finishOwnedBy(modal),
 	});
 	dialogs = createFrameyDeckyDialogs({ ...surface, routes });
+	const oldCalls = createFrameyDeckyOldCalls({ missing, warn: words => console.warn(options.name + ": " + words) });
+	/* What Framey itself has to say about this plugin, such as where its older files are. It says so until a page has
+	 * shown it, and so hears of that. */
+	if (options.onNews) {
+		const off = api.events.on("decky.framey.news", text => {
+			if (disposed) return;
+			options.onNews(String(text), () => {
+				if (!disposed) Promise.resolve(api.call("framey_news", { heard: true })).catch(() => {}); // Then once more.
+			});
+		});
+		if (typeof off === "function") own(off);
+	}
+	/* A Framey from before cannot be asked for places. Then only the plugin's own pages are there. */
+	const places =
+		typeof api._toPlace === "function"
+			? createFrameyDeckyPlaces({
+					...surface,
+					api,
+					inSteam: !!options.world,
+					routes: nativeRoutesEnabled ? routes : null,
+					web: url =>
+						navigationAdapter
+							? navigationAdapter.navigateToExternalWeb(url)
+							: unsupported("Navigation.NavigateToExternalWeb"),
+				})
+			: null;
 	/* Inside Steam, every promise that a plugin gets is one of its own window. A failed call that a plugin does not look at
 	 * is then its own mistake. With one of ours, it would be Steam's, and go out to Valve as an error of Steam's. */
 	const theirs = fn =>
@@ -334,7 +385,17 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		recordError,
 		unsupported,
 		fetchNoCors: theirFetch,
+		door: () => door,
 	});
+	/* For a page of the plugin's own in Steam: the same page as its panel has, beside it. */
+	function openFrame(container) {
+		const more = createFrameyDeckyFrame({ title: options.name, onLayout() {} }),
+			opened = more.open(container, "", streamRoot);
+		options.assets?.install(opened);
+		buttons.open(opened.document);
+		places?.hearPresses(opened); // Or a press on this page would not count for going to a place of Steam's.
+		return { document: opened.document, watchLayout: more.watchLayout, remove: more.remove };
+	}
 	function openPage(container, graphRoot = "") {
 		frame = createFrameyDeckyFrame({
 			title: options.name + " compatibility panel",
@@ -346,8 +407,11 @@ const createFrameyDeckyHost = function (api, options = {}) {
 				publish();
 			},
 		});
-		const opened = frame.open(container, graphRoot, streamRoot);
+		const opened = frame.open(container, graphRoot, streamRoot, doorRoot);
 		page = opened.document;
+		browserFetch = opened.fetch?.bind(opened);
+		routes.hears(page);
+		places?.hearPresses(opened);
 		return opened;
 	}
 	/* Whether the person can see the plugin's page: Framey's window may be closed around it. */
@@ -402,7 +466,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		addEventListener,
 		removeEventListener,
 		...inWindows,
-		callServerMethod: () => unsupported("legacy.callServerMethod"),
+		callServerMethod: oldCalls.callServerMethod,
 		openFilePicker: files.legacyFilePicker,
 		openFilePickerV2: files.openFilePicker,
 	});
@@ -416,6 +480,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 					}
 				: {}),
 			...(nativeRoutesEnabled ? routes.navigation : {}),
+			...places?.navigation,
 			...(navigationAdapter ? { NavigateToExternalWeb: url => navigationAdapter.navigateToExternalWeb(url) } : {}),
 		};
 		const needs = { React: view.React, missing, realm, page: livePage, shown },
@@ -430,7 +495,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		});
 		parts = {
 			...createFrameyDeckyNames({ ...needs, shelf: options.shelf }),
-			...createFrameyDeckyTabs(needs),
+			...createFrameyDeckyTabs({ ...needs, buttons }),
 			...createFrameyDeckyFields(needs),
 			...createFrameyDeckyReorder(needs),
 			...createFrameyDeckyLooks({ ...needs, ConfirmModal: boxes.ConfirmModal }),
@@ -462,9 +527,10 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		return plugin.onDismount?.();
 	}
 	/* Everything that is drawn in the open page, but not what `keeping` is to stay. The plugin goes on. */
-	function closePanel(keeping = false) {
+	/* `only`: what the plugin has open in Steam's window stays. */
+	function closePanel(keeping = false, only = undefined) {
 		menuOwner = null;
-		dialogs.closeAll();
+		dialogs.closeAll(only);
 		safely(routes.close);
 		safely(() => titleRoot?.unmount());
 		titleRoot = null;
@@ -483,6 +549,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		for (const reject of graphWaits) reject(graphDisposedError());
 		graphWaits.clear();
 		if (typeof modulesAdapter?.dispose === "function") safely(() => modulesAdapter.dispose());
+		if (sleep) safely(() => sleep.end());
 		closing = true; // What the plugin still saves right now, here or while React cleans up, is sent.
 		safely(sayGoodbye);
 		if (typeof menuAdapter?.dispose === "function") safely(() => menuAdapter.dispose());
@@ -515,6 +582,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		world.instrument(realm);
 		if (options.createNavigation) {
 			navigationAdapter = options.createNavigation(api, {
+				openSteamLink: places?.openLink,
 				onUnsupported: capability => {
 					if (!disposed) missing(capability);
 				},
@@ -555,8 +623,10 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		if (options.createMenus) {
 			menuAdapter = options.createMenus({
 				page: livePage,
+				outside: routes.outside,
 				React: view.React,
 				ReactDOM: view.ReactDOM,
+				buttons: () => buttons, // They come later, because they need the menus.
 				onUnsupported: capability => {
 					menuUnsupportedEpoch++;
 					if (!disposed) missing(capability);
@@ -610,7 +680,13 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		realm.SP_JSX = view.JSX;
 		realm.DFL = controls();
 		view.known?.(realm.DFL); // Inside Steam: these are Framey's own.
-		realm.SteamClient = options.steamClient || absent("SteamClient");
+		/* Inside Steam its program is mostly there, but not yet when Steam starts. Only Framey's window has the stand-in. */
+		if (!options.steamClient && !options.world)
+			sleep = createFrameyDeckySleep({ headset: api.headset, steam: api.steam, absent });
+		const client = options.steamClient || sleep?.client || absent("SteamClient");
+		realm.SteamClient = places ? places.steamClient(client) : client;
+		/* Decky's loader, of which some plugins read these. There is no queue here, and a plugin sees no other. */
+		realm.DeckyPluginLoader = { plugins: [{ name: options.name }], pluginReloadQueue: [], routerHook, toaster };
 		realm.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
 			connect(version, name) {
 				active();
@@ -669,6 +745,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 					throw Object.assign(new Error("Invalid owned module graph lease"), { code: "module_graph_invalid" });
 				graphRoot = checked.root;
 			}
+			if (!options.world && options.assets?.source) source = options.assets.source(source);
 			if (options.streams === true) {
 				streams = createFrameyDeckyStreams({
 					ask: bridge.askStreams,
@@ -678,6 +755,16 @@ const createFrameyDeckyHost = function (api, options = {}) {
 				streamRoot = await streams.open();
 				active();
 				if (!options.world) source = streams.source(source);
+			}
+			if (options.door === true) {
+				door = createFrameyDeckyDoor({
+					ask: bridge.askDoor,
+					clock: options.world?.window ?? container.ownerDocument.defaultView,
+					say: state => !disposed && options.onBackend?.(state),
+					own,
+				});
+				doorRoot = await door.open();
+				active();
 			}
 			realm = options.world?.window ?? openPage(container, graphRoot);
 			furnish((container?.ownerDocument ?? realm.parent.document).documentElement.lang);
@@ -766,7 +853,7 @@ const createFrameyDeckyHost = function (api, options = {}) {
 		if (!options.world || !page) return;
 		menuAdapter?.closeAll();
 		const keeping = !!options.keep && !!root && plugin?.alwaysRender === true;
-		closePanel(keeping);
+		closePanel(keeping, page);
 		if (keeping && !options.keep.rest(page)) renewed = true;
 		closePage();
 		panel = "closed";
@@ -813,7 +900,10 @@ const createFrameyDeckyHost = function (api, options = {}) {
 				})
 			: "";
 	unregister = api.cleanup(dispose);
-	const renew = () => (renewed = true);
-	return Object.freeze({ load, status, icon, show, hide, renew, goodbye: sayGoodbye, forget, dispose });
+	const renew = () => {
+		renewed = true;
+		routes.broke();
+	};
+	return Object.freeze({ load, status, icon, show, hide, renew, found, goodbye: sayGoodbye, forget, dispose });
 };
 if (typeof module === "object" && module && module.exports) module.exports = { createFrameyDeckyHost };

@@ -21,6 +21,7 @@
 # Its programs and lists are left in for the part for administrator rights, which runs Decky's
 # helpers with its own copy: see files() in modules/administrator/place.py.
 /decky_runtime/**/*.js export-ignore
+/decky_runtime/**/*.sh export-ignore
 /decky_runtime/frontend export-ignore
 /decky_runtime/steam export-ignore
 /decky_runtime/runtime-version.json export-ignore
@@ -28,3 +29,20 @@
 # Of the tools, only the ones for plugin makers are included.
 /tools/* export-ignore
 /tools/framey_*.py -export-ignore
+
+# The cards of "Make your own" are in one file: python3 -B tools/pack_cards.py makes it from the others.
+/starters/* export-ignore
+/starters/cards.jsonl -export-ignore
+
+# Nobody reads these on a headset, and no program asks for them. The guide sends plugin makers to
+# the project itself. Of the examples, those on the Store's list must stay in: the Store installs
+# them from GitHub's copy of a commit, which leaves out the same files.
+/catalog/README.md export-ignore
+/catalog/versions export-ignore
+/examples/decky-style export-ignore
+/examples/home-lamp export-ignore
+/examples/inside-steam export-ignore
+/modules/fan/.gitattributes export-ignore
+/modules/fan/.gitignore export-ignore
+/modules/fan/docs export-ignore
+/modules/fan/tools export-ignore

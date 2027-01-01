@@ -2,7 +2,9 @@
 /* How the Framey window behaves: it answers every press at once, keeps its place, and says things plainly. */
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { settle, plugin, prefs, open, kept, installRain } = require("./home-fixture");
+const fs = require("node:fs");
+const path = require("node:path");
+const { PAGES, settle, plugin, prefs, open, kept, installRain } = require("./home-fixture");
 
 test("a switch answers the moment it is pressed, but shows only what is really on", async t => {
 	const env = await open(t, { disable: null });
@@ -273,7 +275,7 @@ test("a working plugin is only said to be running, and a stopped one says so onc
 	const stopped = await open(t, { list: [plugin("timer", "Pocket Timer", { fail: { msg: "TypeError: made-up fault" } })] });
 	await stopped.press(/^Pocket Timer/);
 	assert.equal(stopped.said().match(/stopped working|not working/gi).length, 1);
-	assert.match(stopped.said(), /Try again, or send a report\./);
+	assert.match(stopped.said(), /Put it back clean/);
 	assert.doesNotMatch(stopped.said(), /TypeError/);
 	assert.deepEqual(mains(stopped), ["Try again", "Report", "Show the log"]);
 });
@@ -454,6 +456,21 @@ test("the pages work without fy-fit.js, and make no promise about a plugin", asy
 	await env.press(/^Rain Window/);
 	assert.doesNotMatch(env.said(), /Should work|Working|Running/);
 	assert.ok(env.find("Install"));
+});
+
+test("the service loads every page file that these tests use", () => {
+	const loaded = fs.readFileSync(path.join(__dirname, "../../fy_frontend.py"), "utf8");
+	for (const file of PAGES) assert.ok(loaded.includes('"' + file + '"'), file);
+});
+
+test("the pages of a plugin work without fy-home-back.js", async t => {
+	const list = [plugin("clock", "Night Clock", { kept: { version: "0.9.0", older: true }, fail: { msg: "made-up fault" } })];
+	const env = await open(t, { list }, { without: ["fy-home-back.js"] });
+	await env.press(/^Night Clock/);
+	assert.match(env.said(), /Try again, or send a report/);
+	await env.press("More for Night Clock");
+	assert.ok(env.find(/^Update/));
+	assert.ok(env.find("Remove"));
 });
 
 test("a remembered plugin does not trap the window when the Plugins page is broken", async t => {
@@ -647,12 +664,12 @@ test("a long failure gets a screen of its own, with a way back and a way to repo
 	assert.ok(env.find("Report"));
 	await env.press("Back");
 	assert.ok(env.find(/^Night Clock/));
-	env.replies.list = [plugin("clock", "Night Clock", { held: true, fail: { msg: "made-up fault" } })];
-	Object.assign(env.replies, { reload_one: { error: LONG_FAULT }, rollback: { error: LONG_FAULT } });
+	env.replies.list = [plugin("clock", "Night Clock", { kept: { version: "0.9.0", older: true }, fail: { msg: "made-up fault" } })];
+	Object.assign(env.replies, { reload_one: { error: LONG_FAULT }, versions_back: { error: LONG_FAULT } });
 	for (const steps of [
 		["Try again"],
 		["More for Night Clock", /^Restart/],
-		["More for Night Clock", /^Go back a version/, "Go back"],
+		["Go back"],
 	]) {
 		await env.press("Store");
 		await env.press("Plugins");

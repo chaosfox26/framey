@@ -18,7 +18,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-METHODS_OK = frozenset(("GET", "POST", "PUT", "DELETE", "HEAD"))
+METHODS_OK = frozenset(("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"))
 HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,40}")
 HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")
 DEST = re.compile(r"(runtime|data):([A-Za-z0-9._-]{1,64})")
@@ -59,16 +59,20 @@ URL_MAX = 2048
 BODY_MAX = 262144
 INLINE_MAX = 524288
 DEST_MAX = 20 * 1024 * 1024
+# A mark on files by fy_download, which looks at the free space instead.
+OWN_ROOM = "user.framey.download"
 QUOTA = 64 * 1024 * 1024
 QUOTA_FILES = 20000
-DNS_MAX = 5.0
+DNS_MAX = 12.0  # A lost question is asked again by the system after 5 seconds.
 FIRST_TRY = 2.0
+SECOND_TRY = 10.0
 RETRY_AFTER_MAX = 7 * 86400
 ADDRESSES_MAX = 64
 TEXT_JSON_MAX = 700000
 HOPS_MAX = 5
 STREAM_SILENT = 30.0
 STREAM_KEEP = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified")
+PIECES = ("open", "give", "head", "next", "stop")
 PER_PLUGIN = 2
 TOTAL = 4
 
@@ -150,6 +154,14 @@ class _Transfer:
 def _check(socks):
     if isinstance(socks, _Transfer):
         socks.check()
+
+
+def at_home(sock):
+    """Is the other end this headset, or beside it? Many homes have public IPv6 addresses, with the same first half."""
+    own, there = (
+        ipaddress.ip_address(x()[0].split("%")[0]) for x in (sock.getsockname, sock.getpeername)
+    )
+    return own == there or own.version == there.version == 6 and int(own) >> 64 == int(there) >> 64
 
 
 def is_public(ip):
@@ -364,12 +376,13 @@ def _taking_turns(ips):
 
 
 def _connect(scheme, host, port, ips, deadline, opener, socks):
-    silent = False
-    for waiting, ip in zip(range(len(ips) - 1, -1, -1), _taking_turns(ips)):
+    order = _taking_turns(ips)
+    silent, last = False, len(order) - 1
+    for n, ip in enumerate(order):  # It grows: who was silent has a second turn.
         _check(socks)
         # An address that never answers must leave time for the next. The last one gets all of it.
-        share = _left(deadline) / (waiting + 1)
-        share = min(FIRST_TRY, share) if waiting else share
+        share = _left(deadline) / max(last - n + 1, 1)
+        share = share if n == last else min(FIRST_TRY if n < last else SECOND_TRY, share)
         try:
             s = (
                 opener(scheme, host, ip, port, share)
@@ -381,14 +394,16 @@ def _connect(scheme, host, port, ips, deadline, opener, socks):
             _left(deadline)
         except (socket.timeout, TimeoutError):
             silent = True
+            if n <= last:
+                order.append(ip)
             continue
         except ssl.SSLError:
             raise NetError("network", "The secure connection failed")
         except OSError:
             continue
         try:
-            ok = is_public(s.getpeername()[0])
-        except OSError:
+            ok = is_public(s.getpeername()[0]) and not at_home(s)
+        except (OSError, ValueError):
             ok = False
         if not ok:
             s.close()
@@ -437,6 +452,13 @@ async def sync_disk():
         await asyncio.get_running_loop().run_in_executor(_executor(), os.sync)
 
 
+def _own_room(path):
+    try:
+        return OWN_ROOM in os.listxattr(path, follow_symlinks=False)
+    except (AttributeError, OSError):
+        return False  # A disk without such marks: the file counts, as it always did.
+
+
 def _used(base, skip, deadline=None, socks=None):
     total = 0
     n = 1
@@ -463,7 +485,8 @@ def _used(base, skip, deadline=None, socks=None):
                     if entry.is_dir(follow_symlinks=False):
                         pending.append(entry.path)
                     else:
-                        total += entry.stat(follow_symlinks=False).st_size
+                        size = entry.stat(follow_symlinks=False).st_size
+                        total += 0 if size > DEST_MAX or _own_room(entry.path) else size
                 except FileNotFoundError:
                     pass
     return total
@@ -630,7 +653,8 @@ def _run(
                     if method != "HEAD":
                         method = "GET"
                     body = None
-                    headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+                    gone = ("content-type", "content-length")  # They were about the body.
+                    headers = {k: v for k, v in headers.items() if k.lower() not in gone}
                 elif body is not None and nt[:3] != first:
                     raise NetError("redirect_blocked", "The redirect was not allowed")
                 url = nxt
@@ -691,7 +715,14 @@ def _dest(dirs, dest):
     return final
 
 
-def _headers(headers):
+def _method(method):
+    method = method.upper() if isinstance(method, str) else ""
+    if method not in METHODS_OK:
+        raise NetError("bad_request", "That request method is not allowed")
+    return method
+
+
+def _headers(headers, longest=1024):
     if headers is None:
         return {}
     if not isinstance(headers, dict) or len(headers) > 16:
@@ -702,7 +733,7 @@ def _headers(headers):
             not isinstance(k, str)
             or not HEADER_NAME.fullmatch(k)
             or not isinstance(v, str)
-            or len(v) > 1024
+            or len(v) > longest
             or not v.isascii()
             or BAD_VALUE.search(v)
         ):
@@ -745,9 +776,7 @@ async def fetch_plugin(
 ):
     if not isinstance(pid, str) or not PID.fullmatch(pid):
         raise NetError("bad_request", "Unknown module")
-    method = method.upper() if isinstance(method, str) else ""
-    if method not in METHODS_OK:
-        raise NetError("bad_request", "That request method is not allowed")
+    method = _method(method)
     if way is None:
         _target(url, allow_http)
     headers = _headers(headers)
@@ -819,6 +848,14 @@ async def fetch_bytes(pid, url, *, headers=None, timeout=30, max_bytes=5_000_000
     )
 
 
+def seconds(timeout):
+    try:
+        timeout = float(timeout)
+    except (TypeError, ValueError, OverflowError):
+        timeout = math.nan
+    return min(max(timeout, 1.0), 60.0) if math.isfinite(timeout) else 15.0
+
+
 async def _perform(
     pid,
     url,
@@ -836,11 +873,7 @@ async def _perform(
     way=None,
     stay=False,
 ):
-    try:
-        timeout = float(timeout)
-    except (TypeError, ValueError, OverflowError):
-        timeout = math.nan
-    timeout = min(max(timeout, 1.0), 60.0) if math.isfinite(timeout) else 15.0
+    timeout = seconds(timeout)
     _acquire(pid)
     socks = _Transfer()
     deadline = time.monotonic() + timeout
@@ -913,16 +946,32 @@ def _sent(a):
         raise NetError("bad_request", "The request body is not valid")
 
 
+def way(host, pid, url):
+    """The way to a device at home that this plugin may use, or to Framey's list of Steam's windows. None: the internet."""
+    if not isinstance(url, str) or url[:7].lower() != "home://":
+        listed = ":8080/json" in str(url) and host.use("inside_steam.window_list")
+        return listed.way(host, url) if listed else None
+    home = host.use("fy_home_fetch")
+    if home is None:
+        raise NetError("home_missing", "The part of Framey for devices at home is missing")
+    return home.way(host, pid, url)
+
+
+async def _larger(host, pid, a):
+    """What is too large for one answer: in pieces to the page (fy_pieces), or as a file (fy_download)."""
+    part = host.use("fy_pieces") if a["do"] in PIECES else host.use("fy_download")
+    if part is None:
+        raise NetError("unavailable", "The part of Framey for large downloads is missing")
+    return await part.of(host).asked(pid, a)
+
+
 async def hostcall(host, pid, arg):
     import fy_files
 
     a = arg if isinstance(arg, dict) else {}
-    url, way = a.get("url"), None
-    if isinstance(url, str) and url[:7].lower() == "home://":
-        home = host.use("fy_home_fetch")
-        if home is None:
-            raise NetError("home_missing", "The part of Framey for devices at home is missing")
-        way = home.way(host, pid, url)
+    if "do" in a:
+        return await _larger(host, pid, a)
+    url = a.get("url")
     return await fetch_plugin(
         pid,
         url,
@@ -934,7 +983,7 @@ async def hostcall(host, pid, arg):
         dest=a.get("dest"),
         dirs=fy_files.plugin_dirs(host, pid),
         allow_http=_dev(host),
-        way=way,
+        way=way(host, pid, url),
     )
 
 

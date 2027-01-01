@@ -84,6 +84,7 @@ class RoomsCase(unittest.IsolatedAsyncioTestCase):
             [],
             [],
         )  # When Steam's page broke, as fy_way_out would know it
+        self.held = {}  # Whom fy_way_out holds back, because they are new, and its words for that
         self.rooms = self.framey()
 
     def breaks(self, host, since):
@@ -97,7 +98,8 @@ class RoomsCase(unittest.IsolatedAsyncioTestCase):
                     "fy_way_out": types.SimpleNamespace(
                         breaks=self.breaks,
                         starting=lambda host, pids: self.told.append(pids),
-                        ended=lambda host, why: self.told.append(why),
+                        ended=lambda host, why, pid=None, among=None: self.told.append(why),
+                        why_off=lambda host, pid: self.held.get(pid, ""),
                     )
                 },
             ),
@@ -128,11 +130,13 @@ class RoomsCase(unittest.IsolatedAsyncioTestCase):
     async def ask(self, code, limit=10):
         return await self.steam.asked(code, limit)
 
-    async def until(self, true, seconds=12):
-        end = time.monotonic() + seconds
-        while not true():
-            self.assertLess(time.monotonic(), end, "it did not happen: %s" % self.rooms.state())
+    async def until(self, true, seconds=60):
+        # Counted in steps: a clock also runs while a hot computer lets this program rest.
+        for _ in range(seconds * 20):
+            if true():
+                return
             await asyncio.sleep(0.05)
+        self.fail("it did not happen: %s" % self.rooms.state())
 
     async def gone(self, pid):
         await self.until(lambda: pid not in self.rooms.state()["open"])

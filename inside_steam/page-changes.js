@@ -1,241 +1,246 @@
 /* Lets plugins change Steam's pages: one change in Steam for each page, and all plugins behind it, each for itself.
- * Today only the page of a game.
  *
- * Steam keeps a list of its pages (layout.js finds it). The game's entry in it is exchanged for one of ours. When Steam
- * makes the list anew, ours goes in again. A page that is open already keeps its entry until it is opened next, because
- * exchanging it at once would begin the page from nothing.
+ * Steam keeps its pages in two lists, the second for what it shows over a game (layout.js finds them). A page's entry
+ * there is exchanged for one of ours (page-entry.js). Which pages there are is Steam's word alone, so a new one needs
+ * nothing here. When Steam makes its lists anew, ours goes in again. A page that is open already is not
+ * drawn anew for that. Ours comes to it with the next turn inside it, and it may begin from nothing then.
  *
- * add(plugin, path, fn)    -> is this a page that can be changed? fn gets the entry's properties, as in Decky
+ * add(plugin, path, fn)    -> is this an address at all? fn gets the entry's properties, as in Decky. An address that
+ *                             Steam does not have is noted as missing for the plugin, until Steam has it
  * remove(plugin, path, fn) -> takes that one back
+ * of(plugin)   -> { changes, lacks }: the addresses of the pages that it changes now, and of those that Steam does not have
+ * shows(plugin) -> does it change the page at Steam's address now, or is that page its own? Also while Steam shows an
+ *                 error there, and has no lists
+ * news()       is called when of() may have another answer
+ * own          -> the pages that a plugin adds to Steam's (own-pages.js): offer, show, take, back, pressed
  * off(plugin)  -> all of them. Runs none of its code. Returns a function that has the open page drawn again
- * dispose()    -> Steam's own list again */
-const createFrameyPageChanges = function ({ window, React, layout, patches, failed, noted }) {
-	const PAGE = "/library/app/:appid",
-		ROUTER = "router",
-		SOON = 2000; // Ms after which an opened page must have been drawn through ours.
-	let entries = [],
-		count = 0,
-		list = null, // Steam's list of pages, the place of ours in it, and what stood there
-		at = -1,
-		steams = null,
-		ours = null,
-		now = null, // what the plugins have made of it, see build()
+ * dispose()    -> Steam's own lists again */
+const createFrameyPageChanges = function ({ window, React, layout, patches, failed, noted, news = () => {} }) {
+	const ROUTER = "router",
+		GAME = "/library/app/:appid",
+		TRIES = 3, // Times that Framey looks for Steam's lists again when a page is opened, without having seen them.
+		SOON = 2000, // Ms after which an opened page must have been drawn through ours.
+		AT_ONCE = 200; // Ms after which Steam has drawn, if only a part of it.
+	const newPage = createFrameyPageEntry({ React, patches, failed });
+	const own = createFrameyOwnPages({ window, React, layout, model: GAME, ready, left: () => left() });
+	const pages = new Map(); // address -> { page, list: Steam's list, at: the place in it, steams, ours }
+	let count = 0,
+		lists = [], // Steam's lists as they are now
+		maker = null, // the part of Steam that makes them, as React has it
 		unhook = null,
 		stopTurns = null,
 		timer = 0,
 		misses = 0,
+		known = false, // Has Framey ever seen Steam's lists?
 		closed = false;
-	const shown = new Set();
-	/* React may throw away the drawing whose list we saw last, after a mistake, and go on with an older one. So every list
+	/* React may throw away the drawing whose lists we saw last, after a mistake, and go on with an older one. So every list
 	 * that has had an entry of ours is remembered, weakly, and gets Steam's own back. */
-	const instead = new WeakMap(); // an entry of ours -> Steam's own, whose place it took
-	let lists = [];
-	function giveBack() {
-		for (const ref of lists) {
-			const old = ref.deref(),
-				place = old ? old.findIndex(it => instead.has(it)) : -1;
-			if (place >= 0) old[place] = instead.get(old[place]);
-		}
-		lists = [];
+	const instead = new WeakMap(); // an entry of ours -> { steams: Steam's own, whose place it took, it: the page }
+	let seen = [];
+	function giveBack(it) {
+		for (const ref of seen)
+			ref.deref()?.forEach((entry, n, list) => {
+				const was = instead.get(entry);
+				if (was?.it === it) list[n] = was.steams;
+			});
+		it.ours = null;
 	}
 
-	/* ---------- the entry ---------- */
+	/* ---------- the entries ---------- */
 
-	/* Draws the page's inside. A part of its own, so that it can be drawn again without the rest, and so that a mistake
-	 * in there stays in there. While a plugin is left out, its changes are not made at all. */
-	const plugins = () => entries.map(it => it.plugin);
-	const made = without => (without.size && now ? build(without) : now);
-	const Inside = ({ args, steam, without, strict }) => {
-		const draw = made(without)?.draw;
-		return patches.keep(draw ? draw(args, strict) : steam(...args), strict);
-	};
-	/* The same for a plugin that has put something else in the place of Steam's part. */
-	const Whole = ({ own, without, strict }) => {
-		const it = made(without);
-		return patches.keep(it ? (it.draw ? it.entry.props.children : it.whole) : own, strict);
-	};
-	const careful = more => React.createElement(patches.Careful, { plugins, shown, ...more });
-
-	/* Steam's part for this page, whose renderFunc draws what is inside. `drew` is what that one drew last. */
-	function own(entry) {
-		const inside = entry.props.children;
-		if (!React.isValidElement(inside) || typeof inside.props.renderFunc !== "function") return { inside };
-		const draw = patches.seen(inside.props.renderFunc),
-			it = { drew: null, broke: null };
-		it.steam = (...args) => {
-			try {
-				return (it.drew = { out: draw(...args) }).out;
-			} catch (error) {
-				it.broke = { error };
-				throw error;
-			}
-		};
-		it.inside = React.cloneElement(inside, { renderFunc: it.steam });
-		return it;
-	}
-	/* -> { entry, draw, whole }: the entry for Steam's list, and either draw(args, strict) for the page's inside, or what a plugin has
-	 * put in place of it all. Of a plugin's answer only the `children` count; the rest of the entry stays Steam's. A
-	 * plugin that fails may have left its copy half changed. So then all of it is made once more, without that one. */
-	function build(without = new Set()) {
-		const entry = steams,
-			failing = new Set();
-		again: for (;;) {
-			const it = own(entry);
-			/* Copies, because plugins write into them. */
-			let props = { ...entry.props };
-			if (React.isValidElement(it.inside)) props.children = React.cloneElement(it.inside);
-			for (const one of entries) {
-				const { plugin, key, fn } = one;
-				if (failing.has(one) || without.has(plugin)) continue;
-				try {
-					const said = patches.run(plugin, key, () => fn(props));
-					if (said && typeof said === "object") props = said;
-					if (props.path !== PAGE || props.children == null) throw new TypeError("This is no page any more");
-				} catch (error) {
-					failing.add(one);
-					failed(plugin, error);
-					continue again;
-				}
-			}
-			const whole = props.children,
-				{ steam } = it;
-			const known = steam && React.isValidElement(whole) && typeof whole.props.renderFunc === "function";
-			const draw = (args, strict) => {
-				it.drew = it.broke = null;
-				try {
-					const out = whole.props.renderFunc(...args);
-					if (out === undefined && !(it.drew && it.drew.out === undefined)) throw new TypeError("Nothing was drawn");
-					return out;
-				} catch (error) {
-					if (!strict || it.broke?.error === error) throw error; // Steam's own goes on to Steam.
-					if (!it.drew) steam(...args); // It may use React's hooks, and these have to be used at every drawing.
-					return patches.instead(error);
-				}
-			};
-			const children = known
-				? React.cloneElement(whole, {
-						renderFunc: (...args) => careful({ inside: Inside, steam, args, base: without }),
-					})
-				: careful({ inside: Whole, own: entry.props.children });
-			return { entry: { ...entry, props: { ...entry.props, children } }, draw: known ? draw : null, whole };
-		}
-	}
-	function put() {
-		if (!list) return;
+	const nameOf = path => (path === GAME ? "Steam's page of a game" : "Steam's page " + path);
+	const isAt = (entry, path) => [entry?.props?.path].flat().includes(path);
+	function put(it) {
+		if (!it.list) return;
 		/* Something else may stand there by now. Then that stays, and only what we draw with is made anew. */
-		const standing = !ours || list[at] === ours;
-		if (entries.length) {
-			const next = build();
-			if (!list || !entries.length) return; // The last one failed too often and is gone, and so is all of this.
-			now = next;
-			ours = next.entry;
-			instead.set(ours, steams);
-			if (standing) list[at] = ours;
-		} else {
-			giveBack();
-			ours = now = null;
+		const standing = !it.ours || it.list[it.at] === it.ours;
+		const ours = it.page.build();
+		if (ours && it.list) {
+			it.ours = ours;
+			instead.set(ours, { steams: it.steams, it });
+			if (standing) it.list[it.at] = ours;
+		} else if (!it.page.entries.length) {
+			it.page.rest();
+			if (!it.page.shown.size || it.page.stays) giveBack(it);
 		}
+	}
+	function place(path, it) {
+		const list = lists.find(all => all.some(entry => isAt(entry, path))),
+			at = list?.findIndex(entry => isAt(entry, path)),
+			steams = list && (instead.get(list[at])?.steams ?? list[at]),
+			there = !!list && it.page.take(steams);
+		for (const { plugin } of it.page.entries) noted(plugin, "missing", nameOf(path), there);
+		if (!there) return void (it.list = it.ours = null);
+		if (list === it.list && list[at] === it.ours) return;
+		if (!seen.some(ref => ref.deref() === list)) seen.push(new WeakRef(list));
+		Object.assign(it, { list, at, steams, ours: null });
+		put(it);
 	}
 	function use(next) {
-		const place = next.findIndex(it => it?.props?.path === PAGE);
-		if (place < 0 || (next === list && next[place] === ours)) return;
-		lists = lists.filter(ref => ref.deref());
-		if (!lists.some(ref => ref.deref() === next)) lists.push(new WeakRef(next));
-		[list, at, steams, ours] = [next, place, instead.get(next[place]) ?? next[place], null];
-		put();
+		lists = next;
+		seen = seen.filter(ref => ref.deref());
+		for (const [path, it] of [...pages]) place(path, it);
+		own.into(next);
+		news();
 	}
 
-	/* ---------- Steam's list ---------- */
+	/* ---------- Steam's lists ---------- */
 
-	const isList = it => Array.isArray(it) && it.some(one => one?.props?.path === PAGE);
-	/* The part that makes the list is given a function around its own, only where it stands now. */
+	const isList = it => Array.isArray(it) && it.some(one => one?.props?.path);
+	/* The part that makes the lists is given a function around its own, only where it stands now. */
 	const hook = part =>
 		frameyChangePart(part, draw => {
 			const drawn = draw(),
-				next = frameyFindParts.inDrawing(drawn, isList);
+				next = [];
 			try {
-				if (next) use(next);
+				frameyFindParts.inDrawing(drawn, it => void (isList(it) && next.push(it)));
+				if (next.some(list => list.some(entry => isAt(entry, GAME)))) use(next);
 			} catch {} // Never an error of ours in Steam's own drawing.
 			return drawn;
 		});
+	function listen(fn) {
+		stopTurns?.();
+		stopTurns = layout.onTurn(fn);
+	}
 	let looking = null;
 	function look() {
 		looking ||= (async () => {
 			const said = await layout.whenLoaded(ROUTER);
 			looking = null;
-			if (closed || !entries.length || unhook) return;
+			if (closed || !(pages.size || own.size) || unhook) return;
 			if (said.answer !== "found") {
-				for (const { plugin } of entries) noted(plugin, "missing", "Steam's page of a game");
+				for (const [path, { page }] of pages)
+					for (const { plugin } of page.entries) noted(plugin, "missing", nameOf(path), false);
+				/* Steam has no list at all while it says that a page of its own failed. The next page is another chance.
+				 * Where they were never seen, this Steam may write them in another way, and Framey soon stops looking. */
+				if (known || misses++ < TRIES) listen(look);
 				return;
 			}
-			const maker = layout.makerOf(said.value);
+			known = true;
+			maker = layout.makerOf(said.value);
 			unhook = maker ? hook(maker) : () => {};
-			use(said.value);
-			again(); // A page may have been drawn without the plugins while this looked.
-			stopTurns = layout.onTurn(turned);
+			use(layout.besides(said.value));
+			for (const { page } of pages.values()) again(page); // One may have been drawn without the plugins meanwhile.
+			listen(turned);
 		})();
 	}
-	/* Steam may make its window anew, with a list we have not seen. */
+	async function ready() {
+		if (!unhook) look();
+		await looking;
+		return !!unhook;
+	}
+	/* Is this page open, by Steam's address? The first entry that fits is the one that Steam draws. */
+	const isOpen = it =>
+		it.list?.findIndex(entry =>
+			[entry?.props?.path].flat().some(path => path && layout.isAt(path, entry.props.exact)),
+		) === it.at;
+	const renew = () => {
+		leave();
+		look();
+	};
+	/* Steam may make its window anew, with lists we have not seen. It also makes its lists anew after a page of its own
+	 * could not be drawn. React then cuts the part that made the old ones off from the rest. */
 	function turned() {
+		const was = maker;
+		window.setTimeout(() => closed || maker !== was || was?.return !== null || renew(), AT_ONCE);
 		window.clearTimeout(timer);
 		timer = window.setTimeout(() => {
-			if (shown.size) misses = 0;
-			if (shown.size || !layout.isAt(PAGE) || misses >= 3) return;
+			const open = [...pages.values()].filter(isOpen);
+			if (!open.length) return;
+			if (open.every(it => it.page.shown.size)) return void (misses = 0);
+			if (misses >= TRIES) return;
 			misses++;
-			leave();
-			look();
+			renew();
 		}, SOON);
 	}
-	/* Steam gets its own entry back too: the same list may be found again, and is then taken up as it was. */
+	/* Steam gets its own entries back too: the same list may be found again, and is then taken up as it was. */
 	function leave() {
-		giveBack();
-		ours = now = null;
+		for (const it of pages.values()) {
+			giveBack(it);
+			it.list = null;
+		}
+		own.out();
+		lists = [];
 		window.clearTimeout(timer);
 		stopTurns?.();
 		stopTurns = null;
 		unhook?.();
-		unhook = list = steams = null;
+		unhook = maker = null;
 		layout.forget(ROUTER);
 	}
-
-	function changed() {
-		if (entries.length && !unhook) return look();
-		put();
-		if (!entries.length) leave();
+	/* A page that nobody changes any more, and nobody looks at. */
+	function sweep() {
+		for (const [path, it] of pages)
+			if (!it.page.entries.length && (it.page.stays || !it.page.shown.size || !it.ours)) {
+				giveBack(it);
+				pages.delete(path);
+			}
+		if (!pages.size && !own.size) leave();
 	}
-	const again = () => {
-		for (const fn of [...shown]) fn();
+
+	function changed(path, it) {
+		if (!unhook) {
+			if (it.page.entries.length) look();
+		} else if (it.list) put(it);
+		else place(path, it);
+		news();
+		sweep();
+	}
+	const again = page => {
+		for (const fn of [...page.shown]) fn();
 	};
+	/* Next, and not in the middle of what React is doing. */
+	const left = () => void window.setTimeout(() => closed || sweep());
+	/* Keeps the plugins' own order on every page. */
+	function without(test) {
+		const had = [];
+		for (const [path, it] of [...pages]) {
+			const rest = it.page.entries.filter(entry => !test(path, entry));
+			if (rest.length === it.page.entries.length) continue;
+			it.page.change(rest);
+			changed(path, it);
+			had.push(it.page);
+		}
+		return () => had.forEach(again);
+	}
 	return Object.freeze({
+		own,
 		add(plugin, path, fn) {
-			if (closed || path !== PAGE || typeof fn !== "function") return false;
-			entries = [...entries, { plugin, path, fn, key: plugin + "@" + ++count }];
-			changed();
-			again();
+			if (closed || typeof path !== "string" || !path.startsWith("/") || typeof fn !== "function") return false;
+			if (!pages.has(path)) pages.set(path, { page: newPage(left), list: null, at: -1, steams: null, ours: null });
+			const it = pages.get(path);
+			it.page.change([...it.page.entries, { plugin, fn, key: plugin + "@" + ++count }]);
+			changed(path, it);
+			again(it.page);
 			return true;
 		},
-		remove(plugin, path, fn) {
-			const before = entries.length;
-			entries = entries.filter(it => it.plugin !== plugin || it.path !== path || it.fn !== fn);
-			if (entries.length === before) return;
-			changed();
-			again();
+		remove: (plugin, path, fn) => without((at, entry) => at === path && entry.plugin === plugin && entry.fn === fn)(),
+		of(plugin) {
+			const all = unhook ? [...pages].filter(([, it]) => it.page.entries.some(entry => entry.plugin === plugin)) : [];
+			const those = found => all.filter(([, it]) => !!it.list === found).map(([path]) => path);
+			return { changes: those(true), lacks: those(false) };
 		},
+		shows: plugin =>
+			own.shows(plugin) ||
+			[...pages].some(
+				([path, it]) =>
+					it.page.entries.some(entry => entry.plugin === plugin) && (it.list ? isOpen(it) : layout.isAt(path)),
+			),
 		off(plugin) {
-			const redraw = patches.off(plugin);
-			const had = entries.some(it => it.plugin === plugin);
-			entries = entries.filter(it => it.plugin !== plugin);
-			if (had) changed();
+			const redraw = patches.off(plugin),
+				pagesToo = without((_, entry) => entry.plugin === plugin),
+				ownToo = own.off(plugin);
 			return () => {
 				redraw();
-				if (had) again();
+				pagesToo();
+				ownToo();
 			};
 		},
 		dispose() {
 			closed = true;
-			entries = [];
-			put();
+			own.dispose();
 			leave();
+			pages.clear();
 		},
 	});
 };

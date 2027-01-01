@@ -1,6 +1,6 @@
 "use strict";
 /* Calls to the service, files a plugin asks for, and answers that arrive too late. */
-const { t, run, assert, path, TOK, fresh, json } = require("./api-fixture");
+const { t, run, assert, path, TOK, fresh, flush, json } = require("./api-fixture");
 
 t("api.i18n.load goes through _core locale and falls back quietly", async () => {
   const e = fresh();
@@ -55,6 +55,45 @@ t("api.call, api.fetch, api.resource, api.revoke use _core with pid", async () =
   const bad = api.resource("home", "y");
   e.answer(e.sent("resource")[2], {});
   await assert.rejects(bad);
+});
+
+t("api.run asks for its file once, passes on all arguments, and a job hears its news", async () => {
+  const e = fresh();
+  const api = e.plugin("a");
+  const heard = [];
+  const job = api.run("convert", "film.webm", 3);
+  assert.strictEqual(job.progress(now => heard.push(now.text)), job);
+  assert.deepStrictEqual([job.name, job.now], ["convert", null]);
+  assert.deepStrictEqual(json(e.sent("asset")[0].arg), { name: "work" });
+  e.loadAsOne("inside_steam/runs.js", "fy-work.js");
+  e.answer(e.sent("asset")[0], { ok: true });
+  await flush();
+  const asked = e.sent("work")[0];
+  assert.strictEqual(asked.plugin, "_core");
+  assert.deepStrictEqual(json(asked.arg), { do: "run", name: "convert", args: ["film.webm", 3], pid: "a" });
+  e.answer(asked, { job: "j", name: "convert", turn: 1, state: "running", part: 0.5, text: "Copying" });
+  await flush();
+  assert.deepStrictEqual([heard, job.now.part], [["Copying"], 0.5]);
+  e.answer(e.sent("work")[1], { jobs: [{ job: "j", name: "convert", turn: 2, state: "done", result: '{"file":"a"}' }] });
+  assert.deepStrictEqual(json(await job), { file: "a" });
+  await job.stop();
+  const again = api.run("convert");
+  await flush();
+  e.answer(e.sent("work").at(-1), { error: "No function", code: "no_function" });
+  await assert.rejects(again, { code: "no_function", message: "No function" });
+  assert.strictEqual(e.sent("asset").length, 1);
+});
+
+t("api.run without its file, and on a page that is over, is refused in words", async () => {
+  const e = fresh();
+  const api = e.plugin("a");
+  const job = api.run("convert");
+  e.answer(e.sent("asset")[0], { ok: true });
+  await assert.rejects(job, { code: "unavailable" });
+  const late = api.jobs();
+  e.window.Framey.dispose("a", TOK);
+  e.answer(e.sent("asset")[1], { ok: true });
+  await assert.rejects(late, { code: "disposed" });
 });
 
 t("live resource tokens are revoked on dispose, fire and forget", async () => {

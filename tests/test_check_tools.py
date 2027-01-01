@@ -207,6 +207,62 @@ class PythonGuard(Temporary):
         )
         self.refused("subprocess.run(['sudo', '-n', 'true'])", "system program sudo")
 
+    def test_a_bare_name_counts_by_where_it_is_found_and_not_by_the_folder_of_the_tests(self):
+        """On GitHub a test's own systemctl was refused, and in a folder that may be written the real one was let through."""
+        own = """
+            import tempfile
+            with tempfile.TemporaryDirectory() as folder:
+                tool = pathlib.Path(folder, "systemctl")
+                tool.write_text("#!/bin/sh\\nexit 0\\n")
+                tool.chmod(0o755)
+                self.addCleanup(os.chdir, os.getcwd())
+                os.chdir("/")
+                subprocess.run(["systemctl"], env={"PATH": folder}, check=True)
+        """
+        run = self.result(own)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.refused(
+            """
+            import tempfile
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(tempfile.mkdtemp())
+            subprocess.run(["systemctl", "--version"])
+            """,
+            "system program systemctl",
+        )
+        # Without a PATH of its own the system looks in its usual folders, whatever the test's PATH says.
+        self.refused(
+            own.replace('env={"PATH": folder}', "env={}").replace(
+                'os.chdir("/")', 'os.environ["PATH"] = folder'
+            ),
+            "system program systemctl",
+        )
+
+    def test_a_stand_in_after_which_the_real_program_would_start_is_refused(self):
+        stand_in = """
+            import shutil, tempfile
+            from unittest import mock
+            with tempfile.TemporaryDirectory() as folder:
+                tool = pathlib.Path(folder, "systemctl")
+                tool.write_text("#!/bin/sh\\nexit 0\\n")
+                tool.chmod(0o755)
+                %s
+        """
+        run = 'subprocess.run(["systemctl"], env={"PATH": folder + ":/usr/bin"})'
+        in_it = "self.addCleanup(os.chdir, os.getcwd()); os.chdir('/usr/bin'); os.environ['PATH'] = folder; "
+        for why, line in {
+            "no first line": 'tool.write_text("exit 0"); ' + run,
+            "an empty first line": 'tool.write_text("#!\\\\n"); ' + run,
+            "a missing interpreter": 'tool.write_text("#!/nowhere/sh\\\\n"); ' + run,
+            "a link": 'tool.unlink(); tool.symlink_to("/usr/bin/systemctl"); ' + run,
+            "another which": 'os.environ["PATH"] = "/usr/bin"; mock.patch("shutil.which", lambda *a, **k: str(tool)).start(); '
+            'self.addCleanup(mock.patch.stopall); subprocess.run(["systemctl"])',
+            "posix_spawn": in_it + 'os.posix_spawn("systemctl", ["systemctl"], {})',
+            "execv": in_it + 'os.execv("systemctl", ["systemctl"])',
+        }.items():
+            with self.subTest(why):
+                self.refused(stand_in % line, "system program systemctl")
+
     def test_ending_the_program_early_is_not_a_pass(self):
         run = self.result("os._exit(0)")
         self.assertEqual(run.returncode, 1, run.stdout)
@@ -750,8 +806,9 @@ class Weight(Temporary):
         shutil.copytree(ROOT / "examples", sources["wasteful"] / "examples")
         for name, good, bad in (
             ("framey.py", "import asyncio\n", "import asyncio\nHOARD = b'x' * 20_000_000\n"),
-            ("fy_worker.py", "def main(", "HOARD = b'x' * 8_000_000\n\n\ndef main("),
-            ("fy_session.py", "await asyncio.sleep(5)", "await asyncio.sleep(0.02)"),
+            # The plugins share it, because they are split off from one program: each shows about a quarter.
+            ("fy_worker.py", "def main(", "HOARD = b'x' * 24_000_000\n\n\ndef main("),
+            ("fy_session.py", "\nTICK = 5 ", "\nTICK = 0.02 "),
         ):
             text = (sources["wasteful"] / name).read_text()
             self.assertIn(good, text)
@@ -760,7 +817,15 @@ class Weight(Temporary):
             seen = baseline.measure_rest(sources, self.folder / "box", 5)
         found = baseline.too_heavy(seen["wasteful"], seen["fine"])
         self.assertEqual(sorted(found), sorted(baseline.STEADY), seen)
-        self.assertEqual(seen["fine"]["plugins_programs"], 4, "Framey and three example plugins")
+        # Framey, three example plugins, and for its first half minute the program they are split off from
+        self.assertEqual(seen["fine"]["plugins_programs"], 5)
+
+    def test_another_commit_is_measured_with_all_its_example_plugins(self):
+        """People do not download all of them. Compared without, this copy would look heavier than it is."""
+        source = baseline.source_of("HEAD", self.folder / "other")
+        listed = baseline.download.git(ROOT, "ls-tree", "--name-only", "HEAD:examples").decode()
+        there = {path.parent.name for path in source.glob("examples/*/plugin.json")}
+        self.assertEqual(there, set(listed.splitlines()))
 
     def test_sizes_and_starts_come_from_a_real_package(self):
         installed, sizes = baseline.unpack(ROOT, self.folder / "box")

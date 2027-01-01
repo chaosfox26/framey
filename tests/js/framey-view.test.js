@@ -3,12 +3,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { JSDOM } = require(process.env.FRAMEY_JSDOM ? require.resolve("jsdom", { paths: [process.env.FRAMEY_JSDOM] }) : "jsdom");
 const fs = require("node:fs");
-const path = require("node:path");
-const runtimePath = path.resolve(__dirname, "../../decky_runtime/compat/framey-view.js");
-const load = () => {
-  assert.ok(fs.existsSync(runtimePath), "Framey must provide its independent DOM runtime");
-  return require(runtimePath).createFrameyViewRuntime;
-};
+const load = require("./decky-compat-source.cjs").loadView;
 function setup(t, options) {
   const window = new JSDOM('<!doctype html><div id="app"></div><div id="portal"></div>').window;
   const runtime = load()(window.document, options);
@@ -105,7 +100,7 @@ test("JSX, cloneElement, Children, memo and context consumer compose with portal
   assert.equal(instance, null); assert.equal(e.box.textContent, "world!fallback"); assert.equal(destination.textContent, "elsewhere");
   assert.equal(e.ReactDOM.unmountComponentAtNode(e.box), true); assert.equal(destination.textContent, "");
   assert.equal(e.ReactDOM.unmountComponentAtNode(e.box), false);
-  assert.throws(() => R.lazy(() => Promise.resolve({ default: Label })), /unsupported/i);
+  assert.equal(typeof R.lazy(() => Promise.resolve({ default: Label })), "object"); // Drawn in framey-view-parts.test.js.
 });
 
 test("memo values, callbacks and ids stay stable while refs and callback refs clean up", t => {

@@ -144,6 +144,18 @@ const createFrameyDeckyDialogs = function ({
 		const callback = reason === "escape" ? props.onEscKeypress || props.onCancel : props.onCancel;
 		runDialogAction(record, callback, () => closeFromModalRoot(record, props));
 	}
+	/* Around what a dialog shows, and says when it was drawn: Steam's drawing does that a moment after it was asked. Only
+	 * then are its heading and its safe button there. */
+	function Drawn({ record, children }) {
+		const R = view().React;
+		R.useLayoutEffect(() => {
+			refreshDialog(record);
+			if (dialogs.at(-1) !== record || record.closed) return;
+			const safe = record.body.querySelector('[data-framey-dialog-action="cancel"]:not(:disabled)') || record.close;
+			if (!safe.hidden && !safe.disabled) safe.focus({ preventScroll: true });
+		}, []);
+		return R.createElement(dialogContext.Provider, { value: record }, children);
+	}
 	function renderDialog(record, element, initial) {
 		const R = view().React;
 		let content = element;
@@ -156,13 +168,9 @@ const createFrameyDeckyDialogs = function ({
 		content = routes.provide(record.routeState, content);
 		record.root = R && view().ReactDOM.createRoot(record.body);
 		try {
-			record.root.render(R.createElement(dialogContext.Provider, { value: record }, content));
+			record.root.render(R.createElement(Drawn, { record }, content));
 			active();
 			refreshDialog(record);
-			if (dialogs.at(-1) === record && !record.closed) {
-				const safe = record.body.querySelector('[data-framey-dialog-action="cancel"]:not(:disabled)') || record.close;
-				if (!safe.hidden && !safe.disabled) safe.focus({ preventScroll: true });
-			}
 		} catch (error) {
 			failRuntime(error);
 			throw error;
@@ -171,9 +179,14 @@ const createFrameyDeckyDialogs = function ({
 	function showModal(element, parent, props = {}) {
 		active();
 		if (closingAll) throw new Error("This page is closing");
-		const doc = page();
-		if (!doc) return unsupported("dialogs.closedPage");
-		let owned = [realm(), doc.defaultView, doc, undefined, null].includes(parent);
+		const doc = routes.outside?.place() ?? page();
+		if (!doc) {
+			if (!routes.outside?.refused("dialogs.closedPage")) return unsupported("dialogs.closedPage");
+			return Object.freeze({ Close() {}, Update() {}, ClosedPromise: Promise.resolve() }); // As one that was closed.
+		}
+		/* Over Steam's window it is the same whichever window of Steam's was named. */
+		let owned =
+			routes.outside?.under(parent) !== undefined || [realm(), doc.defaultView, doc, undefined, null].includes(parent);
 		try {
 			owned ||= parent?.ownerDocument === doc;
 		} catch {
@@ -416,10 +429,11 @@ const createFrameyDeckyDialogs = function ({
 		finishOwnedBy(modal) {
 			for (const dialog of [...dialogs].reverse()) if (dialog.routeOwner === modal) finishDialog(dialog);
 		},
-		closeAll() {
+		/* `doc`: only those that stand in this page. */
+		closeAll(doc) {
 			closingAll = true; // An fnOnClose may open the next pop-up, and nobody would close that one.
 			try {
-				for (const dialog of [...dialogs].reverse()) finishDialog(dialog);
+				for (const it of [...dialogs].reverse()) if (!doc || it.dialog.ownerDocument === doc) finishDialog(it);
 			} finally {
 				closingAll = false;
 			}

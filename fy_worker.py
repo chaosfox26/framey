@@ -5,6 +5,7 @@ import importlib
 import importlib.util
 import inspect
 import itertools
+import json
 import os
 import pathlib
 import re
@@ -37,8 +38,9 @@ OOM_FIRST = 500  # Linux ends a plugin, or a program it started, before it ends 
 CALLS_MAX = 32
 TRACE_MAX = 8192
 PLUGIN_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
-HOOKS = ("call", "startup", "unload", "migrate", "uninstall")
-OPS = ("startup", "migrate", "call", "uninstall", "unload")
+HEADSET = ("headset_sleeps", "headset_wakes", "headset_power", "headset_network")
+HOOKS = ("call", "startup", "unload", "migrate", "uninstall", *HEADSET)
+OPS = ("startup", "migrate", "call", "uninstall", "unload", "headset")
 DIR_KEYS = ("config", "data", "runtime", "logs")
 
 
@@ -90,6 +92,22 @@ def describe(exc, stage=None):
         **({"stage": stage} if stage else {}),
         trace=trace[-600:],
     )
+
+
+def bad_result(result):
+    kind = type(result).__name__
+    return failure("bad_result", "result of type %s is not JSON serialisable" % kind)
+
+
+def fitting(result):
+    """The result, if it can be sent to a page."""
+    try:
+        size = len(fy_proto.dumps(result))
+    except fy_proto.ProtocolError:
+        raise bad_result(result)
+    if size > fy_proto.PAYLOAD_MAX:
+        raise failure("too_large", "result is %d bytes; limit is %d" % (size, fy_proto.PAYLOAD_MAX))
+    return result
 
 
 def takes_arg(func):
@@ -291,6 +309,8 @@ def leave(code):
 
 
 class Rpc:
+    Stopped = type("Stopped", (asyncio.CancelledError,), {})  # Comes out of `progress` in a `def`.
+
     def __init__(self, worker):
         self.worker = worker
 
@@ -319,6 +339,11 @@ class Rpc:
 
     def programs(self):
         self.worker.write({"ev": "programs"})
+
+    def progress(self, part, text):
+        """What a function that the page runs has to say. False outside of one."""
+        runs = self.worker.runs
+        return runs.progress(part, text) if runs else False
 
 
 class Outbox:
@@ -441,12 +466,8 @@ class Worker:
     gives_back = True
 
     def __init__(self, loop, out, sdk_module=None, store_module=None):
-        self.loop, self.out, self.sdk_module, self.store_module = (
-            loop,
-            out,
-            sdk_module,
-            store_module,
-        )
+        self.loop, self.out = loop, out
+        self.sdk_module, self.store_module = sdk_module, store_module
         self.lock = threading.Lock()
         self.outbox = Outbox(loop, self.lock, lambda data: self.write_data(data))
         self.tasks, self.calls, self.waiting = set(), {}, {}
@@ -459,7 +480,7 @@ class Worker:
         self.limits_reason = "startup incomplete"
         self.mod = self.sdk = self.plugin = self.key = None
         self.startup_timeout = 10.0
-        self.runtime = self.dirs = self.reader = None
+        self.runtime = self.dirs = self.reader = self.runs = None
 
     def write(self, obj):
         data = fy_proto.encode(obj, self.line_max)
@@ -489,6 +510,18 @@ class Worker:
             self.write(
                 {"re": rid, "ok": False, "error": fy_proto.error("too_large", "reply too large")}
             )
+        except MemoryError:
+            self.short_of_memory(rid)
+
+    def short_of_memory(self, rid):
+        """Each call has to end. If even this takes too much, or nobody knows which call it is, the backend starts again."""
+        try:
+            if rid is not None:
+                error = fy_proto.error("exception", "MemoryError")
+                return self.write({"re": rid, "ok": False, "error": error})
+        except MemoryError:
+            pass
+        leave(fy_proto.EXIT_MEMORY)
 
     def term(self):
         if self.closing:
@@ -541,6 +574,9 @@ class Worker:
             m = fy_proto.decode(line, self.line_max)
         except fy_proto.ProtocolError as e:
             return self.die("too_large" if "large" in str(e) else "exception", str(e))
+        except MemoryError:  # Framey writes the number of a call last.
+            number = re.search(rb'"id":(\d+)\}\s*\Z', line[-40:])
+            return self.short_of_memory(int(number[1]) if number else None)
         op, rid = m.get("op"), m.get("id")
         if not isinstance(rid, int) or isinstance(rid, bool):
             rid = 0
@@ -555,10 +591,18 @@ class Worker:
             if cancelled:
                 self.cancelled.add(task)
             return self.reply(rid, {"cancelled": cancelled})
-        if op not in OPS:
+        if op == "stop":
+            return self.reply(rid, bool(self.runs and self.runs.stop(m.get("target"))))
+        if op not in OPS and op != "run":
             return self.reply(rid, err=fy_proto.error("exception", "unknown op"))
         if self.closing:
             return self.reply(rid, err=fy_proto.error("not_ready", "backend is stopping"))
+        if op == "run":
+            part = optional("fy_worker_run")
+            if part:
+                return part.run(self, sys.modules[__name__], rid, m)
+            missing = "a part of Framey is missing: fy_worker_run"
+            return self.reply(rid, err=fy_proto.error("unavailable", missing))
         if op == "call":
             if rid in self.calls or len(self.calls) >= CALLS_MAX:
                 return self.reply(
@@ -573,7 +617,7 @@ class Worker:
         elif op == "unload":
             self.closing = True
             self.ready = False
-        elif self.lifecycle is not None or self.hook_tasks:
+        elif op != "headset" and (self.lifecycle is not None or self.hook_tasks):
             return self.reply(
                 rid, err=fy_proto.error("busy", "backend lifecycle operation is running", stage=op)
             )
@@ -589,7 +633,7 @@ class Worker:
                 self.cancelled.discard(done)
 
             task.add_done_callback(call_done)
-        elif op != "unload":
+        elif op not in ("unload", "headset"):
             self.lifecycle = task
 
             def lifecycle_done(done):
@@ -608,7 +652,10 @@ class Worker:
         except Fail as f:
             err = f.err
         except Exception as e:
-            err = describe(e)
+            try:
+                err = describe(e)
+            except MemoryError:
+                err = fy_proto.error("exception", "MemoryError")
         if self.lifecycle is asyncio.current_task():
             self.lifecycle = None  # before the reply: Framey may send the next step at once
         if asyncio.current_task() not in self.cancelled:
@@ -779,24 +826,36 @@ class Worker:
         try:
             return await self.deliver(rid, result)
         except fy_proto.ProtocolError:
-            raise failure(
-                "bad_result", "result of type %s is not JSON serialisable" % type(result).__name__
-            )
+            raise bad_result(result)
+
+    async def op_headset(self, rid, m):
+        """News of the headset for a function that the plugin has for it. True when it has heard it and is done."""
+        name = m.get("hook")
+        func = getattr(self.mod, name, None) if self.ready and name in HEADSET else None
+        if not callable(func):
+            return False
+        try:
+            await asyncio.wait_for(invoke(func, m.get("arg")), clamp(m.get("limit"), 1, 0.1, 60))
+        except asyncio.TimeoutError:
+            raise failure("timeout", "%s took too long" % name, "headset")
+        except SystemExit:
+            raise failure("exit", "%s called exit" % name, "headset")
+        except Exception as e:
+            raise Fail(describe(e, "headset"))
+        return True
 
     async def deliver(self, rid, result):
         """What to answer to this call."""
-        size = len(fy_proto.dumps(result))
-        if size > fy_proto.PAYLOAD_MAX:
-            raise failure(
-                "too_large", "result is %d bytes; limit is %d" % (size, fy_proto.PAYLOAD_MAX)
-            )
-        return result
+        return fitting(result)
 
     async def op_unload(self, rid, m):
         self.closing = True
         self.ready = False
         reason = m.get("reason") if isinstance(m.get("reason"), str) else "reload"
         err = None
+        began = self.loop.time()
+        if self.runs:
+            await self.runs.end(1.0)  # Before `unload`, which may take away what they use.
         others = [t for t in self.tasks if t is not asyncio.current_task()]
         self.cancelled.update(self.calls.values())
         for task in others:
@@ -806,7 +865,7 @@ class Worker:
         self.waiting.clear()
         if self.inited:
             try:
-                await self.hook("unload", reason, 3.0, "unload")
+                await self.hook("unload", reason, 3.0 - (self.loop.time() - began), "unload")
             except Fail as f:
                 err = f.err
         others = [t for t in self.tasks if t is not asyncio.current_task() and not t.done()]
@@ -828,6 +887,11 @@ class Worker:
         self.reply(rid, {"unloaded": True}, err)
         leave(0)
 
+    def pack(self, line):
+        """In the thread that reads, so that the plugin's own work goes on meanwhile."""
+        spare = optional("fy_give_back")
+        self.reply(fy_proto.decode(line)["id"], bool(spare and spare.pack()))
+
     def read(self, fd):
         stream = os.fdopen(fd, "rb")
         try:
@@ -839,12 +903,17 @@ class Worker:
                     if len(line) >= self.line_max + 2:
                         self.die("too_large", "line too large")
                     break
+                if line.startswith(b'{"op":"pack",'):
+                    self.pack(line)
+                    continue
                 try:
                     self.loop.call_soon_threadsafe(self.on_line, line)
                 except RuntimeError:
                     return
         except OSError:
             pass
+        except MemoryError:
+            leave(fy_proto.EXIT_MEMORY)
         finally:
             stream.close()
         try:
@@ -853,8 +922,21 @@ class Worker:
             leave(0)
 
 
+def settle(text):
+    """This process was split off for a plugin of today. It gets the surroundings that a program of its own has."""
+    env, folder = json.loads(text)
+    os.environ.clear()
+    os.environ.update(env)
+    os.chdir(folder)
+    while HERE in sys.path:
+        sys.path.remove(HERE)
+
+
 def main(kind=Worker, limit=limit_boot, guard=None):
     """guard() makes sure that nobody gains rights. Only a plugin that has them all already brings another one."""
+    if split := os.environ.get(fy_proto.SPLIT):
+        settle(split)
+        kind, limit = Worker, limit_boot
     rfd, wfd = os.dup(0), os.dup(1)
     nul = os.open(os.devnull, os.O_RDONLY)
     os.dup2(nul, 0)

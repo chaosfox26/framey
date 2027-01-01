@@ -111,8 +111,26 @@
 				],
 				home,
 			);
-		/* message: news in the line on top. wrong: {error, file, line} when it could not go on. */
-		const page = (plugin, message = "", wrong = null) => {
+		/* Pretended for the plugin that is on the screen, so that one sees what it does. The headset stays awake. */
+		const sleep = says => {
+			const tellThem = (words, bad = false) =>
+				Object.assign(says, { textContent: words, className: "fyh-hi" + (bad ? " fyh-bad" : "") });
+			const heard = reply => {
+				if (reply.code === "nothing_there") return tellThem(T("ho.it_has_nothing_for_sleep"), true);
+				if (reply.error) return tellThem(failure(reply), true);
+				if (reply.sleep.late) return tellThem(T("ho.before_sleep_it_took_too_long"), true);
+				const [part, word] = reply.sleep.error
+					? [reply.sleep, "ho.before_sleep_it_failed"]
+					: [reply.wake, "ho.after_waking_it_failed"];
+				if (part.error) return tellThem(T(word, { error: text(part.error, 90) }), true);
+				return tellThem(T("ho.it_slept_and_woke_up"));
+			};
+			tellThem(T("ho.only_your_plugin_falls_asleep"));
+			/* A moment for the page to say what it wants to hear. */
+			setTimeout(() => says.isConnected && call("headset_play", guest.id()).then(heard), 600);
+		};
+		/* message: news in the line on top. wrong: {error, file, line} when it could not go on. sleeps: play that, too. */
+		const page = (plugin, message = "", wrong = null, sleeps = false) => {
 			remember({ tab: "dev", own: plugin.id });
 			if (!wrong && !guest.is(plugin.id)) return rest(plugin);
 			const says = node(
@@ -159,13 +177,14 @@
 					}),
 				again: () => page(plugin, T("ho.loaded_again")),
 			});
+			if (sleeps) sleep(says);
 		};
-		const start = (plugin, method, message = "") => {
+		const start = (plugin, method, message = "", sleeps = false) => {
 			const at = show([top(home, plugin.name), node("fyh-none", T("ho.starting"))], home);
 			return guest.start(plugin.id, method, plugin.id).then(reply => {
 				if (!alive(at)) return guest.is(plugin.id) && guest.stop();
 				if (watching) call("own_watch", true);
-				page(plugin, message, reply.error ? { ...reply, error: failure(reply) } : null);
+				page(plugin, message, reply.error ? { ...reply, error: failure(reply) } : null, sleeps);
 			});
 		};
 
@@ -209,6 +228,9 @@
 						),
 					),
 					foot(
+						act(T("ho.play_sleep"), () =>
+							guest.is(plugin.id) ? page(plugin, "", null, true) : start(plugin, "own_start", "", true),
+						),
 						act(T("ho.remove"), () => remove(plugin), "fyh-hand"),
 						message && said(message, "bad"),
 					),

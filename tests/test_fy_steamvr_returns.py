@@ -212,8 +212,10 @@ class SteamVRReturnsCase(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(panel.fy_overlay, "LIBRARY", "/made-up/steamvr"),
             mock.patch.object(panel.fy_overlay.NativeOverlay, "supported", lambda: True),
             # In this process, so that the made-up library sees the calls.
-            mock.patch.object(panel.fy_overlay_helper, "Helper", panel.fy_overlay.NativeOverlay),
+            mock.patch.object(panel.fy_panel_window.fy_overlay_helper, "Helper", panel.fy_overlay.NativeOverlay),
             mock.patch.object(panel, "POLL_INTERVAL", 0.02),
+            # A press is always faster than Framey coming back by itself, unless a test says `comes_back`.
+            mock.patch.object(fy.use("fy_reopen"), "STEP", 3600),
             mock.patch.object(asyncio.get_running_loop(), "add_signal_handler"),
             mock.patch("urllib.request.urlopen", side_effect=AssertionError("no network here")),
         ):
@@ -292,6 +294,10 @@ class SteamVRReturnsCase(unittest.IsolatedAsyncioTestCase):
         self.world.start()
         await self.button_is_back()
 
+    def comes_back(self):
+        """From the next loss on, Framey opens again by itself as fast as it can."""
+        self.fy.use("fy_reopen").STEP = 0.02
+
     async def loss_is_seen(self):
         await self.settled(
             lambda: self.panel.mode == "embedded" and not self.panel_busy(), "the loss was not seen"
@@ -312,14 +318,16 @@ class SteamVRReturnsTests(SteamVRReturnsCase):
         self.assertEqual(len(self.world.all("bar")), 2)
         self.assertEqual(self.world.windows_made, 0, "no window opens by itself")
 
-    async def test_an_open_window_returns_once_on_the_next_press(self):
+    async def test_an_open_window_returns_once_by_itself_when_steams_pages_went_too(self):
+        self.comes_back()
         await self.press()
         await self.assert_one_window(made=1)
         await self.end_steamvr()
+        self.assertEqual(self.world.windows_made, 1, "it waits for Steam's pages")
         await self.return_steamvr()
-        await self.assert_one_button()
-        self.assertEqual(self.world.windows_made, 1, "it waits to be asked")
-        await self.press()
+        # As in the test of SteamVR alone: PANEL and visible are true a moment before the window is made.
+        await self.settled(lambda: self.world.windows_made == 2, "it did not return")
+        await self.settled(lambda: self.panel.visible and not self.panel_busy(), "it is not there")
         await self.assert_one_window(made=2)
         await self.assert_one_button()
         await self.press()
@@ -328,13 +336,32 @@ class SteamVRReturnsTests(SteamVRReturnsCase):
         await self.press()
         await self.assert_one_window(made=2)
 
+    async def test_a_press_that_is_faster_returns_the_window_once(self):
+        await self.press()
+        await self.end_steamvr()
+        await self.return_steamvr()
+        await self.press()
+        await self.assert_one_window(made=2)
+        await self.assert_one_button()
+
     async def test_a_closed_window_returns_once_on_the_next_press(self):
+        self.comes_back()
         await self.press()
         await self.press()
         self.assertEqual(self.world.window, "hidden")
         await self.end_steamvr()
         await self.return_steamvr()
         await self.press()
+        await self.assert_one_window(made=2)
+        await self.assert_one_button()
+
+    async def test_steamvr_ending_alone_returns_the_window_once_by_itself(self):
+        self.comes_back()
+        await self.press()
+        await self.assert_one_window(made=1)
+        self.world.restart_steamvr_only()
+        await self.settled(lambda: self.world.windows_made == 2, "it did not return")
+        await self.settled(lambda: self.panel.visible and not self.panel_busy(), "it is not there")
         await self.assert_one_window(made=2)
         await self.assert_one_button()
 
@@ -375,8 +402,10 @@ class SteamVRReturnsTests(SteamVRReturnsCase):
             self.assertFalse(self.fy.PANEL)
 
     async def test_a_window_that_vanishes_while_steamvr_runs_ends_inside_steam(self):
-        for _ in range(2):
+        for number in range(2):
             await self.press()
+            if number:
+                self.comes_back()
             self.world.window = None
             self.world.close_page("panel")
             await self.settled(
@@ -392,8 +421,10 @@ class SteamVRReturnsTests(SteamVRReturnsCase):
         await self.assert_one_button()
 
     async def test_a_window_whose_page_goes_a_moment_earlier_ends_inside_steam_too(self):
-        for _ in range(2):
+        for number in range(2):
             await self.press()
+            if number:
+                self.comes_back()
             self.world.close_page("panel")
             await asyncio.sleep(0.1)  # Several regular looks, which still find the window.
             self.world.window = None
@@ -410,10 +441,11 @@ class SteamVRReturnsTests(SteamVRReturnsCase):
         self.assertFalse(self.panel.status().get("inside_steam"))
 
     async def test_closing_never_opens_framey_when_steamvr_is_slow_to_hide_the_window(self):
+        self.comes_back()
         for _ in range(2):
             await self.press()
             await self.several_looks()
-            with mock.patch.object(self.panel._native, "own_visible", lambda: True):
+            with mock.patch.object(self.panel._window.native, "own_visible", lambda: True):
                 self.person_closes()
                 await self.loss_is_seen()
             await self.assert_stays_closed()
@@ -424,21 +456,27 @@ class SteamVRReturnsTests(SteamVRReturnsCase):
         self.world.close_page("panel")
         await self.loss_is_seen()
         await self.press()
+        self.comes_back()
         self.world.steamvr = None
         self.person_closes()
         await self.loss_is_seen()
         await self.assert_stays_closed()
 
     async def test_a_press_as_the_window_vanishes_is_answered_and_the_next_one_opens_framey(self):
+        self.comes_back()
         await self.press()
         self.world.window = None
         self.world.close_page("panel")
         await self.press()
+        said = lambda: [
+            e
+            for e in self.world.pages["bar"].exprs()
+            if "FYBar.say(" in e and "closed by itself" in e
+        ]
+        # Framey opens again by itself, or says that it closed.
+        await self.settled(lambda: self.fy.PANEL or said(), "the press was not answered")
         await self.settled(lambda: not self.panel_busy(), "still busy")
-        await self.several_looks()
         if not self.fy.PANEL:
-            said = [e for e in self.world.pages["bar"].exprs() if "FYBar.say(" in e]
-            self.assertTrue(said and "closed by itself" in said[-1], said)
             await self.press()
         await self.several_looks()
         opened = [self.world.window == "shown", bool(self.panel.status().get("inside_steam"))]

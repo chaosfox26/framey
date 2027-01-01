@@ -74,7 +74,8 @@ A press on the button ends in an open Framey, or in a short sentence at the butt
 | Steam's app list is gone | Everything except plugins that read app details | The plugin gets an error code |
 | The link opener is gone | Everything except links | A message at the link |
 | Steam draws its error box in another way | Everything. Framey only no longer notices that error, or says "Press Refresh in Steam" instead of pressing it | Nothing |
-| Steam no longer takes messages | Everything except messages from plugins while Framey is closed | The plugin gets the code `messages_gone` |
+| Steam no longer takes messages | They wait for Framey's window and are shown there | The plugin gets the code `messages_gone` |
+| Steam no longer looks at `read` when a message is pressed, or has no list | Text and picture arrive | A press on a message does nothing, or it is not in the list |
 | Steam no longer opens its own addresses | Everything except plugins that open a place in Steam | The plugin gets the code `place_gone` and a sentence to show |
 | Steam's bottom bar has a new name | After 60 seconds Framey opens once inside Steam (`fy_way_in.py`) | "Framey's button is missing", and why |
 | Steam's bottom bar has a new shape | After 60 seconds the button appears in a free spot of the same bar. It never covers anything of Steam's: without a free spot, Framey opens once inside Steam | "Steam's bar has changed. Framey's button is here for now." |
@@ -92,7 +93,7 @@ If you start Framey by hand and it is killed while a SteamVR call hangs, the hel
 | How Steam's window maker behaves | The page script in `fy_overlay_browser.py` |
 | SteamVR's overlay version | `OVERLAY_INTERFACE` **and** `OVERLAY_SLOTS` in `fy_platform.py`, together, from the header of that exact version. Then the types in `fy_overlay.py` |
 | Shape of one of Steam's messages | The page script in `fy_steam_messages.py` |
-| Shape of an app record or the focus record | The page scripts in `fy_steam_data.py` |
+| Shape of an app record, the focus record or a download | The page scripts in `fy_steam_data.py` |
 | When Framey gives up on its own window | `fy_panel_trouble.py` |
 | Words shown to the person | `CHECKS` and `WINDOW_PROBLEMS` in `fy_platform.py` |
 
@@ -114,6 +115,15 @@ Status, 28 December 2026: the names were checked against SteamOS 0.5.12 and Stea
 | Name of the bottom bar | `vrOverlayKey=valve.steam.gamepadui.bar` | Framey's button, placing the launcher | The loader, `fy_dev.py` |
 | Shape of the bottom bar | An `img.avatar` inside an element at least 200 pixels wide | Where the button goes | `bar.js` |
 
+### Steam's translator for PC programs
+
+| Assumption | Value today | Used for | Also in |
+|---|---|---|---|
+| Where Steam keeps FEX | `~/.local/share/Steam/steamapps/common/FEX-Emu/usr/bin/FEX` | Six Decky plugins with a PC program | Only `decky_runtime/translate.sh` |
+| Where SteamOS keeps its PC libraries | `/usr/share/guestos/fex-mesa` | The same | The same |
+
+When one of the two is missing, such a plugin is not installed, and one that is there says so in its log. Nothing else depends on it.
+
 ### Objects inside Steam's pages
 
 | Object | What Framey needs from it | Used for |
@@ -124,11 +134,15 @@ Status, 28 December 2026: the names were checked against SteamOS 0.5.12 and Stea
 | `window.FocusedAppWindowStore` | Four functions: `GetFocusedAppID`, `GetFocusedWindowID`, `GetFocusedOverlayAppID`, `GetFocusedOverlayPID` | The words when Framey opens inside Steam during a game; plugin `focus` reads |
 | `window.appStore`, `SteamClient.Apps` | `allApps` list, `GetAppOverviewByAppID` | Plugin app reads |
 | `SteamClient.URL` | `ExecuteSteamURL`, which opens a `steam://` address | Plugins that open a place in Steam |
-| Steam's own addresses | `open/library`, `open/library/details/`, `open/downloads`, `open/settings` and `store/`, all in `PLACES` | The same |
+| Steam's own addresses | Links such as `open/library/details/` and `open/settings/`, and pages such as `/library/collection/`. All are in `PLACES`; `tools/check_steam.py` looks for each | The same |
+| `window.collectionStore` | `GetCollection` | Saying that a collection is not there |
 | `window.SteamUIStore.WindowStore` | `VRGamepadUIMainWindowInstance` or `GamepadUIMainWindowInstance`, and in it `m_history` | Seeing whether the place opened. Without it Framey says it does not know |
-| `window.NotificationStore` | `ProcessNotification`, with Steam's numbers for a general message (`MESSAGE_KIND` 31 and `MESSAGE_TYPE` 10). `tools/check_steam.py` finds the names, not the numbers | Messages from plugins while Framey is closed |
+| The same window | `Navigate`, `NavigateBack`, `MenuStore.OpenMainMenu`, `MenuStore.OpenQuickAccessMenu`, `VRDashboardBarWindow`, `VRDashboardBarPopups`, and `SteamUIStore.OpenPowerMenu` | Places that have no link, the menus and the way back |
+| The quick access card | In what React drew on the bar, the one part with `refBarPopupHandle` whose `popupContents` has `showHeaderAndFooter: false` | Opening that card |
+| `window.NotificationStore` | `ProcessNotification`, with Steam's numbers for a general message (`MESSAGE_KIND` 31 and `MESSAGE_TYPE` 10). `fnTray` puts them into Steam's list, `GetNotificationsInTray` and `rtMenuFirstViewed` say what is there and was seen, `RemoveGroupFromTray` takes out what a removed plugin had said, and `GetNotificationTargets` holds the sounds. `tools/check_steam.py` finds the names, not the numbers, nor `read` | Messages from plugins while Framey is closed |
 | `window.settingsStore` | `settings`, and in it `bIsValveEmail`. Only in the shared page | The switch for makers that shows Valve's own menus (`fy_inside.py`) |
 | App records | `appid` and four `*_compat_category` numbers | Plugin app reads |
+| Steam's own pages: home, the library, a game, search, settings and all others in its two lists | The addresses, and the signs by which Framey knows the row of games, the library's tabs and the menu of a game. All in `inside_steam/layout-table.json`, and all looked for by `tools/check_steam.py` | Plugins that change a page of Steam's. Without a page or a sign the plugin goes on, and its page in Framey says what this Steam does not have |
 | Steam's error box | The class `ErrorBoundary`, and in the box one link that is drawn with `cursor: pointer` ("Refresh" or "(x) Dismiss") | The card that names a plugin when Steam shows an error (`fy_steam_error.py`) |
 
 ### SteamVR and SteamOS

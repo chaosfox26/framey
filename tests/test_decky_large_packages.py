@@ -15,6 +15,7 @@ import tempfile
 import threading
 import tracemalloc
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -224,9 +225,23 @@ class Large(flow.DeckyImportFlow):
 
         with mock.patch.object(fy_fetch, "fetch", broken):
             result = await self.invoke(chosen)
-        self.assertEqual(result["code"], "import_failed")
+        self.assertEqual(result["code"], "network")
+        self.assertIn("connection dropped", result["error"])
         self.assertEqual(len(self.half), 1, "it had begun to write")
         self.assertEqual(self.left(), [])
+
+    async def test_a_server_that_answers_without_the_package_is_not_called_a_dropped_connection(self):
+        chosen = await self.offer(large=(9,))
+        for status in (404, 500):
+
+            def gone(host, url, *_):
+                raise urllib.error.HTTPError(url, status, "made up", {}, None)
+
+            with self.subTest(status), mock.patch.object(fy_fetch, "fetch", gone):
+                result = await self.invoke(chosen)
+                self.assertEqual(result["code"], "import_failed")
+                self.assertNotIn("connection", result["error"])
+                self.assertEqual(self.left(), [])
 
     async def test_a_check_says_the_size_before_a_large_download(self):
         chosen = await self.offer(large=(9,))

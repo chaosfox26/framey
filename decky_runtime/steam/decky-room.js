@@ -1,8 +1,9 @@
 /* What a Decky plugin gets in its room: the same world as in Framey's window (decky-host.js), drawn with Steam's own
  * library, and with its changes to Steam's pages. room.js asks for it by the kind "decky".
  *
- * given: api, id, name, window, load, steamClient, guards, pages, layout, table, blank, noted(kind, name), refused(name),
- *        fault(error) and whenClosing(stage, fn), all from room.js; `lists` holds the names of Steam's styles
+ * given: api, id, name, window, load, steamClient, guards, pages, layout, table, blank, refused(name), fault(error),
+ *        noted(kind, name, there), where `there` takes the note back, and whenClosing(stage, fn), all from room.js;
+ *        `lists` holds the names of Steam's styles
  * -> { load(plugin), show(spot), hide(), goodbye(), dispose(), forget(), renew() }, as room.js wants from every kind */
 const createFrameyDeckyRoom = function (given, lists) {
 	const { api, id, name, window, guards, pages, noted, whenClosing } = given;
@@ -16,6 +17,8 @@ const createFrameyDeckyRoom = function (given, lists) {
 		blank: given.blank,
 		lend: guards.lend,
 		refused: given.refused,
+		menus: pages?.menus,
+		came: what => host?.found(what),
 	});
 	whenClosing("listeners", shelf.release);
 	/* In an element of Steam's page, as a drawing of its own. */
@@ -39,17 +42,18 @@ const createFrameyDeckyRoom = function (given, lists) {
 				steamClient: given.steamClient,
 				nativeRoutes: true,
 				shelf,
-				onMissing: what => noted("missing", what),
+				onMissing: (what, there) => noted("missing", what, there),
 				pages: pages && createFrameyRoomPages({ ...pages, id, name, noted, whenClosing, draw }),
 				createViewRuntime: drawing,
 				createNavigation: createFrameyDeckyNavigation,
-				createMenus: createFrameyDeckyMenus,
+				createMenus: more => createFrameyDeckyMenus({ ...more, line: pages?.menus?.Line }),
 				createSidebar: createFrameyDeckySidebar,
 				assets: assets && createFrameyDeckyAssets(name, assets),
 				keep: createFrameyKeptPage(window.document),
 				onFault: given.fault,
 				onStatus: notice.onStatus,
 				onBackend: notice.onBackend,
+				onNews: notice.onNews,
 			});
 			return host.load(url, format);
 		},

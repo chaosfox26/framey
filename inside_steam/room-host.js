@@ -48,7 +48,9 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 	};
 	const { React } = parts;
 	parts.mistakes = createFrameyMistakes({ React });
-	await part("reaction"); // Kept by the layout, so that a plugin's search finds it at once.
+	/* Kept by the layout, so that a plugin's search finds them at once. */
+	await part("reaction");
+	await part("menus");
 
 	const patches = createFrameyPatchList({
 		React,
@@ -62,7 +64,8 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 		layout,
 		patches,
 		failed: id => failed(id, "call"),
-		noted: (id, kind, name) => notes.get(id)?.[kind].add(name),
+		noted: (id, kind, name, there) => notes.get(id)?.[kind][there ? "delete" : "add"](name),
+		news: () => void turn++,
 	});
 	const tabs = createFrameySteamTabs({
 		window: steam,
@@ -71,6 +74,13 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 		patches,
 		failed: id => failed(id, "call"),
 		noted: (id, kind, name, there) => notes.get(id)?.[kind][there ? "delete" : "add"](name),
+	});
+	const menus = createFrameySteamMenus({
+		React,
+		layout,
+		patches,
+		sign: table.drawn["menu of a game"],
+		news: () => void turn++,
 	});
 	const windows = createFrameySteamWindows({ window: steam, layout }),
 		windowStyles = createFrameyWindowStyles({ window: steam, windows });
@@ -111,6 +121,16 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 	};
 	const counter = parts.drawing.createRoot(box);
 	counter.render(React.createElement(Counter));
+
+	/* React writes on each element whose drawing it is. One that Steam's own copy of React holds is Steam's now. */
+	const holder = Object.keys(box).find(key => key.startsWith("__reactContainer$")) ?? "",
+		drawnIn = holder.replace("Container", "Fiber");
+	const leftBehind = createFrameyLeftBehind({
+		window: steam,
+		windows,
+		/* Without that sign it cannot be known. Then only what has nothing in it is taken for the plugin's alone. */
+		isSteams: it => (holder ? !!(it[drawnIn] || it[holder]) : it.childElementCount > 0),
+	});
 
 	/* Steam counts how deep it is inside a change of its values, and tells nobody of anything until it is out again. Code
 	 * that was ended in there leaves that count up for good. So: does one that wants to hear at once still hear? */
@@ -184,18 +204,21 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 			parts,
 			shared,
 			failed: kind => failed(id, kind),
-			noted: (kind, name) => notes.get(id)?.[kind].add(name),
+			noted: (kind, name, there) => notes.get(id)?.[kind][there ? "delete" : "add"](name),
 			door,
 			send,
-			pressed: windows.pressed,
+			windows,
 			kinds,
 			layout,
 			table,
+			leftBehind,
 			pages: {
 				patches,
 				pages,
+				menus,
 				tabs,
 				onTop,
+				windows,
 				windowStyles,
 				styles: layout.styles,
 				allowed: () => notes.get(id)?.changes === true,
@@ -272,6 +295,7 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 					answer(turn); // First: without this sign of life the page counts as stuck.
 					try {
 						onTop.look();
+						leftBehind.look();
 					} catch {}
 				}),
 			);
@@ -289,6 +313,10 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 					absent: some(asked.absent), // Parts of React that it asked for and Steam lacks,
 					missing: some(asked.missing), // calls of Steam's program that are no longer there,
 					refused: some(asked.refused), // and what it wanted to change.
+					pages: pages.of(id), // { changes, lacks }: the addresses of Steam's pages,
+					menu: menus.of(id), // and whether it changes the menu of a game.
+					here: pages.shows(id), // Is the page that Steam shows now one that it changes, or its own?
+					touches: patches.lasts(id), // Does it keep something of Steam's changed whatever page is open?
 				};
 			}),
 		}),
@@ -308,7 +336,9 @@ const installFrameyRooms = async function (service, table, { window: steam = win
 		steam.clearTimeout(alone);
 		pages.dispose();
 		tabs.dispose();
+		menus.dispose();
 		windowStyles.dispose();
+		leftBehind.dispose();
 		layout.dispose();
 		try {
 			counter.unmount();

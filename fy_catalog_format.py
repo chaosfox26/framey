@@ -138,7 +138,7 @@ def _no_empty_limits(raw):
         raise CatalogError("bad_catalog", "Catalog entry has an empty checksum or limit")
 
 
-def _entry(raw):
+def parse_entry(raw):
     if not isinstance(raw, dict):
         raise CatalogError("bad_catalog", "Catalog entry is not an object")
     must_know = raw.get("must_know", [])
@@ -283,7 +283,7 @@ def normalize_catalog(raw, skipped=lambda who, why: None):
             # Nobody can say which of two is the real one, so neither is offered.
             if times[who] > 1:
                 raise CatalogError("bad_catalog", "Catalog contains duplicate plugin IDs")
-            out.append(_entry(row))
+            out.append(parse_entry(row))
         except CatalogError as error:
             problem = error
             skipped(who, error.message)

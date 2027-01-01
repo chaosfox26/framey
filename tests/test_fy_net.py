@@ -88,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(404, b"nope")
 
-    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = handle_any
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = handle_any
 
 
 class Quiet(ThreadingHTTPServer):
@@ -100,13 +100,15 @@ class Peer(socket.socket):
     pass
 
 
-def local_opener(port, claim=PUBLIC):
+def local_opener(port, claim=PUBLIC, own=None):
     def opener(scheme, host, ip, p, timeout):
         s = socket.create_connection(("127.0.0.1", port), timeout)
         if claim is None:
             return s
         peer = Peer(s.family, s.type, s.proto, fileno=s.detach())
         peer.getpeername = lambda: (claim, p)
+        if own:
+            peer.getsockname = lambda: (own, 40000)
         return peer
 
     return opener
@@ -200,9 +202,9 @@ class Basics(Base):
         r = await self.get("/echo", method="POST", body="payload", headers={"X-A": "1"})
         j = json.loads(r["text"])
         self.assertEqual((j["method"], j["body"], j["headers"]["x-a"]), ("POST", "payload", "1"))
-        for m in ("PUT", "DELETE"):
+        for m in ("PUT", "PATCH", "DELETE"):
             self.assertEqual(json.loads((await self.get("/echo", method=m))["text"])["method"], m)
-        self.assertEqual(await self.code("/echo", method="PATCH"), "bad_request")
+        self.assertEqual(await self.code("/echo", method="TRACE"), "bad_request")
         self.assertEqual(await self.code("/echo", method=5), "bad_request")
         self.assertEqual(await self.code("/echo", method="POST", body="x" * 262145), "too_large")
         self.assertEqual(await self.code("/echo", method="POST", body={"a": 1}), "bad_request")
@@ -369,6 +371,27 @@ class Addresses(Base):
             await fy_net.fetch_plugin("fan", "https://good.test/", resolver=lambda h, p: [])
         self.assertEqual(c.exception.code, "blocked_address")
 
+    async def test_a_home_with_public_addresses_is_still_a_home(self):
+        there = "2600:1f00:0:1::5"
+        for own, code in (
+            (there, "blocked_address"),  # The headset itself.
+            ("2600:1f00:0:1:aaaa::9", "blocked_address"),  # Something beside it.
+            ("2600:1f00:0:2::5", None),
+        ):
+            with self.subTest(own):
+                asked = fy_net.fetch_plugin(
+                    "fan",
+                    "https://good.test/ok",
+                    resolver=lambda h, p: [there],
+                    opener_factory=local_opener(self.port, claim=there, own=own),
+                )
+                if code is None:
+                    self.assertEqual((await asked)["status"], 200)
+                    continue
+                with self.assertRaises(fy_net.NetError) as c:
+                    await asked
+                self.assertEqual(c.exception.code, code)
+
     async def test_connected_peer_checked_against_rebinding(self):
         answers = iter([[PUBLIC], ["127.0.0.1"]])
         r = await fy_net.fetch_plugin("fan", "https://good.test/ok", resolver=lambda h, p: next(answers), opener_factory=local_opener(self.port))
@@ -411,7 +434,7 @@ class Addresses(Base):
                 await fy_net.fetch_plugin("fan", "https://127.0.0.1:%d/json" % self.port, timeout=3)
             self.assertEqual(c.exception.code, "network")
         self.assertEqual(self.server.log, [])
-        with mock.patch.object(fy_net, "is_public", lambda ip: ip == "127.0.0.1"):
+        with mock.patch.object(fy_net, "is_public", lambda ip: ip == "127.0.0.1"), mock.patch.object(fy_net, "at_home", lambda sock: False):
             r = await fy_net.fetch_plugin("fan", "http://127.0.0.1:%d/json" % self.port, allow_http=True)
         self.assertEqual(r["text"], '{"a":1}')
 
@@ -710,7 +733,7 @@ class RealTls(unittest.IsolatedAsyncioTestCase):
             def create(addr, timeout=None, *a, **k):
                 return real(("127.0.0.1", port), timeout)
 
-            with mock.patch.object(fy_net.socket, "create_connection", create), mock.patch.object(fy_net.ssl, "create_default_context", lambda: trust), mock.patch.object(fy_net, "_trusted", None), mock.patch.object(fy_net, "is_public", lambda ip: True):
+            with mock.patch.object(fy_net.socket, "create_connection", create), mock.patch.object(fy_net.ssl, "create_default_context", lambda: trust), mock.patch.object(fy_net, "_trusted", None), mock.patch.object(fy_net, "is_public", lambda ip: True), mock.patch.object(fy_net, "at_home", lambda sock: False):
                 r = await fy_net.fetch_plugin("fan", "https://good.test:%d/ok" % port, resolver=lambda h, p: [PUBLIC])
                 self.assertEqual((r["status"], r["text"]), (200, "hello \u00e9"))
                 self.assertEqual(srv.log[0][2]["host"], "good.test:%d" % port)

@@ -3,6 +3,7 @@
 Every way in which a plugin's files can change places: a package put over it, removed and added again, a link, an older
 version put back, a file changed by hand. Made-up plugins, the real service."""
 
+import asyncio
 import io
 import json
 import shutil
@@ -72,6 +73,23 @@ class APackageInItsPlace(Case):
         self.assertNotIn("clock", self.answers().read_text())
         await self.zip(asking.GAMES)
         self.assertFalse(self.loads())
+
+    async def test_a_look_that_ends_after_it_was_removed_writes_nothing_down(self):
+        folder = self.decky(asking.GAMES)
+        late = asyncio.Event()
+
+        async def slowly(work, *rest):
+            await late.wait()
+            return work(*rest)
+
+        with mock.patch.object(fy_rooms.asyncio, "to_thread", slowly):
+            look = asyncio.ensure_future(fy_rooms._look(self.fy.host, "clock", "", fy_rooms.DECKY))
+            await asyncio.sleep(0)
+            shutil.rmtree(folder)
+            late.set()
+            self.assertIsNone(await look)
+        there = self.answers()
+        self.assertNotIn("clock", there.read_text() if there.exists() else "")
 
     async def test_over_one_that_needed_nothing_of_steam(self):
         self.decky(before.HARMLESS)

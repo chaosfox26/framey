@@ -87,6 +87,26 @@ for (const streams of [true, false])
 		assert.deepEqual(asked, streams ? [["framey_streams", { streams: true }]] : []);
 		assert.equal(film.src.startsWith(streams ? ADDRESS : "http://127.0.0.1:1337/"), true);
 		assert.match(film.title, streams ? /\/web\?url=https%3A%2F%2Fmade\.up%2Fa\.ogg$/ : /unsupported/);
-		assert.match(rule, /connect-src 'none'/);
+		assert.match(rule, streams ? /connect-src data: http:\S+\/;/ : /connect-src data:;/);
 		assert.equal(rule.includes(ADDRESS), streams);
 	});
+
+const PIXEL = `data:image/png;base64,${Buffer.concat([
+	Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489", "hex"),
+	Buffer.alloc(16),
+]).toString("base64")}`;
+const SMALL = `(() => {
+	const small = "http://127.0.0.1:1337/plugins/Example/assets/a.png";
+	return { content: window.SP_REACT.createElement("p", { id: "small", style: { backgroundImage: "url(" + small + ")" } }) };
+})`;
+
+withBoth(test, "a style gets a small picture of the plugin without asking anybody", async (t, create) => {
+	const asked = [],
+		assets = new Function(compatSource() + "\nreturn createFrameyDeckyAssets;")();
+	const opened = await openPlugin(t, create, SMALL, {
+		assets: assets("Example", { "dist/assets/a.png": PIXEL }),
+		api: { call: async (...what) => asked.push(what) },
+	});
+	assert.match(opened.find("#small").style.backgroundImage, /^url\("?data:image\/png/);
+	assert.deepEqual(asked, []);
+});

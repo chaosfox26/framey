@@ -12,6 +12,7 @@ from unittest import mock
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 
 import fy_panel
+import fy_panel_window
 import fy_platform
 import test_fy_steam_changes as stand_in
 
@@ -57,7 +58,7 @@ class InGameTests(unittest.IsolatedAsyncioTestCase):
         for patch in (
             mock.patch.object(fy_platform, "versions", return_value={}),
             mock.patch.object(fy_platform, "steamvr_started", lambda: 1),
-            mock.patch.object(fy_panel, "FIND_TIMEOUT", 0.3),
+            mock.patch.object(fy_panel_window, "FIND_TIMEOUT", 0.3),
             mock.patch.object(fy_panel, "POLL_INTERVAL", 0.01),
             mock.patch.object(fy_panel, "ALIGN_INTERVAL", 0),
             mock.patch.object(fy_panel, "VISIBILITY_INTERVAL", 0.001),

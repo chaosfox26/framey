@@ -76,6 +76,8 @@ def manifest(host, d):
         m = json.loads((d / "plugin.json").read_text())
         if not valid(m):
             raise ValueError("plugin.json is not a valid manifest")
+    except FileNotFoundError:  # It is being installed or removed just now.
+        return None
     except Exception as e:
         host.log("skipping plugin", d.name, e)
         return None
@@ -210,7 +212,9 @@ def purge(host, pid):
     store = host.use("fy_store")
     if not store:
         raise RuntimeError("fy_store unavailable")
-    return store.purge(host.dirs(pid))
+    done, part = store.purge(host.dirs(pid)), host.use("fy_version_settings")
+    left = part.purge(host, pid) if part else []
+    return {**done, "failed": [*done["failed"], *({"name": x, "reason": "error"} for x in left)]}
 
 
 def installed(host, pid):
@@ -221,7 +225,11 @@ def installed(host, pid):
 def source(host, m):
     receipt = host.PLUGINS / m["id"] / ".catalog.json"
     if os.path.lexists(receipt):
-        return None, "Pinned catalog package: manage updates and repairs in Store"
+        receipts = host.use("fy_receipts")
+        decky = receipts and receipts.read_decky_receipt(receipt.parent)
+        if decky and not decky["list"]:
+            return None, "It came from a file. A newer file brings a newer version."
+        return None, "It came from a list, so its other versions stand under Versions on its page."
     found = [
         x
         for x in (host.read(host.PLUGINS / m["id"] / ".source"), m.get("source"))

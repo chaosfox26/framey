@@ -326,7 +326,7 @@ class WhatFrameyHears(Case):
         rested = []
         net = mock.Mock(rest=lambda: rested.append(True))
         fetch = decky_streams._Internet()
-        with mock.patch.object(fetch, "_load", return_value=net):
+        with mock.patch.object(decky_streams, "core_part", return_value=net):
             net.stream.side_effect = [None, OSError]
             fetch("one", None, {})
             with self.assertRaises(OSError):
@@ -335,7 +335,7 @@ class WhatFrameyHears(Case):
 
     def test_a_download_that_cannot_begin_leaves_nothing_counted(self):
         net, fetch = mock.Mock(), decky_streams._Internet()
-        with mock.patch.object(fetch, "_load", side_effect=[OSError("made up"), net]):
+        with mock.patch.object(decky_streams, "core_part", side_effect=[OSError("made up"), net]):
             with self.assertRaises(OSError):
                 fetch("one", None, {})
             fetch("two", None, {})
@@ -366,14 +366,23 @@ class WhoNeedsIt(unittest.TestCase):
         page = wrapper.texts(report, files, "made", {})["main.js"]
         return json.loads(page.partition("mount(container, ")[2].partition(");\n")[0]).get("streams")
 
-    def test_only_a_page_that_names_such_a_file_waits_for_its_helper(self):
+    def test_only_a_page_that_names_such_a_file_asks_for_an_address(self):
         own = "'http://127.0.0.1:1337/plugins/" + NAME + "/"
         film = ("dist/assets/film.webm",)
         self.assertTrue(self.mark(own + "assets/film.webm'", film))
         self.assertTrue(self.mark(own + "data/assets'"))
         self.assertTrue(self.mark("api.getExternalResourceURL(url)"))
         self.assertIsNone(self.mark("'nothing of the kind'", film))
-        self.assertIsNone(self.mark(own + "assets/film.webm'", film, backend=False))
+        # Framey itself serves them, so this holds without a helper too.
+        self.assertTrue(self.mark(own + "assets/film.webm'", film, backend=False))
+
+    def test_a_sound_beside_the_script_is_found(self):
+        """Some plugins ask where their script lies and add the name of the sound."""
+        source = "const place = import.meta.url.replace('index.js', ''); new Audio(place + 'alarm.mp3')"
+        self.assertTrue(self.mark(source, ("dist/alarm.mp3",)))
+        self.assertIsNone(self.mark("const mode = import.meta.env"))
+        page = wrapper.with_its_place(source, NAME)
+        self.assertIn('= "http://127.0.0.1:1337/plugins/%s/dist/index.js".replace' % NAME, page)
 
     def test_a_small_picture_is_already_in_the_page(self):
         picture = {"path": "dist/assets/a.png", "bytes": 60, "width": 1, "height": 1}

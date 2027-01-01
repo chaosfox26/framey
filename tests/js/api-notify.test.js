@@ -16,6 +16,30 @@ t("notify: text only, never markup", () => {
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write|\beval\(\s*[a-z]/.test(fs.readFileSync(path.join(ROOT, "fy-api.js"), "utf8").replace("(0, eval)(text)", "")));
 });
 
+t("notify: a Decky plugin's logo comes beside the words when it is ready, and never from an address", async () => {
+  const e = fresh();
+  const api = e.plugin("a");
+  const drawn = "data:image/png;base64,AA==";
+  let ready;
+  api.notify({ title: "Saved", picture: new Promise(yes => { ready = yes; }) });
+  const box = shown(e)[0];
+  assert.strictEqual(box.querySelector("img"), null);
+  assert.ok(box.textContent.includes("Saved"), "the words do not wait for it");
+  ready(drawn);
+  await new Promise(yes => setImmediate(yes));
+  const image = box.querySelector("img");
+  assert.deepStrictEqual([image.getAttribute("src"), image.alt], [drawn, ""]);
+  const kinds = ["https://example.invalid/a.png", "data:image/svg+xml;base64,AA==", drawn + '"x', 7, null, drawn + "A".repeat(400000)];
+  const late = new Promise((_, no) => setImmediate(no, new Error("made up")));
+  for (const picture of [late, ...kinds]) {
+    api.notify({ title: "Again", duration: 0, picture });
+    await new Promise(yes => setImmediate(yes));
+    const last = [...shown(e)].at(-1);
+    assert.strictEqual(last.querySelector("img"), null);
+    [...last.querySelectorAll("button")].at(-1).click();
+  }
+});
+
 t("notify: container ownership, role, truncation, three actions", () => {
   const e = fresh();
   const api = e.plugin("a");
@@ -180,3 +204,19 @@ t("notify: dispose removes notifications, queue and timers without callbacks; la
 });
 
 run();
+
+t("notify: without the file for messages nothing is shown, and everything else of the page works", () => {
+  const e = fresh({ without: ["fy-notes.js"] });
+  const api = e.plugin("a");
+  const note = api.notify({ title: "Hello" });
+  assert.strictEqual(note.id, 0);
+  note.dismiss();
+  e.window.Framey.notify({ title: "Update available" });
+  assert.strictEqual(shown(e).length, 0);
+  assert.strictEqual(e.window.Framey.diag().plugins[0].notifications, 0);
+  assert.strictEqual(e.window.Framey.diag().notifications, 0);
+  let heard = null;
+  api.events.on("news", x => (heard = x));
+  e.event("a", "news", 7);
+  assert.strictEqual(heard, 7);
+});

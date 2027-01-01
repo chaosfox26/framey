@@ -186,10 +186,19 @@ async def do_rollback(host, pid):
                 "error": "Roll back stopped: the protected part reports %s, expected %s; user files were kept"
                 % (host.marker(p) or "nothing", oldv)
             }
+    # A link, and what has a part of the system, never stayed at a version by itself.
+    part = None if p or d.parent != host.PLUGINS else host.use("fy_version_back")
+    before = part and part.version_of(host, pid)
+    if part and (why := await part.before_rollback(host, pid)):
+        return {"error": why}
     try:
         host.restore(d)
     except OSError as e:
+        if part:
+            await host.reload(pid)
         return {"error": "roll back failed: " + (str(e) or "error")}
+    if part:
+        part.stay_if_older(host, pid, before)
     admin = host.use("fy_admin")
     if admin:
         try:

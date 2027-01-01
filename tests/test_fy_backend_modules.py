@@ -20,7 +20,7 @@ import fy_backend_rules
 import fy_backend_start
 import fy_store
 
-PARTS = ("events", "kin", "places", "process", "requests", "room", "rules", "start")
+PARTS = ("events", "kin", "places", "process", "requests", "room", "rules", "start", "talk")
 
 
 class BrokenPartTests(unittest.IsolatedAsyncioTestCase):
@@ -47,6 +47,16 @@ class BrokenPartTests(unittest.IsolatedAsyncioTestCase):
                     await loader.fy.backend("p", "x", 1)
                 self.assertIn("fy_backend_" + part, loader.errors.getvalue())
                 self.assertEqual(await loader.core("uninstall", "p"), {"ok": True})
+                patcher.stop()
+
+    async def test_without_a_part_that_splits_programs_off_each_has_its_own(self):
+        for part in ("fy_backend_split", "fy_backend_ready", "fy_backend_pack"):
+            with self.subTest(part):
+                loader, patcher = await self.broken(part, "fy_supervisor")
+                loader.plugin("p", {"api": 1}, backend="def call(m, a): return a")
+                loader.fy.load_backends()
+                self.assertEqual(await loader.fy.backend("p", "x", 1), 1)
+                self.assertIn(part, loader.errors.getvalue())
                 patcher.stop()
 
     async def test_a_plugin_is_uninstalled_also_without_the_part_for_its_goodbye(self):

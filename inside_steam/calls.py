@@ -8,7 +8,9 @@ import json
 import os
 
 # Of what a plugin may ask Framey itself in its window (SCOPED in fy_access.py), what a room needs.
-OFFERED = frozenset(("fetch", "open_url", "steam_notify", "files_choose"))
+OFFERED = frozenset(
+    "fetch open_url steam_notify steam_news steam_open files_choose headset_state headset_listen headset_heard work".split()
+)
 AT_ONCE = 64
 
 

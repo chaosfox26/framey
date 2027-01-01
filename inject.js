@@ -176,8 +176,12 @@ const __FY = (() => {
 			"maint_refresh",
 			"settings_repair",
 			"fetch",
+			"work",
 			"catalog_install",
 			"catalog_import",
+			"versions_list",
+			"versions_take",
+			"versions_back",
 			"admin_on",
 			"admin_off",
 			"files_choose",
@@ -331,10 +335,21 @@ const __FY = (() => {
 		be: (method, arg, to) => send(id, method, arg, tok, id, to),
 		post: (method, arg) => post(method, arg, tok, id),
 	});
+	/* Which key it is, for Framey's own controls on a plugin's page. fy-move.js notices whoever asks the event itself:
+	   that is the plugin, and then the key is the plugin's. */
+	const readKey = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, "key").get;
+	const keyOf = ev => {
+		try {
+			return applyTo(readKey, ev, []);
+		} catch (error) {
+			return ev.key; // Not a real key event.
+		}
+	};
 	const press = (t, fn) => {
 		t.addEventListener("click", ev => fn(ev));
 		t.addEventListener("keydown", ev => {
-			if (ev.target !== t || (ev.key !== "Enter" && ev.key !== " ")) return;
+			const key = keyOf(ev);
+			if (ev.target !== t || (key !== "Enter" && key !== " ")) return;
 			ev.preventDefault();
 			if (!ev.repeat) fn(ev);
 		});
@@ -370,6 +385,7 @@ const __FY = (() => {
 		bin: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
 		layers: "m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4",
 		sliders: "M5 4v16M12 4v16M19 4v16M2 8h6m1 8h6m1-8h6",
+		sort: "M7 5v14m-4-4 4 4 4-4M17 19V5m-4 4 4-4 4 4",
 		memory: "M7 7h10v10H7zM9 2v5m6-5v5M9 17v5m6-5v5M2 9h5m-5 6h5m10-6h5m-5 6h5",
 		globe: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM4 12h16M12 4c-5 5-5 11 0 16 5-5 5-11 0-16",
 		clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 8v4l3 2",
@@ -463,7 +479,7 @@ const __FY = (() => {
 			if (ended()) return;
 			if (!toastBox || !toastBox.isConnected) {
 				toastBox = el(
-					"position:fixed;left:50%;bottom:40px;transform:translateX(-50%);z-index:99999;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none",
+					"position:fixed;left:50%;bottom:min(40px,8vh);width:max-content;max-width:calc(100vw - 22px);transform:translateX(-50%);z-index:99999;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none",
 				);
 				toastBox.setAttribute("role", "status");
 				document.body.append(toastBox);
@@ -518,6 +534,7 @@ const __FY = (() => {
 			tile,
 			icon,
 			signs,
+			keyOf,
 			press,
 			stamp,
 			safe,

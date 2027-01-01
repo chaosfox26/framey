@@ -74,8 +74,8 @@ def astray(host):
 def card(host, pid):
     """What the card shows, or None for a plugin that wants no such rights.
 
-    "on" is the switch and "has" whether it counts already. "waits" is "app" or "now" in between, and "wrong" says why
-    it did not go. "still" is a switch that was turned off and has its rights nevertheless, so "on" stays true. "update"
+    "on" is the switch and "has" whether it counts already. "waits" is "app", "setup" (see fy_admin.waits_for) or "now" in
+    between, and "wrong" says why it did not go. "still" is a switch that was turned off and has its rights nevertheless, so "on" stays true. "update"
     says that only a newer version can have them. "own" is a service that the maker's own installer set up. "refused" says
     why it can never have them, and then there is no switch.
     """
@@ -89,7 +89,10 @@ def card(host, pid):
     still = has and not on
     waits = ""
     if on and not has:
-        waits = "now" if (host, pid) in _going else "" if Path(fy_admin.DOOR).exists() else "app"
+        if (host, pid) in _going:
+            waits = "now"
+        elif not Path(fy_admin.DOOR).exists():
+            waits = fy_admin.waits_for()
     elif on and pid not in host.settings()["disabled"] and _gone(host, pid):
         has, waits = False, "" if wrong else "now"
     return {
@@ -157,7 +160,7 @@ async def _give(host, pid):
             return {"ok": pid}  # Turned off again meanwhile.
         if error.code == "administrator_missing":
             fy_admin_wish.turn(host, pid, True)
-            return {"ok": pid, "waits": "app"}
+            return {"ok": pid, "waits": fy_admin.waits_for()}
         said = error.message.removesuffix(fy_admin.NOTHING)
         fy_admin_wish.turn(host, pid, error.code in LATER, said)
         return {"error": said, "code": error.code}

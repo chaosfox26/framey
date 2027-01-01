@@ -153,7 +153,7 @@ class AuthorizationTests(Base):
         fy = loader.fy
         net, files, store, targets, browser, steam, manager = (fy.use(m) for m in ("fy_net", "fy_files", "fy_store", "fy_targets", "fy_browser", "fy_steam", "fy_decky_runtime"))
         choosing, kept = fy.use("fy_choose"), fy.use("fy_picked")
-        places, messages, pictures, home = (fy.use(m) for m in ("fy_steam_places", "fy_steam_messages", "fy_pictures", "fy_home_ask"))
+        places, messages, pictures, home, headset = (fy.use(m) for m in ("fy_steam_places", "fy_steam_messages", "fy_pictures", "fy_home_ask", "fy_headset"))
         from test_fy_decky_runtime import payload
 
         from optional_backend_fixture import package_files
@@ -173,7 +173,7 @@ class AuthorizationTests(Base):
 
         def spy(name, result=None):
             async def run(*a, **k):
-                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "steam_open", "steam_notify", "decky_icon", "home_state", "decky_code_issue", "decky_code_touch", "decky_code_revoke", "decky_room", *PICKS) else a[0] if name == "fetch" else a[1])
+                seen.setdefault(name, []).append(a[1]["pid"] if name in ("open_url", "steam_read", "steam_open", "steam_notify", "steam_news", "decky_icon", "home_state", "headset_state", "headset_listen", "headset_heard", "decky_code_issue", "decky_code_touch", "decky_code_revoke", "decky_room", *PICKS, "work") else a[0] if name == "fetch" else a[1])
                 return result
 
             return run
@@ -192,12 +192,17 @@ class AuthorizationTests(Base):
             ("steam_read", {"operation": "focus"}, mock.patch.dict(steam.METHODS, {"steam_read": spy("steam_read", {"ok": False, "available": False, "code": "target_unavailable"})})),
             ("steam_open", {"place": "library"}, mock.patch.dict(places.METHODS, {"steam_open": spy("steam_open", {"requested": True})})),
             ("steam_notify", {"title": "hello"}, mock.patch.dict(messages.METHODS, {"steam_notify": spy("steam_notify", {"requested": True})})),
+            ("steam_news", {"what": "games"}, mock.patch.dict(fy.use("fy_steam_news").METHODS, {"steam_news": spy("steam_news", {"ok": True, "turn": 1})})),
             ("decky_room", {"place": ""}, mock.patch.dict(manager.METHODS, {"decky_room": spy("decky_room", {"room": False})})),
             ("decky_icon", {}, mock.patch.dict(pictures.METHODS, {"decky_icon": spy("decky_icon", {"wanted": False})})),
             ("home_state", {"key": "lamp"}, mock.patch.dict(home.METHODS, {"home_state": spy("home_state", {"state": "missing"})})),
+            ("headset_state", {}, mock.patch.dict(headset.METHODS, {"headset_state": spy("headset_state", {"sleep": False})})),
+            ("headset_listen", {"kinds": ["sleep"]}, mock.patch.dict(headset.METHODS, {"headset_listen": spy("headset_listen", {"ok": True})})),
+            ("headset_heard", {"number": 1}, mock.patch.dict(headset.METHODS, {"headset_heard": spy("headset_heard", {"ok": True})})),
             ("decky_code_issue", {}, mock.patch.object(code, "decky_code_issue", spy("decky_code_issue", {"error": "unavailable", "code": "code_unavailable"}))),
             ("decky_code_touch", {"token": "a" * 64}, mock.patch.object(code, "decky_code_touch", spy("decky_code_touch", {"renewed": True, "ttl": 600}))),
             ("decky_code_revoke", {"token": "a" * 64}, mock.patch.object(code, "decky_code_revoke", spy("decky_code_revoke", {"revoked": True}))),
+            ("work", {"do": "run", "name": "x"}, mock.patch.dict(fy.use("fy_work").METHODS, {"work": spy("work", {"jobs": []})})),
             ("files_list", {"root": "data"}, None),
             *((name, {"root": "picked-0"}, mock.patch.dict(part.METHODS, {name: spy(name, {"picked": []})})) for name, part in PICKS.items()),
             ("resource", {"root": "data", "path": "x"}, None),

@@ -556,7 +556,7 @@ class AutoCheckTests(Base):
         self.assertIn("open:modules", json.dumps(notices[0]))
         await fy.note_read(notices[0][2]["note"])
         s = fy.settings()
-        self.assertEqual(bar.exprs()[-1], "window.FYBar&&FYBar.badge(1)")
+        self.assertEqual(bar.told()[-1], "window.FYBar&&FYBar.badge(1)")
         self.assertEqual((loader.dir / "main.js").read_text(), "OLD")
         fy.mono = lambda: 0
         s["updates"]["last"] = 0

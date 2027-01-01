@@ -64,7 +64,10 @@
 	let trusted;
 	const pressed = event => {
 		/* A press on the question itself is its answer, and counts as that. */
-		if (event.repeat || !trusted(event) || document.querySelector(".fy-ly")) return;
+		if (event.repeat || !trusted(event)) return;
+		/* On a screen of the plugin's own, a press on what it drew there is one like on its page. */
+		const top = [...document.querySelectorAll(".fy-ly")].pop();
+		if (top && !top.querySelector(".fy-sn")?.contains(event.target)) return;
 		refused.clear();
 		PRESSES.forEach(name => document.removeEventListener(name, pressed, true));
 	};
@@ -120,27 +123,6 @@
 		layer.dataset.fyAt = "";
 		return true;
 	};
-	const WAYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-	const middle = r => [r.left + r.width / 2, r.top + r.height / 2];
-	/* The nearest control that way. One that shares the row or column comes before one that is only close. */
-	const nearest = (from, controls, [dx, dy]) => {
-		const here = from.getBoundingClientRect(),
-			[x, y] = middle(here);
-		let best = null,
-			least = Infinity;
-		for (const e of controls) {
-			if (e === from) continue;
-			const r = e.getBoundingClientRect(),
-				[cx, cy] = middle(r),
-				along = dx ? (cx - x) * dx : (cy - y) * dy,
-				beside = dx ? r.top < here.bottom && r.bottom > here.top : r.left < here.right && r.right > here.left;
-			if (along < 8 || (dx && !beside)) continue;
-			const far = along + (beside ? 0 : Math.abs(dx ? cy - y : cx - x) * 2);
-			if (far < least) [least, best] = [far, e];
-		}
-		return best;
-	};
-
 	const called = e => e.getAttribute("aria-label") || e.textContent;
 	const icon = (t, kind, label, run) => {
 		const e = t.ui.button({ label, onclick: run });
@@ -157,13 +139,15 @@
 			after = icon(t, "next", core.say("Next page"), () => go(at + 1));
 		before.disabled = at === 0;
 		after.disabled = at === count - 1;
+		core.move?.pager(before, after, by => go(at + by));
 		e.append(before, t.node("", at + 1 + " of " + count), after);
 		return e;
 	};
 	/* onclose(answered) runs once, however the screen goes: false when the person or the page left it.
 	   page: given by here(), when it is the plugin that opens it. The screen then says whose it is.
+	   counts: false when leaving it is only a step back, and no "no" to the plugin.
 	   room: the height its content needs. With it, the screen is a card at `from` if there is space for one. */
-	const open = (from, title, { onclose, role = "dialog", page, room }, t) => {
+	const open = (from, title, { onclose, role = "dialog", page, room, counts = true }, t) => {
 		const on = page || pageOf(from),
 			{ root, alone } = on,
 			since = performance.now(),
@@ -195,7 +179,7 @@
 		};
 		/* The person left it, which is a no to whoever opened it. */
 		const leave = () => {
-			if (there && page) saidNo(t, title);
+			if (there && page && counts) saidNo(t, title);
 			close();
 		};
 		/* Only for a card: a press beside it leaves it. What lies under it takes no press meanwhile. */
@@ -242,20 +226,23 @@
 			ev.preventDefault();
 		};
 		layer.addEventListener("keydown", early, true);
-		layer.addEventListener("keydown", ev => {
+		layer.onkeydown = ev => {
 			if (ev.defaultPrevented && ev.key !== "Tab") return ev.stopPropagation();
 			const controls = [...layer.querySelectorAll("[tabindex='0'],input,textarea")];
-			const writing = ev.target.matches("textarea") || (ev.target.matches("input") && WAYS[ev.key]?.[0]);
 			if (ev.key === "Escape") leave();
 			else if (ev.key === "Tab") {
 				const at = controls.indexOf(ev.target) + (ev.shiftKey ? -1 : 1);
 				controls[(at + controls.length) % controls.length]?.focus();
-			} else if (WAYS[ev.key] && ev.target === layer) (controls.find(e => body.contains(e)) || controls[0]).focus();
-			else if (WAYS[ev.key] && !writing) nearest(ev.target, controls, WAYS[ev.key])?.focus();
-			else return;
+			} else if (ev.target === layer && /^Arrow/.test(ev.key))
+				(controls.find(e => body.contains(e)) || controls[0]).focus();
+			else {
+				/* Nothing of a press in here reaches the page beneath. */
+				if (core.move?.key(ev)) ev.stopPropagation();
+				return;
+			}
 			ev.preventDefault();
 			ev.stopPropagation();
-		});
+		};
 		/* Items over as many pages as they need. draw gets the ones for this page and gives what to show and to focus.
 		   size is one row with the gap under it, across how many share a row, beside what else belongs in the foot. */
 		const paged = ({ items, size, across = 1, draw, beside = () => [] }) => {

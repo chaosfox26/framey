@@ -300,6 +300,7 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		)
 			return false;
 		pageNavigation = Object.assign({}, options, { route: currentTab });
+		core.move?.pager(previous, next, turnPage);
 		footer.style.display = options.count > 1 ? "flex" : "none";
 		footer.dataset.fyPage = String(options.index);
 		footer.dataset.fyPages = String(options.count);
@@ -603,18 +604,21 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 		t.focus({ preventScroll: true });
 		reveal(t);
 	});
+	/* One step back, and from the first screen out of the window. */
+	const oneBack = () => (backShown() ? goBack() : go(false));
 	panel.addEventListener("keydown", ev => {
 		if (ev.defaultPrevented) return;
-		if (ev.key === "Escape") {
+		const pressed = core.tools.keyOf(ev);
+		if (pressed === "Escape") {
 			ev.preventDefault();
-			if (__trusted(ev)) {
-				if (backShown()) goBack();
-				else go(false);
-			}
+			if (__trusted(ev)) oneBack();
 		} else if (
-			ev.key === "ArrowRight" &&
+			/* Beside the tabs, right leads back to them when nothing else is there. */
+			pressed === "ArrowRight" &&
+			!core.singleWindow() &&
 			content.contains(ev.target) &&
-			!/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
+			!/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName) &&
+			!core.move?.key(ev)
 		) {
 			ev.preventDefault();
 			focusTab();
@@ -624,7 +628,10 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 	let strip = null;
 	const unwell = new Set(); // plugins whose page did not load when it was last opened
 	const show = t => {
-		if (currentTab !== key(t)) closeReport();
+		if (currentTab !== key(t)) {
+			closeReport();
+			core.post("window_page", key(t)); // If Steam's pages go, Framey opens on this one again.
+		}
 		const inside = content.contains(document.activeElement);
 		const old = currentTab !== key(t) && find(currentTab);
 		if (old && old.leave) cleanup(old.leave);
@@ -764,7 +771,7 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 			const remembered = sessionValue("fyTab");
 			const requested = id || (core.panelLayout() === "compact" ? "#launcher" : "");
 			show(
-				(requested && find(requested)) ||
+				(requested && (find(requested) || find(requested.split(":")[0]))) ||
 					visible.find(t => key(t) === remembered) ||
 					(remembered ? visible[0] : find("#plugins")),
 			);
@@ -817,6 +824,16 @@ ${CORE} :is(input:not([type="range"]),select,textarea){box-sizing:border-box;min
 				if (t.dispose) cleanup(t.dispose);
 			});
 	});
-	core.shell = Object.freeze({ panel, route: core.tab, isOpen, hasHome, shown, key, label, owner: homePlugin });
+	core.shell = Object.freeze({
+		panel,
+		route: core.tab,
+		isOpen,
+		hasHome,
+		shown,
+		key,
+		label,
+		owner: homePlugin,
+		back: oneBack,
+	});
 	document.body.append(panel);
 })();

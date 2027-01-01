@@ -86,7 +86,7 @@ test("progress is followed only while that screen is showing", async t => {
 	assert.equal(env.window.Framey.diag().subs, heard - 1);
 	const other = await installing(t);
 	other.find("Close").click();
-	assert.equal(other.window.Framey.diag().subs, heard - 2, "and the closed window no longer waits for news of pages");
+	assert.equal(other.window.Framey.diag().subs, heard - 3, "a closed window waits for no progress, no news of pages and no switch");
 	const idle = await open(t);
 	await idle.press("Store");
 	assert.equal(idle.sent("catalog_job").length, 0);

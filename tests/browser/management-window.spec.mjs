@@ -6,6 +6,11 @@ const root = resolve(import.meta.dirname, "../..");
 const loader = readFileSync(resolve(root, "fy_frontend.py"), "utf8");
 const files = [...loader.match(/\nPANEL_JS = \(([^)]*)\)/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
 const german = JSON.parse(readFileSync(resolve(root, "words/de.json"), "utf8"));
+const ENGLISH = Object.fromEntries(
+	[...readFileSync(resolve(root, "fy-strings-en.js"), "utf8").matchAll(/"(d\.look\w*)":\s*"([^"]+)"/g)].map(m =>
+		m.slice(1),
+	),
+);
 /* As the service sends them: right after the English ones comes the file that reads sentences, then the words. */
 const spoken =
 	readFileSync(resolve(root, "fy-said.js"), "utf8") +
@@ -77,6 +82,16 @@ const open = async (page, route, size, lang = "en") => {
 			notes: { notes },
 			ver_install: { error: "The download stopped. ".repeat(30), stage: "download" },
 			inside_look: { valve: true, react: false, tools: false },
+			inspect_look: { on: false },
+			inspect_set: {
+				on: true,
+				address: "192.168.178.123:7070",
+				key: "wxyz-w9m8",
+				left: 3600,
+				pages: 2,
+				seen: true,
+				wrong: false,
+			},
 			build_look: {
 				number: 1234567,
 				commit: "c".repeat(40),
@@ -437,19 +452,65 @@ const seekReport = async page => {
 	return button.first();
 };
 for (const size of [
+	{ width: 536, height: 561 },
+	{ width: 488, height: 493 },
+])
+	for (const lang of ["en", "de"])
+		test(`the address for a computer is large, whole and on one screen with its warning, ${lang} ${size.width}x${size.height}`, async ({
+			page,
+		}) => {
+			await open(page, "#developer", size, lang);
+			const words = key => (lang === "de" ? german.words[key] : ENGLISH[key]);
+			await shot(page, `look-home-${lang}-${size.width}`);
+			const row = page.getByRole("button", { name: new RegExp("^" + words("d.look") + ",") }),
+				next = page.getByRole("button", { name: lang === "de" ? "Nächste Seite" : "Next page", exact: true });
+			for (let i = 0; i < 8 && !(await row.count()); i++) await next.click();
+			await row.click();
+			for (const key of ["d.look_warn", "d.look_text", "d.look_ssh"])
+				await expect(page.getByText(words(key))).toBeVisible();
+			await fits(page);
+			await shot(page, `look-off-${lang}-${size.width}`);
+			await page.getByRole("switch", { name: words("d.look_switch") }).click();
+			const large = page.getByText("192.168.178.123:7070");
+			await expect(large).toBeVisible();
+			for (const text of ["/wxyz-w9m8", words("d.look_type"), words("d.look_done")])
+				await expect(page.getByText(text)).toBeVisible();
+			await expect(page.getByText(words("d.look_now_other").replace("{count}", "2"))).toBeVisible();
+			/* Its last figure too: a 0 without its right half reads as a C. */
+			const room = await large.evaluate(e => {
+				const letters = document.createRange();
+				letters.selectNodeContents(e);
+				return e.closest(".fyp-body").getBoundingClientRect().right - letters.getBoundingClientRect().right;
+			});
+			expect(room).toBeGreaterThanOrEqual(0);
+			expect(await large.evaluate(e => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(30);
+			const cut = await page
+				.locator(".fyp-name")
+				.evaluateAll(all => all.filter(e => e.scrollWidth > e.clientWidth).length);
+			expect(cut).toBe(0);
+			await fits(page);
+			await shot(page, `look-on-${lang}-${size.width}`);
+		});
+for (const size of [
 	{ width: 800, height: 720 },
 	{ width: 582, height: 542 },
 	{ width: 520, height: 560 },
 ]) {
 	const at = " " + size.width + "x" + size.height;
 	test("developer tools fit" + at, async ({ page }) => {
+		test.slow();
 		await open(page, "#developer", size);
 		await shot(page, "developer-" + size.width);
-		for (const name of ["Debug port is open", "Reload while you code", "Steam debug addresses", "Run diagnostics"]) {
+		for (const name of ["Debug port is open", "Reload while you code", "Run diagnostics"]) {
 			await press(page, new RegExp("^" + name));
 			await shot(page, "developer-" + name.split(" ")[0] + "-" + size.width);
 			await press(page, "Back");
 		}
+		await press(page, /^Inspect from a computer/);
+		await press(page, "With SSH instead");
+		await shot(page, "developer-Steam-" + size.width);
+		await press(page, "Back");
+		await press(page, "Back");
 		await press(page, /^Inside Steam/);
 		await shot(page, "developer-inside-" + size.width);
 		await press(page, /^React's own tools/);
@@ -468,6 +529,17 @@ for (const size of [
 		await expect(page.getByText(/Nobody has read or accepted/)).toBeVisible();
 		await press(page, "Try this build");
 	});
+	for (const lang of ["en", "de"])
+		test("one plugin at a time is a switch without a number, " + lang + at, async ({ page }) => {
+			await open(page, "#settings:worker", size, lang);
+			const one = page.getByRole("switch", {
+				name: lang === "de" ? german.words["s.workers"] : "One plugin at a time",
+			});
+			/* The 2 that is stored here comes from the time when this was a number up to 3. */
+			await expect(one).toHaveAttribute("aria-checked", "false");
+			await expect(page.locator(".fyp-body")).not.toContainText(/\d/);
+			await shot(page, "memory-" + lang + "-" + size.width);
+		});
 	test("developer tools fit in German" + at, async ({ page }) => {
 		await open(page, "#developer", size, "de");
 		const say = id => german.words[id];
@@ -490,10 +562,14 @@ for (const size of [
 			.evaluateAll(all => all.filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
 		expect(cut).toEqual([]);
 		const back = () => page.getByRole("button", { name: german.words["c.back"], exact: true }).click();
-		for (const id of ["d.hot", "d.targets", "d.run"]) {
+		for (const id of ["d.hot", "d.run"]) {
 			await row(id);
 			await back();
 		}
+		await row("d.look");
+		await row("d.look_ssh");
+		await back();
+		await back();
 		await row("d.inside");
 		await row("d.tools");
 		await expect(page.getByText(say("d.tools_warn"))).toBeVisible();

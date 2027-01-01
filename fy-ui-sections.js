@@ -9,7 +9,7 @@
 .fy-sc-s{flex:none;width:196px}
 .fy-sc-l{display:flex;flex-direction:column;gap:6px}
 .fy-sc-l .fy-c{height:64px;padding:0 16px;justify-content:flex-start;text-align:left;background:none;color:#a9a9bd;font-size:20px;line-height:1.25}
-.fy-sc-l .fy-c>div{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.fy-sc-l .fy-c>div:not(.fy-bg,.fy-ui-i){overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .fy-sc-l [aria-selected=true]{background:#33334a;color:#fff}
 .fy-sc-l .fy-c:is(:hover,:focus-visible){color:#fff}
 .fy-sc-s .fy-ly-pages .fy-ly-i{width:64px}
@@ -67,6 +67,7 @@
 			const buttons = items.map(item => {
 				const button = t.ui.button({ label: item.label, disabled: item.disabled, onclick: () => choose(item) });
 				button.replaceChildren(t.node("", item.label));
+				t.dress(button, item);
 				button.setAttribute("role", "tab");
 				button.addEventListener("focus", () => rove(button));
 				return button;
@@ -88,8 +89,10 @@
 			};
 			const controls = () =>
 				[...inside.querySelectorAll("[tabindex='0'],input,textarea,button")].filter(x => !x.disabled);
-			const go = ({ key, target }) => {
-				const names = on(),
+			const go = ev => {
+				const key = core.tools.keyOf(ev),
+					{ target } = ev,
+					names = on(),
 					i = names.indexOf(target),
 					j = arrows().indexOf(target);
 				if (inside.contains(target)) return key === "ArrowLeft" && !target.matches("input,textarea") ? current() : null;

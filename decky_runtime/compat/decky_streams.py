@@ -1,7 +1,8 @@
 """Gives a Decky plugin's page its own large files, and files from the internet, piece by piece.
 
-It runs inside that plugin's own helper: with the helper's rights, for this one plugin, and gone
-when the helper ends. Only this computer can reach it, and only with the secret in its address.
+Framey's service runs one for each plugin that needs it (own_files.py). Where that part is missing, it runs
+inside the plugin's own helper, and is gone when the helper ends. Only this computer can reach it, and only
+with the secret in its address.
 Addresses on the internet follow the rules of Framey's own downloads (fy_net.stream).
 """
 
@@ -60,6 +61,9 @@ TYPES = {
     "otf": "font/otf",
     "woff": "font/woff",
     "woff2": "font/woff2",
+    "css": "text/css; charset=utf-8",
+    "json": "application/json",
+    "txt": "text/plain; charset=utf-8",
 }
 ALWAYS = (
     "X-Content-Type-Options: nosniff\r\nCache-Control: no-cache\r\n"
@@ -110,15 +114,28 @@ def _say(connection, number, headers=()):
     connection.sendall(head.encode("latin-1", "replace"))
 
 
+def core_part(name):
+    """A file of Framey's own, such as fy_net. In a helper it has no name to import it by, only its place."""
+    known = "_framey_core_" + name.removeprefix("fy_")
+    if known not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            known, Path(sys.modules["fy_proto"].__file__).with_name(name + ".py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules[known] = module
+    return sys.modules[known]
+
+
 class _Internet:
-    """Framey's own downloads, loaded with the first address. A helper has their file, not a name."""
+    """Framey's own downloads, loaded with the first address."""
 
     def __init__(self):
         self._lock, self._running = threading.Lock(), 0
 
     def __call__(self, url, take, headers):
         with self._lock:
-            net = self._load()
+            net = core_part("fy_net")
             self._running += 1
         try:
             net.stream(url, take, headers=headers)
@@ -127,16 +144,6 @@ class _Internet:
                 self._running -= 1
                 if not self._running:
                     net.rest()  # A waiting thread would look like a job of the plugin's.
-
-    def _load(self):
-        name = "_framey_core_net"
-        if name not in sys.modules:
-            core = Path(sys.modules["fy_proto"].__file__).with_name("fy_net.py")
-            spec = importlib.util.spec_from_file_location(name, core)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            sys.modules[name] = module
-        return sys.modules[name]
 
 
 def _share_free_memory():
@@ -150,12 +157,14 @@ def _share_free_memory():
 class Streams:
     """`package` and `data` are the plugin's two folders, `fetch` is as fy_net.stream.
 
-    The helper's own loop takes the connections, so nothing waits in a thread while nobody reads.
-    `busy(count)` hears how many answers are running. All but `_serve` and below runs in the loop.
+    The loop of the service or the helper takes the connections, so nothing waits in a thread while nobody reads.
+    `busy(count)` hears how many answers are running. `allowed()` is asked before each answer: once it says
+    no, the address is gone until somebody asks for it again. All but `_serve` and below runs in the loop.
     """
 
-    def __init__(self, name, package, data, busy=None, fetch=None):
-        self._name, self._busy, self._fetch = name, busy, fetch or _Internet()
+    def __init__(self, name, package, data, busy=None, fetch=None, allowed=None):
+        self.name, self._busy, self._fetch = name, busy, fetch or _Internet()
+        self._allowed = allowed or (lambda: True)
         # The same places as in Decky. A picture may also lie beside `dist`, as in some packages.
         self._places = {
             "assets": ((package, ("dist", "assets")), (package, ("assets",))),
@@ -188,6 +197,9 @@ class Streams:
                 pass
 
     def _accept(self):
+        if not self._allowed():
+            self.close()
+            return
         if len(self._live) >= TOGETHER:
             self._loop.remove_reader(self._listener)  # The others wait until one has ended.
             return
@@ -285,7 +297,7 @@ class Streams:
 
     def _from_folder(self, connection, method, path, headers):
         name, place, *parts = path if len(path) > 2 else ("", "")
-        if name != self._name or place not in self._places:
+        if name != self.name or place not in self._places:
             raise Refused(404)
         for folder, above in self._places[place]:
             try:

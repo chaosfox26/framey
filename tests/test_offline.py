@@ -77,6 +77,17 @@ class Room(InARoom):
         )
         self.assert_strayed(run, "contacted port 8080, where the real Steam listens")
 
+    def test_the_letters_that_a_browser_is_to_draw_with_are_known_in_it(self):
+        """Without this a full run with GitHub's letters drew with this computer's own, and nobody saw it."""
+        ask = "import os; print(os.environ.get('FONTCONFIG_FILE'), os.environ.get('MADE_UP'))"
+        run = self.python(ask, FONTCONFIG_FILE="/made-up/fonts.conf", MADE_UP="1")
+        self.assertEqual(run.stdout.split()[-2:], ["/made-up/fonts.conf", "None"], run.stdout)
+
+    def test_the_time_zone_that_is_asked_for_holds_in_it(self):
+        """GitHub runs in UTC. Without this a full run like GitHub's was some hours, and in the evening a day, behind."""
+        run = self.python("import time; print(time.strftime('%z', time.localtime(0)))", TZ="Asia/Tokyo")
+        self.assertEqual(run.stdout.split()[-1:], ["+0900"], run.stdout)
+
     def test_a_setting_in_the_shell_does_not_open_the_room(self):
         run = self.python(self.LOOK_FOR_STEAM, FRAMEY_OFFLINE="1")
         self.assert_strayed(run, "contacted port 8080")

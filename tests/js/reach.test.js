@@ -11,11 +11,11 @@ const { makeDom, ROOT, readLoaderConstants } = require("./harness");
 /* Every page of the older window: the presses that lead there from Framey's first screen, and the calls to the service
    that pressing that page's own controls must be able to make. */
 const PAGES = {
-	/* controls.test.js presses every control of these pages, so here it is enough that it names each call. */
+	/* controls-screens.js presses every control of these pages, so here it is enough that it names each call. */
 	"#home": {
 		way: [],
 		calls:
-			"list state_get status check enable disable uninstall update retry rollback reload_one mod_quiet mod_name batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
+			"list state_get status check enable disable uninstall update retry versions_back versions_list mod_freeze reload_one mod_quiet mod_name batch_plan batch_apply catalog_list catalog_install prefs_set loader loader_check loader_update decky_runtime_status decky_runtime_enable",
 	},
 	"#modules": {
 		way: ["Settings", "Advanced", "Next page", "Plugin tools"],
@@ -78,17 +78,19 @@ const WALKS = {
 };
 /* Calls no control of these pages makes. Each is made by the part named here, which has tests of its own. */
 const ELSEWHERE = {
-	"a plugin, through its API": "fetch files_list resource steam_read open_url target_add target_remove log catalog_assess catalog_import",
-	"the window itself": "panel panel_launch panel_mode fail asset locale toggle badge note_read",
+	"a plugin, through its API": "fetch files_list resource steam_read open_url target_add target_remove log catalog_assess catalog_import headset_listen",
+	"the window itself": "panel panel_launch panel_mode window_page fail asset locale toggle badge note_read",
 	"the settings file when it is damaged": "settings_repair",
 	"a report": "report_link report_open",
-	"Developer tools, in dev-window.test.js": "dev_set devtools_info",
+	"Developer tools, in dev-window.test.js": "dev_set devtools_info inspect_look inspect_set",
 	"an install that is running": "catalog_job catalog_cancel",
 	"the tile of a plugin": "picture",
 	"the dot on the tile, in home-news.test.js": "update_news",
 	"a plugin that asks for a device at home, in home-devices.test.js": "home_ask home_search home_look home_answer",
 	"a plugin that asks for a file or folder, in home-choose.spec.mjs": "choose_look choose_take choose_leave",
 	"administrator rights of plugins, in home-rights.test.js": "admin_off admin_on admin_state",
+	"a moment after one's own plugin is on the screen, in home-own.test.js": "headset_play",
+	"work in the background, in home-background.test.js": "mod_background",
 	"the news about remote access, in home-remote.test.js": "remote_seen",
 	"a plugin's own code in Steam's windows, in home-question.test.js": "decky_scripts",
 	"a chosen file or a link, in home-file.test.js": "file_look file_install",
@@ -350,7 +352,7 @@ for (const [route, { way, calls }] of Object.entries(PAGES))
 		assert.equal(env.window.__S.K.tab(), route);
 		assert.doesNotMatch(env.content.textContent, /is not available|did not load/);
 		if (route === "#home") {
-			const source = fs.readFileSync(path.join(__dirname, "controls.test.js"), "utf8");
+			const source = fs.readFileSync(path.join(__dirname, "controls-screens.js"), "utf8");
 			return words(calls).forEach(call => assert.match(source, new RegExp("\\b" + call + "\\b"), call));
 		}
 		const { left, turns } = await explore(env, route, words(calls));

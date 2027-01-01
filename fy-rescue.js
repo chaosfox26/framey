@@ -57,7 +57,7 @@
 	const title = steam ? steam.title : options.doubt ? T("Framey does not react?") : T("Framey needs a repair");
 	card.setAttribute("aria-label", title);
 	card.style.cssText =
-		"position:fixed;left:50%;bottom:min(96px,8vh);transform:translateX(-50%);z-index:2147483647;width:520px;max-width:92vw;box-sizing:border-box;padding:24px;border-radius:22px;background:#0e0e1c;border:1px solid #39405c;" +
+		"position:fixed;transform:translateX(-50%);z-index:2147483647;width:520px;box-sizing:border-box;border-radius:22px;background:#0e0e1c;border:1px solid #39405c;" +
 		WRITING;
 	add(card, "div", title, "font:600 20px/1.3 " + FONT + ";color:#fff;margin:0 0 8px;");
 	add(
@@ -73,7 +73,7 @@
 	const buttons = add(card, "div", "", "");
 	const question = add(card, "div", "", "display:none");
 	question.dataset.part = "question"; // fy_steam_error.py asks whether it is open, and lets the card stay as it is.
-	const status = add(card, "div", "", "margin:14px 0 0;color:#aab2cc;");
+	const status = add(card, "div", "", "margin:4px 0 0;color:#aab2cc;");
 	status.dataset.part = "status";
 	status.setAttribute("role", "status");
 
@@ -140,7 +140,56 @@
 			else window.FYRescueLater = options.problem;
 			card.remove();
 		});
-	const show = () => void (document.body || document.documentElement).appendChild(card);
+	/* Inside Framey's window while one is open: the page behind it is larger than what a person sees. That window comes from
+	   inject.js and its helpers, which may be the damaged part, and its small menu has no room. Then the card stands at the
+	   lower edge of the page. */
+	const EDGE = { left: "50%", bottom: "min(96px,8vh)", maxWidth: "92vw" },
+		ROOM = "24px 24px 16px";
+	Object.assign(card.style, EDGE, { padding: ROOM });
+	const place = () => {
+		const panel = document.querySelector("body>.fy-panel"),
+			seen = panel && panel.getBoundingClientRect(),
+			onPage = seen && seen.left >= 0 && seen.top >= 0 && seen.right <= innerWidth && seen.bottom <= innerHeight,
+			inside = onPage && seen.width > 400 && seen.height > 300;
+		/* A long answer below the buttons can make it as tall as the smallest window, or taller where letters are wide. */
+		const { style } = card;
+		style.padding = ROOM;
+		if (inside && card.offsetHeight > seen.height) style.padding = "10px 24px 6px";
+		const gap = inside && Math.max(0, Math.min(12, (seen.height - card.offsetHeight) / 2));
+		const within = () => ({
+			left: seen.left + seen.width / 2 + "px",
+			bottom: Math.max(0, innerHeight - seen.bottom) + gap + "px",
+			maxWidth: seen.width - 24 + "px",
+		});
+		Object.assign(card.style, inside ? within() : EDGE);
+		return panel;
+	};
+	/* The window may open, close, grow or be made anew under the card. Nothing asks for that: the browser tells. */
+	const follow = home => {
+		let watched = null;
+		const sizes = new ResizeObserver(place),
+			parts = new MutationObserver(() => look());
+		const look = () => {
+			const panel = card.isConnected && place();
+			if (!card.isConnected) {
+				parts.disconnect();
+				window.removeEventListener("resize", place);
+			}
+			if (panel === watched) return;
+			sizes.disconnect();
+			watched = panel;
+			if (panel) [panel, card].forEach(it => sizes.observe(it));
+		};
+		window.addEventListener("resize", place);
+		parts.observe(home, { childList: true });
+		look();
+	};
+	const show = () => {
+		const home = document.body || document.documentElement;
+		home.appendChild(card);
+		place();
+		if (window.ResizeObserver && window.MutationObserver) follow(home);
+	};
 	if (steam && steam.busy) {
 		later(T("Hide"), QUIET); // The service brings the card back when it is done.
 		return show();
@@ -158,7 +207,9 @@
 		else {
 			const first = newer ? QUIET : FILLED;
 			if (named) byHand(buttons, T("Turn off {name}", steam), first, "suspect_off", "null", T("Turning it off."));
-			else if (options.plain) plain(first);
+			else if (steam.search)
+				byHand(buttons, T("Find out which one"), first, "suspect_search", "null", T("Looking for it."));
+			else if (options.plain && steam.done !== "looked") plain(first);
 			/* After an update that failed it would read as if it tried the update again. That button is there too. */
 			if (!newer || !steam.done) byHand(buttons, T("Try again"), QUIET, "steam_again", "null", T("Trying again."));
 		}
@@ -171,7 +222,7 @@
 			byHand(question, T("Remove"), QUIET, "suspect_remove", "null", T("Removing it."));
 			cancel();
 		}
-		if (named && !steam.over && options.plain) plain(QUIET);
+		if ((named || steam.search) && !steam.over && options.plain) plain(QUIET);
 		if (!steam.over) later(T("Later"), QUIET);
 		return show();
 	}

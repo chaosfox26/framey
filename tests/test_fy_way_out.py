@@ -309,6 +309,7 @@ class LoopTests(Case):
         part = self.fy.use("fy_way_out")
         part.ended(self.fy, "frozen")
         self.assertTrue(json.loads((self.fy.CONF.parent / part.FILE).read_text())["trying"])
+        await self.five_seconds(13)  # Sooner, it would be the same break: test_fy_way_out_held.
         self.assertEqual(await self.reload(page), 2)
         self.assertEqual(self.bad(), 2)
         part.ended(self.fy, "frozen")
@@ -360,7 +361,8 @@ class LoopTests(Case):
         self.assertTrue(self.fy.WAY_OUT.life.trying)
         page.load_again()
         await self.five_seconds(2)
-        self.assertEqual(self.bad(), 1)
+        self.assertEqual(self.fy.settings()["disabled"], ["lamp"], "it is new, so it is held back")
+        self.assertEqual(self.bad(), 0)
 
     async def test_a_loop_seen_from_framey_s_own_window(self):
         """There the plugins run in another page, so Steam's own page holds nothing of them."""
@@ -632,7 +634,9 @@ class CostTests(Case):
 
 class WordsTests(Case):
     async def three_reloads(self, page):
-        """After a good minute the first break ends that good start, so it takes one more."""
+        """After a good minute the first break ends that good start, so it takes one more. Nobody can be held back here, as
+        when the settings cannot be saved: that has its tests in test_fy_way_out_held.py."""
+        self.instead("fy_way_out", hold=lambda *_: False)
         for _ in range(4):
             if not self.fy.safe():
                 await self.reload(page)

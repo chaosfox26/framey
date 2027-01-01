@@ -18,7 +18,7 @@ import fy_store
 from fy_catalog_feed import finish, settle
 from fy_catalog_format import decode_json, encode_json
 from fy_receipts import FRAMEYS, REPO, CatalogError, read_receipt
-from fy_update_keep import KeptCopy
+from fy_update_keep import KeptCopy, settings_along, standing_still
 from fy_update_words import UpdateError
 
 FAN_REPOSITORY = "https://github.com/chaosfox26/frame-fan"
@@ -114,19 +114,26 @@ def only_aside(host, pid):
     return not os.path.lexists(dest) and os.path.lexists(dest.with_name(".old-" + pid))
 
 
+def _hold():
+    """Not above: the part for administrator rights brings this file, and needs nothing of that one."""
+    import fy_hold
+
+    return fy_hold
+
+
 def frozen(host, pid):
-    state = host.settings() if hasattr(host, "settings") else {}
-    modules = state.get("modules", {}) if isinstance(state, dict) else {}
-    frozen = modules.get("frozen", {}) if isinstance(modules, dict) else {}
-    return isinstance(frozen, dict) and pid in frozen
+    """Also for Decky support and for files, which ask here."""
+    return _hold().frozen(host, pid)
 
 
 def installed_state(host, entry, decision):
     """What is installed for a listed plugin, and why it cannot be installed (or "").
 
     entry names its own list under "list". Only the list that a plugin came from has updates for it.
+    A version that the person chose may be older, or the same one again: see fy_hold.
     """
     pid = entry["id"]
+    chosen = _hold().chosen(pid)
     dest = Path(host.PLUGINS) / pid
     installed = os.path.lexists(dest)
     linked = dest.is_symlink() or getattr(dest, "is_junction", lambda: False)()
@@ -160,7 +167,7 @@ def installed_state(host, entry, decision):
         reason = OTHER_LIST if receipt["named"] else UNKNOWN_LIST
     elif installed and frozen(host, pid):
         reason = "Unfreeze this module from Modules before updating"
-    elif installed and current is not None and candidate is not None and candidate < current:
+    elif installed and not chosen and current and candidate and candidate < current:
         reason = "A newer version is installed"
     elif only_aside(host, pid):
         reason = ASIDE
@@ -168,7 +175,7 @@ def installed_state(host, entry, decision):
         reason = CHECKOUT
     elif installed and _pending(host, pid):
         reason = "Keep or restore the previous version from Modules first"
-    elif installed and not newer:
+    elif installed and not newer and not chosen:
         reason = "Already installed; manage it from Modules"
     return {
         "installed": installed,
@@ -374,11 +381,12 @@ async def _start_or_undo(host, pid, dest, updated):
     try:
         await _stop(host, pid)
         await asyncio.to_thread(settings.take)
-        await settle(host.reload(pid))
-        check = getattr(host, "backend_check", None)
-        failure = await settle(check(pid)) if check else ""
-        if failure:
-            raise CatalogError("load_failed", failure)
+        async with settings_along(host, pid):
+            await settle(host.reload(pid))
+            check = getattr(host, "backend_check", None)
+            failure = await settle(check(pid)) if check else ""
+            if failure:
+                raise CatalogError("load_failed", failure)
     except Exception as error:
         await _undo(host, pid, dest, updated, settings)
         if not updated:
@@ -429,7 +437,8 @@ async def _put_in_place(host, row, data, job, update):
         _record_origin(row, package, manifest)
         job.stage("install")
         copy = functools.partial(shutil.copytree, package)
-        return await asyncio.to_thread(swap_in, host, row["id"], copy, job)
+        async with standing_still(host, row["id"]):
+            return await asyncio.to_thread(swap_in, host, row["id"], copy, job)
 
 
 def _with_rights(host):
@@ -439,15 +448,23 @@ def _with_rights(host):
 
 async def fetch_along(host, pid, asks, package, job):
     """For a plugin whose switch "Administrator rights" is on: that part fetches the same package for itself."""
-    admin = _with_rights(host)
+    admin, choice = _with_rights(host), _hold().chosen(pid)
     if admin and admin.moves_along(host, pid, asks):
         await job.wait(admin.ready(host))
-        await job.wait(admin.fetch(host, pid, package, job.measure))
+        try:
+            await job.wait(admin.fetch(host, pid, package, job.measure))
+        except CatalogError as error:
+            if not choice or error.code != "administrator_other_version":
+                raise
+            # That part takes only the newest one. This one goes in without the right.
+            choice.rights = False
 
 
 def moved_along(host, pid, asks):
     """Around a change of a plugin's files: its part with administrator rights changes along."""
-    admin = _with_rights(host)
+    admin, choice = _with_rights(host), _hold().chosen(pid)
+    if choice and not choice.rights:
+        asks = ""
     return admin.swap(host, pid, asks) if admin else contextlib.nullcontext()
 
 
@@ -473,7 +490,8 @@ async def install_package(host, row, job, update):
     await fetch_along(host, pid, row.get("administrator", ""), row["source"]["commit"], job)
     job.stage("verify")
     async with job.changing():
-        updated = await finish(_change(host, row, data, job, update))
+        with _hold().updating(pid):  # Its list calls it the newest one, unless the person chose it.
+            updated = await finish(_change(host, row, data, job, update))
     return {
         "ok": pid,
         "version": row["version"],

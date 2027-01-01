@@ -1,6 +1,7 @@
 """Who may run its own code in Steam's windows, what is kept of the answer, and how a person is asked. No browser."""
 
 import asyncio
+import json
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,27 @@ class Deciding(unittest.IsolatedAsyncioTestCase):
         for wrong in ({}, {**CODE, "tab": 1}, {**CODE, "code": None}):
             self.assertIs((await self.scripts.ask("a", wrong))["success"], False)
         self.assertEqual(len(self.ran), 1)
+
+    async def test_a_refusal_has_a_code_and_a_yes_that_is_taken_back_is_told_to_the_plugin(self):
+        self.assertEqual((await self.scripts.ask("a", CODE))["code"], "asked")
+        self.scripts.decide("a", True)
+        await asyncio.sleep(0)
+        self.assertEqual(self.ran, [], "a yes is told by starting the plugin anew")
+        self.scripts.decide("a", False)
+        await asyncio.sleep(0.01)
+        told = '{"event": "framey windows", "payload": "no"}'
+        self.assertEqual(self.ran, ["hear(%s, %s)" % (json.dumps("a"), json.dumps(told))])
+        self.assertEqual((await self.scripts.ask("a", CODE))["code"], "not_allowed")
+
+    async def test_a_no_counts_also_when_steam_cannot_be_told(self):
+        async def gone(call):
+            raise AttributeError("no line to Steam")
+
+        self.scripts._start = gone
+        self.scripts.decide("a", True)
+        self.scripts.decide("a", False)
+        await asyncio.sleep(0)
+        self.assertEqual(self.scripts.state("a"), "no")
 
     async def test_who_is_not_waited_for_any_more_stays_a_suspect_until_the_browser_has_answered(
         self,

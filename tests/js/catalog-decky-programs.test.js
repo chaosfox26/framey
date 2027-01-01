@@ -65,6 +65,28 @@ t("a program for this headset does not keep it out, and nothing extra is asked f
 
 const NEED = { name: "tool 1.0", host: "tools.example.com", bytes: 20e6, sha256: "a".repeat(64) };
 
+t("many files for PC games from one place are one line, with every fingerprint in the yes", async () => {
+	const needs = Array.from({ length: 14 }, (_, n) => ({
+		...NEED,
+		name: "part-" + n,
+		games: true,
+		bytes: null,
+		sha256: String(n).padStart(64, "0"),
+	}));
+	const c = await looked({ why: "", needs, words: ["Made-up files."] });
+	assert.ok(c.text().includes("Framey fetches its files for PC games"), c.text());
+	await c.click("Install");
+	assert.ok(!c.text().includes("part-1"));
+	await c.click("Install");
+	assert.deepEqual(
+		[...c.sent("catalog_import")[0].arg.programs],
+		needs.map(need => need.sha256),
+	);
+	const older = await looked({ why: "", needs, words: ["Made-up files."] }, true, undefined, {}, true);
+	await older.click("Install");
+	assert.ok(older.text().includes("Framey also fetches 14 files for PC games from tools.example.com."), older.text());
+});
+
 t("a program from elsewhere is said before the yes, counted in the size, and the yes names it", async () => {
 	const c = await looked({ why: "", needs: [NEED], words: [BRINGS] });
 	await c.click("Install");
@@ -95,7 +117,7 @@ t("an older Framey that does not pass the list on says where to see it", async (
 t("a size nobody knows is said, and never left out of the sum", async () => {
 	const c = await looked({ why: "", needs: [NEED, { ...NEED, bytes: null }], words: [BRINGS] });
 	await c.click("Install");
-	assert.match(c.text(), /More than 50 MB/);
+	assert.match(c.text(), /Over 50 MB/);
 	const small = await looked(
 		{ why: "", needs: [{ ...NEED, bytes: null }], words: [BRINGS] },
 		true,
@@ -106,7 +128,7 @@ t("a size nobody knows is said, and never left out of the sum", async () => {
 	);
 	await small.click("Install");
 	assert.match(small.text(), /Size not known · 50 GB free/);
-	assert.ok(!/More than|Less than/.test(small.text()), small.text());
+	assert.ok(!/Over|Less than/.test(small.text()), small.text());
 });
 
 t("without a look first, the service names them all, and only then a yes can cover them", async () => {

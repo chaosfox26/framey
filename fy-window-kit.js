@@ -261,6 +261,7 @@ ${P}.fyp-soft{color:#a9a9bd}${P}.fyp-good{color:#7adf9a}${P}.fyp-bad{color:#ff9a
 				after = arrow(T("h.next_page"), "m9 5 7 7-7 7", () => turn(1));
 			before.disabled = index === 0;
 			after.disabled = index === pages.length - 1;
+			privateApi.move?.pager(before, after, turn);
 			const count = node("", T("h.page_of", { page: index + 1, total: pages.length }));
 			count.setAttribute("role", "status");
 			count.style.minWidth = String(pages.length).length * 2 + 4 + "ch";

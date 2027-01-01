@@ -410,6 +410,24 @@ test("while it is updated the card can only be hidden, and afterwards it offers 
 	assert.deepStrictEqual(names(p), ["Update to 2.0.0", PLAIN, "Remove it", "Later", ...REMOVE]);
 	assert.deepStrictEqual(filled(p), ["Update to 2.0.0"]);
 });
+test("when nobody can be named, one press lets Framey find out, and afterwards nothing is offered twice", () => {
+	const p = page();
+	p.run(steam({ name: "", search: true }));
+	assert.deepStrictEqual(names(p), ["Find out which one", "Try again", PLAIN, "Later"]);
+	assert.deepStrictEqual(filled(p), ["Find out which one"]);
+	p.press("Find out which one");
+	assert(p.card().textContent.includes("Looking for it."));
+	assert.deepStrictEqual(
+		p.calls.map(c => c.method),
+		["suspect_search"],
+	);
+	p.run(steam({ name: "", busy: true }, { mark: "looking" }));
+	assert.deepStrictEqual(names(p), ["Hide"]);
+	p.run(steam({ name: "", done: "looked" }, { mark: "none of them" }));
+	assert.deepStrictEqual(names(p), ["Try again", "Later"], "without plugins the error would be there as well");
+	p.run(steam({ name: "" }, { mark: "no search" }));
+	assert.deepStrictEqual(filled(p), [PLAIN]);
+});
 test("removing asks first", () => {
 	const p = page();
 	p.run(STEAM);
