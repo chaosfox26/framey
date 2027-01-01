@@ -23,7 +23,7 @@ const add = callable("add");
 parent.steam.byItself = () => void setTimeout(() => to(13));
 const Heard = () => {
     const at = React.useRef();
-    React.useEffect(() => { at.current.addEventListener("click", () => setTimeout(() => to(45), 300)); }, []);
+    React.useLayoutEffect(() => { at.current.addEventListener("click", () => setTimeout(() => to(45), 300)); }, []);
     return h("button", { ref: at }, "heard");
 };
 const Panel = () => h("div", null,
@@ -170,7 +170,7 @@ class Places(base.Plugins, rooms_case.GameCase):
         code = BUTTONS + (
             """
 const Own = () => { const at = React.useRef();
-    React.useEffect(() => { at.current.addEventListener("click", () => setTimeout(() => to(48), 300)); }, []);
+    React.useLayoutEffect(() => { at.current.addEventListener("click", () => setTimeout(() => to(48), 300)); }, []);
     return h("button", { ref: at }, "own page"); };
 routerHook.addRoute("/goes/own", Own);
 parent.steam.toOwn = () => D.Navigation.Navigate("/goes/own");"""

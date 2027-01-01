@@ -49,8 +49,9 @@ class Plugin:
 COUNTER = """
 const add = callable("add");
 function Panel() {
-    const [n, set] = React.useState(0), [heard, hear] = React.useState("");
-    React.useEffect(() => { const f = addEventListener("added", (count, why) => hear(why + count)); return () => removeEventListener("added", f); }, []);
+    const { steam } = parent, [n, set] = React.useState(0), [heard, hear] = React.useState("");
+    React.useEffect(() => { const f = addEventListener("added", (count, why) => hear(why + count)); steam.listening = (steam.listening || 0) + 1;
+        return () => { removeEventListener("added", f); steam.listening--; }; }, []);
     return h(D.PanelSection, { title: "Made-up counter" },
         h(D.ButtonItem, { onClick: async () => set((await add(2, "now ")).count) }, "count " + n),
         h("i", null, heard),
@@ -185,6 +186,10 @@ class Plugins(rooms_case.RoomsCase):
             await asyncio.sleep(0.05)
         self.assertIn(words, now or "")
 
+    async def listening(self):
+        """The counter's panel hears its helper. React adds a listener only after it has drawn the panel."""
+        await self.reads("1", "String(steam.listening)")
+
     async def press(self, words):
         await self.ask(
             "[...steam.main().querySelectorAll('button')].find(x => x.textContent.includes(%s)).click()"
@@ -205,6 +210,7 @@ class Plugins(rooms_case.RoomsCase):
         self.assertEqual(await self.on("clock"), {"on": True})
         self.assertEqual(await self.panel("clock"), "")
         await self.reads("count 0")
+        await self.listening()
         await self.press("count")
         await self.reads("count 2")
         await self.reads("now 2")
@@ -214,6 +220,7 @@ class Plugins(rooms_case.RoomsCase):
         self.assertEqual(await self.rooms.show("clock", ""), "")
         self.assertEqual(await self.ask("steam.spot.childNodes.length"), 0)
         self.assertEqual(await self.panel("clock"), "")
+        await self.listening()
         await self.press("count")
         await self.reads("now 4")
         self.assertEqual(await self.ask("steam.heard"), [])
@@ -254,6 +261,7 @@ class Plugins(rooms_case.RoomsCase):
         self.assertEqual(await self.on("clock"), {"on": True})
         await self.panel("clock")
         await self.reads("count 0")
+        await self.listening()
         line = self.rooms._line
         self.assertIsNotNone(await line.halt(2))
         self.assertTrue(self.rooms.tell("clock", "added", [7, "late "]))
