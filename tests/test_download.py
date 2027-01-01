@@ -214,6 +214,8 @@ class Download(unittest.TestCase):
     ONLY_IN_THE_PROJECT = (
         "catalog/README.md",
         "catalog/versions/",
+        "catalog/looked-at.json",
+        "docs/looked-at.md",
         "examples/decky-style/",
         "examples/home-lamp/",
         "examples/inside-steam/",

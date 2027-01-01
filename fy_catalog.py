@@ -82,6 +82,7 @@ __all__ = (
     "work_folder",
 )
 CACHE_SOURCES = 2
+LOOKS_MAX, LOOKS_WAIT = 262_144, 3  # Bytes, and the seconds that a list waits for them.
 KEEPS = 30 * 86400
 HOLDS = {
     "bundled": "This list came with Framey and may be out of date. Refresh it before installing.",
@@ -151,13 +152,6 @@ _decode, _json = decode_json, encode_json
 _await, _safe, _user_agent = settle, answers, user_agent
 _access_error, _response_access = access_error, response_access
 _transport_access = transport_access
-
-
-def decky_import_available(host):
-    import fy_decky_runtime
-
-    return fy_decky_runtime.status(host).get("enabled") is True
-
 
 RIGHTS_FROM_OTHERS = (
     "It needs administrator rights, and Framey gives those only to plugins on its own list"
@@ -235,6 +229,46 @@ class Catalog(CatalogFeed):
 
     def _snapshot(self):
         return json.loads(encode_json(self.state))
+
+    async def _more(self, source, before):
+        """How the versions on Framey's own list were looked at. Each names its code, so an older copy still counts."""
+        if source["id"] not in FRAMEYS:
+            return {}
+        try:
+            import fy_catalog_notes as notes
+
+            address = source["url"].rpartition("/")[0] + "/" + notes.LOOKS
+            data = await asyncio.wait_for(self._download(address, LOOKS_MAX), LOOKS_WAIT)
+            looks, refused = notes.read_looks(decode_json(data, LOOKS_MAX))
+            if refused:
+                self._log("left out of what was looked at:", refused)
+            return {"looks": looks}
+        except Exception as error:  # An extra: the list counts without it.
+            self._log("what was looked at is not here:", str(error) or type(error).__name__)
+            return {"looks": before["looks"]} if "looks" in before else {}
+
+    def _restore_record(self, value):
+        record = super()._restore_record(value)
+        if record and "looks" in value:
+            try:
+                import fy_catalog_notes as notes
+
+                looks, _ = notes.read_looks({"schema": 1, "looked": value["looks"]})
+                record["looks"] = looks
+            except Exception as error:
+                self._log("what was looked at is not read:", error)
+        return record
+
+    def _with_looks(self, rows, source):
+        """What was checked in exactly this code, for the plugins of Framey's own list."""
+        try:
+            if source["id"] in FRAMEYS:
+                import fy_catalog_notes
+
+                record = self.state["cache"].get(FRAMEYS_KEY, {})
+                fy_catalog_notes.looked(rows, record.get("looks"))
+        except Exception as error:  # An extra: the Store works without it.
+            self._log("what was looked at cannot be shown:", error)
 
     def _trim(self, key):
         """Keep Framey's own list and the newest others. An address that gave none never pushes out a saved list."""
@@ -608,6 +642,7 @@ class Catalog(CatalogFeed):
             lambda x: (x["name"], x["description"], maker_of(x), x["id"], *x["tags"]),
         )
         rows = await self._with_tests([self.row(x, status["source"]) for x in page])
+        self._with_looks(rows, status["source"])
         await self._with_closed(rows, status["source"]["id"])
         hides = status["source"]["id"] == "custom" and catalog["plugins"] and not entries
         return {**status, "rows": rows, **counts, "empty": ALL_UNFINISHED if hides else ""}
@@ -639,6 +674,7 @@ class Catalog(CatalogFeed):
         if entry is None:
             raise CatalogError("not_found", self.not_listed(pid, status))
         rows = await self._with_tests([self.row(entry, status["source"])])
+        self._with_looks(rows, status["source"])
         await self._with_closed(rows, status["source"]["id"], True)
         return {
             k: status[k]

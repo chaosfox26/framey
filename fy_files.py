@@ -1,7 +1,6 @@
 import asyncio
 import os
 import re
-import stat
 import types
 from pathlib import Path
 
@@ -178,35 +177,6 @@ def list_dir(rts, root, rel="", *, hidden=False, dirs_only=False, exts=None, lim
     if not rel:
         out["roots"] = root_list(rts)
     return out
-
-
-def stat_file(rts, root, rel):
-    base = _base(rts, root)
-    full = safe_join(base, rel)
-    try:
-        st = os.stat(full)
-    except PermissionError:
-        raise FileError("denied", "That item cannot be opened")
-    except OSError:
-        raise FileError("not_found", "That item was not found")
-    link = bool(rel) and os.path.islink(os.path.join(str(base), *rel.split("/")))
-    kind = (
-        "link"
-        if link
-        else "dir"
-        if stat.S_ISDIR(st.st_mode)
-        else "file"
-        if stat.S_ISREG(st.st_mode)
-        else "other"
-    )
-    return {
-        "root": root,
-        "path": rel,
-        "name": rel.rpartition("/")[2] or root,
-        "type": kind,
-        "size": st.st_size if stat.S_ISREG(st.st_mode) else None,
-        "mtime": int(st.st_mtime),
-    }
 
 
 def plugin_dirs(host, pid):

@@ -18,7 +18,7 @@ jobs:
   checks:
     name: ${{ matrix.part }} (${{ matrix.machine }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60 # the Python part took 25 minutes on the faster machine
     strategy:
       fail-fast: false
       matrix:

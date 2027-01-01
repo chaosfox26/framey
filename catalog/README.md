@@ -121,6 +121,21 @@ After that, `notes sample "What is new"` says what the listed version brings, an
 - **Somebody's own list** works the same: `versions/ID.json` beside the address of the list. Use the
   tool with `--list FOLDER/index.json`, and `check` instead of `keep ID` to see what is missing.
 
+## How each version was looked at
+
+`looked-at.json` holds how the checks ended that need nobody, for the exact commit that `index.json`
+names, and who read its code. Framey fetches it together with its own list and shows it on the plugin's page.
+Somebody's own list has no such file: Framey does not ask for one, and says nothing.
+
+- `python3 -B tools/look_at.py run ID COPY` writes it, and makes [the page](../docs/looked-at.md) from
+  it. [The steps](../docs/review-a-plugin.md#the-checks-that-run-by-themselves).
+- `end` is `fine`, `note` (something to know), `fault` or `not_run`. A check that is missing, or that
+  Framey cannot read, counts as `not_run`.
+- `read` names who read the code only when they gave a name. For an AI, `by` is `ai`.
+- It is a file of its own for the same reason as the older versions: the first Framey with an online
+  Store refuses a whole list with a field it does not know.
+- Nothing in it stops an install, and none of it says that a plugin is safe.
+
 ## Recorded Steam Frame tests
 
 `frame-notes.json` holds what someone really saw when they ran a plugin on a Steam

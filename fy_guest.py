@@ -83,8 +83,13 @@ async def _end(host):
     if guest.guard and guest.guard is not asyncio.current_task():
         guest.guard.cancel()
     await _unload(host, guest)
-    host.GUEST = None
-    if guest.temporary:
+    ended(host)
+
+
+def ended(host):
+    """The guest's program is over, or Framey itself is ending: what was only for a try goes."""
+    guest, host.GUEST = getattr(host, "GUEST", None), None
+    if guest and guest.temporary:
         host.purge(guest.pid)
         host.use("fy_install").forget_picked(host, guest.pid)
         shutil.rmtree(guest.temporary, ignore_errors=True)

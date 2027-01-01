@@ -140,6 +140,9 @@ ${P}>[role="tabpanel"]>div{flex:1;min-width:0;display:flex;flex-direction:column
 .fyh-head .fyh-tile svg{width:48px}
 .fyh-head .fyh-name{font-size:28px;line-height:36px}
 .fyh-text{margin:14px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.fyh-close>.fyh-text{margin-top:10px;font-size:17px;line-height:23px}.fyh-close>.fyh-card{margin-top:10px}
+.fyh-closer>.fyh-card{padding:10px 18px;font-size:18px;line-height:24px}.fyh-closer>.fyh-card b{font-size:19px;line-height:26px}
+.fyh-closest .fyh-made .fyh-name{display:block;white-space:nowrap}
 .fyh-why{-webkit-line-clamp:7}
 .fyh-whole{-webkit-line-clamp:6}
 .fyh-long{margin:0;font-size:22px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}

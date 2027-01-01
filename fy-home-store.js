@@ -280,6 +280,7 @@
 						? plain(text(x.reason, 300))
 						: "",
 				says = story && node("fyh-text", story),
+				trust = adds && node("fyh-text", T("press.trust")),
 				/* Not a word of blame: what it may mean that nobody looks after it stands below the whole description. */
 				whole = [story, facts.closedMeans && facts.closedMeans(x)].filter(Boolean).join("\n\n");
 			show(
@@ -299,7 +300,7 @@
 								? T(x.installed ? "ht.version_installed" : "ht.version", { v: text(x.version, 40) })
 								: x.installed && T("ht.installed"),
 							x.supported === true && T("rights.supported"),
-							facts.changed && facts.changed(x),
+							(facts.looked && facts.looked(x)) || (facts.changed && facts.changed(x)),
 							facts.closed && facts.closed(x),
 						]
 							.filter(Boolean)
@@ -309,7 +310,7 @@
 						mark,
 						/* Why nothing can be installed from this list takes the room of the card, which counts once it can be. */
 						!held && !mark && text(message, 600).length < 100 && card(adds ? brief(sure) : sure),
-						adds && node("fyh-text", T("press.trust")),
+						trust,
 						why && node("fyh-text fyh-ask" + (held ? " fyh-why" : ""), why),
 					),
 					foot(
@@ -331,6 +332,10 @@
 				says.style.webkitLineClamp = 1;
 				if (full()) says.remove();
 			}
+			/* Then everything stands closer together, the card too, and at last a long name keeps to one line. */
+			for (const how of ["fyh-close", "fyh-closer", "fyh-closest"]) if (full()) page.classList.add(how);
+			/* The sentence about trust gives way first when the room runs out, so it says itself that it does not fit. */
+			if (trust && (full() || trust.scrollHeight > trust.clientHeight + 1)) trust.textContent = T("press.trust_short");
 		};
 		/* Says how far an install is, and offers Cancel for as long as that can still work. It asks once; after that the
 		   service tells. Older services do neither, and then the plain waiting screen stays as it is. */

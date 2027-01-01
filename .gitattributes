@@ -39,6 +39,8 @@
 # them from GitHub's copy of a commit, which leaves out the same files.
 /catalog/README.md export-ignore
 /catalog/versions export-ignore
+/catalog/looked-at.json export-ignore
+/docs/looked-at.md export-ignore
 /examples/decky-style export-ignore
 /examples/home-lamp export-ignore
 /examples/inside-steam export-ignore

@@ -41,12 +41,35 @@ class Case(files.Case):
 
 
 class Answers(Case):
-    async def test_a_small_answer_is_one_question(self):
+    async def test_a_small_answer_is_there_with_the_first_question(self):
         said = await self.open("echo")
-        self.assertEqual((said["status"], said["done"]), (200, True))
+        self.assertEqual(said["status"], 200)
         self.assertTrue(base64.b64decode(said["b64"]).startswith(b"GET 0 "))
+        self.assertEqual(
+            b"".join((await self.rest(said))[1:]), b""
+        )  # Its end may be known a moment later.
         self.assertEqual(said["headers"]["x-own"], "yes")
         self.assertNotIn("set-cookie", said["headers"])
+        self.assertEqual(self.pieces.open, {})
+        await self.calm()
+
+    async def test_an_answer_that_has_ended_needs_no_second_question(self):
+        answer = fy_pieces.Answer("film", None)
+        answer.head, answer._has = {"status": 200}, bytearray(b"hi")
+        answer.run(lambda it: None)
+        self.assertEqual(await answer.answered(), {"status": 200, "b64": "aGk=", "done": True})
+
+    async def test_the_end_may_come_after_everything_is_there(self):
+        said = await self.open("tail")
+        self.assertEqual((base64.b64decode(said["b64"]), said["done"]), (b"all of it", False))
+        last = asyncio.ensure_future(self.ask(do="next", job=said["job"]))
+        await asyncio.sleep(0.05)
+        self.assertFalse(
+            last.done()
+        )  # It waits for news, so that nobody has to ask again and again.
+        self.server.let_go.set()
+        last = await last
+        self.assertEqual((last["b64"], last["done"]), ("", True))
         self.assertEqual(self.pieces.open, {})
         await self.calm()
 
@@ -83,12 +106,17 @@ class Answers(Case):
             got = b"".join(await self.rest(await self.open("echo", method=method, body="hello")))
             self.assertTrue(got.startswith(("%s 5 " % method.upper()).encode()), got)
         head = await self.open("file/%d" % MB, method="HEAD")
-        self.assertEqual((head["b64"], head["done"], head["headers"]["content-length"]), ("", True, str(MB)))
+        self.assertEqual(head["headers"]["content-length"], str(MB))
+        self.assertEqual(b"".join(await self.rest(head)), b"")
         await self.refused(self.open("echo", method="TRACE"), "bad_request")
 
     async def test_a_large_body_goes_out_in_pieces(self):
         body = net.content(MB)
-        job = (await self.open("echo", method="POST", length=len(body), headers={"Content-Type": "image/png"}))["job"]
+        job = (
+            await self.open(
+                "echo", method="POST", length=len(body), headers={"Content-Type": "image/png"}
+            )
+        )["job"]
         for at in range(0, len(body), 128 * KB):
             piece = base64.b64encode(body[at : at + 128 * KB]).decode()
             await self.ask(do="give", job=job, b64=piece)
@@ -97,7 +125,9 @@ class Answers(Case):
 
     async def test_a_body_that_is_longer_than_it_said_or_stops(self):
         job = (await self.open("echo", method="POST", length=4))["job"]
-        await self.refused(self.ask(do="give", job=job, b64=base64.b64encode(b"12345").decode()), "bad_request")
+        await self.refused(
+            self.ask(do="give", job=job, b64=base64.b64encode(b"12345").decode()), "bad_request"
+        )
         self.change("SILENT", 0.1, fy_pieces)
         job = (await self.open("echo", method="POST", length=4))["job"]
         await self.refused(self.ask(do="head", job=job), "gone")
@@ -107,14 +137,20 @@ class Answers(Case):
 
     async def test_a_large_body_is_not_sent_to_a_second_address(self):
         for where in ("good", "other"):
-            job = (await self.open("to/307/https:~~%s.test~echo" % where, method="POST", length=4))["job"]
+            job = (await self.open("to/307/https:~~%s.test~echo" % where, method="POST", length=4))[
+                "job"
+            ]
             await self.ask(do="give", job=job, b64=base64.b64encode(b"1234").decode())
             await self.refused(self.ask(do="head", job=job), "redirect_blocked")
 
 
 class Rules(Case):
     async def test_addresses_at_home_stay_closed(self):
-        for path, host in (("echo", "home.test"), ("echo", "127.0.0.1"), ("to/302/https:~~home.test~echo", "good.test")):
+        for path, host in (
+            ("echo", "home.test"),
+            ("echo", "127.0.0.1"),
+            ("to/302/https:~~home.test~echo", "good.test"),
+        ):
             await self.refused(self.open(path, host=host), "blocked_address")
         await self.refused(self.ask(do="open", url="http://good.test/echo"), "scheme")
         await self.refused(self.ask(do="open", url="home://lamp/x"), "home_not_allowed")
@@ -131,9 +167,9 @@ class Rules(Case):
         fifth = asyncio.ensure_future(self.open("echo"))
         await asyncio.sleep(0.05)
         self.assertFalse(fifth.done())
-        self.assertTrue((await self.open("echo", "music"))["done"])
+        await self.rest(await self.open("echo", "music"), "music")
         await self.ask(do="stop", job=opened[0]["job"])
-        self.assertTrue((await fifth)["done"])
+        await self.rest(await fifth)
         for said in opened[1:]:
             await self.ask(do="stop", job=said["job"])
         await self.calm()
@@ -141,7 +177,10 @@ class Rules(Case):
     async def test_a_missing_part_is_said(self):
         self.host.use = lambda name: None
         await self.refused(self.open("echo"), "unavailable")
-        self.assertEqual((await fy_net.fetch(self.host, {"pid": "film", "do": "next", "job": "1"}))["code"], "unavailable")
+        self.assertEqual(
+            (await fy_net.fetch(self.host, {"pid": "film", "do": "next", "job": "1"}))["code"],
+            "unavailable",
+        )
 
 
 if __name__ == "__main__":

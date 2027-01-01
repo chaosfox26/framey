@@ -12,6 +12,24 @@ python3 tools/framey_plugin.py validate FOLDER
 
 **The maker need not do any of this.** Mend small things yourself and offer them the change.
 
+## The checks that run by themselves
+
+One command looks at everything that needs no person: that the files are those of the commit on the list, what the plugin asks for, which internet addresses stand in its code, the programs it brings and their processor, old calls, and files over a megabyte. It also opens and closes the plugin in a closed room without a network, so nobody has to do that first on their own headset.
+
+```sh
+python3 -B tools/look_at.py try FOLDER          # your own plugin: prints what was found
+python3 -B tools/look_at.py run my-lamp COPY    # a listed one: writes the result and the page
+python3 -B tools/look_at.py read my-lamp person NAME
+```
+
+- `COPY` is a git copy of the project that has the commit on the list. Make it yourself with `git clone`, and do not take one that somebody sent you: then the files are surely those that the Store gets.
+- Opening it needs Node.js, and `npm ci` in Framey's folder. Without them, or where Linux allows no such room, that check **did not run**, and the result says so.
+- **To know** is no mistake, but a person should read why it is there. **Went wrong** has to be mended or explained before the plugin is listed.
+- `read` is for whoever read the code. Give the name you want to be called, or none. After an AI read it, write `read my-lamp ai MODEL`: the page then says that this is not a person's judgement. Whoever left something out adds `--not` and what that was.
+- The tool keeps the result in `catalog/looked-at.json`. The Store shows it for exactly that commit, and [the page about all listed plugins](looked-at.md) is made from it. A new version starts with nothing, and a test names whatever is missing.
+
+None of it says that a plugin is safe. The checks find what stands openly in the code. They do not find what somebody hid on purpose, and code that wants to can also mislead the check that opens it. Running them leaves you more time for what only you can judge, the list below.
+
 ## The test list
 
 | Look at | It is good when |

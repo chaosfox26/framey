@@ -134,7 +134,7 @@ class PinnedMaintenanceSemantics(maintenance.Base):
 
     async def test_decky_feed_url_never_implies_a_github_repository(self):
         h = self.host()
-        result = await fy_maint.assess_url(h, flow.STABLE_URL)
+        result = await fy_maint.check_one(h, {"source": flow.STABLE_URL}, force=False)
         self.assertEqual(result["label"], "unknown")
         self.assertEqual(result["repo"], "")
         self.assertEqual(result["commit_at"], "")

@@ -256,6 +256,10 @@ class CatalogFeed:
     def _snapshot(self):
         raise NotImplementedError
 
+    async def _more(self, source, before):
+        """What is kept beside a list that has just come; before is the record until now. It never raises."""
+        return {}
+
     def now(self):
         try:
             value = self.host.now()
@@ -372,6 +376,7 @@ class CatalogFeed:
             waiting = self._records().get(key, {}).get("archive_access")
             if waiting:
                 record["archive_access"] = waiting
+            record.update(await self._more(source, self._records().get(key, {})))
         except Exception as error:
             record = dict(self._records().get(key, {}))
             access = transport_access(error, self.server)

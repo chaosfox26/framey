@@ -11,6 +11,7 @@ sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 try:
     import test_decky_backend_limits as limits
     import fy_backend_memory
+    import fy_backend_pack
 except ModuleNotFoundError as missing:
     raise unittest.SkipTest("Decky support is not in this copy: %s" % missing)
 
@@ -69,6 +70,10 @@ class MoreDecky(limits.ImportedCase):
         if not shares._swap():
             self.skipTest("this computer has no swap")
         change = mock.patch.object(shares, "_spare_swap", lambda: 1000)
+        change.start()
+        self.addCleanup(change.stop)
+        # Framey packs only where swap is packed memory, as on the headset. Linux does the same with swap on a disk, as at GitHub.
+        change = mock.patch.object(fy_backend_pack.Packs, "_possible", lambda _: True)
         change.start()
         self.addCleanup(change.stop)
         names = ["p%d" % n for n in range(10)]

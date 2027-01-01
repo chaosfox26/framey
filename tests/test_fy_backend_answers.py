@@ -8,9 +8,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from supervisor_fixture import LINUX, SupCase
 
+import fy_proto
 from fy_backend_rules import BackendError
 
 FULL = """
+import os
 import resource
 
 def used():
@@ -28,6 +30,8 @@ def call(method, arg):
     if method == "fill":
         full(arg)
         return True
+    if method == "end":
+        os._exit(arg)
     return len(arg)
 """
 
@@ -50,6 +54,16 @@ class FullTests(SupCase):
         finally:
             self.assertLess(time.monotonic() - began, 3)
 
+    async def again(self, pid):
+        """The plugin can be used. A program that ended because its memory was full says how soon it is back."""
+        try:
+            return await self.sup.call(pid, "length", "ab")
+        except BackendError as error:
+            self.assertEqual(error.code, "backoff", error.message)
+            self.assertLessEqual(error.wait, 1)
+            self.host.clock += error.wait
+        return await self.sup.call(pid, "length", "ab")
+
     async def test_a_long_answer_for_which_there_is_no_memory(self):
         """There may be too little for writing it out, or only for the copies after that."""
         came = []
@@ -58,7 +72,7 @@ class FullTests(SupCase):
                 pid = "p%d" % number
                 self.plugin(pid)
                 came.append(await self.ends(pid, "answer", spare))
-                self.assertEqual(await self.sup.call(pid, "length", "ab"), 2, "and the plugin can be used")
+                self.assertEqual(await self.again(pid), 2)
                 await self.sup.stop(pid)
         self.assertEqual(came[0], "memory")
         self.assertEqual(came[-1], "x" * 700_000)
@@ -70,8 +84,15 @@ class FullTests(SupCase):
                 self.plugin(pid)
                 await self.sup.call(pid, "fill", spare)
                 self.assertIn(await self.ends(pid, "length", "x" * 700_000), ("memory", 700_000))
-                self.assertEqual(await self.sup.call(pid, "length", "ab"), 2)
+                self.assertEqual(await self.again(pid), 2)
                 await self.sup.stop(pid)
+
+    async def test_a_program_that_ends_for_want_of_memory_is_back_within_a_second(self):
+        """Whether it ends, or answers that there was too little, depends on the computer. Both are right."""
+        self.plugin("p")
+        self.assertEqual(await self.again("p"), 2)
+        self.assertEqual(await self.ends("p", "end", fy_proto.EXIT_MEMORY), "memory")
+        self.assertEqual(await self.again("p"), 2)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,162 @@
+{
+  "schema": 1,
+  "looked": [
+    {
+      "id": "hello",
+      "source": "https://github.com/chaosfox26/framey",
+      "version": "1.0.0",
+      "commit": "4247757951b8f2aa2f539ada93e416054a2137fc",
+      "path": "examples/hello-plugin",
+      "day": "2026-12-31",
+      "content": "b3c8562c307b6a0f8e09aa47dd954669f221ec81039e1b1226e74f18ba8af0f3",
+      "checks": {
+        "files": {
+          "end": "fine"
+        },
+        "package": {
+          "end": "fine"
+        },
+        "asks": {
+          "end": "fine"
+        },
+        "internet": {
+          "end": "fine"
+        },
+        "programs": {
+          "end": "fine"
+        },
+        "opened": {
+          "end": "fine"
+        },
+        "old": {
+          "end": "fine"
+        },
+        "large": {
+          "end": "fine"
+        }
+      },
+      "read": [
+        {
+          "by": "ai",
+          "name": "Claude Opus 5.6",
+          "day": "2026-12-31"
+        }
+      ]
+    },
+    {
+      "id": "starter",
+      "source": "https://github.com/chaosfox26/framey",
+      "version": "1.0.0",
+      "commit": "4247757951b8f2aa2f539ada93e416054a2137fc",
+      "path": "examples/starter",
+      "day": "2026-12-31",
+      "content": "c2835595743de1e932f78f8e6ec4e4d4c3ea43d058d3edb79af7a89b2fc286ef",
+      "checks": {
+        "files": {
+          "end": "fine"
+        },
+        "package": {
+          "end": "fine"
+        },
+        "asks": {
+          "end": "fine"
+        },
+        "internet": {
+          "end": "note",
+          "names": [
+            "example.com (backend.py)"
+          ]
+        },
+        "programs": {
+          "end": "fine"
+        },
+        "opened": {
+          "end": "fine"
+        },
+        "old": {
+          "end": "fine"
+        },
+        "large": {
+          "end": "fine"
+        }
+      },
+      "read": [
+        {
+          "by": "ai",
+          "name": "Claude Opus 5.6",
+          "day": "2026-12-31"
+        }
+      ]
+    },
+    {
+      "id": "battery",
+      "source": "https://github.com/EpicGazel/frame-battery",
+      "version": "0.3.4",
+      "commit": "7fa4a395acbd8e4e5d95cdc41f0b13ed0317a9d8",
+      "path": "",
+      "day": "2026-12-31",
+      "content": "eba88a229c109c77a561d42b1d23d999dd2373a03d88095e7a1e27aa835097f0",
+      "checks": {
+        "files": {
+          "end": "fine"
+        },
+        "package": {
+          "end": "fine"
+        },
+        "asks": {
+          "end": "note",
+          "names": [
+            "administrator"
+          ]
+        },
+        "internet": {
+          "end": "note",
+          "names": [
+            "raw.githubusercontent.com (get.sh)",
+            "api.github.com (get.sh)",
+            "github.com (get.sh)"
+          ]
+        },
+        "programs": {
+          "end": "note",
+          "names": [
+            "get.sh",
+            "install.sh",
+            "link-plugin.sh",
+            "make-zip.py",
+            "run-tests.sh",
+            "set-repo.sh",
+            "uninstall.sh",
+            "root/limiter.py",
+            "subprocess (tests/sandbox.py)",
+            "subprocess (tests/test_get.py)",
+            "os.execvpe (tests/test_get.py)",
+            "+ 3"
+          ]
+        },
+        "opened": {
+          "end": "fine"
+        },
+        "old": {
+          "end": "note",
+          "names": [
+            "Framey 1.0"
+          ]
+        },
+        "large": {
+          "end": "fine"
+        }
+      },
+      "read": [
+        {
+          "by": "ai",
+          "name": "Claude Opus 5.6",
+          "day": "2026-12-31",
+          "not_read": [
+            "tests/"
+          ]
+        }
+      ]
+    }
+  ]
+}

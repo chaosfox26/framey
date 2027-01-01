@@ -60,11 +60,3 @@ class HostCalls(Tree):
             result = asyncio.run(run())
         self.assertEqual(observations, [True], "root discovery prevented the loop from releasing it")
         self.assertEqual([e["name"] for e in result["entries"]], ["secret.txt"])
-
-
-class StatErrors(Tree):
-    def test_permission_failure_retains_the_denied_error(self):
-        with mock.patch.object(fy_files.os, "stat", side_effect=PermissionError):
-            with self.assertRaises(fy_files.FileError) as caught:
-                fy_files.stat_file(self.roots, "home", "a.png")
-        self.assertEqual(caught.exception.code, "denied")

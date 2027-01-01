@@ -65,6 +65,15 @@ class TryTests(GuestCase):
         await self.loader.core("try_stop")
         self.assertFalse(picked.listed(ID))
 
+    async def test_nothing_is_left_when_framey_itself_ends(self):
+        await self.window()
+        await self.loader.core("try_start", "slider")
+        await self.fy.backend(ID, "save", 70)
+        self.assertTrue(self.data())
+        await self.fy.down()
+        self.assertEqual(self.data(), [])
+        self.assertEqual(list(self.temp.iterdir()), [])
+
     async def test_nothing_is_left_once_it_stops(self):
         await self.window()
         await self.loader.core("try_start", "slider")

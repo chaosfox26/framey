@@ -92,6 +92,19 @@ const endless = (piece, calls) => {
 	return { said, stream: createFrameyPieces({ ask, world: globalThis }) };
 };
 
+test("an end that is known only after the last piece ends the answer, with one more question", async () => {
+	const said = [];
+	const ask = async what => {
+		said.push(what.do);
+		return what.do === "open"
+			? { status: 200, headers: { "content-type": "text/plain" }, b64: "aGk=", done: false, job: "j" }
+			: { b64: "", done: true, job: "j" };
+	};
+	const stream = createFrameyPieces({ ask, world: globalThis });
+	assert.equal(await (await stream("https://a.test/")).text(), "hi");
+	assert.deepEqual(said, ["open", "next"]);
+});
+
 test("an answer that never ends is stopped at 128 MB, however it is read", async () => {
 	const { said, stream } = endless(Buffer.alloc(128 << 10).toString("base64"), 1200);
 	const reader = (await stream("https://a.test/")).body.getReader();

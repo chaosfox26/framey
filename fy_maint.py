@@ -862,10 +862,6 @@ def cached(host, plugin_id_or_source, now=None):
     return build(describe(host, plugin_id_or_source), load(host, now), now)
 
 
-async def assess_url(host, github_url, now=None):
-    return await check_one(host, {"source": github_url}, now, False)
-
-
 async def background(host, plugins, now=None):
     now = clock(host, now)
     s = load(host, now)

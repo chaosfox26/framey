@@ -67,7 +67,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.counts = False
 
     def beside(self, many):
-        with self.server.guard:  # Counted in steps: a clock also runs while a hot computer lets this program rest.
+        with (
+            self.server.guard
+        ):  # Counted in steps: a clock also runs while a hot computer lets this program rest.
             for _ in range(1200):
                 if self.server.guard.wait_for(lambda: self.server.most >= many, 0.05):
                     break
@@ -161,6 +163,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_late(self, *_):
         self.server.over.wait(0.5)
         self.head(200, ("Content-Length", 0))
+
+    def do_tail(self, *_):
+        """Everything is there, but it never said how much, and the end comes when the test sets let_go."""
+        self.head(200, ("Content-Type", "text/plain"))
+        self.wfile.write(b"all of it")
+        self.server.let_go.wait(60)
 
     def do_endless(self, *_):
         self.head(200, ("Content-Type", "application/octet-stream"))

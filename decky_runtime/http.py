@@ -10,7 +10,7 @@ import re
 import secrets
 import time
 from types import MappingProxyType
-from pathlib import Path
+
 
 MAX_MODULES = 64
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -68,33 +68,6 @@ def _validate_ttl(ttl):
         or not math.isfinite(ttl)
     ):
         raise ModuleError("ttl")
-
-
-def ingest_verified(root, manifest):
-    """Trusted caller supplies derived plugin root + provenance hashes, never HTTP input."""
-    validate_manifest(manifest)
-    if not isinstance(root, (str, Path)) or not Path(root).is_absolute():
-        raise ModuleError("path")
-    # The caller derives the root from verified provenance, never HTTP input.
-    from fy_media import _open_file
-
-    files = {}
-    total = 0
-    for path, digest in manifest.items():
-        try:
-            with _open_file(str(Path(root) / path)) as opened:
-                value = opened.read(MAX_FILE_BYTES + 1)
-        except OSError:
-            raise ModuleError("file") from None
-        if len(value) > MAX_FILE_BYTES:
-            raise ModuleError("bounds")
-        total += len(value)
-        if total > MAX_PACKAGE_BYTES:
-            raise ModuleError("bounds")
-        if hashlib.sha256(value).hexdigest() != digest:
-            raise ModuleError("hash")
-        files[path] = value
-    return files
 
 
 class ModuleServer:
@@ -186,7 +159,6 @@ class ModuleServer:
             "hashes": MappingProxyType(dict(manifest)),
             "size": total,
             "expires": math.inf if stays else self.clock() + ttl,
-            "served": {},
         }
         self._arm()
         return {
@@ -259,14 +231,6 @@ class ModuleServer:
             self._drop(token)
         self._arm()
         return len(tokens)
-
-    def served_hashes(self, owner):
-        return {
-            path: digest
-            for package in self.packages.values()
-            if package["owner"] == owner
-            for path, digest in package["served"].items()
-        }
 
     def snapshot(self):
         return {
@@ -384,7 +348,6 @@ class ModuleServer:
             if package is None or path not in package["files"]:
                 return await self._reply(writer, 404, origin=True)
             self.request_count += 1
-            package["served"][path] = package["hashes"][path]
             self.streams[writer] = token
             await self._reply(
                 writer,

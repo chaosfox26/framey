@@ -511,6 +511,25 @@ class Requests(BackendTest):
         self.call('save', {'name': 'Custom 3', **COOL})
         self.assertEqual(json.loads(backend.SAVED.read_text())[:2], old)
 
+    def test_saved_profiles_that_cannot_be_read_are_put_aside_not_overwritten(self):
+        backend = self.headset.backend
+        aside = backend.SAVED.with_name('fan-profiles.json.damaged')
+        backend.CONF.mkdir()
+        for damaged in (b'[{"name": "Custom 1", "floor": 40', b'{"name": "Custom 1"}', b'\xff\xfe'):
+            for method, arg in (('save', {'name': 'Custom 3', **COOL}), ('delete', 'Custom 3')):
+                with self.subTest(damaged=damaged, method=method):
+                    backend.SAVED.write_bytes(damaged)
+                    self.state()
+                    self.assertEqual(backend.SAVED.read_bytes(), damaged)  # Looking changes nothing.
+                    self.assertNotIn('error', self.call(method, arg))
+                    self.assertEqual(aside.read_bytes(), damaged)
+                    self.assertEqual(len(json.loads(backend.SAVED.read_text())), method == 'save')
+
+    def test_profiles_that_can_be_read_are_never_put_aside(self):
+        self.call('save', {'name': 'Custom 3', **COOL})
+        self.call('delete', 'Custom 3')
+        self.assertEqual([p.name for p in self.headset.backend.CONF.iterdir()], ['fan-profiles.json'])
+
 
 class SameRules(unittest.TestCase):
     """The backend and the part that runs as root check a curve with their own copies of the rules."""

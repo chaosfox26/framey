@@ -26,6 +26,8 @@ class NativeCacheRestart(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(fy_catalog._json(fy_catalog.parse_catalog(raw))), fy_catalog.CATALOG_MAX)
         calls = []
         async def fetch(url, max_bytes):
+            if url.endswith("/looked-at.json"):
+                raise OSError("not there")
             calls.append(url)
             if len(calls) > 1:
                 raise OSError("offline")

@@ -2,7 +2,6 @@ import asyncio
 import importlib
 import importlib.util
 import hashlib
-import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -174,38 +173,6 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.issue("later")
         self.assertEqual(cm.exception.code, "closed")
         self.assertEqual(self.server.snapshot()["packages"], 0)
-
-    async def test_safe_ingest_rejects_symlinks_and_serves_snapshot(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "dist").mkdir()
-            file = root / "dist/index.js"
-            file.write_bytes(b"export default 1;")
-            manifest = {"dist/index.js": hashlib.sha256(file.read_bytes()).hexdigest()}
-            files = m.ingest_verified(root, manifest)
-            file.write_bytes(b"changed after verified ingestion")
-            a = self.server.issue_bytes("one", files, manifest)
-            file.unlink()
-            self.assertEqual(
-                (await self.request(a["prefix"] + "dist/index.js"))[2], b"export default 1;"
-            )
-            outside = root / "outside.js"
-            outside.write_bytes(b"export default 1;")
-            file.symlink_to(outside)
-            with self.assertRaises(m.ModuleError):
-                m.ingest_verified(root, manifest)
-            file.unlink()
-            (root / "dist").rmdir()
-            (root / "dist").symlink_to(root, target_is_directory=True)
-            with self.assertRaises(m.ModuleError):
-                m.ingest_verified(root, manifest)
-            real = root / "real"
-            (real / "dist").mkdir(parents=True)
-            (real / "dist/index.js").write_bytes(b"export default 1;")
-            alias = root / "alias"
-            alias.symlink_to(real, target_is_directory=True)
-            with self.assertRaises(m.ModuleError):
-                m.ingest_verified(alias, manifest)
 
     async def test_connection_count_and_slow_header_deadline(self):
         conns = [await asyncio.open_connection("127.0.0.1", self.server.port) for _ in range(8)]

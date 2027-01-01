@@ -48,6 +48,26 @@
 		/* An old day alone never means this: a plugin can simply be finished. */
 		closed: item => (item.archived === true ? T("facts.closed") : ""),
 		closedMeans: item => (item.archived === true ? T("facts.closed_means") : ""),
+		/* A day as it is written, or "". */
+		day(value) {
+			const at = dayOf(text(value, 40));
+			const how = { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" };
+			return at >= 0 ? new Date(at).toLocaleDateString(framey.i18n.lang(), how) : "";
+		},
+		/* When exactly this version was checked, and the worst that came out. What cannot be read did not run. */
+		looked(item) {
+			const { day, checks } = object(item.looked),
+				ends = Object.values(object(checks)).map(check => object(check).end),
+				count = which => ends.filter(which).length,
+				on = facts.day(day);
+			if (!on || !ends.length) return "";
+			const [key, many] = [
+				["look.wrong", count(end => end === "fault")],
+				["look.not_run", count(end => !["fine", "note", "fault"].includes(end))],
+				["look.know", count(end => end === "note")],
+			].find(([, many]) => many) || ["look.nothing", 0];
+			return T("look.on", { day: on, end: T(key, { count: many }) });
+		},
 	});
 	/*
 	 * In which order a list stands: what a person can choose, what the service is asked for, and what was chosen last, kept

@@ -404,13 +404,24 @@ def notices(who, health, steady, now, temp, pwm, speed):
     return [name for name, here in found.items() if here]
 
 
-def custom():
+def saved():
+    """What the file with the saved profiles holds, or None when it cannot be read as a list."""
     try:
         data = json.loads(SAVED.read_text())
     except (OSError, ValueError, OverflowError, RecursionError):
-        return []
-    if not isinstance(data, list):
-        return []
+        return None
+    return data if isinstance(data, list) else None
+
+
+def keep_profiles(profiles):
+    """Save them. A file that could not be read is put aside first: a person may still get theirs back from it."""
+    if SAVED.exists() and saved() is None:
+        os.replace(SAVED, SAVED.with_name(SAVED.name + ".damaged"))
+    write(SAVED, json.dumps(profiles))
+
+
+def custom():
+    data = saved() or []
     out = []
     for c in data:
         p = clean(c) if isinstance(c, dict) and isinstance(c.get("name"), str) else None
@@ -457,7 +468,7 @@ async def call(method, arg):
         keep = [c for c in custom() if c["name"] != name]
         if len(keep) >= 8:
             return {"error": "profile limit reached"}
-        write(SAVED, json.dumps(keep + [{"name": name, **p}]))
+        keep_profiles(keep + [{"name": name, **p}])
     elif method == "delete":
-        write(SAVED, json.dumps([c for c in custom() if c["name"] != arg]))
+        keep_profiles([c for c in custom() if c["name"] != arg])
     return state()

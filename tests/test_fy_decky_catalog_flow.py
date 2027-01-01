@@ -15,6 +15,8 @@ from decky_runtime import runtime as provider
 from types import SimpleNamespace
 STABLE_URL = "https://plugins.deckbrew.xyz/plugins"
 TESTING_URL = "https://testing.deckbrew.xyz/plugins"
+# Framey's own list, and beside it how its versions were looked at.
+FRAMEYS = [fy_catalog.DEFAULT_URL, fy_catalog.DEFAULT_URL.replace("index.json", "looked-at.json")]
 
 
 def version(name, digest, created):
@@ -324,7 +326,7 @@ class DeckyCatalogFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ids(restored), ["native-module"])
         self.assertEqual(restored["source"]["id"], "stable")
         self.assertEqual(restored["origin"], "cache")
-        self.assertEqual([call[0] for call in self.fetcher.calls], [fy_catalog.DEFAULT_URL, STABLE_URL])
+        self.assertEqual([call[0] for call in self.fetcher.calls], [*FRAMEYS, STABLE_URL])
         self.assertEqual(self.archives.calls, [])
 
     async def test_decky_sources_are_advertised_separately_without_changing_native_selection(self):
@@ -339,7 +341,7 @@ class DeckyCatalogFlow(unittest.IsolatedAsyncioTestCase):
         page = await restarted.list()
         self.assertEqual(page["source"]["id"], "stable")
         self.assertEqual(self.ids(page), ["native-module"])
-        self.assertEqual(len(self.fetcher.calls), 1)
+        self.assertEqual([call[0] for call in self.fetcher.calls], FRAMEYS)
 
 
 if __name__ == "__main__":

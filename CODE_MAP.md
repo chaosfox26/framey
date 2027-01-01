@@ -171,7 +171,7 @@ A backend is a plugin's optional Python part. Each one runs in a process of its 
 | `fy_catalog_format.py` | Reads a Store list and refuses anything in it that is not as it should be. | `fy_admin_entry`, `fy_net`, `fy_pkg`, `fy_receipts` |
 | `fy_receipts.py` | Reads what stands beside an installed plugin about the Store it came from, and the rules for such a source. | `fy_admin_entry`, `fy_catalog_format`, `fy_store` |
 | `fy_catalog_compat.py` | Says in plain words whether a listed plugin suits this Framey and this headset. | `fy_pkg`, `fy_plugins` |
-| `fy_catalog_notes.py` | Tells which plugins somebody really tested on a Steam Frame, and what they found. | `fy_catalog_format`, `fy_pkg` |
+| `fy_catalog_notes.py` | Tells which plugins somebody really tested on a Steam Frame, and how each listed version was looked at. | `fy_catalog_format`, `fy_pkg` |
 | `fy_catalog_install.py` | Installs one plugin from the Store, or puts everything back the way it was. | `fy_admin`, `fy_backends`, `fy_catalog_compat`, `fy_catalog_feed`, `fy_catalog_format`, `fy_hold`, `fy_install`, `fy_pkg`, `fy_receipts`, `fy_store`, `fy_update_keep`, `fy_update_words` |
 | `fy_catalog_versions.py` | The older versions of a plugin on Framey's own list or on somebody's own one. | `fy_catalog`, `fy_catalog_format`, `fy_catalog_install`, `fy_hold`, `fy_pkg` |
 | `fy_file_install.py` | Installs a plugin from a ZIP on the headset or behind a web link: says what is inside, and puts it in place. | `fy_catalog`, `fy_catalog_feed`, `fy_catalog_install`, `fy_decky_runtime`, `fy_files`, `fy_hold`, `fy_install`, `fy_link_file`, `fy_pkg`, `fy_plugins`, `fy_receipts`, `fy_update_base`, `fy_update_keep`, `fy_version_back` |
@@ -382,7 +382,7 @@ Off by default and downloaded when you turn it on. Only the five `fy_decky_*.py`
 | `decky_runtime/install.py` | Says which plugin a file from Decky Loader is and what may not work, puts it in place and starts it, or leaves nothing behind. | `decky_runtime/feed`, `decky_runtime/importer`, `decky_runtime/package`, `decky_runtime/programs`, `decky_runtime/runtime`, `decky_runtime/update`, `fy_admin`, `fy_backends`, `fy_catalog`, `fy_install`, `fy_net`, `fy_pkg`, `fy_store`, `fy_update_words` |
 | `decky_runtime/update.py` | Changes an imported plugin to another version, or brings the old one back with its settings. | `decky_runtime/install`, `decky_runtime/package`, `decky_runtime/runtime`, `fy_backends`, `fy_catalog`, `fy_catalog_install`, `fy_install`, `fy_pkg`, `fy_store`, `fy_update_keep`, `fy_update_words`, `fy_version_settings` |
 | `decky_runtime/code.py` | Short permits to load a plugin's script files, for plugins made of several. | `decky_runtime/http`, `fy_access`, `fy_media`, `fy_plugins` |
-| `decky_runtime/http.py` | A small server on the headset that hands those files to Steam's browser. | `fy_media` |
+| `decky_runtime/http.py` | A small server on the headset that hands those files to Steam's browser. | - |
 | `decky_runtime/icon_text.py` | Finds the icon of a Decky plugin in its text and writes it anew as a small SVG, without running the plugin. | `decky_runtime/compat.decky_streams`, `decky_runtime/js_values`, `fy_image` |
 | `decky_runtime/js_values.py` | Reads plain values out of a plugin's text: words, numbers, lists, objects, and the functions that only put those together. | - |
 | `decky_runtime/own_files.py` | Framey itself gives a Decky plugin's page the plugin's own files: pictures, fonts, sounds, films, data. | `decky_runtime/compat`, `decky_runtime/wrapper`, `fy_access`, `fy_net`, `fy_plugins`, `fy_store` |
@@ -537,6 +537,12 @@ For makers and for people changing Framey. The headset does not need them.
 | `tools/structure.py` | Checks the shape of the repository: file lengths, the download, shared copies, the core list, and that every test file is one that runs. | `fy_core_layout` |
 | `tools/list_upkeep.py` | Asks GitHub which projects on Framey's list were closed and from which day each copy is, and writes both into the list. | `fy_catalog_format` |
 | `tools/list_version.py` | Keep the older versions of a plugin on a Store list, so that people can choose them. | `fy_catalog_format`, `fy_catalog_versions` |
+| `tools/look_at.py` | Looks at a plugin for the Store: every check that needs nobody, in one command, who read its code, and the page about it. | `fy_catalog_notes` |
+| `tools/look_browser.js` | The made-up page that a plugin is opened in, spoken to as Steam's page is. | - |
+| `tools/look_checks.py` | What can be said about a plugin's package without running anything of it. | `fy_catalog_notes`, `fy_old_plugins`, `fy_pkg` |
+| `tools/look_inside.py` | Opens one plugin in a real Framey whose page is made up. Runs only in the closed room. | - |
+| `tools/look_open.py` | Opens and closes somebody's plugin where it can reach nothing: the one check that runs its code. | - |
+| `tools/look_page.py` | Makes `docs/looked-at.md` from the list and what was written down. | - |
 | `tools/closed_check.py` | Goes slowly through Decky's list and names every plugin that Framey would call no longer looked after. | `fy_github` |
 | `eslint.config.mjs` | Rules for the check on mistakes in page scripts. | - |
 | `playwright.config.mjs` | How the window is tested in a browser. | - |
@@ -578,6 +584,7 @@ Only the owner writes it. Everyone else asks the owner. The map check fails if a
 | Whether developer mode is on, and whether Framey starts without plugins | `fy_switches.py` | `~/.config/framey/developer` and `safe` |
 | Whether remote access and Developer Mode were on at the last look, whether Framey asked for it, and whether that is still news | `fy_remote.py` | `~/.config/framey/remote-access.json` |
 | Which tests on a real headset are on record | `fy_catalog_notes.py` | `catalog/frame-notes.json` |
+| How each listed version was looked at | `tools/look_at.py` | `catalog/looked-at.json`, and with the saved list on the headset |
 | Your own fan profiles, and the one you chose | `modules/fan/backend.py` | `~/.config/frame-fan/fan-profiles.json` and `fan.json` |
 | The fan profile that runs now | `modules/fan/fan-apply.py` | `/etc/frame-fan/fan/applied.json` |
 

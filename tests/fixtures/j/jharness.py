@@ -1,5 +1,7 @@
 import asyncio
+import atexit
 import email.message
+import fcntl
 import functools
 import importlib.util
 import io
@@ -11,6 +13,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import types
 import urllib.error
 import zipfile
@@ -24,6 +27,7 @@ REAL_HOME = pathlib.Path.__dict__["home"]
 OPEN = []  # Loaders in use, newest last; Path.home() names the home of the newest.
 COUNT = itertools.count(1)
 SHA = "a" * 40
+HOMES = "fy-test-home-"  # How the folder of a made-up home begins.
 
 
 def repo_files():
@@ -80,13 +84,6 @@ def use_newest_home():
     pathlib.Path.home = classmethod(lambda cls: home) if home else REAL_HOME
 
 
-def remove_tree(root):
-    """Delete a folder, including read-only ones such as an installed Decky runtime."""
-    for folder, _, _ in os.walk(root):
-        os.chmod(folder, 0o700)
-    shutil.rmtree(root)
-
-
 def http_error(url, code, **headers):
     m = email.message.Message()
     for k, v in headers.items():
@@ -137,10 +134,45 @@ def remove_tree(top):
     shutil.rmtree(top)
 
 
+def hold(home):
+    """Hold a made-up home for as long as this program runs. Return None when another program holds it."""
+    held = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(held)
+        return None
+    return held
+
+
+@atexit.register
+def leave_nothing():
+    for loader in OPEN:  # Nobody closed it: its test failed halfway, or it could not even be made.
+        remove_tree(loader.base)
+
+
+@functools.lru_cache(maxsize=None)
+def clear_up():
+    """Remove, once in each program, the homes of programs that were ended by force."""
+    for home in pathlib.Path(tempfile.gettempdir()).glob(HOMES + "*"):
+        try:
+            if time.time() - home.lstat().st_mtime < 60:
+                continue  # Perhaps only just made, and not held yet.
+            held = hold(home)
+        except OSError:
+            continue  # Another program was quicker, or it is not ours.
+        if held is not None:
+            remove_tree(home)
+            os.close(held)
+
+
 class Loader:
     def __init__(self, prefs=None, files=None, prepare=None):
-        self.base = pathlib.Path(tempfile.mkdtemp(prefix="fyj-")).resolve()
+        clear_up()
+        self.base = pathlib.Path(tempfile.mkdtemp(prefix=HOMES)).resolve()
+        self.held = hold(self.base)
         self.home = self.base / "home"
+        OPEN.append(self)  # From here on it goes when the program ends, also when the rest fails.
         self.root = self.home / "framey"
         (self.root / "plugins").mkdir(parents=True)
         (self.root / "store").mkdir()
@@ -157,7 +189,6 @@ class Loader:
         os.environ["XDG_RUNTIME_DIR"] = str(self.base / "run")
         # Never this computer's own: a plugin that hears of sleep would hold it back for a moment.
         os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = "unix:path=" + str(self.base / "run/bus")
-        OPEN.append(self)
         use_newest_home()
         self.net = Net()
         self.errors = io.StringIO()
@@ -259,6 +290,7 @@ class Loader:
             else:
                 os.environ[k] = v
         remove_tree(self.base)
+        os.close(self.held)
 
 
 def refusal(description):

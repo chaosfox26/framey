@@ -12,7 +12,7 @@ import sys
 import time
 
 VERSION = "1.0.2"
-API_GENERATION = API_VERSION = 1
+API_GENERATION = 1
 NATIVE_CORE_LAYOUT = 1
 ROOT = pathlib.Path(__file__).parent
 PLUGINS = ROOT / "plugins"

@@ -37,7 +37,7 @@ That is all. We read the name and the version from your `plugin.json`, run the c
 
 ## What we do
 
-Somebody from Framey reads the code and starts the plugin, with made-up data. [This is the list we go through](review-a-plugin.md). In short:
+Somebody from Framey reads the code and starts the plugin, with made-up data. [This is the list we go through](review-a-plugin.md), and [this is what was found in the listed ones](looked-at.md). In short:
 
 - **Does it do what it says?** And does it leave the rest of the headset alone?
 - **Is it honest?** If it sends something to the internet, the person using it should know.

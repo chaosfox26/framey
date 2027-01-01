@@ -26,6 +26,9 @@ OLD, NEW, STRANGE = "a" * 40, "b" * 40, "c" * 40
 FRAMEY = {"source": "stable"}
 MINE = {"source": "custom", "url": CUSTOM_URL}
 
+# Framey's own list, and beside it how its versions were looked at.
+FRAMEYS = (fy_catalog.DEFAULT_URL, fy_catalog.DEFAULT_URL.replace("index.json", "looked-at.json"))
+
 
 def offers(*rows):
     """A list of (id, version, commit) with, if named, its channel."""
@@ -168,7 +171,7 @@ class FromAnOwnList(Lists):
             self.came(pid, where)
         found = await self.daily()
         self.assertEqual(sorted(found), ["alpha", "bravo", "charlie", "delta", "echo"])
-        self.assertEqual(sorted(self.asked), sorted([fy_catalog.DEFAULT_URL, CUSTOM_URL, HERS]))
+        self.assertEqual(sorted(self.asked), sorted([*FRAMEYS, CUSTOM_URL, HERS]))
         self.assertLessEqual(len(self.catalog.state["cache"]), fy_catalog.CACHE_SOURCES)
         self.asked.clear()
         self.assertEqual((await self.catalog.list({"source": "stable"}))["origin"], "cache")
@@ -202,7 +205,7 @@ class FromAnOwnList(Lists):
         )
         self.assertEqual(self.asked[0], fy_catalog.DEFAULT_URL, "Framey's own list comes first")
         self.assertEqual(
-            sorted(self.asked), sorted([fy_catalog.DEFAULT_URL, CUSTOM_URL, HERS, *silent])
+            sorted(self.asked), sorted([*FRAMEYS, CUSTOM_URL, HERS, *silent])
         )
         self.assertEqual(
             max(at_once), 1, "so there is room for the Store, which a person may open now"

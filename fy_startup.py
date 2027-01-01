@@ -1,6 +1,7 @@
 """Names the files Framey has lost, starts the optional parts one by one, and ends them."""
 
 import asyncio
+import contextlib
 import time
 from functools import partial
 
@@ -246,4 +247,9 @@ async def down(host):
         steps.append(inside.end(host))
     if early := host.MODS.get("fy_early"):
         early.shutdown(host)
-    await asyncio.wait_for(asyncio.gather(*steps, return_exceptions=True), 6)
+    try:
+        await asyncio.wait_for(asyncio.gather(*steps, return_exceptions=True), 6)
+    finally:
+        if guest := host.MODS.get("fy_guest"):
+            with contextlib.suppress(Exception):  # Never in the way of ending.
+                guest.ended(host)  # After its program, which could still write something.

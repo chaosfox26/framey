@@ -150,15 +150,6 @@ class Listing(Tree):
             fy_files.list_dir(self.roots, "home", "locked")
         self.assertEqual(c.exception.code, "denied")
 
-    def test_stat_file(self):
-        s = fy_files.stat_file(self.roots, "home", "a.png")
-        self.assertEqual((s["type"], s["size"], s["name"]), ("file", 5, "a.png"))
-        self.assertEqual(fy_files.stat_file(self.roots, "home", "Downloads/deep")["type"], "dir")
-        for rel, code in (("missing", "not_found"), ("../x", "bad_path")):
-            with self.assertRaises(fy_files.FileError) as c:
-                fy_files.stat_file(self.roots, "home", rel)
-            self.assertEqual(c.exception.code, code)
-
 
 class Roots(Tree):
     def test_roots(self):

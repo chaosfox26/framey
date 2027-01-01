@@ -356,14 +356,14 @@ class BackgroundAndMethodsTests(Base):
         self.assertEqual((await p(h, {"maint.window_days": 30}))["maint.window_days"], 30)
         self.assertEqual((await p(h, {"maint.window_days": 1825}))["maint.window_days"], 1825)
 
-    async def test_assess_url(self):
+    async def test_an_address_without_a_plugin(self):
         h = self.host(api_for("acme/catalog", commit_at=iso(4)))
-        r = await fm.assess_url(h, "https://github.com/acme/catalog")
+        r = await fm.check_one(h, {"source": "https://github.com/acme/catalog"}, force=False)
         self.assertEqual((r["id"], r["label"], r["repo"]), (None, "recent", "acme/catalog"))
         n = len(h.calls)
-        await fm.assess_url(h, "https://github.com/acme/catalog")
+        await fm.check_one(h, {"source": "https://github.com/acme/catalog"}, force=False)
         self.assertEqual(len(h.calls), n)
-        r = await fm.assess_url(h, "https://example.org/x")
+        r = await fm.check_one(h, {"source": "https://example.org/x"}, force=False)
         self.assertEqual(r["label"], "unknown")
         self.assertEqual(len(h.calls), n)
 

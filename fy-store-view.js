@@ -81,6 +81,50 @@
 				),
 		]);
 	};
+	/* Each check of exactly this version, and who read its code. None of it says that the plugin is safe. */
+	const LOOKS = ["files", "package", "asks", "internet", "programs", "opened", "old", "large"],
+		ASKS = ["administrator", "steam", "home", "companions", "keepalive", "privileged"],
+		WHYS = ["room", "browser", "code", "proof"];
+	const twelve = names => (Array.isArray(names) ? names : []).slice(0, 12).map(name => text(name, 200));
+	const lookPieces = item => {
+		if (item.looked === undefined) return [];
+		const { checks, read } = object(item.looked),
+			day = facts.day(object(item.looked).day);
+		if (!day) return copy(T("look.title"), T("look.none"));
+		const named = (key, name) => (key === "asks" && ASKS.includes(name) ? T("look.asks_" + name) : name);
+		const told = LOOKS.map(key => {
+			const { end, names, why } = object(object(checks)[key]),
+				found = twelve(names),
+				/* Such a part belongs to the system, so the test room leaves it out. */
+				rights = key === "opened" && twelve(object(object(checks).asks).names).includes("administrator");
+			const ended =
+				end === "note" || end === "fault"
+					? T("look.is_" + end)
+					: end !== "fine"
+						? T("look.is_not_run") + (WHYS.includes(why) ? ". " + T("look.why_" + why) : "")
+						: ["files", "opened"].includes(key)
+							? T("look.fine_" + key + (rights ? "_rights" : ""))
+							: T("look.nothing");
+			return [T("look." + key) + ": " + ended, ...found.map(name => "- " + named(key, name))].join("\n");
+		});
+		const readers = (Array.isArray(read) ? read : [])
+			.map(object)
+			.filter(one => one.by === "person" || one.by === "ai")
+			.map(one => ({ by: one.by, name: text(one.name, 60), day: facts.day(one.day), left: twelve(one.not_read) }));
+		return copy(T("look.title"), [
+			T("look.means", { v: text(item.version, 40), day }),
+			...told,
+			...readers.map(one =>
+				[
+					T(one.by === "ai" ? "look.ai" : one.name ? "look.person" : "look.somebody", one),
+					one.left.length && T("look.not_read", { names: one.left.join(", ") }),
+				]
+					.filter(Boolean)
+					.join(" "),
+			),
+			!readers.some(one => one.by === "person") && T("look.nobody"),
+		]);
+	};
 	/* The words and Cancel button of a running install or import, for a page's own "lead" and "notice". */
 	const cancelPiece = (label, name, job, view) =>
 		job && job.canCancel ? [{ label, button: name, short: "Cancel", run: view.guard(job.cancel) }] : [];
@@ -95,7 +139,8 @@
 		[
 			item.channel !== "stable" && text(item.channel, 100),
 			item.version && "v" + text(item.version, 100),
-			facts.changed(item) || text(item.category, 100),
+			/* A check of exactly this version tells more than its last change, which stands under All details. */
+			facts.looked(item) || facts.changed(item) || text(item.category, 100),
 			facts.closed(item),
 		]
 			.filter(Boolean)
@@ -463,6 +508,7 @@
 					: []),
 				...copy("Compatibility", page.compat(item, view)),
 				...testPieces(item),
+				...lookPieces(item),
 				...withRemove(item, page.details(item, view)),
 				...copy("Description", text(item.description, 12000) || "No description is available.", "text"),
 				...copy("Tags", Array.isArray(item.tags) && list(item.tags.slice(0, 40)).join(" · ")),

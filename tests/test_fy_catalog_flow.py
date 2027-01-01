@@ -113,6 +113,8 @@ class ControlledFetcher:
         self.calls = []
 
     async def __call__(self, url, max_bytes):
+        if url.endswith("/looked-at.json"):
+            raise FileNotFoundError(url)  # How often the list is asked for is what counts here.
         self.calls.append((url, max_bytes))
         if self.failure:
             raise self.failure
