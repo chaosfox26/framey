@@ -468,6 +468,7 @@ class BatchTests(Base):
             loader.plugin(pid, {"version": "1.0.0", "source": "https://github.com/o/" + pid}, extra={".version": OLD})
         await loader.core("mod_freeze", {"id": "c", "frozen": True})
         await loader.core("disable", "d")
+        await H.redrawn(loader, page)
         self.serve(loader, "1.1.0", NEW)
         loader.net.commit("o", "b", "HEAD", NEW)
         plan = await loader.core("batch_plan", {})

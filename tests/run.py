@@ -75,7 +75,10 @@ def run(files):
         for what in result.outside + guard.take()
     ]
     for name in os.listdir(tempfile.gettempdir()):
-        problems.append("%s was left behind by %s" % (name, result.made.get(name, "the test file")))
+        folder = pathlib.Path(tempfile.gettempdir(), name)
+        holds = sorted(str(it.relative_to(folder)) for it in folder.rglob("*"))[:20]
+        maker = result.made.get(name, "the test file")
+        problems.append("%s was left behind by %s. It holds %s" % (name, maker, holds))
     for problem in problems:
         print("ERROR: " + problem)
     for test in result.slow:

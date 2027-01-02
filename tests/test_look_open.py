@@ -27,9 +27,12 @@ async def call(method, arg):
     if method == "leave":
         subprocess.Popen(["sleep", "300"], start_new_session=True)
         return {}
-    kept = [Path(x) for x in %r]
-    seen = [str(x) for top in ("/home", "/root", "/mnt") for x in Path(top).rglob("*")
-            if not any(x == k or x in k.parents or k in x.parents for k in kept)] if os.path.isdir("/home") else []
+    kept, seen = [Path(x) for x in %r], []
+    for top in ("/home", "/root", "/mnt"):
+        for at, folders, files in os.walk(top):
+            # It does not look into what it may see: that is this whole project, and takes too long on a busy computer.
+            folders[:] = [x for x in folders if Path(at, x) not in kept]
+            seen += [x for x in folders + files if not any(Path(at, x) in [k, *k.parents] for k in kept)]
     return {"error": "sees %%d others and %%s" %% (len(seen), "a network" if os.path.exists("/sys/class/net/none") else "no network")}
 """
 

@@ -72,6 +72,8 @@ class EarlyCase(supervisor_fixture.SupCase):
 
     async def framey_ends(self):
         fy_early.shutdown(self.host)
+        if early := getattr(self.host, "early_starts", None):
+            early._save = lambda: None  # A real Framey is gone now. Here its timers go on, and would write once more.
         for job in self.jobs:
             job.cancel()
         await asyncio.gather(*self.jobs, return_exceptions=True)

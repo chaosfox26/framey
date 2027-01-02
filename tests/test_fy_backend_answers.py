@@ -19,13 +19,28 @@ def used():
     with open("/proc/self/status") as f:
         return next(int(x.split()[1]) << 10 for x in f if x.startswith("VmData:"))
 
+def limit(size):
+    resource.setrlimit(resource.RLIMIT_DATA, (size, resource.getrlimit(resource.RLIMIT_DATA)[1]))
+
 def full(spare):
-    resource.setrlimit(resource.RLIMIT_DATA, (used() + spare, resource.getrlimit(resource.RLIMIT_DATA)[1]))
+    limit(used() + spare)
+
+filled = []
+
+def really_full(spare):
+    # A limit holds only for new memory, so what the program has and does not use is filled first.
+    now = used()
+    limit(now)
+    try:
+        while True:
+            filled.append(bytearray(100_000))
+    except MemoryError:
+        limit(now + spare)
 
 def call(method, arg):
     if method == "answer":
         text = "x" * 700_000
-        full(arg)
+        really_full(arg)
         return text
     if method == "fill":
         full(arg)

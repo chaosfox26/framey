@@ -621,6 +621,15 @@ async def attach(loader, name="main", page=None):
     return page, task
 
 
+async def redrawn(loader, page, name="main"):
+    """After a plugin made for 1.0 was turned on or off, Framey tells its window and then loads it again a moment later.
+    What is sent meanwhile is lost, and the new window asks for it. Returns when that is over."""
+    fy = loader.fy
+    told = await settle(lambda: ["_core", "switched", {}] in [e[:3] for e in page.events()])
+    over = await settle(lambda: fy.__dict__.get("PAGES_DUE") is None and fy.LIVE[name].core)
+    assert told and over, "the window was not loaded again"
+
+
 async def settle(cond, limit=10.0, step=0.02):
     end = asyncio.get_running_loop().time() + limit
     while asyncio.get_running_loop().time() < end:
